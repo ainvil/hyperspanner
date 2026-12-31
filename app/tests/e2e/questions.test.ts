@@ -91,6 +91,35 @@ test("the person cancels a question, and Escape keeps an answer that they have b
   ]);
 });
 
+test("one press of Escape cancels a question or stops the run, and never both", async ({ machine }) => {
+  const dialog = { method: "confirm", title: "Go on?" };
+  const page = await machine({
+    // biome-ignore lint/suspicious/noThenProperty: the fake pi's scenario names it so
+    default: [{ dialog, then: { "*": [{ dialog, then: { "*": [{ wait: 60_000 }] } }] } }],
+  }).open();
+  await startSession(page);
+  await send(page, "hello");
+  const stop = page.getByRole("button", { name: "Stop" });
+  await expect(question(page)).toBeFocused();
+  const first = await question(page).elementHandle();
+  await page.keyboard.down("Escape");
+  await expect.poll(() => first?.evaluate((el) => el.isConnected)).toBe(false);
+  await expect(question(page)).toBeFocused();
+  await page.keyboard.down("Escape"); // held, so it repeats
+  await page.waitForTimeout(300);
+  await expect(question(page)).toBeFocused();
+  await page.keyboard.up("Escape");
+
+  await page.keyboard.down("Escape");
+  await expect(message(page)).toBeFocused();
+  await page.keyboard.down("Escape");
+  await page.waitForTimeout(300);
+  await expect(stop).toBeVisible();
+  await page.keyboard.up("Escape");
+  await page.keyboard.press("Escape");
+  await expect(stop).toHaveCount(0);
+});
+
 test("an open question is there again when the app opens again", async ({ machine }) => {
   const m = machine(SCENARIO);
   let page = await m.open();

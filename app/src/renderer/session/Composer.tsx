@@ -100,7 +100,7 @@ export function Composer({ session }: { session: Session }) {
       return true;
     }
     if (e.key === "Escape" && working) {
-      stop();
+      if (!e.repeat) stop(); // a held key has closed a question, a picker or the menu
       return true;
     }
     if (e.key === "ArrowUp" && isEmpty(draft)) {

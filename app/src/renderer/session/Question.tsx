@@ -66,7 +66,8 @@ function Card({ ref, session, dialog, more }: CardProps) {
   const onKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     if (e.nativeEvent.isComposing) return;
     if (e.key === "Escape") {
-      // What the person has typed must not get lost with one key.
+      // What the person has typed must not get lost with one key, and a held key must not cancel the next question too.
+      if (e.repeat) return e.preventDefault();
       if (choices || text === (dialog.prefill ?? "")) void answer({ cancelled: true });
     } else if (dialog.method === "editor" && e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
       void answer({ value: text });
