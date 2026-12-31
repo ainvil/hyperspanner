@@ -8,6 +8,15 @@ export function sessionTitle(session: Session): string {
   return session.title ?? "New session";
 }
 
+/** When a saved session last changed: the time if that was today, else the day. */
+export function savedTime(ms: number): string {
+  const now = new Date();
+  const t = new Date(ms);
+  if (t.toDateString() === now.toDateString()) return t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const year = t.getFullYear() === now.getFullYear() ? undefined : "numeric";
+  return t.toLocaleDateString([], { day: "numeric", month: "short", year });
+}
+
 const PHASES: Record<string, string> = {
   starting: "Starting",
   idle: "Ready",

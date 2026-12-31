@@ -1,7 +1,7 @@
 // The commands that the text box offers after a slash: the app's own, then those of the session's host and of pi.
 
 import type { ClientState, Session } from "../../shared/api.ts";
-import { chatOf, startSession, toast } from "../store.ts";
+import { chatOf, setResuming, startSession, toast } from "../store.ts";
 import { openPicker } from "./pickers.ts";
 
 export type Command = {
@@ -22,6 +22,7 @@ const newSession = (session: Session) => startSession(session.folder);
 export const APP_COMMANDS: AppCommand[] = [
   { name: "new", description: "Start a new session in this folder", run: newSession },
   { name: "clear", description: "Start a new session in this folder, as /new does", run: newSession },
+  { name: "resume", description: "Open another of pi's sessions", run: () => setResuming(true) },
   { name: "copy", description: "Copy pi's last answer", run: copyAnswer },
   { name: "model", description: "Choose the model", run: chooseModel },
   { name: "thinking", description: "Choose the thinking level", run: chooseThinking },

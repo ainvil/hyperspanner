@@ -6,8 +6,11 @@
 // message, folder and the text of the messages.
 
 import assert from "node:assert/strict";
-import { realpathSync, rmSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { createInterface } from "node:readline";
 import { test } from "node:test";
 import type { ChatClient } from "../src/client.ts";
 import { describeSession } from "../src/providers/pi/sessions.ts";
@@ -325,4 +328,45 @@ test("a view's next request ends its search that still runs, and no other view's
     [other, latest].map((r) => r.status === "fulfilled" && r.value),
     [2, 2],
   );
+});
+
+test("the command sessions answers requests with at most 200 rows, and ends with its input", async () => {
+  const dir = realpathSync(tempDir("pich-saved-"));
+  const folder = join(dir, "sessions", "--w--");
+  mkdirSync(folder, { recursive: true });
+  for (let i = 0; i < 230; i++) {
+    const t = new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString();
+    piSession(join(folder, `${i}.jsonl`), "/w", t, [text("user", `Task ${i}`), text("assistant", `Answer-${i}.`)]);
+  }
+  const proc = spawn(process.execPath, [join(import.meta.dirname, "../src/main.ts"), "sessions"], {
+    env: { ...process.env, HOME: dir, PI_CODING_AGENT_DIR: dir, PI_CODING_AGENT_SESSION_DIR: "" },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  try {
+    const lines = createInterface({ input: proc.stdout })[Symbol.asyncIterator]();
+    let id = 0;
+    const ask = async (args: object) => {
+      for (;;) {
+        proc.stdin.write(`${JSON.stringify({ id: ++id, ...args })}\n`);
+        const res = JSON.parse((await lines.next()).value!);
+        assert.equal(res.id, id);
+        assert.ok(res.ok, res.error);
+        if (!res.data.loading) return res.data;
+      }
+    };
+    const all = await ask({ refresh: true });
+    assert.equal(all.total, 230);
+    assert.equal(all.sessions.length, 200);
+    assert.equal(all.sessions[0].firstMessage, "Task 229");
+    const { sessions, total } = await ask({ query: "answer-7." });
+    assert.equal(total, 1);
+    assert.equal(sessions[0].path, join(folder, "7.jsonl"));
+    assert.equal(sessions[0].cwd, "/w");
+    assert.deepEqual(sessions[0].match, [{ text: "Answer-7.", hit: true }]);
+    proc.stdin.end();
+    assert.deepEqual(await once(proc, "exit"), [0, null]);
+  } finally {
+    proc.kill();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -60,11 +60,6 @@ test("conflict: a second chat on a session is refused, and opens it once the fir
     );
     await c.req("resume"); // still held: resume re-checks and stays in conflict
     assert.equal(c.state.phase, "conflict");
-    assert.equal(
-      c.items.filter((i) => i.kind === "notice" && /open in another chat/.test(i.text)).length,
-      1,
-      "one notice, not one per retry",
-    );
 
     await a.client.req("shutdown").catch(() => {}); // the host may end before its answer is out
     await a.exited;
@@ -110,16 +105,7 @@ test("conflict: an extension's command that moves Pi to another chat's session s
     await c.waitFor((x) => x.state.phase === "conflict", 10_000, "conflict");
     assert.deepEqual(c.state.conflict, { chat: "c-a", terminal: null, pid: a.proc.pid });
     assert.equal(c.state.sessionFile, file);
-    assert.deepEqual(
-      c.items.map((i) => [i.kind, i.text]),
-      [
-        [
-          "notice",
-          `This session is open in another chat (c-a, pid ${a.proc.pid}). Close it there, then use /reload to check again.`,
-        ],
-      ],
-      "neither session's messages",
-    );
+    assert.deepEqual(c.items, [], "neither session's messages");
     assert.equal(readLock(file)!.chat, "c-a", "chat A keeps the session");
     assert.ok(!readLock(own), "chat B let go of its own session");
     await a.client.req("send", { text: "chat A goes on" });

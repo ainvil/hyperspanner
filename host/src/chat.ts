@@ -105,6 +105,13 @@ export type ChatState = {
 /** The state as one client gets it, with what its own composer has to take (editortext.ts). */
 export type ClientState = ChatState & ForComposer;
 
+const oneLine = (s: string | null | undefined) => (s ?? "").replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, " ").trim();
+/** A chat's title: its name, else the start of its first message. */
+export function titleOf(name: string | null, firstMessage: string): string {
+  const text = oneLine(firstMessage);
+  return oneLine(name) || (text.length > 60 ? `${text.slice(0, 59)}…` : text) || "Pi";
+}
+
 const URGENT = new Set<keyof ChatState>(["phase", "dialog", "dialogsPending", "queue", "error", "conflict"]);
 
 /**
@@ -525,10 +532,8 @@ export class Chat {
     for (const t of this.startupTimers) clearTimeout(t);
     this.releaseLock();
     if (file !== this.state.sessionFile && this.timeline.items.length) this.replaceTimeline(this.newTimeline());
-    const again = this.state.phase === "conflict" && JSON.stringify(this.state.conflict) === JSON.stringify(c);
     this.set({ phase: "conflict", conflict: c, sessionFile: file, error: null, historyPending: false });
     this.dropQueue();
-    if (!again) this.notice("warning", `${this.conflictText(c)} ${this.conflictWayOut(c)}`);
     this.opts.onSessionFile?.(file);
     this.readyResolve?.();
   }
@@ -1188,13 +1193,9 @@ export class Chat {
 
   /** The chat's title: session name, else the extension title, else the first prompt, else "Pi". On one line, without control characters. */
   chatTitle(): string {
-    const pick = (s: string | null | undefined) => (s ?? "").replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, " ").trim();
-    const name = pick(this.state.sessionName) || pick(this.state.title);
-    if (name) return name;
     const first = this.timeline.items.find((i) => i.kind === "user");
-    const text = first && first.kind === "user" ? pick(first.text) || pick(typedText("", first.skills)) : "";
-    if (text) return text.length > 60 ? text.slice(0, 59) + "…" : text;
-    return "Pi";
+    const text = first?.kind === "user" ? oneLine(first.text) || oneLine(typedText("", first.skills)) : "";
+    return titleOf(oneLine(this.state.sessionName) || this.state.title, text);
   }
 
   // ---------------------------------------------------------------- stats & commands
