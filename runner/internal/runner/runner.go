@@ -1,0 +1,356 @@
+// Package runner keeps the list of sessions, starts and stops their chat
+// hosts, and passes records between the hosts and the apps.
+package runner
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// watchInterval is how often the runner reads the hosts' files while an app is
+// connected. That also finds a host that crashed, which writes nothing.
+const watchInterval = 500 * time.Millisecond
+
+type Config struct {
+	StateDir string
+	Node     string // runs HostMain
+	HostMain string // host/src/main.ts
+	Pi       string
+	Version  string
+}
+
+// session is what the runner keeps about a session, in sessions/<id>.json.
+// The host's own file has the rest.
+type session struct {
+	ID      string    `json:"id"`
+	Folder  string    `json:"folder"`
+	Open    bool      `json:"open"`
+	Created time.Time `json:"created"`
+}
+
+// entry is a session as the apps see it.
+type entry struct {
+	ID      string  `json:"id"`
+	Folder  string  `json:"folder"`
+	Open    bool    `json:"open"`
+	Running bool    `json:"running"`
+	Title   *string `json:"title"`
+	Phase   *string `json:"phase"`
+}
+
+type Runner struct {
+	Config
+
+	locks sync.Map // a *sync.Mutex per session ID: one operation at a time
+
+	refreshing sync.Mutex // held while a list is made, so that an older one never replaces a newer one
+
+	mu       sync.Mutex // guards what follows
+	sessions map[string]session
+	clients  map[*client]bool
+	list     []byte // the record `sessions`
+	version  int    // counts the changes of list
+}
+
+func socketPath(stateDir string) string {
+	return filepath.Join(stateDir, "sockets", "runner.sock")
+}
+
+// Serve runs the runner of a state folder. It returns only if it fails.
+func Serve(c Config) error {
+	r := &Runner{Config: c, sessions: map[string]session{}, clients: map[*client]bool{}}
+	sockets := filepath.Dir(socketPath(c.StateDir))
+	if err := os.MkdirAll(sockets, 0o700); err != nil {
+		return err
+	}
+	// Whoever can connect can run commands as this user.
+	if err := os.Chmod(sockets, 0o700); err != nil {
+		return err
+	}
+
+	lock, err := os.OpenFile(filepath.Join(c.StateDir, "runner.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return fmt.Errorf("another runner uses %s: %w", c.StateDir, err)
+	}
+	if err := r.load(); err != nil {
+		return err
+	}
+	r.refresh()
+
+	// The last runner's socket. With the lock, no running one can own it.
+	if err := os.Remove(socketPath(c.StateDir)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	l, err := net.Listen("unix", socketPath(c.StateDir))
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+	log.Printf("listening on %s", l.Addr())
+	go r.watch()
+	for {
+		conn, err := l.Accept()
+		if err != nil {
+			return err
+		}
+		go r.serveClient(conn)
+	}
+}
+
+func (r *Runner) sessionPath(id string) string {
+	return filepath.Join(r.StateDir, "sessions", id+".json")
+}
+
+func (r *Runner) load() error {
+	paths, err := filepath.Glob(filepath.Join(r.StateDir, "sessions", "*.json"))
+	if err != nil {
+		return err
+	}
+	for _, path := range paths {
+		var s session
+		b, err := os.ReadFile(path)
+		if err == nil {
+			err = json.Unmarshal(b, &s)
+		}
+		if err == nil && r.sessionPath(s.ID) != path {
+			err = errors.New("it names another session")
+		}
+		if err != nil {
+			log.Printf("skipped %s: %v", path, err)
+			continue
+		}
+		r.sessions[s.ID] = s
+	}
+	return nil
+}
+
+func (r *Runner) watch() {
+	for range time.Tick(watchInterval) {
+		r.mu.Lock()
+		watched := len(r.clients) > 0
+		r.mu.Unlock()
+		if watched {
+			r.refresh()
+		}
+	}
+}
+
+// refresh makes the list anew, and tells every client if it changed.
+func (r *Runner) refresh() {
+	r.refreshing.Lock()
+	defer r.refreshing.Unlock()
+	r.mu.Lock()
+	sessions := make([]session, 0, len(r.sessions))
+	for _, s := range r.sessions {
+		sessions = append(sessions, s)
+	}
+	r.mu.Unlock()
+	slices.SortFunc(sessions, func(a, b session) int {
+		if c := a.Created.Compare(b.Created); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	entries := make([]entry, len(sessions))
+	for i, s := range sessions {
+		h, running := r.readHost(s.ID)
+		entries[i] = entry{ID: s.ID, Folder: s.Folder, Open: s.Open, Running: running, Title: h.Title}
+		if running {
+			entries[i].Phase = h.Phase
+		}
+	}
+	list := record(map[string]any{"t": "sessions", "sessions": entries})
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if string(list) == string(r.list) {
+		return
+	}
+	r.list = list
+	r.version++
+	for c := range r.clients {
+		select {
+		case c.changed <- struct{}{}:
+		default: // it has yet to take the last change, and then sends this list
+		}
+	}
+}
+
+func (r *Runner) get(id string) (session, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.sessions[id]
+	return s, ok
+}
+
+func (r *Runner) put(s session) error {
+	b, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := writeFile(r.sessionPath(s.ID), append(b, '\n')); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.sessions[s.ID] = s
+	r.mu.Unlock()
+	r.refresh()
+	return nil
+}
+
+// forget deletes all that the state folder has of a session whose host has
+// ended. The runner's own file goes last: until then, a remove can be repeated.
+func (r *Runner) forget(id string) error {
+	if err := r.removeHostFiles(id); err != nil {
+		return err
+	}
+	if err := os.Remove(r.sessionPath(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	r.mu.Lock()
+	delete(r.sessions, id)
+	r.mu.Unlock()
+	return nil
+}
+
+// lock lets one operation at a time work on a session.
+func (r *Runner) lock(id string) (unlock func()) {
+	m, _ := r.locks.LoadOrStore(id, &sync.Mutex{})
+	m.(*sync.Mutex).Lock()
+	return m.(*sync.Mutex).Unlock
+}
+
+// An ID is part of file names, of the scope's name and of a socket's path,
+// which has little room.
+var validID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
+
+// start makes a session and starts its host. The app sends it again if it got
+// no answer, so a repeat finds the session and changes nothing.
+func (r *Runner) start(id, folder string) error {
+	folder, err := absFolder(folder)
+	if err != nil {
+		return err
+	}
+	defer r.lock(id)()
+	if s, ok := r.get(id); ok {
+		if s.Folder != folder {
+			return fmt.Errorf("the session %s is in another folder, %s", id, s.Folder)
+		}
+		if !s.Open {
+			return nil
+		}
+		return r.ensureHost(s)
+	}
+	if err := checkFolder(folder); err != nil {
+		return err
+	}
+	if _, err := os.Stat(r.hostFilePath(id)); err == nil {
+		return fmt.Errorf("a chat host that the runner did not start has the ID %s", id)
+	}
+	s := session{ID: id, Folder: folder, Open: true, Created: time.Now().UTC()}
+	if err := r.put(s); err != nil {
+		return err
+	}
+	if err := r.startHost(id, folder); err != nil {
+		return errors.Join(err, r.forget(id))
+	}
+	return nil
+}
+
+func (r *Runner) open(id string) error {
+	defer r.lock(id)()
+	s, ok := r.get(id)
+	if !ok {
+		return noSession(id)
+	}
+	before := s
+	s.Open = true
+	if err := r.put(s); err != nil {
+		return err
+	}
+	if err := r.ensureHost(s); err != nil {
+		return errors.Join(err, r.put(before))
+	}
+	return nil
+}
+
+func (r *Runner) ensureHost(s session) error {
+	if _, running := r.readHost(s.ID); running {
+		return nil
+	}
+	return r.startHost(s.ID, s.Folder)
+}
+
+func (r *Runner) close(id string) error {
+	defer r.lock(id)()
+	s, ok := r.get(id)
+	if !ok {
+		return noSession(id)
+	}
+	if err := r.stopHost(id); err != nil {
+		return err
+	}
+	s.Open = false
+	return r.put(s)
+}
+
+// remove takes the session off the list. Pi's own session file stays.
+func (r *Runner) remove(id string) error {
+	defer r.lock(id)()
+	if _, ok := r.get(id); !ok {
+		return nil // a repeat
+	}
+	if err := r.stopHost(id); err != nil {
+		return err
+	}
+	return r.forget(id)
+}
+
+func noSession(id string) error { return fmt.Errorf("there is no session %s", id) }
+
+// absFolder resolves the folder that a person typed.
+func absFolder(folder string) (string, error) {
+	if folder == "~" || strings.HasPrefix(folder, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		folder = home + folder[1:]
+	}
+	if !filepath.IsAbs(folder) {
+		return "", fmt.Errorf("the folder %q is not a full path: it has to start with / or ~/", folder)
+	}
+	return filepath.Clean(folder), nil
+}
+
+// writeFile replaces a file in one step, so that it is never half written.
+func writeFile(path string, b []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name()) // fails once the file has its name
+	_, err = f.Write(b)
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}

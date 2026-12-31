@@ -1,4 +1,4 @@
 node_modules/
 /dist/
-/hyperspanner-server
+/hyperspanner-runner
 /host/tests/artifacts/

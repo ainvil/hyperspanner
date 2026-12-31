@@ -1,0 +1,84 @@
+# Protocol of the runner (version 1)
+
+The contract between the runner and a program that connects to it, such as the app.
+The program starts `hyperspanner-runner connect`, on another machine through `ssh`, and uses its input and output.
+Both sides send JSON records in UTF-8, one per line, split on `\n` only.
+
+A record has one of two forms:
+
+```jsonc
+{"session":"<id>","rec":{…}}   // to or from the chat host of that session
+{"rec":{…}}                    // to or from the runner itself
+```
+
+The runner passes the `rec` of a chat host on unread.
+The [protocol of the chat host](../../host/docs/protocol.md) says what it holds.
+
+## Records of the runner
+
+```jsonc
+{"rec":{"t":"welcome","v":1,"version":"…"}}
+{"rec":{"t":"sessions","sessions":[Session, …]}}
+{"rec":{"t":"res","id":"r1","ok":true,"data":{}}}      // or {"ok":false,"error":"text"}
+{"rec":{"t":"detached","session":"<id>"}}
+```
+
+- The `welcome` comes first.
+  Its `v` is the version of this protocol, `ProtocolVersion` in `runner/internal/runner/client.go`.
+  Raise it with a change that breaks existing clients.
+- The record `sessions` has the whole list, oldest session first.
+  It comes after the `welcome` and after each change.
+- A `res` answers the request with the same `id`.
+  The changes that an operation makes to the list come before its `res`.
+- The runner sends `detached` if the connection to a session's host ended without a `detach`, such as after a crash.
+  It also sends one for each record to a session that the program is not attached to.
+
+```ts
+type Session = {
+  id: string;
+  folder: string;
+  open: boolean; // the person wants it open
+  running: boolean; // its chat host runs and can be reached
+  title: string | null; // null until a host has known it
+  phase: string | null; // the chat host's phase, or null if it does not run
+};
+```
+
+A session is `open` and not `running` while its host starts, after its host crashed, and after the machine restarted.
+The runner does not start the host by itself then: the operation `open` does.
+
+## Requests
+
+```jsonc
+{ "rec": { "t": "req", "id": "r1", "op": "start", "session": "<id>", "folder": "~/projects/x" } }
+```
+
+Every operation names a `session`.
+The `error` of a failed one is a text for the person.
+
+| Op       | What it does                                                                                                      |
+| -------- | ----------------------------------------------------------------------------------------------------------------- |
+| `start`  | Makes a session in `folder`, a full path or one that starts with `~/`, and starts its host                        |
+| `open`   | Starts the host of a session that has none running, on the same pi session                                        |
+| `close`  | Stops the host and all that it started. The session stays in the list                                             |
+| `remove` | Does the same, then takes the session off the list and deletes its files in the state folder. Pi's own file stays |
+| `attach` | Connects this program to the session's host. It fails if the host does not run                                    |
+| `detach` | Ends that connection                                                                                              |
+
+- **IDs:** the program that sends `start` makes up the session's ID, such as a UUID.
+  It can have 1 to 40 letters, digits, `-` and `_`.
+- **Repeats:** a program that got no answer can send the same request again.
+  A `start` with the ID of a session that exists does not make another one, and does not open a closed one.
+- **Order:** the runner works on several requests at once, but on one at a time for each session.
+  Wait for the answer before you send what depends on it.
+- **After `attach`:** the program sends the host's `hello` as its first record to the session.
+  The host then sends its `welcome` and `snapshot`.
+  A second `attach` replaces the first connection.
+
+## Files in the state folder
+
+The runner writes `sessions/<id>.json` with the session's ID, its folder and whether it is open.
+The chat host writes the [files of its own](../../host/docs/protocol.md#files-in-the-state-folder), which the runner reads twice a second while a program is connected.
+What a host prints goes to `logs/<id>.out`.
+
+The runner listens on `sockets/runner.sock`, which only the user can open.
