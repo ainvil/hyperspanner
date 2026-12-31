@@ -1,6 +1,6 @@
 // What the tests do and see in the app's window.
 
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 export async function startSession(page: Page, folder = "~/project"): Promise<void> {
   await page.getByRole("button", { name: "New session" }).click();
@@ -18,6 +18,26 @@ export const sessionId = (page: Page) => page.evaluate(() => localStorage.getIte
 export async function send(page: Page, text: string): Promise<void> {
   await page.getByRole("textbox", { name: "Message" }).fill(text);
   await page.keyboard.press("Enter");
+}
+
+/** Pastes or drops a file into the text box, as the system would hand it over. */
+export async function give(page: Page, how: "paste" | "drop", name: string, type: string, file: Buffer): Promise<void> {
+  const box = page.getByRole("textbox", { name: "Message" });
+  await box.evaluate(
+    (el, { how, name, type, data }) => {
+      const files = new DataTransfer();
+      files.items.add(new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], name, { type }));
+      const options = { bubbles: true, cancelable: true };
+      if (how === "paste") el.dispatchEvent(new ClipboardEvent("paste", { ...options, clipboardData: files }));
+      else el.dispatchEvent(new DragEvent("drop", { ...options, dataTransfer: files }));
+    },
+    { how, name, type, data: file.toString("base64") },
+  );
+}
+
+/** The widths in pixels of the pictures that the locator finds, 0 for one that is not loaded. */
+export function widths(pictures: Locator): Promise<number[]> {
+  return pictures.evaluateAll((all) => all.map((img) => (img as HTMLImageElement).naturalWidth));
 }
 
 /** Each item on screen as its kind and text, in the order of the screen: the list reuses its elements in any order. */

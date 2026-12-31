@@ -42,7 +42,7 @@ function serve(client: Client | null, notConnected: Connection): void {
     resync: (session) => need().resync(session),
     sessionOp: (op, session, folder) => need().sessionOp(op, session, folder),
     hostOp: (session, op, args) => need().hostOp(session, op, args),
-    send: (session, text) => need().send(session, text),
+    send: (session, message) => need().send(session, message),
     sendAgain: (message) => need().sendAgain(message),
     discard: (message) => need().discard(message),
   };
@@ -60,7 +60,6 @@ else {
     window.focus();
   });
   void app.whenReady().then(() => {
-    servePage();
     const folder = app.getPath("userData");
     const file = join(folder, "settings.json");
     let client: Client | null = null;
@@ -71,6 +70,10 @@ else {
     } catch (e) {
       problem = (e as Error).message;
     }
+    servePage(async (ref) => {
+      if (!client) throw new Error("No machine is set up");
+      return client.picture(ref);
+    });
     serve(client, { state: "no-machine", file, problem });
     if (client?.outbox.unreadable)
       dialog.showErrorBox(

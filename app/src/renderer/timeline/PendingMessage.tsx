@@ -1,4 +1,5 @@
 import type { Message } from "../../shared/api.ts";
+import { attachmentUrl, pictureUrl } from "../../shared/pictures.ts";
 import { report, useApp } from "../store.ts";
 
 /** What the person reads about the message. `running`: its session's host runs. */
@@ -20,7 +21,15 @@ export function PendingMessage({ message, running }: { message: Message; running
   const sending = message.state === "waiting" && connected && running;
   return (
     <article className="item" data-kind="pending" data-state={message.state}>
-      <p className="text user-text">{message.text}</p>
+      {message.text && <p className="text user-text">{message.text}</p>}
+      {message.pictures && (
+        <div className="pictures">
+          {message.pictures.map((p) => {
+            const url = "file" in p ? pictureUrl({ file: p.file }) : attachmentUrl(message.session, p.path);
+            return <img key={url} className="picture-small" src={url} alt="Attachment" />;
+          })}
+        </div>
+      )}
       <div className="pending-state" role="status">
         <span>{stateText(message, connected, running)}</span>
         {message.state !== "waiting" && (

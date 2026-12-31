@@ -1,7 +1,7 @@
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { Dialog } from "@base-ui/react/dialog";
 import { useEffect, useRef, useState } from "react";
-import { select, useApp } from "../store.ts";
+import { startSession, useApp } from "../store.ts";
 
 export function NewSession() {
   const [open, setOpen] = useState(false);
@@ -42,13 +42,9 @@ function FolderForm({ onStarted }: { onStarted: () => void }) {
     if (starting || !connected) return;
     setStarting(true);
     setError(null);
-    // With an ID of the app's own, a start that goes out twice makes one session.
-    const id = crypto.randomUUID();
     try {
-      await window.hyperspanner.sessionOp("start", id, folder.trim());
-      if (!shown.current) return; // the person went on with something else
-      select(id);
-      onStarted();
+      await startSession(folder.trim(), () => shown.current);
+      if (shown.current) onStarted();
     } catch (e) {
       setError((e as Error).message);
       setStarting(false);
