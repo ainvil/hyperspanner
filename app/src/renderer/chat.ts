@@ -2,6 +2,7 @@
 
 import { patchItems } from "../../../host/src/delta.ts";
 import type { ClientState, HostRecord, Item } from "../shared/api.ts";
+import { hostId } from "../shared/pictures.ts";
 
 type Page = { items: Item[]; hasOlder: boolean };
 
@@ -13,6 +14,8 @@ export type Chat = Page & {
   unreachable: string | null;
   /** The host's process. The ID of an item is only unique within it. */
   host: string | null;
+  /** The host that `items` come from. While `behind` is set, that is the one before. */
+  itemsHost: string | null;
   sameHost: boolean;
   seq: number;
   /** How many snapshots have come: each one begins anew what the app has to confirm. */
@@ -28,6 +31,7 @@ export const EMPTY: Chat = {
   refused: null,
   unreachable: null,
   host: null,
+  itemsHost: null,
   sameHost: false,
   seq: 0,
   snapshots: 0,
@@ -40,7 +44,7 @@ export function applyRecord(chat: Chat, rec: HostRecord): Chat | null {
     case "refused":
       return { ...EMPTY, refused: rec.reason };
     case "welcome": {
-      const host = `${rec.host.pid} ${rec.host.startedAt}`;
+      const host = hostId(rec.host);
       return { ...chat, refused: null, unreachable: null, host, sameHost: host === chat.host };
     }
     case "snapshot": {
@@ -48,7 +52,13 @@ export function applyRecord(chat: Chat, rec: HostRecord): Chat | null {
       const page = { items, hasOlder };
       const next = { ...chat, state, seq, snapshots: chat.snapshots + 1 };
       if (state.historyPending && chat.items.length) return { ...next, behind: page };
-      return { ...next, behind: null, ...(chat.sameHost ? withOlder(chat, page) : page), sameHost: true };
+      return {
+        ...next,
+        behind: null,
+        itemsHost: chat.host,
+        ...(chat.sameHost ? withOlder(chat, page) : page),
+        sameHost: true,
+      };
     }
     case "patch": {
       if (!chat.state || rec.seq !== chat.seq + 1) return null;
@@ -58,7 +68,9 @@ export function applyRecord(chat: Chat, rec: HostRecord): Chat | null {
       const next = { ...chat, state: { ...chat.state, ...rec.state }, seq: rec.seq };
       const page = { items, hasOlder: target.hasOlder };
       // The host sends a snapshot with the history, or says that there will be none.
-      return chat.behind && next.state.historyPending ? { ...next, behind: page } : { ...next, ...page, behind: null };
+      return chat.behind && next.state.historyPending
+        ? { ...next, behind: page }
+        : { ...next, ...page, itemsHost: chat.host, behind: null };
     }
     default:
       return chat;

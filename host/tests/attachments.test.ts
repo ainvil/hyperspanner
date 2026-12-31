@@ -4,10 +4,13 @@
 // lists it, sending keeps it, and every end of a host keeps it, also a kill.
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
-import { Host, idle, startHost } from "./harness.ts";
+import type { ChatClient } from "../src/client.ts";
+import { PIECE_BYTES } from "../src/imagelimits.ts";
+import { dice, Host, idle, startHost } from "./harness.ts";
 
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
@@ -85,8 +88,8 @@ test("composer images: copied under the state dir, kept while a message or the c
     assert.ok(existsSync(held), "a held follow-up keeps its image");
     assert.ok(existsSync(steer), "a queued steer keeps its image");
 
-    const back = await c.req("queue_edit", { message: c.state.queue.followUpIds[0] });
-    assert.deepEqual(back.images, [held], "edit puts the attachment back in the composer");
+    await c.req("queue_edit", { message: c.state.queue.followUpIds[0] });
+    assert.deepEqual(c.state.editorImages, [held], "edit puts the attachment back in the composer");
     assert.ok(existsSync(held));
     await c.req("detach_image", { path: held });
     assert.ok(!existsSync(held), "out of the queue, ✕ removes it");
@@ -116,4 +119,70 @@ test("composer images: copied under the state dir, kept while a message or the c
     existsSync(composed!),
     "a killed host keeps the attachments: a restart that falls back to a kill starts a new host for the composer",
   );
+});
+
+/** The image as a client reads it, piece by piece. */
+async function read(c: ChatClient, which: object): Promise<{ type: string; image: Buffer; pieces: number }> {
+  const parts: Buffer[] = [];
+  for (let offset = 0; ; ) {
+    const piece = await c.req("read_image", { ...which, offset });
+    parts.push(Buffer.from(piece.data, "base64"));
+    offset += parts.at(-1)!.length;
+    if (offset >= piece.bytes) return { type: piece.type, image: Buffer.concat(parts), pieces: parts.length };
+  }
+}
+
+test("an image that comes in pieces: any order of cuts and repeats gives the same file, and it reads back in pieces", async () => {
+  const h = await startHost({ name: "upload", scenario: SCENARIO, speed: 1 });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    // What follows the end of a PNG does not make it invalid.
+    const big = Buffer.concat([PNG, randomBytes(PIECE_BYTES * 2)]);
+    for (let seed = 1; seed <= 20; seed++) {
+      const pick = dice(seed);
+      const image = `image-${seed}.png`;
+      const step = 1 + pick(PIECE_BYTES);
+      let offset = 0;
+      let done: { path: string; size: unknown } | null = null;
+      while (!done) {
+        // A client that connects again begins anew, or sends a piece again.
+        if (!pick(5)) offset = pick(2) ? 0 : Math.max(0, offset - step);
+        const data = big.subarray(offset, offset + step).toString("base64");
+        const answer = await c.req("upload_image", { image, bytes: big.length, offset, data });
+        if (answer.path) done = answer;
+        offset = answer.received;
+      }
+      assert.deepEqual(readFileSync(done.path), big, `seed ${seed}`);
+      assert.deepEqual(done.size, { w: 1, h: 1 });
+      const again = await c.req("upload_image", { image, bytes: big.length, offset: 0, data: "" });
+      assert.equal(again.path, done.path, "a finished one is not sent again");
+      rmSync(done.path);
+    }
+
+    const upload = (args: object) => c.req("upload_image", { bytes: PNG.length, offset: 0, data: "", ...args });
+    await assert.rejects(upload({ image: "../x.png" }), /needs `image`/);
+    await assert.rejects(upload({ image: "x.svg" }), /needs `image`/);
+    await assert.rejects(upload({ image: "x.png", bytes: 65 * 1024 * 1024 }), /larger than 64 MiB/);
+    const over = Buffer.alloc(PIECE_BYTES + 1).toString("base64");
+    await assert.rejects(upload({ image: "x.png", bytes: big.length, data: over }), /at most 256 KiB/);
+    await assert.rejects(upload({ image: "x.jpg", data: PNG.toString("base64") }), /Not a valid JPEG/);
+    assert.deepEqual(readdirSync(join(h.stateDir, "attachments", h.chat)), [], "nothing is left of a bad one");
+
+    const own = join(h.dir, "big.png");
+    writeFileSync(own, big);
+    await c.req("send", { text: "look", images: [own, own] });
+    await c.waitFor(answered("ok: look"), 10_000, "answered");
+    const item = c.items.find((i) => i.kind === "user")!.id;
+    assert.deepEqual(await read(c, { item, index: 1 }), { type: "image/png", image: big, pieces: 3 });
+    const { path } = await c.req("attach_image", { path: own });
+    assert.deepEqual((await read(c, { attachment: basename(path) })).image, big);
+    for (const which of [{ item, index: 2 }, { item: "x", index: 0 }, { item, index: "constructor" }, {}])
+      await assert.rejects(c.req("read_image", which), /No such image/);
+    for (const attachment of [own, "../../chats", "..", ""])
+      await assert.rejects(c.req("read_image", { attachment }), /No such attachment/);
+    await assert.rejects(c.req("read_image", { attachment: "missing.png" }), /This image is gone/);
+  } finally {
+    await h.stop();
+  }
 });

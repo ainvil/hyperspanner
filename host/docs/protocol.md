@@ -1,4 +1,4 @@
-# Protocol of the chat host (version 1)
+# Protocol of the chat host (version 2)
 
 The contract between a chat's host, which runs `pi --mode rpc`, and its clients: the app, the command line (`node host/src/main.ts` with `inspect`, `send` or `op`) and the tests.
 The chat host is `host/src/main.ts`, started with `serve --chat <id> --cwd <dir>`.
@@ -15,21 +15,21 @@ The default state folder is `~/.local/state/hyperspanner`, and `--state-dir` nam
 - A client first sends `hello`.
   The host closes a connection that sends anything else first, or that sends no `hello` within 5 s.
 - Several clients can be connected at once.
-  They all get the same records, except for `state.editorText` (see [Text for the composer](#text-for-the-composer)).
+  They all get the same records, except for `state.editorText` and `state.editorImages` (see [Text for the composer](#text-for-the-composer)).
 - The host cuts off a client that does not read once more than 64 MiB wait for it.
 
 ### Records from the client
 
 ```jsonc
-{"t":"hello","v":1,"deltas":true,"view":"…"}   // deltas and view are optional: see Deltas and Text for the composer
+{"t":"hello","v":2,"deltas":true,"view":"…"}   // deltas and view are optional: see Deltas and Text for the composer
 {"t":"req","id":"r1","op":"<op>", …}           // see Ops
 ```
 
 ### Records from the host
 
 ```jsonc
-{"t":"welcome","v":1,"chat":"c-…","host":{"pid":1,"version":"0.0.0","startedAt":1793700000000}}
-{"t":"refused","v":1,"reason":"…"}             // instead of welcome: see Versions
+{"t":"welcome","v":2,"chat":"c-…","host":{"pid":1,"version":"0.0.0","startedAt":1793700000000}}
+{"t":"refused","v":2,"reason":"…"}             // instead of welcome: see Versions
 {"t":"snapshot","seq":1,"state":ChatState,"items":[Item, …],"hasOlder":false}
 {"t":"patch","seq":2,"state":{…},"upsert":[Item, …],"remove":["id", …]}
 {"t":"res","id":"r1","ok":true,"data":{…}}     // or {"ok":false,"error":"text"}
@@ -101,6 +101,7 @@ type ChatState = {
   widgets: { key: string; placement: "aboveEditor" | "belowEditor"; lines: Span[][] }[];
   title: string | null; // an extension's setTitle
   editorText: string | null; // see Text for the composer
+  editorImages: string[]; // the paths of the attachments that belong to it
   commands: Command[]; // the slash menu: the built-in commands, then Pi's
   conflict: { chat: string | null; terminal: string | null; pid: number } | null; // see One chat per session
   git: { name: string; detached: boolean } | null; // the branch of the folder, or the short commit; null outside a repo
@@ -201,7 +202,7 @@ type ToolDetail =
   | { type: "bash"; command: string; exitCode?: number | null }
   | { type: "read"; path: string; offset?: number; limit?: number }
   | { type: "edit"; path: string; diff: string | null } // a unified diff
-  | { type: "write"; path: string; bytes?: number }
+  | { type: "write"; path: string; bytes?: number; content?: string } // bytes: the whole file's size; content: its start
   | { type: "search"; tool: string; query?: string; path?: string } // grep, find, ls
   | { type: "generic"; server?: string; tool: string } // MCP tools and all others
   | { type: "question"; question: string; answer: string | null }; // a finished ask_user; null: the person skipped it
@@ -223,8 +224,25 @@ type ToolDetail =
 ## Attachments
 
 The images of the composer are files in `<state folder>/attachments/<chat>/`.
-The op `attach_image` copies an image file there, and the client sends the path of the copy with `send`.
+The op `attach_image` copies an image file there, and `upload_image` makes one from the pieces that a client on another machine sends.
+The client then sends the path of the attachment with `send`.
 The files stay when the host ends, because the composer can still hold them.
+
+### Images in pieces
+
+A record can hold at most 8 MiB, and a large record holds up the ones behind it.
+So the bytes of an image travel in pieces of at most 256 KiB, in base64, in both directions.
+A client asks for the next piece, or sends it, only once it has the answer to the last one.
+
+- **Upload:** the client names the image, such as `<UUID>.png`, and says how many `bytes` it has.
+  The answer says how many the host has `received`, which is the `offset` of the next piece.
+  The host does not use a piece that begins elsewhere.
+  So a client whose connection ended sends any piece again, and goes on from the answer.
+  With the last piece, the host checks the image, and the answer has the `path` of the attachment.
+  If the host has the whole image already, each request gets that answer.
+- **Read:** the client names an image of the timeline by its item and its position there, or an attachment by the name of its file.
+  The answer has the image's `type`, such as `image/png`, and how many `bytes` it has in all.
+  No request takes the path of a file to read.
 
 ## Ops
 
@@ -233,9 +251,9 @@ A request fails with an `error` text for the person.
 | Op                | Arguments                                                                                                                                                            | Data                                                                    | Notes                                                                                                                                                                                                                               |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `send`            | `text`, `images?` (absolute paths), `mode?` (`auto`, `steer`, `followUp`), `from?`, `source?` (`external`), `message?` (see [Repeated messages](#repeated-messages)) | `{disposition}`: `started`, `queued`, `handled`, `pending` or `unknown` | With `auto`, the message steers Pi if it works, and else starts a run. The host holds a `followUp` until the run has ended. If Pi does not answer within 1.5 s, the disposition is `pending`, and a later failure comes as a notice |
-| `abort`           |                                                                                                                                                                      | `{restored: string[]}`                                                  | Stops the run. `restored` has the queued texts for this client's composer                                                                                                                                                           |
+| `abort`           |                                                                                                                                                                      | `{}`                                                                    | Stops the run. The queued messages go back to the composers, see [Text for the composer](#text-for-the-composer)                                                                                                                    |
 | `queue_remove`    | `message`                                                                                                                                                            | `{}`                                                                    | See [The queue](#the-queue)                                                                                                                                                                                                         |
-| `queue_edit`      | `message`                                                                                                                                                            | `{text, images}`                                                        | Takes the message out of the queue, for the composer                                                                                                                                                                                |
+| `queue_edit`      | `message`                                                                                                                                                            | `{}`                                                                    | Takes the message out of the queue and gives it to this client, see [Text for the composer](#text-for-the-composer)                                                                                                                 |
 | `queue_move`      | `message`, `to` (`steer`, `followUp`)                                                                                                                                | `{}`                                                                    |                                                                                                                                                                                                                                     |
 | `dialog_answer`   | `dialog`, and `option`, `confirmed`, `value` or `cancelled: true`                                                                                                    | `{}`                                                                    | A select takes the `id` of an `option`, a confirm takes `confirmed`, an input or an editor takes `value`                                                                                                                            |
 | `ack_editor_text` |                                                                                                                                                                      | `{}`                                                                    | See [Text for the composer](#text-for-the-composer)                                                                                                                                                                                 |
@@ -249,6 +267,8 @@ A request fails with an `error` text for the person.
 | `files`           | `query`, `limit?`                                                                                                                                                    | `{files}`                                                               | Files of the folder, best match first, with paths relative to it                                                                                                                                                                    |
 | `find_file`       | `path`                                                                                                                                                               | `{files, partial}`                                                      | The files that a path in an answer can mean, with absolute paths. The flag `partial` says that the folder has more files than the host lists                                                                                        |
 | `attach_image`    | `path`                                                                                                                                                               | `{path, size}`                                                          | See [Attachments](#attachments)                                                                                                                                                                                                     |
+| `upload_image`    | `image`, `bytes`, `offset`, `data`                                                                                                                                   | `{received}`, and at the end also `{path, size}`                        | See [Images in pieces](#images-in-pieces)                                                                                                                                                                                           |
+| `read_image`      | `item` and `index`, or `attachment`; `offset?`                                                                                                                       | `{data, bytes, type}`                                                   | See [Images in pieces](#images-in-pieces)                                                                                                                                                                                           |
 | `detach_image`    | `path`                                                                                                                                                               | `{}`                                                                    | Removes an attachment, unless a queued message has it                                                                                                                                                                               |
 | `history`         | `before` (an item's id), `limit?` (100, at most 500)                                                                                                                 | `{items, hasOlder}`                                                     | The items just before that one, oldest first. There are fewer than `limit` if they would not fit in a record                                                                                                                        |
 | `tool_output`     | `item`                                                                                                                                                               | `{text}`                                                                | The end of a tool's output, up to 1 MiB, with colours as in `output`                                                                                                                                                                |
@@ -274,13 +294,15 @@ So it gives each message an ID of its own, such as a UUID, in the field `message
 
 Several clients can show one chat, and each has a composer of its own.
 So the host gives each text for a composer to one client only, in its `state.editorText`.
+The images of the message that the text comes from are in `state.editorImages`, as paths of attachments.
 
 - A client names itself with `view` in its `hello`, and uses the same `view` when it connects again.
-- A message that Pi did not take goes back to the client that sent it.
+- A message that Pi did not take goes back to the client that sent it, also when a client stops the run.
   If that client is not connected, the text goes to the client that the person used last.
 - An extension's `set_editor_text` goes to the client that the person used last.
-- The client adds the text to what its composer holds, and then sends `ack_editor_text`.
-  Until then, the host keeps the text and adds later ones to it.
+- A message that a client takes out of the queue with `queue_edit` goes to that client.
+- The client adds the text and the images to what its composer holds, and then sends `ack_editor_text`.
+  Until then, the host keeps them and adds later ones at the end.
 
 ### The queue
 
@@ -294,6 +316,8 @@ type Queue = {
   followUpRemovable?: boolean[]; // whether the host can take it back now
   steeringFrom?: (string | null)[];
   followUpFrom?: (string | null)[]; // who sent it; null: the person
+  steeringImages?: number[];
+  followUpImages?: number[]; // how many images it has
 };
 ```
 
@@ -384,6 +408,7 @@ The name and the format are those of [pi-chat](https://github.com/ainvil/pi-chat
 | a record, in both directions                | 8 MiB; the host drops larger ones |
 | `output` of a tool item                     | the last 16 Ki characters         |
 | `args` of a tool item                       | 4 Ki characters                   |
+| `detail.content` of a `write` tool item     | the first 16 Ki characters        |
 | `tool_output`                               | the last 1 Mi characters          |
 | `text` of an `assistant` or `thinking` item | the first 256 Ki characters       |
 | the items of a snapshot or a `history` page | 6 MiB, but at least one item      |

@@ -6,15 +6,16 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Span } from "./ansi.ts";
 import { stripAnsi, toSpanLines, toSpans } from "./ansi.ts";
-import type { Attachments } from "./attachments.ts";
-import { loadImages } from "./clipboard.ts";
+import type { Attachments, Uploaded } from "./attachments.ts";
+import { loadImages, readPiece } from "./clipboard.ts";
 import type { Command } from "./commands.ts";
 import { BUILTINS, mergeCommands, parseBuiltin } from "./commands.ts";
-import type { Returned } from "./editortext.ts";
+import type { ForComposer, Returned } from "./editortext.ts";
 import { EditorTexts } from "./editortext.ts";
 import { FileIndex } from "./files.ts";
 import type { GitState } from "./git.ts";
 import { GitWatch } from "./git.ts";
+import { PIECE_BYTES } from "./imagelimits.ts";
 import { type Messages, UNKNOWN } from "./messages.ts";
 import type { PiAdapter } from "./providers/pi/adapter.ts";
 import type {
@@ -101,8 +102,8 @@ export type ChatState = {
    */
   historyPending: boolean;
 };
-/** The state as one client gets it: `editorText` is the text for its own composer (editortext.ts). */
-export type ClientState = ChatState & { editorText: string | null };
+/** The state as one client gets it, with what its own composer has to take (editortext.ts). */
+export type ClientState = ChatState & ForComposer;
 
 const URGENT = new Set<keyof ChatState>(["phase", "dialog", "dialogsPending", "queue", "error", "conflict"]);
 
@@ -113,7 +114,8 @@ const URGENT = new Set<keyof ChatState>(["phase", "dialog", "dialogsPending", "q
  * something: `…Ids` the host's message id (null = not the host's: it can't be
  * removed, moved or edited), `…Removable` whether the host can take it back
  * now, `…From` who sent it (null = the user;
- * present only when some entry has a sender).
+ * present only when some entry has a sender), `…Images` how many images it has
+ * (present only when some entry has one).
  */
 export type Queue = {
   steering: string[];
@@ -124,6 +126,8 @@ export type Queue = {
   followUpRemovable?: boolean[];
   steeringFrom?: (string | null)[];
   followUpFrom?: (string | null)[];
+  steeringImages?: number[];
+  followUpImages?: number[];
 };
 
 export type Patch = { state: Partial<ChatState>; upsert: WireItem[]; remove: string[] };
@@ -347,14 +351,14 @@ export class Chat {
     this.schedule();
   }
 
-  /** Changes the texts for the composers. Each client gets its own (`editorTextFor`) with the next patch. */
+  /** Changes what goes back to the composers. Each client gets its own (`forComposer`) with the next patch. */
   private changeEditorTexts(change: (t: EditorTexts) => void): void {
     change(this.editorTexts);
     this.editorTextsChanged = true;
     this.urgent();
   }
 
-  editorTextFor(view: string): string | null {
+  forComposer(view: string): ForComposer {
     return this.editorTexts.for(view);
   }
 
@@ -886,6 +890,11 @@ export class Chat {
     const steeringFrom = steeringIds.map((id, i) => fromOf(id) ?? steeringEnv[i]!.from ?? null);
     const followUpFrom = followUpIds.map((id, i) => fromOf(id) ?? followUpEnv[i]!.from ?? null);
     if ([...steeringFrom, ...followUpFrom].some(Boolean)) Object.assign(q, { steeringFrom, followUpFrom });
+    const imagesOf = (id: string | null): number =>
+      ((id && (this.unconfirmed.get(id) ?? this.held.find((h) => h.id === id))?.images) || []).length;
+    const steeringImages = steeringIds.map(imagesOf);
+    const followUpImages = followUpIds.map(imagesOf);
+    if ([...steeringImages, ...followUpImages].some(Boolean)) Object.assign(q, { steeringImages, followUpImages });
     this.set({ queue: q });
   }
 
@@ -910,21 +919,21 @@ export class Chat {
   /**
    * The agent's queue `q` is gone, and `texts` were in it. None of its messages will be echoed, so
    * the host forgets them; a held follow-up it sent as a prompt stays, since its echo may still come.
-   * The texts go back without a sender's envelope, as the queue's lane showed them.
+   * The texts go back as they were sent, with their images, and without a sender's envelope, as the queue's lane showed them.
    */
   private forgetQueue(q: EventOf<"queue_changed">, texts: string[]): Returned[] {
     const ids = [...q.steeringIds, ...q.followUpIds];
     const queued = [...q.steering, ...q.followUp].map((text, i) => ({
       text,
-      view: this.unconfirmed.get(ids[i] ?? "")?.view ?? null,
+      sent: this.unconfirmed.get(ids[i] ?? ""),
     }));
     for (const id of ids) if (id) this.unconfirmed.delete(id);
     this.agentQueue = NO_QUEUE;
     // The agent may have taken messages from the front of its queue since it reported `q`: so match from the end.
     const back = [...texts].reverse().map((text) => {
       const i = queued.findLastIndex((m) => m.text === text);
-      const view = i < 0 ? null : queued.splice(i, 1)[0]!.view;
-      return { text: parseHcEnvelope(text).text, view };
+      const sent = i < 0 ? undefined : queued.splice(i, 1)[0]!.sent;
+      return { text: parseHcEnvelope(sent?.text ?? text).text, images: sent?.images, view: sent?.view ?? null };
     });
     return back.reverse();
   }
@@ -937,12 +946,12 @@ export class Chat {
   }
 
   private takeHeld(): Returned[] {
-    const texts = this.held.map((h) => ({ text: h.text, view: h.view ?? null }));
+    const texts = this.held.map((h) => ({ text: h.text, images: h.images, view: h.view ?? null }));
     this.held = [];
     return texts;
   }
 
-  /** Unsent text goes back to the composer that it came from (`editorText`), after any not yet acknowledged. */
+  /** Unsent messages go back to the composer that they came from (`forComposer`), after any not yet acknowledged. */
   private returnToComposer(texts: Returned[]): void {
     if (texts.length) this.changeEditorTexts((t) => t.add(texts));
   }
@@ -958,7 +967,7 @@ export class Chat {
     const giveBack = () => {
       if (returned) return;
       returned = true;
-      this.returnToComposer([{ text: h.text, view: h.view ?? null }]);
+      this.returnToComposer([{ text: h.text, images: h.images, view: h.view ?? null }]);
     };
     this.send(
       {
@@ -1446,18 +1455,16 @@ export class Chat {
   }
 
   /**
-   * `restored`: the queued texts for the composer of `view`, which asked. The texts for other views go to
-   * their `editorText`, and so do all texts if no view asked.
+   * Stops the run. The queued messages go back to their composers with the state, not with the answer: an answer
+   * gets lost if the connection ends, and the messages would be lost with it.
    */
-  async abort(view?: string): Promise<{ restored: string[] }> {
-    if (!this.adapter.alive) return { restored: [] };
+  async abort(): Promise<Record<string, never>> {
+    if (!this.adapter.alive) return {};
     // The held follow-ups first: none of them may start a run when this one settles.
     const held = this.takeHeld();
     // Its ids before `clear_queue`: the agent may report the emptied queue before it answers.
     const queue = this.agentQueue;
-    const texts = [...this.forgetQueue(queue, await this.adapter.clearQueue()), ...held];
-    const isFor = (t: Returned) => view !== undefined && this.editorTexts.recipient(t.view) === view;
-    this.returnToComposer(texts.filter((t) => !isFor(t)));
+    this.returnToComposer([...this.forgetQueue(queue, await this.adapter.clearQueue()), ...held]);
     this.publishQueue();
     // Before the dialogs' cancels: a tool that waits on one then knows that the run was stopped, not its question skipped.
     if (this.busy || this.expectRun > 0) {
@@ -1465,7 +1472,7 @@ export class Chat {
       this.adapter.abort();
     }
     this.clearDialogs(true);
-    return { restored: texts.filter(isFor).map((t) => t.text) };
+    return {};
   }
 
   // ---------------------------------------------------------------- the queue's rows
@@ -1506,10 +1513,11 @@ export class Chat {
     return {};
   }
 
-  /** queue_edit: a click on the row. It leaves the queue; its text and images go back to the composer, and sending again re-queues it. */
-  async queueEdit(id: string): Promise<{ text: string; images: string[] }> {
+  /** queue_edit: the message leaves the queue and goes to the composer of `view`, which asked. Sending it again queues it again. */
+  async queueEdit(id: string, view?: string): Promise<Record<string, never>> {
     const m = await this.takeQueued(id);
-    return { text: m.text, images: m.images };
+    this.returnToComposer([{ text: m.text, images: m.images, view: view ?? m.view ?? null }]);
+    return {};
   }
 
   /** queue_move: the row's ⇄. A follow-up becomes a steer now; a steer the agent gives back waits for the run's end. */
@@ -1523,7 +1531,7 @@ export class Chat {
     const m = await this.takeQueued(id);
     const args = { text: m.text, images: m.images, ...(m.from ? { from: m.from } : {}), view: m.view };
     // It has left its lane: rejected, it goes back to the composer, as a held follow-up does (drainHeld).
-    const onRejected = () => this.returnToComposer([{ text: m.text, view: m.view ?? null }]);
+    const onRejected = () => this.returnToComposer([{ text: m.text, images: m.images, view: m.view ?? null }]);
     if (to === "steer") await this.send({ ...args, mode: "steer" }, { onRejected });
     else await this.send({ ...args, mode: "followUp" }, { onRejected }); // held while working; sent now if the run just ended
     return {};
@@ -1645,6 +1653,27 @@ export class Chat {
     return {};
   }
 
+  uploadImage(a: Rec): Uploaded {
+    return this.opts.attachments.upload({
+      image: String(a.image ?? ""),
+      bytes: a.bytes,
+      offset: a.offset,
+      data: String(a.data ?? ""),
+    });
+  }
+
+  /** A piece of an image of the timeline, by its item and position, or of an attachment by its name: a client cannot name any other file. */
+  readImage(a: Rec): { data: string; bytes: number; type: string } {
+    const offset = Number.isInteger(a.offset) && a.offset > 0 ? a.offset : 0;
+    if (typeof a.attachment === "string")
+      return readPiece(this.opts.attachments.named(a.attachment), offset, PIECE_BYTES);
+    const it = this.timeline.get(String(a.item ?? ""));
+    const files = (it?.kind === "tool" || it?.kind === "user" ? it.imageFiles : null) ?? [];
+    const file = Number.isInteger(a.index) ? files[a.index] : undefined;
+    if (!file) throw new Error("No such image in the timeline");
+    return readPiece(file.path, offset, PIECE_BYTES);
+  }
+
   toolOutput(a: Rec): { text: string } {
     const it = this.timeline.get(String(a.item ?? ""));
     if (it?.kind !== "tool") throw new Error("No such tool item");
@@ -1680,12 +1709,13 @@ export class Chat {
         const from = typeof a.from === "string" ? a.from : undefined;
         const own = a.source !== "external" && !from; // the person's draft, not another sender's message
         const text = String(a.text ?? "");
+        const images = Array.isArray(a.images) ? a.images.map(String) : [];
         const message = typeof a.message === "string" && a.message ? a.message : undefined;
         // A draft the client won't hear was rejected (the failed `send` gives it back otherwise) goes back to the composer.
         const onRejected =
           own && !message // a client that gave an ID still has it
             ? (unheard: boolean) => {
-                if (unheard) this.returnToComposer([{ text, view: view ?? null }]);
+                if (unheard) this.returnToComposer([{ text, images, view: view ?? null }]);
               }
             : undefined;
         const send = () => {
@@ -1693,7 +1723,7 @@ export class Chat {
           return this.send(
             {
               text: a.text,
-              images: a.images,
+              images,
               mode: a.mode,
               source: own ? "composer" : "external",
               from,
@@ -1706,12 +1736,12 @@ export class Chat {
         return message ? this.opts.messages.once(message, send) : send();
       }
       case "abort":
-        return this.abort(view);
+        return this.abort();
       // `message`, not `id`: `id` is the request's own.
       case "queue_remove":
         return this.queueRemove(String(a.message ?? ""));
       case "queue_edit":
-        return this.queueEdit(String(a.message ?? ""));
+        return this.queueEdit(String(a.message ?? ""), view);
       case "queue_move":
         return this.queueMove(String(a.message ?? ""), String(a.to ?? ""));
       case "dialog_answer":
@@ -1754,6 +1784,10 @@ export class Chat {
         return this.findFile(String(a.path ?? ""));
       case "attach_image":
         return this.opts.attachments.fromFile(String(a.path ?? ""));
+      case "upload_image":
+        return this.uploadImage(a);
+      case "read_image":
+        return this.readImage(a);
       case "detach_image":
         return this.detachImage(String(a.path ?? ""));
       case "history":

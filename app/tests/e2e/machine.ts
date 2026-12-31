@@ -38,8 +38,8 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     execFileSync("systemd-run", [...service, ...env, "--", runnerProgram(), ...serve, ...programs]);
   }
 
-  /** Opens the app, on the same settings each time. */
-  async open(): Promise<Page> {
+  /** Opens the app, on the same settings each time. `page`: the address of another page for its window. */
+  async open(page?: string): Promise<Page> {
     const connect = [process.execPath, join(import.meta.dirname, "network.ts"), this.home, runnerProgram()];
     const app = await electron.launch({
       args: [APP, "--no-sandbox", "--disable-gpu", `--user-data-dir=${join(this.home, "app")}`],
@@ -47,10 +47,23 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
         ...(process.env as Record<string, string>),
         HOME: this.home,
         HYPERSPANNER_CONNECT: `${connect.join(" ")} connect --state-dir ${this.state}`,
+        ...(page && { ELECTRON_RENDERER_URL: page }),
       },
     });
     this.apps.push(app);
     return app.firstWindow();
+  }
+
+  /** Has the app write down the addresses that it would open in the browser. Returns what reads them. */
+  async catchLinks(): Promise<() => Promise<string[]>> {
+    const app = this.apps.at(-1);
+    if (!app) throw new Error("The app is not open");
+    await app.evaluate(({ shell }) => {
+      const opened: string[] = [];
+      Object.assign(globalThis, { opened });
+      shell.openExternal = async (url) => void opened.push(url);
+    });
+    return () => app.evaluate(() => (globalThis as unknown as { opened: string[] }).opened);
   }
 
   async quit(): Promise<void> {
@@ -70,6 +83,10 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     rmSync(join(this.home, "down"));
   }
 
+  slowNetwork(): void {
+    writeFileSync(join(this.home, "slow"), "");
+  }
+
   /** Makes the app and the hosts speak different versions, or the same again. */
   otherVersion(other: boolean): void {
     const file = join(this.home, "other-version");
@@ -79,12 +96,16 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
 
   /** The messages that pi got. */
   prompts(): string[] {
+    return this.promptRecords().map((x) => x.message);
+  }
+
+  /** The same with their pictures, and with `streamingBehavior: "steer"` if they steer a run. */
+  promptRecords(): { message: string; images?: { data: string; mimeType: string }[]; streamingBehavior?: string }[] {
     return readFileSync(join(this.home, "pi.jsonl"), "utf8")
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line))
-      .filter((x) => x.type === "prompt")
-      .map((x) => x.message);
+      .filter((x) => x.type === "prompt");
   }
 
   /** The ID of the only message in the app's outbox. */

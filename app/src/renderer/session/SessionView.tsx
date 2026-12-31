@@ -28,9 +28,9 @@ export function SessionView({ session }: { session: Session }) {
                 </p>
               )}
               <Question session={session.id} />
-              <Queue queue={chat.state?.queue} />
+              <Queue session={session.id} queue={chat.state?.queue} />
               <Widgets widgets={chat.state?.widgets} placement="aboveEditor" />
-              <Composer session={session.id} />
+              <Composer session={session} />
               <Widgets widgets={chat.state?.widgets} placement="belowEditor" />
               <StatusLine session={session.id} />
             </>

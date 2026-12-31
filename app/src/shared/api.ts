@@ -23,13 +23,19 @@ export type Connection =
   | { state: "connecting"; error: string | null } // `error`: why the last try failed
   | { state: "connected" }
   | { state: "no-machine"; file: string; problem: string } // the settings file that has to name it, and what is wrong
-  | { state: "wrong-version"; runner: number; app: number };
+  | { state: "wrong-version"; runner: number; app: number; install: string }; // `install`: the command that updates both
 
 /**
  * A message that has no good answer yet. The app sends a `waiting` one by itself.
  * `unknown`: its chat host ended before it answered, so the message may not have arrived.
  */
-export type Message = { id: string; session: string; text: string } & MessageState;
+export type Message = Content & { id: string; session: string } & MessageState;
+/** `followUp`: pi gets it after the run. Without it, the message steers the run, or starts one. */
+export type Content = { text: string; followUp?: boolean; pictures?: Picture[] };
+/** A picture of a message: a file of the app's outbox, or an attachment that the host has already, by its path there. */
+export type Picture = { file: string } | { path: string };
+/** A picture that the window adds to a message. */
+export type NewPicture = { type: string; bytes: Uint8Array } | { path: string };
 export type MessageState = { state: "waiting" } | { state: "unknown" } | { state: "failed"; error: string };
 
 export type SessionOp = "start" | "open" | "close" | "remove";
@@ -64,7 +70,7 @@ export type Api = {
   sessionOp(op: SessionOp, session: string, folder?: string): Promise<void>;
   /** Any operation of the session's host but `send`. It fails if the connection ends. */
   hostOp(session: string, op: string, args?: Record<string, unknown>): Promise<unknown>;
-  send(session: string, text: string): Promise<void>;
+  send(session: string, message: { text: string; followUp?: boolean; pictures?: NewPicture[] }): Promise<void>;
   /** Sends a failed or unknown message as a new one. */
   sendAgain(message: string): Promise<void>;
   discard(message: string): Promise<void>;

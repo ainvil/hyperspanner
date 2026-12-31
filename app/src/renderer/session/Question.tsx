@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ClientState } from "../../shared/api.ts";
 import { report, toast, useChat } from "../store.ts";
 import { composerField } from "./composerField.ts";
-import { draftOf } from "./drafts.ts";
+import { draftOf, isEmpty } from "./drafts.ts";
 
 type Dialog = NonNullable<ClientState["dialog"]>;
 type Answer = { option: string } | { confirmed: boolean } | { value: string } | { cancelled: true };
@@ -28,7 +28,7 @@ export function Question({ session }: { session: string }) {
       return;
     }
     const at = document.activeElement;
-    const unused = !draftOf(session).text;
+    const unused = isEmpty(draftOf(session));
     const free = opening.current ? unused : at === document.body || (at === composerField() && unused);
     opening.current = false;
     if (!free) return;

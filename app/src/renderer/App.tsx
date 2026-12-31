@@ -23,8 +23,9 @@ export function App() {
       <Setup title="The app and the runner have different versions">
         <p>
           The runner on the machine speaks version {connection.runner} of the protocol, and this app speaks version{" "}
-          {connection.app}. Install the same release of both, then open the app again.
+          {connection.app}. Run this in a terminal to install the newest version of both.
         </p>
+        <pre>{connection.install}</pre>
       </Setup>
     );
   return (

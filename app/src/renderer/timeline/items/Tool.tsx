@@ -1,12 +1,18 @@
 import type { ItemOf } from "../../../shared/api.ts";
-
-const STATUS = { pending: "Waiting", running: "Running", done: "Done", error: "Failed" };
+import { useToolCard } from "../../mods/registry.ts";
+import { ErrorBoundary } from "../ErrorBoundary.tsx";
+import { Pictures } from "../Pictures.tsx";
 
 export function Tool({ item }: { item: ItemOf<"tool"> }) {
+  const card = useToolCard(item.name);
   return (
-    <p className="tool" data-status={item.status}>
-      <code className="tool-title">{item.title}</code>
-      <span className="tool-status">{STATUS[item.status]}</span>
-    </p>
+    <>
+      {card && (
+        <ErrorBoundary who={`The mod “${card.mod}”`} of={[item, card]}>
+          <card.value.Card item={item} />
+        </ErrorBoundary>
+      )}
+      <Pictures item={item} />
+    </>
   );
 }
