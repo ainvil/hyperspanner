@@ -45,6 +45,11 @@ export function chatOf(session: string): Chat {
   return state.get().chats[session] ?? EMPTY;
 }
 
+export function sessionOnScreen(): Session | null {
+  const { sessions, selected } = state.get();
+  return sessions?.find((s) => s.id === selected) ?? null;
+}
+
 /** Starts a session and shows it, unless `wanted` says that the person went on with something else. */
 export async function startSession(folder: string, wanted = () => true): Promise<void> {
   if (state.get().connection.state !== "connected") throw new Error("The app is not connected to the machine.");

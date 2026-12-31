@@ -1,12 +1,18 @@
 import { useEffect, useRef } from "react";
-import type { Command } from "./commands.ts";
+import { keyLabel } from "../mods/keys.ts";
+import type { MenuCommand } from "./commands.ts";
 
 const SOURCES = { extension: "Extension", prompt: "Template", skill: "Skill" };
 
 export const MENU_ID = "commands";
 export const optionId = (index: number) => `command-${index}`;
 
-type Props = { commands: Command[]; index: number; onHover(index: number): void; onPick(command: Command): void };
+type Props = {
+  commands: MenuCommand[];
+  index: number;
+  onHover(index: number): void;
+  onPick(command: MenuCommand): void;
+};
 
 /** The list of commands above the text box, which keeps the focus and moves the choice with its keys. */
 export function CommandMenu({ commands, index, onHover, onPick }: Props) {
@@ -36,6 +42,7 @@ export function CommandMenu({ commands, index, onHover, onPick }: Props) {
             /{c.name} {c.args && <span className="command-args">{c.args}</span>}
           </span>
           <span className="command-description">{c.description}</span>
+          {c.key && <span className="command-source">{keyLabel(c.key)}</span>}
           {c.source && <span className="command-source">{SOURCES[c.source]}</span>}
         </div>
       ))}

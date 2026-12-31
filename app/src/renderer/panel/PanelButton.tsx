@@ -1,8 +1,9 @@
 import { usePanels } from "../mods/registry.ts";
-import { setLayout, TOGGLE_KEY, useLayout } from "./layout.ts";
+import { setLayout, useLayout, usePanelKey } from "./layout.ts";
 
 export function PanelButton() {
   const { open } = useLayout();
+  const key = usePanelKey();
   if (!usePanels().length) return null;
   const label = open ? "Hide the panel" : "Show the panel";
   return (
@@ -11,7 +12,7 @@ export function PanelButton() {
       className="button quiet panel-button"
       aria-label={label}
       aria-expanded={open}
-      title={`${label} (${TOGGLE_KEY})`}
+      title={`${label}${key}`}
       onClick={() => setLayout({ open: !open })}
     >
       <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">

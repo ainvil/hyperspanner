@@ -16,7 +16,7 @@
   },
   "overrides": [
     {
-      "includes": ["app/src/renderer/cards/**"],
+      "includes": ["app/src/renderer/cards/**", "app/src/renderer/commands/**"],
       "linter": {
         "rules": {
           "style": {
@@ -24,7 +24,10 @@
               "level": "error",
               "options": {
                 "patterns": [
-                  { "group": ["../**"], "message": "The app's own cards use the mod API: import from hyperspanner." }
+                  {
+                    "group": ["../**"],
+                    "message": "The app's own cards and commands use the mod API: import from hyperspanner."
+                  }
                 ]
               }
             }

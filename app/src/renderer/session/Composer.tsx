@@ -5,9 +5,12 @@ import { Placeholder, UndoRedo } from "@tiptap/extensions";
 import { type Editor, EditorContent, useEditor } from "@tiptap/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Session } from "../../shared/api.ts";
+import { activeCommands, useCommands } from "../mods/registry.ts";
+import { runCommand } from "../mods/run.ts";
 import { report, useChat } from "../store.ts";
 import { CommandMenu, MENU_ID, optionId } from "./CommandMenu.tsx";
-import { appCommand, type Command, commandsOf, matching, typedCommand } from "./commands.ts";
+import { ComposerButtons } from "./ComposerButtons.tsx";
+import { commandsOf, type MenuCommand, matching, ownCommand, typedCommand } from "./commands.ts";
 import { changeDraft, draftOf, isEmpty, useDraft, withMore, withReturned } from "./drafts.ts";
 import { addPictures, picturesAdded, removePicture, tooMuch } from "./pictures.ts";
 import { queueRows, takeBack } from "./Queue.tsx";
@@ -22,21 +25,16 @@ const toDoc = (text: string) => ({
     .map((line) => ({ type: "paragraph", ...(line ? { content: [{ type: "text", text: line }] } : {}) })),
 });
 
-/** Runs the draft if it is a command of the app, and else sends it. `followUp`: pi gets it after the run. */
+/** Runs the draft if it is a command of the app or of a mod, and else sends it. `followUp`: pi gets it after the run. */
 async function sendDraft(session: Session, followUp: boolean): Promise<void> {
   await picturesAdded(session.id);
   const { text, pictures } = draftOf(session.id);
   if (isEmpty(draftOf(session.id))) return;
-  const own = appCommand(text);
-  if (own?.args && !own.command.args) return report(`Nothing can follow /${own.command.name}.`);
+  const own = ownCommand(text, activeCommands());
+  if (own?.args) return report(`Nothing can follow /${own.command.added.value.name}.`);
   if (own) {
     changeDraft(session.id, { text: "" }); // the pictures wait for a message
-    try {
-      await own.command.run(session, own.args);
-    } catch (e) {
-      report(e);
-    }
-    return;
+    return runCommand(own.command, session);
   }
   const problem = tooMuch(pictures);
   if (problem) return report(problem);
@@ -64,13 +62,14 @@ export function Composer({ session }: { session: Session }) {
   /** The text at which the person closed the menu: it stays closed for what begins with that. */
   const [closedAt, setClosedAt] = useState<string | null>(null);
   const [choice, setChoice] = useState({ typed: "", index: 0 });
+  const own = useCommands();
   const typed = closedAt !== null ? null : typedCommand(draft.text);
-  const commands = typed === null ? [] : matching(commandsOf(state?.commands ?? []), typed);
+  const commands = typed === null ? [] : matching(commandsOf(own, state?.commands ?? []), typed);
   const index = choice.typed === typed ? Math.min(choice.index, commands.length - 1) : 0;
   const choose = (i: number) => setChoice({ typed: typed ?? "", index: (i + commands.length) % commands.length });
 
   /** Runs the command if nothing can follow it, or if its name is typed in full. Otherwise, the person can go on after its name. */
-  const pick = (command: Command, run: boolean) => {
+  const pick = (command: MenuCommand, run: boolean) => {
     const name = `/${command.name}`;
     const complete = draft.text === name || !(command.args || command.source);
     changeDraft(id, { text: run && complete ? name : `${name} ` });
@@ -204,6 +203,7 @@ export function Composer({ session }: { session: Session }) {
       )}
       <div className="composer-row">
         <EditorContent editor={editor} className="composer-editor" />
+        <ComposerButtons session={session} onRun={() => editor?.commands.focus()} />
         {working && (
           <button type="button" className="button" onClick={stop}>
             Stop <Key name="Esc" />

@@ -14,5 +14,5 @@
     "paths": { "hyperspanner": ["./src/renderer/mods/hyperspanner.ts"] },
     "types": ["node", "vite/client"]
   },
-  "include": ["src", "tests", "*.config.ts"]
+  "include": ["src", "tests", "docs/samples", "*.config.ts"]
 }

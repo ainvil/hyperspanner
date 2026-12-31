@@ -45,51 +45,65 @@ export type ToolCard = {
  */
 export type Panel = { id: string; title: string; Panel: ComponentType };
 
-/** Runs from the slash menu, or with its key. */
+/**
+ * Runs from the slash menu, or with its key.
+ * Of two commands with one name or one key, a mod's wins over the app's own and pi's. Of two mods, the one whose
+ * folder's name comes last wins.
+ */
 export type Command = {
-  /** Without the slash. */
+  /** Without the slash, and without a space. */
   name: string;
   description: string;
-  /** Such as `Mod+Shift+K`, where `Mod` is ⌘ on a Mac and Ctrl elsewhere. */
+  /**
+   * Such as `Mod+Shift+K`, where `Mod` is ⌘ on a Mac and Ctrl elsewhere. The other modifiers are `Ctrl` and `Alt`.
+   * The key is a letter, a digit, F1 to F12, or one with a name, such as `Enter` or `ArrowUp`.
+   * A key that the text box uses itself, such as `Mod+Z`, does not run the command from there.
+   */
   key?: string;
-  /** `session`: the one on screen. */
+  /** `session`: the one on screen, which the slash menu always has. */
   run(session: Session | null): void | Promise<void>;
 };
 
-export type ThemeColor =
-  | "canvas" // the background of the chat
-  | "side" // the background of the list of sessions
-  | "raised" // the background of code, output and the person's messages
-  | "line"
-  | "ink"
-  | "quiet" // text that matters less
-  | "petrol" // the accent: buttons, focus, and what is running
-  | "on-petrol" // text on the accent
-  | "amber" // warnings
-  | "red" // errors, and removed lines
-  | "green" // added lines
-  | "code-comment"
-  | "code-keyword"
-  | "code-string"
-  | "code-constant"
-  | "code-function";
+export const THEME_COLORS = [
+  "canvas", // the background of the chat
+  "side", // the background of the list of sessions
+  "raised", // the background of code, output and the person's messages
+  "line",
+  "ink",
+  "quiet", // text that matters less
+  "petrol", // the accent: buttons, focus, and what is running
+  "on-petrol", // text on the accent
+  "amber", // warnings
+  "red", // errors, and removed lines
+  "green", // added lines
+  "code-comment",
+  "code-keyword",
+  "code-string",
+  "code-constant",
+  "code-function",
+] as const;
+export type ThemeColor = (typeof THEME_COLORS)[number];
 
-/** Each colour is any CSS colour. `light-dark(…, …)` gives one for each mode. The app's own stays where one is missing. */
+/**
+ * Each colour is any CSS colour. `light-dark(…, …)` gives one for each mode. The app's own stays where one is missing.
+ * The window has it while the mod is there. Of several themes, only the last one counts, by the folders' names.
+ */
 export type Theme = { name: string; colors: Partial<Record<ThemeColor, string>> };
 
 /** Shows below each item of the timeline that `after` picks. */
 export type TimelineItem = {
   id: string;
-  /** `items`: the whole timeline, as far as the app has it. */
+  /** The app asks again after each change. `items`: the whole timeline, as far as the app has it. */
   after(item: Item, items: Item[]): boolean;
   View: ComponentType<{ item: Item }>;
 };
 
-/** Shows at the text box. */
+/** Shows next to the text box. */
 export type ComposerButton = {
   id: string;
   /** What the button does, for its tooltip and for screen readers. */
   label: string;
   Icon: ComponentType;
+  /** `text`: what the text box holds, also if it has changed since the click. */
   run(composer: { text: string; setText(text: string): void }, session: Session): void | Promise<void>;
 };

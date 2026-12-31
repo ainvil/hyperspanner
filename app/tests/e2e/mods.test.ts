@@ -1,4 +1,4 @@
-import { readFileSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { test } from "./machine.ts";
@@ -114,7 +114,7 @@ test("a saved change shows within two seconds, and a broken one leaves the last 
   m.writeMod("clock", { "mod.json": manifest("Clock") });
   await expect(panel(page).getByRole("button")).toHaveText("four 0 1 ok");
   await expect(page.getByRole("alert")).toHaveCount(0);
-  rmSync(join(m.home, ".config/hyperspanner/mods/clock"), { recursive: true });
+  m.removeMod("clock");
   await expect(page.getByRole("complementary", { name: "Panel" })).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => localStorage.getItem("cleanups of four"))).toBe("1");
 });
@@ -230,4 +230,163 @@ test("the keyboard and the mouse reach the panels, and the app keeps how they ar
   page = await m.open();
   await expect(page.getByRole("button", { name: "Show the panel" })).toBeVisible();
   await expect(panel(page)).toHaveCount(0);
+});
+
+/** The files of a sample of the guide. */
+function sample(name: string): Record<string, string> {
+  const folder = join(import.meta.dirname, "../../docs/samples", name);
+  return Object.fromEntries(readdirSync(folder).map((file) => [file, readFileSync(join(folder, file), "utf8")]));
+}
+const canvas = (page: Page) => page.evaluate(() => getComputedStyle(document.body).getPropertyValue("--canvas"));
+
+test("the sample theme colours the window, and leaves nothing behind", async ({ machine }) => {
+  const m = machine(ECHO);
+  const page = await m.open();
+  await startSession(page);
+  const own = await canvas(page);
+  const accent = page.getByRole("button", { name: "Send" });
+  const color = () => accent.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const ownAccent = await color();
+
+  m.writeMod("dusk", sample("dusk"));
+  await expect.poll(() => canvas(page)).toBe("light-dark(#fdf8f1, #221c26)");
+  expect(await color()).not.toBe(ownAccent);
+  await send(page, "Hello");
+  await expect(status(page)).toHaveText("Ready");
+  await screenshot(page, "theme");
+
+  // A colour that the new version leaves out is the app's own again.
+  const files = sample("dusk");
+  m.writeMod("dusk", { "index.tsx": files["index.tsx"]?.replace(/ +petrol: .*\n/, "") ?? "" });
+  await expect.poll(color).toBe(ownAccent);
+  expect(await canvas(page)).toBe("light-dark(#fdf8f1, #221c26)");
+
+  m.writeMod("dusk", { "index.tsx": files["index.tsx"]?.replace("light-dark(#fdf8f1, #221c26)", "sunset") ?? "" });
+  await expect(page.getByRole("alert")).toHaveText(
+    'The mod “Dusk” could not start: the colour "canvas" of the theme "Dusk" is not a CSS colour: sunset',
+  );
+  expect(await canvas(page)).toBe(own);
+  m.removeMod("dusk");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.getAttribute("style") ?? "")).toBe("");
+});
+
+test("the sample command runs from the menu and with its key, which goes with the mod", async ({ machine }) => {
+  const m = machine(ECHO);
+  const page = await m.open();
+  const COMMIT = "Commit your changes, with a message that says why you made them.";
+  const problem = page.getByRole("alert");
+  m.writeMod("commit", sample("commit"));
+  await expect(async () => {
+    await page.keyboard.press("Control+Shift+K");
+    await expect(problem).toHaveText("The mod “Commit” had an error: There is no session on screen.", { timeout: 500 });
+  }).toPass();
+  await startSession(page);
+
+  await textBox(page).fill("/com");
+  await expect(page.getByRole("option", { name: "/commit" })).toContainText("Ctrl+Shift+K");
+  await screenshot(page, "command");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => m.prompts()).toEqual([COMMIT]);
+  await expect(textBox(page)).toHaveText("");
+  await expect(status(page)).toHaveText("Ready");
+  await textBox(page).fill("a draft");
+  await page.keyboard.press("Control+Shift+K");
+  await expect.poll(() => m.prompts()).toEqual([COMMIT, COMMIT]);
+  await expect(textBox(page)).toHaveText("a draft");
+  await expect(status(page)).toHaveText("Ready");
+
+  // The new version has another name and another key.
+  const run = (body: string) => `export default (app) => app.addCommand({
+    name: "fail", description: "Fails", key: "Mod+Shift+L", run() { ${body} },
+  });`;
+  m.writeMod("commit", { "index.tsx": run('return Promise.reject("no luck");') });
+  await expect(problem).toHaveCount(0);
+  await textBox(page).fill("/");
+  await expect(page.getByRole("option", { name: "/fail" })).toBeVisible();
+  await expect(page.getByRole("option", { name: "/commit" })).toHaveCount(0);
+  await textBox(page).fill("");
+  await page.keyboard.press("Control+Shift+K");
+  await page.keyboard.press("Control+Shift+L");
+  await expect(problem).toHaveText("The mod “Commit” had an error: no luck");
+  await send(page, "Still here");
+  await expect.poll(() => m.prompts()).toEqual([COMMIT, COMMIT, "Still here"]);
+
+  // An error of a version that is gone says nothing to the person.
+  m.writeMod("commit", { "index.tsx": run('return new Promise((_, no) => setTimeout(() => no("late"), 3000));') });
+  await expect(problem).toHaveCount(0);
+  await page.keyboard.press("Control+Shift+L");
+  m.removeMod("commit");
+  await textBox(page).fill("/fail");
+  await expect(page.getByRole("option", { name: "/fail" })).toHaveCount(0);
+  await page.waitForTimeout(3500);
+  await expect(problem).toHaveCount(0);
+});
+
+test("the sample timeline item shows below the last answer, and goes with the mod", async ({ machine }) => {
+  const m = machine(ECHO);
+  const page = await m.open();
+  await startSession(page);
+  m.writeMod("answer-length", sample("answer-length"));
+  const added = page.locator(".mod-item");
+  await send(page, "One");
+  await expect(added).toHaveText(["Words: 1"]);
+  await expect(status(page)).toHaveText("Ready");
+  await send(page, "Two");
+  await expect(page.locator('[data-kind="assistant"]')).toHaveCount(2);
+  await expect(added).toHaveText(["Words: 1"]);
+  const last = await page.locator('[data-kind="assistant"]').last().boundingBox();
+  expect((await added.boundingBox())?.y).toBeGreaterThanOrEqual((last?.y ?? 0) + (last?.height ?? 0));
+  await screenshot(page, "timeline-item");
+
+  const item = (after: string, view: string) => ({
+    "index.tsx": `export default (app) => app.addTimelineItem({
+      id: "length", after: (item) => { ${after} }, View() { ${view} },
+    });`,
+  });
+  m.writeMod("answer-length", item('return item.kind === "user"', 'throw new Error("no view")'));
+  await expect(added).toHaveText(Array(2).fill("The mod “Answer length” could not draw this: no view"));
+  await expect(page.locator('[data-kind="assistant"]')).toHaveCount(2);
+  m.writeMod("answer-length", item('throw new Error("no answer")', "return null"));
+  await expect(added).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveText("The mod “Answer length” had an error: no answer");
+  await send(page, "Three");
+  await expect(page.locator('[data-kind="assistant"]')).toHaveCount(3);
+  m.removeMod("answer-length");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(added).toHaveCount(0);
+});
+
+test("the sample button changes the text box, and goes with the mod", async ({ machine }) => {
+  const m = machine(ECHO);
+  const page = await m.open();
+  await startSession(page);
+  m.writeMod("plan-first", sample("plan-first"));
+  const button = page.getByRole("button", { name: "Ask for a plan first" });
+  await textBox(page).fill("Add a search.");
+  await button.click();
+  await screenshot(page, "button");
+  await page.keyboard.press("Enter"); // the text box has the keyboard again
+  const PLAN = "Make a plan, and wait for my yes before you change a file.\nAdd a search.";
+  await expect.poll(() => m.prompts()).toEqual([PLAN]);
+  await expect(status(page)).toHaveText("Ready");
+
+  const broken = (icon: string, run: string) => ({
+    "index.tsx": `export default (app) => app.addComposerButton({
+      id: "plan", label: "Break", Icon() { ${icon} }, async run(composer) { ${run} },
+    });`,
+  });
+  const other = page.getByRole("button", { name: "Break" });
+  m.writeMod("plan-first", broken("return 1", "composer.setText(undefined)"));
+  await other.click();
+  await expect(button).toHaveCount(0);
+  const problem = page.getByRole("alert");
+  await expect(problem).toHaveText("The mod “Plan first” had an error: the text for the text box is not a text");
+  m.writeMod("plan-first", broken('throw new Error("no icon")', ""));
+  await expect(problem).toHaveText("The mod “Plan first” could not draw this: no icon");
+  await expect(other).toHaveCount(0);
+  await send(page, "Still here");
+  await expect.poll(() => m.prompts()).toEqual([PLAN, "Still here"]);
+  m.removeMod("plan-first");
+  await expect(problem).toHaveCount(0);
 });

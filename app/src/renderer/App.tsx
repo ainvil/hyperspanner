@@ -1,5 +1,6 @@
 import { ConnectionBar } from "./ConnectionBar.tsx";
 import { ModProblems } from "./ModProblems.tsx";
+import { useThemeColors } from "./mods/theme.ts";
 import { Panels } from "./panel/Panels.tsx";
 import { SessionView } from "./session/SessionView.tsx";
 import { Sidebar } from "./sessions/Sidebar.tsx";
@@ -7,6 +8,7 @@ import { useApp } from "./store.ts";
 import { Toasts } from "./Toasts.tsx";
 
 export function App() {
+  useThemeColors();
   const connection = useApp((s) => s.connection);
   const session = useApp((s) => s.sessions?.find((x) => x.id === s.selected));
   if (connection.state === "no-machine")

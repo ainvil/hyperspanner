@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { connectCommand, sshCommand } from "../../src/main/settings.ts";
-import { appCommand, commandsOf, matching, typedCommand } from "../../src/renderer/session/commands.ts";
+import commands from "../../src/renderer/commands/index.ts";
+import { activeCommands, loadMod } from "../../src/renderer/mods/registry.ts";
+import { commandsOf, matching, ownCommand, typedCommand } from "../../src/renderer/session/commands.ts";
 import { EMPTY_DRAFT, withReturned } from "../../src/renderer/session/drafts.ts";
 import { tooMuch } from "../../src/renderer/session/pictures.ts";
 
@@ -29,7 +31,9 @@ test("the menu has the commands that the app can run, then those of the host and
   const command = (name: string, source: "builtin" | "skill", handler: "host" | "client") => {
     return { name, source, handler, description: "" };
   };
-  const all = commandsOf([
+  loadMod({ name: "app", api: 1 }, commands);
+  const own = activeCommands();
+  const all = commandsOf(own, [
     command("resume", "builtin", "client"),
     command("model", "builtin", "client"),
     command("new", "builtin", "client"),
@@ -38,15 +42,16 @@ test("the menu has the commands that the app can run, then those of the host and
     command("skill:new-page", "skill", "host"),
   ]);
   const names = (typed: string) => matching(all, typed).map((c) => c.name);
-  expect(names("")).toEqual(["new", "clear", "copy", "model", "thinking", "compact", "skill:new-page"]);
+  expect(names("")).toEqual(["new", "clear", "copy", "model", "thinking", "panel", "compact", "skill:new-page"]);
   expect(names("NEW")).toEqual(["new", "skill:new-page"]);
   expect(names("resume")).toEqual([]);
   const templates = ["review-pr", "review", "pre-review"].map((name) => ({ name, description: "" }));
   expect(matching(templates, "review").map((c) => c.name)).toEqual(["review", "review-pr", "pre-review"]);
   expect(["/", "/co", "/co ", "co", "a /co", "/co\n"].map(typedCommand)).toEqual(["", "co", null, null, null, null]);
-  expect(appCommand(" /new ")).toMatchObject({ command: { name: "new" }, args: "" });
-  expect(appCommand("/new a b")).toMatchObject({ args: "a b" });
-  expect(["/news", "new", "/compact", "/new/x"].map(appCommand)).toEqual([null, null, null, null]);
+  const called = (text: string) => ownCommand(text, own);
+  expect(called(" /new ")).toMatchObject({ command: { added: { value: { name: "new" } } }, args: "" });
+  expect(called("/new a b")).toMatchObject({ args: "a b" });
+  expect(["/news", "new", "/compact", "/new/x"].map(called)).toEqual([null, null, null, null]);
 });
 
 test("a message with more pictures than pi takes is not sent", () => {
