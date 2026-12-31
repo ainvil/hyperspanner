@@ -1,0 +1,7 @@
+# The profile for the nvl skills.
+repos:
+  owners: [ainvil]
+  own: [ainvil/*]
+language: go
+specs:
+  category: ideas
