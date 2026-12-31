@@ -17,7 +17,7 @@ export function usePicker(picker: Picker): [boolean, (open: boolean) => void] {
   return [open, setOpen];
 }
 
-/** Returns false if the picker is not on screen, as when the model has no thinking levels. */
+/** Opens a picker below the text box. Returns false if the picker is not on screen, as when the model has no thinking levels. */
 export function openPicker(picker: Picker): boolean {
   const open = openers.get(picker);
   open?.();

@@ -179,6 +179,18 @@
   min-width: 0;
 }
 
+.composer-button {
+  display: grid;
+  place-items: center;
+  min-width: 33px;
+  height: 33px;
+  padding: 0 6px;
+}
+
+.composer-row .draw-error {
+  max-width: 30ch;
+}
+
 .composer-text {
   max-height: 40vh;
   padding: 4px 0;

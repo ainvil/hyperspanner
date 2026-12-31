@@ -1,53 +1,23 @@
 import { Tabs } from "@base-ui/react/tabs";
-import { useCallback, useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { usePanels } from "../mods/registry.ts";
 import { useApp } from "../store.ts";
 import { ErrorBoundary } from "../timeline/ErrorBoundary.tsx";
-import { isToggleKey, panelKey, setLayout, showNew, TOGGLE_KEY, useLayout, WIDTH } from "./layout.ts";
+import { hidePanels, panelKey, setLayout, showNew, useLayout, usePanelKey, WIDTH } from "./layout.ts";
 
 /** The column to the right of the chat, with the panels that mods add. */
 export function Panels() {
   const panels = usePanels();
   const session = useApp((s) => s.selected);
   const { open, width, selected } = useLayout();
-  const column = useRef<HTMLElement>(null);
-  const toFocus = useRef(false);
+  const key = usePanelKey();
   const shown = panels.find((panel) => panelKey(panel) === selected) ?? panels[0];
 
   useEffect(() => showNew(panels), [panels]);
 
-  /** The focus must not get lost with the column. */
-  const hide = useCallback(() => {
-    const inside = column.current?.contains(document.activeElement);
-    setLayout({ open: false });
-    if (inside) document.querySelector<HTMLElement>(".composer-text")?.focus();
-  }, []);
-
-  useEffect(() => {
-    if (!panels.length) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (!isToggleKey(e)) return;
-      e.preventDefault();
-      if (open) return hide();
-      toFocus.current = true;
-      setLayout({ open: true });
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, hide, panels.length]);
-  useEffect(() => {
-    if (open && toFocus.current) column.current?.querySelector<HTMLElement>("[role=tab][aria-selected=true]")?.focus();
-    toFocus.current = false;
-  }, [open]);
-
   if (!open || !shown) return null;
   return (
-    <aside
-      className="panels"
-      aria-label="Panel"
-      ref={column}
-      style={{ "--panels": `${width}px` } as React.CSSProperties}
-    >
+    <aside className="panels" aria-label="Panel" style={{ "--panels": `${width}px` } as React.CSSProperties}>
       <Resizer width={width} />
       <Tabs.Root
         className="panels-tabs"
@@ -66,8 +36,8 @@ export function Panels() {
             type="button"
             className="button quiet"
             aria-label="Hide the panel"
-            title={`Hide the panel (${TOGGLE_KEY})`}
-            onClick={hide}
+            title={`Hide the panel${key}`}
+            onClick={hidePanels}
           >
             ×
           </button>

@@ -56,6 +56,10 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
   }
 
+  removeMod(folder: string): void {
+    rmSync(join(this.home, ".config/hyperspanner/mods", folder), { recursive: true });
+  }
+
   /** Opens the app, on the same settings each time. */
   async open(): Promise<Page> {
     const connect = [process.execPath, join(import.meta.dirname, "network.ts"), this.home, runnerProgram()];
