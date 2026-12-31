@@ -1,7 +1,9 @@
-import type { Session } from "../../shared/api.ts";
-import { useChat } from "../store.ts";
+import { useState } from "react";
+import type { ClientState, Session } from "../../shared/api.ts";
+import { report, useChat } from "../store.ts";
 import { Timeline } from "../timeline/Timeline.tsx";
 import { Composer } from "./Composer.tsx";
+import { InUse } from "./InUse.tsx";
 import { Queue } from "./Queue.tsx";
 import { SessionHeader } from "./SessionHeader.tsx";
 import { OtherVersion, Stopped } from "./Stopped.tsx";
@@ -9,6 +11,22 @@ import { OtherVersion, Stopped } from "./Stopped.tsx";
 export function SessionView({ session }: { session: Session }) {
   const chat = useChat(session.id);
   const error = chat.unreachable ? `The app cannot reach this session: ${chat.unreachable}` : chat.state?.error;
+  // The conflict that the host checks again. Until it has an answer, it reports none.
+  const [checking, setChecking] = useState<ClientState["conflict"]>(null);
+  const conflict = chat.state?.conflict ?? checking;
+  const [checked, setChecked] = useState(false);
+  const check = async () => {
+    if (checking) return;
+    setChecking(conflict);
+    try {
+      await window.hyperspanner.hostOp(session.id, "resume");
+    } catch (e) {
+      report(e);
+    } finally {
+      setChecked(true);
+      setChecking(null);
+    }
+  };
   return (
     <section className="chat" aria-label="Chat">
       <SessionHeader session={session} />
@@ -25,7 +43,17 @@ export function SessionView({ session }: { session: Session }) {
                 </p>
               )}
               <Queue queue={chat.state?.queue} />
-              <Composer session={session.id} />
+              {conflict ? (
+                <InUse
+                  session={session.id}
+                  conflict={conflict}
+                  checking={checking !== null}
+                  checked={checked}
+                  onCheck={() => void check()}
+                />
+              ) : (
+                <Composer session={session.id} />
+              )}
             </>
           ) : (
             <Stopped session={session} />

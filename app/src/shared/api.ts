@@ -1,9 +1,10 @@
 // What the window and the main process say to each other.
 
 import type { ClientState } from "../../../host/src/chat.ts";
+import type { SavedList, SavedSession } from "../../../host/src/saved.ts";
 import type { WireItem } from "../../../host/src/timeline.ts";
 
-export type { ClientState };
+export type { ClientState, SavedList, SavedSession };
 export type Item = WireItem;
 export type ItemOf<K extends Item["kind"]> = Extract<Item, { kind: K }>;
 
@@ -15,6 +16,7 @@ export type Session = {
   running: boolean;
   title: string | null;
   phase: string | null;
+  file: string | null;
 };
 
 export type Connection =
@@ -59,7 +61,13 @@ export type Api = {
   /** Asks for the session's snapshot again, after a record was missed. */
   resync(session: string): Promise<void>;
   /** Fails with the runner's error text. While there is no connection, it waits for one. */
-  sessionOp(op: SessionOp, session: string, folder?: string): Promise<void>;
+  sessionOp(op: SessionOp, session: string, folder?: string, file?: string): Promise<void>;
+  /**
+   * All of pi's sessions on the machine that have the words of `query`. The machine keeps what it read until
+   * `closeSavedSessions`. `refresh`: look for new ones first. While there is no connection, it waits for one.
+   */
+  savedSessions(query: string, refresh: boolean): Promise<SavedList>;
+  closeSavedSessions(): Promise<void>;
   /** Any operation of the session's host but `send`. It fails if the connection ends. */
   hostOp(session: string, op: string, args?: Record<string, unknown>): Promise<unknown>;
   send(session: string, text: string): Promise<void>;

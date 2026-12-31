@@ -2,13 +2,17 @@ import type { Session } from "../../shared/api.ts";
 import { select, useApp } from "../store.ts";
 import { NewSession } from "./NewSession.tsx";
 import { folderName, sessionStatus, sessionTitle } from "./names.ts";
+import { Resume } from "./Resume.tsx";
 
 export function Sidebar() {
   const sessions = useApp((s) => s.sessions);
   const selected = useApp((s) => s.selected);
   return (
     <nav className="sidebar" aria-label="Sessions">
-      <NewSession />
+      <div className="new-session-buttons">
+        <NewSession />
+        <Resume />
+      </div>
       <ul className="sessions">
         {sessions?.toReversed().map((s) => (
           <SessionRow key={s.id} session={s} selected={s.id === selected} />

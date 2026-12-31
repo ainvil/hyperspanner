@@ -20,6 +20,8 @@ const api = {
   select: call("select"),
   resync: call("resync"),
   sessionOp: call("sessionOp"),
+  savedSessions: call("savedSessions"),
+  closeSavedSessions: call("closeSavedSessions"),
   hostOp: call("hostOp"),
   send: call("send"),
   sendAgain: call("sendAgain"),

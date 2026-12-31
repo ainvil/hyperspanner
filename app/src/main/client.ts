@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { MAX_RECORD_BYTES } from "../../../host/src/framing.ts";
 import { PROTOCOL_VERSION as HOST_VERSION } from "../../../host/src/version.ts";
-import type { AppEvent, Connection, HostRecord, Session, SessionOp } from "../shared/api.ts";
+import type { AppEvent, Connection, HostRecord, SavedList, Session, SessionOp } from "../shared/api.ts";
 import type { Link, LinkEvents } from "./link.ts";
 import { Outbox } from "./outbox.ts";
 
@@ -79,9 +79,17 @@ export class Client {
     if (this.attachments.get(session) === "live") this.detach(session);
   }
 
-  async sessionOp(op: SessionOp, session: string, folder?: string): Promise<void> {
-    await this.ask({ op, session, ...(folder === undefined ? {} : { folder }) }, true);
+  async sessionOp(op: SessionOp, session: string, folder?: string, file?: string): Promise<void> {
+    await this.ask({ op, session, folder, file }, true);
     if (op === "remove") this.outbox.remove((m) => m.session === session);
+  }
+
+  savedSessions(query: string, refresh: boolean): Promise<SavedList> {
+    return this.ask({ op: "saved_sessions", query, refresh }, true) as Promise<SavedList>;
+  }
+
+  async closeSavedSessions(): Promise<void> {
+    await this.ask({ op: "close_saved_sessions" }, true);
   }
 
   hostOp(session: string, op: string, args: Record<string, unknown> = {}): Promise<unknown> {
@@ -166,11 +174,11 @@ export class Client {
   }
 
   /** `repeat`: a request that gets no answer goes out again on the next connection. */
-  private ask(request: Record<string, unknown>, repeat: boolean): Promise<void> {
+  private ask(request: Record<string, unknown>, repeat: boolean): Promise<unknown> {
     const id = `r${++this.nextId}`;
     const rec = { t: "req", id, ...request };
     return new Promise((resolve, reject) => {
-      const answer = (a: Answer) => (a.ok ? resolve() : reject(new Error(a.error)));
+      const answer = (a: Answer) => (a.ok ? resolve(a.data) : reject(new Error(a.error)));
       this.requests.set(id, { rec, repeat, answer });
       if (this.connection.state === "connected") this.link.send({ rec });
     });
