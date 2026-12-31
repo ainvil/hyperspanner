@@ -63,10 +63,10 @@ test("a long timeline opens at its end and loads its older items", async ({ mach
   let page = await m.open();
   await startSession(page);
   await send(page, "hello");
-  await expect(page.getByText("Line 319.")).toBeVisible();
+  await expect(page.getByText("Line 319.")).toBeInViewport();
   await m.quit();
   page = await m.open();
-  await expect(page.getByText("Line 319.")).toBeVisible();
+  await expect(page.getByText("Line 319.")).toBeInViewport();
   await expect(async () => {
     await page.locator(".timeline").evaluate((e) => {
       e.scrollTop = 0;
@@ -74,6 +74,22 @@ test("a long timeline opens at its end and loads its older items", async ({ mach
     await expect(page.locator('[data-kind="user"]')).toBeVisible({ timeout: 500 });
   }).toPass();
   await expect(page.getByText("Line 0.", { exact: true })).toBeVisible();
+});
+
+test("a person who scrolls up during an answer stays there", async ({ machine }) => {
+  const steps = Array.from({ length: 80 }, (_, i) => ({ assistant: { text: `Line ${i}.`, chunk: 20, every: 50 } }));
+  const page = await machine({ default: steps }).open();
+  await startSession(page);
+  await send(page, "hello");
+  await expect(page.getByText("Line 30.")).toBeInViewport();
+  await page.locator(".timeline").hover();
+  await page.mouse.wheel(0, -600);
+  const top = () => page.locator(".timeline").evaluate((e) => e.scrollTop);
+  await page.waitForTimeout(500);
+  const before = await top();
+  await expect(status(page)).toHaveText("Ready");
+  await page.waitForTimeout(500);
+  expect(Math.abs((await top()) - before)).toBeLessThan(5);
 });
 
 test("a session of another version is not shown until the person restarts it", async ({ machine }) => {
