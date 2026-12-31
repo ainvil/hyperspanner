@@ -20,6 +20,14 @@ jobs:
           go-version-file: go.mod
           cache: false # there is no go.sum yet to key it on
 
+      - uses: actions/setup-node@v4 # the runner's tests start real chat hosts
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install the chat host's packages
+        run: npm ci --ignore-scripts
+
       - name: Format
         run: test -z "$(gofmt -l . | tee /dev/stderr)"
 

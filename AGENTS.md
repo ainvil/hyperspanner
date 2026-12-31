@@ -3,26 +3,30 @@
 One place to manage coding projects, the machines they run on and the agent sessions that work on them.
 The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's wiki holds the design and the phases: read it before you plan a change.
 
-- [`server/`](server/) holds the server, in Go.
+- [`runner/`](runner/) holds the runner, in Go.
+  It runs once on each machine, starts and stops the chat hosts, and passes records between them and the apps, as [`runner/docs/protocol.md`](runner/docs/protocol.md) says.
 - [`host/`](host/) holds the chat host, in TypeScript, which Node runs without a build.
   A chat host runs one agent (`pi --mode rpc`) for one chat, and its clients talk to it over a Unix socket, as [`host/docs/protocol.md`](host/docs/protocol.md) says.
-- The runner and the app get folders of their own once their first code lands.
+- The app and the server get folders of their own once their first code lands.
 
 ## Checks
 
 CI runs these on every pull request and on every push to `main`:
 
 ```sh
+npm ci --ignore-scripts  # once, with Node 24 or newer; the Go tests need it too
+
 gofmt -l .               # prints nothing if all files are formatted
 go vet ./...
 go build ./...
 go test ./... -count=1
 
-npm ci --ignore-scripts  # once, with Node 24 or newer
 npm run lint             # Biome: lint rules, format and import order; `npm run format` fixes most findings
 npm run typecheck
 npm test
 ```
+
+The tests of `runner/` start the runner and the chat hosts through the systemd user manager, so they need Linux with one.
 
 The tests of `host/` run against a fake Pi, and a few files against the real one with a scripted model.
 Those need the real Pi, in the version that CI installs, and skip if there is none:

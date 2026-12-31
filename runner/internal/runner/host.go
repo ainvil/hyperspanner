@@ -1,0 +1,196 @@
+package runner
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const (
+	hostStartTimeout = 30 * time.Second
+	hostStopTimeout  = 10 * time.Second
+)
+
+// hostFile is what the runner reads of the file that a chat host writes about itself
+// (host/docs/protocol.md, "Registry").
+type hostFile struct {
+	Pid    int     `json:"pid"`
+	Socket string  `json:"socket"`
+	Title  *string `json:"title"`
+	Phase  *string `json:"phase"`
+}
+
+func (r *Runner) hostFilePath(id string) string {
+	return filepath.Join(r.StateDir, "chats", id+".json")
+}
+
+// readHost returns what the session's host wrote last, and whether that host runs and can be
+// reached.
+// A host that crashed leaves its file as it was.
+func (r *Runner) readHost(id string) (hostFile, bool) {
+	var h hostFile
+	b, err := os.ReadFile(r.hostFilePath(id))
+	if err != nil || json.Unmarshal(b, &h) != nil {
+		return hostFile{}, false
+	}
+	return h, h.Socket != "" && r.inScope(h.Pid, id)
+}
+
+// scope is the name of the systemd scope of the session's host.
+// Two runners with state folders of their own never share one.
+func (r *Runner) scope(id string) string {
+	hash := sha256.Sum256([]byte(r.StateDir))
+	return fmt.Sprintf("hyperspanner-%x-%s.scope", hash[:4], id)
+}
+
+// inScope says whether the process runs in the session's scope.
+// So it is never a host that the runner did not start, nor another process that got the same pid.
+func (r *Runner) inScope(pid int, id string) bool {
+	if pid <= 0 {
+		return false
+	}
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
+	if err != nil {
+		return false
+	}
+	for line := range strings.Lines(string(b)) {
+		if strings.HasSuffix(strings.TrimSpace(line), "/"+r.scope(id)) {
+			return true
+		}
+	}
+	return false
+}
+
+// startHost starts the session's host and waits until it listens.
+// If that fails, nothing of the host is left running.
+func (r *Runner) startHost(id, folder string) error {
+	if err := checkFolder(folder); err != nil {
+		return err
+	}
+	env, err := loginEnv()
+	if err != nil {
+		return err
+	}
+	// A host that crashed can leave a program of pi's behind, and with it the scope.
+	if err := r.stopScope(id); err != nil {
+		return err
+	}
+	logs := filepath.Join(r.StateDir, "logs")
+	if err := os.MkdirAll(logs, 0o700); err != nil {
+		return err
+	}
+	// A file, since a pipe would end with the runner.
+	outPath := filepath.Join(logs, id+".out")
+	out, err := os.OpenFile(outPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+
+	// In a scope of its own, the host goes on when the runner's service stops.
+	cmd := exec.Command("systemd-run", "--user", "--scope", "--collect", "--quiet",
+		"--unit="+r.scope(id), "--property=TimeoutStopSec=10", "--",
+		r.Node, r.HostMain, "serve", "--chat", id, "--cwd", folder, "--state-dir", r.StateDir, "--pi", r.Pi)
+	cmd.Dir = folder
+	cmd.Env = env
+	cmd.Stdout, cmd.Stderr = out, out
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // a Ctrl-C for the runner in a terminal is not for the host
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	exited := make(chan struct{})
+	go func() {
+		cmd.Wait()
+		close(exited)
+	}()
+
+	timeout := time.After(hostStartTimeout)
+	for {
+		// For a scope, systemd-run becomes the program that it starts, so the host has its pid.
+		if h, running := r.readHost(id); running && h.Pid == cmd.Process.Pid {
+			return nil
+		}
+		select {
+		case <-time.After(50 * time.Millisecond):
+			continue
+		case <-exited:
+			err = errors.New("the chat host ended as it started")
+		case <-timeout:
+			err = fmt.Errorf("the chat host did not start within %s", hostStartTimeout)
+			cmd.Process.Kill() // also if it is still systemd-run, outside the scope
+		}
+		if b, _ := os.ReadFile(outPath); len(b) > 0 {
+			err = fmt.Errorf("%w: %s", err, tail(b))
+		}
+		return errors.Join(err, r.stopScope(id))
+	}
+}
+
+// stopHost ends the session's host and all that it started.
+// The host first gets the time to end pi and to write its file.
+func (r *Runner) stopHost(id string) error {
+	if h, running := r.readHost(id); running {
+		syscall.Kill(h.Pid, syscall.SIGTERM)
+		for end := time.Now().Add(hostStopTimeout); r.inScope(h.Pid, id) && time.Now().Before(end); {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	return r.stopScope(id)
+}
+
+// stopScope ends everything in the session's scope, and waits for it.
+func (r *Runner) stopScope(id string) error {
+	out, err := exec.Command("systemctl", "--user", "stop", r.scope(id)).CombinedOutput()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 5 { // there is no such scope
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("could not stop the chat host: %w: %s", err, tail(out))
+	}
+	return nil
+}
+
+// removeHostFiles deletes what the session's hosts wrote in the state folder
+// (host/docs/protocol.md, "Files in the state folder").
+// They have ended.
+func (r *Runner) removeHostFiles(id string) error {
+	// A host that was killed leaves its socket.
+	sockets, err := filepath.Glob(filepath.Join(r.StateDir, "sockets", id+".*.sock"))
+	errs := []error{err}
+	for _, path := range sockets {
+		errs = append(errs, os.Remove(path))
+	}
+	for _, path := range []string{
+		filepath.Join("attachments", id),
+		filepath.Join("images", id),
+		filepath.Join("logs", id+".log"),
+		filepath.Join("logs", id+".out"),
+		filepath.Join("chats", id+".lock"),
+		filepath.Join("chats", id+".json"),
+	} {
+		errs = append(errs, os.RemoveAll(filepath.Join(r.StateDir, path)))
+	}
+	return errors.Join(errs...)
+}
+
+func checkFolder(folder string) error {
+	info, err := os.Stat(folder)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("the folder %s does not exist", folder)
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a folder", folder)
+	}
+	return nil
+}
