@@ -1,0 +1,110 @@
+.button {
+  padding: 5px 12px;
+  font: inherit;
+  color: inherit;
+  white-space: nowrap;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+
+.button:disabled {
+  opacity: 0.55;
+}
+
+.button:hover:not(:disabled) {
+  border-color: var(--quiet);
+}
+
+.button.primary {
+  color: var(--on-petrol);
+  background: var(--petrol);
+  border-color: transparent;
+}
+
+.button.danger {
+  color: var(--red);
+  border-color: currentColor;
+}
+
+.button.quiet {
+  background: none;
+  border-color: transparent;
+}
+
+.input {
+  width: 100%;
+  margin-top: 4px;
+  padding: 7px 10px;
+  font: inherit;
+  color: inherit;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgb(9 14 20 / 45%);
+}
+
+.dialog {
+  position: fixed;
+  top: 18vh;
+  left: 50%;
+  display: grid;
+  gap: 14px;
+  width: min(460px, calc(100vw - 40px));
+  padding: 20px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  transform: translateX(-50%);
+}
+
+.dialog-title {
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.dialog-buttons {
+  display: flex;
+  gap: 8px;
+  justify-content: end;
+  margin-top: 14px;
+}
+
+.dialog .error {
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.popup {
+  padding: 4px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.popup-item {
+  padding: 5px 10px;
+  cursor: default;
+  border-radius: 4px;
+}
+
+.popup-item[data-highlighted] {
+  background: var(--raised);
+}
+
+.suggestions-at {
+  z-index: 1;
+}
+
+.suggestions {
+  width: var(--anchor-width);
+  max-height: 240px;
+  overflow: auto;
+}

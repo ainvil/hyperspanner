@@ -460,6 +460,7 @@ func TestSessionLifecycle(t *testing.T) {
 
 	write(t, filepath.Join(s.folder("state/attachments/one"), "picture.png"), "")
 	write(t, filepath.Join(s.folder("state/images/one"), "picture.png"), "")
+	write(t, filepath.Join(s.folder("state/messages"), "one.jsonl"), "")
 	a.must("remove", "one")
 	a.must("remove", "one")
 	if n := len(a.list()); n != 0 {

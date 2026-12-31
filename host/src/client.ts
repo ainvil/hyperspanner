@@ -2,10 +2,10 @@
 
 import type { Socket } from "node:net";
 import { connect } from "node:net";
-import { applyDelta } from "./delta.ts";
+import { patchItems } from "./delta.ts";
 import { LineFramer, MAX_RECORD_BYTES } from "./framing.ts";
 import { readRegistry } from "./registry.ts";
-import { PROTOCOL_VERSION } from "./server.ts";
+import { PROTOCOL_VERSION } from "./version.ts";
 
 type Rec = Record<string, any>;
 
@@ -119,16 +119,9 @@ export class ChatClient {
           if (v === null) this.state[k] = null;
           else this.state[k] = v;
         }
-        for (const it of rec.upsert ?? []) {
-          const i = this.items.findIndex((x) => x.id === it.id);
-          if (it.d === 1) {
-            if (i < 0) throw new Error(`delta for an unknown item ${it.id}`);
-            this.items[i] = applyDelta(this.items[i], it);
-          } else if (i >= 0) this.items[i] = it;
-          else this.items.push(it);
-        }
-        const rm = new Set(rec.remove ?? []);
-        if (rm.size) this.items = this.items.filter((x) => !rm.has(x.id));
+        const items = patchItems(this.items, rec.upsert, rec.remove);
+        if (!items) throw new Error("delta for an unknown item");
+        this.items = items;
         break;
       }
       case "res": {

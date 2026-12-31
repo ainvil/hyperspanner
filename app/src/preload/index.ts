@@ -1,0 +1,29 @@
+import { contextBridge, ipcRenderer } from "electron";
+import type { Api } from "../shared/api.ts";
+
+const call =
+  (name: string) =>
+  async (...args: unknown[]) => {
+    try {
+      return await ipcRenderer.invoke(name, ...args);
+    } catch (e) {
+      // Electron puts "Error invoking remote method '…': Error: " before the text, which is for the person.
+      throw new Error((e as Error).message.replace(/^Error invoking remote method '\w+': (Error: )?/, ""));
+    }
+  };
+
+const api = {
+  onEvent: (listener) => {
+    ipcRenderer.on("event", (_event, event) => listener(event));
+  },
+  ready: call("ready"),
+  select: call("select"),
+  resync: call("resync"),
+  sessionOp: call("sessionOp"),
+  hostOp: call("hostOp"),
+  send: call("send"),
+  sendAgain: call("sendAgain"),
+  discard: call("discard"),
+} as Api;
+
+contextBridge.exposeInMainWorld("hyperspanner", api);

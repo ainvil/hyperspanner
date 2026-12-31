@@ -1,0 +1,75 @@
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 14px 10px;
+  background: var(--side);
+}
+
+.sessions {
+  flex: 1;
+  overflow: auto;
+  list-style: none;
+}
+
+/* The bar at the left of a session shows its state: working, waiting for a look, or stopped. */
+.session {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 8px;
+  width: 100%;
+  padding: 7px 10px 7px 16px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 5px;
+}
+
+.session::before {
+  position: absolute;
+  inset: 9px auto 9px 6px;
+  width: 3px;
+  content: "";
+  background: var(--line);
+  border-radius: 2px;
+}
+
+.session:is([data-phase="working"], [data-phase="compacting"])::before {
+  background: var(--petrol);
+}
+
+.session:is([data-phase="error"], [data-phase="conflict"], [data-phase="exited"])::before {
+  background: var(--amber);
+}
+
+.session:hover {
+  background: color-mix(in srgb, var(--canvas) 50%, transparent);
+}
+
+.session[aria-current] {
+  background: var(--canvas);
+}
+
+.session-title {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session[data-phase="stopped"] .session-title {
+  color: var(--quiet);
+}
+
+.session-folder,
+.session-status {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--quiet);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
