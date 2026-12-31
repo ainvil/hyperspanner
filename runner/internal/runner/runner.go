@@ -54,6 +54,8 @@ type Runner struct {
 
 	locks sync.Map // a *sync.Mutex per session ID: one operation at a time
 
+	mods *mods
+
 	refreshing sync.Mutex // held while a list is made, so that an older one never replaces a newer one
 
 	mu       sync.Mutex // guards what follows
@@ -70,7 +72,11 @@ func socketPath(stateDir string) string {
 // Serve runs the runner of a state folder.
 // It returns only if it fails.
 func Serve(c Config) error {
-	r := &Runner{Config: c, sessions: map[string]session{}, clients: map[*client]bool{}}
+	mods, err := newMods(c.StateDir)
+	if err != nil {
+		return err
+	}
+	r := &Runner{Config: c, mods: mods, sessions: map[string]session{}, clients: map[*client]bool{}}
 	sockets := filepath.Dir(socketPath(c.StateDir))
 	if err := os.MkdirAll(sockets, 0o700); err != nil {
 		return err
@@ -104,7 +110,8 @@ func Serve(c Config) error {
 	}
 	defer l.Close()
 	log.Printf("listening on %s", l.Addr())
-	go r.watch()
+	go r.watch(watchInterval, r.refresh)
+	go r.watch(modsInterval, r.refreshMods)
 	for {
 		conn, err := l.Accept()
 		if err != nil {
@@ -141,13 +148,14 @@ func (r *Runner) load() error {
 	return nil
 }
 
-func (r *Runner) watch() {
-	for range time.Tick(watchInterval) {
+// watch looks for changes while an app is connected.
+func (r *Runner) watch(interval time.Duration, refresh func()) {
+	for range time.Tick(interval) {
 		r.mu.Lock()
 		watched := len(r.clients) > 0
 		r.mu.Unlock()
 		if watched {
-			r.refresh()
+			refresh()
 		}
 	}
 }
@@ -185,10 +193,24 @@ func (r *Runner) refresh() {
 	}
 	r.list = list
 	r.version++
+	r.tellClients()
+}
+
+func (r *Runner) refreshMods() {
+	if r.mods.refresh() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.tellClients()
+	}
+}
+
+// tellClients has every client send what has changed.
+// The caller holds r.mu.
+func (r *Runner) tellClients() {
 	for c := range r.clients {
 		select {
 		case c.changed <- struct{}{}:
-		default: // it has yet to take the last change, and then sends this list
+		default: // it has yet to take the last change, and then sends this one too
 		}
 	}
 }
