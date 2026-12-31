@@ -41,6 +41,7 @@ type Session = {
   running: boolean; // its chat host runs and can be reached
   title: string | null; // null until a host has known it
   phase: string | null; // the chat host's phase, or null if it does not run
+  asks: boolean; // a question of one of pi's extensions waits for an answer
 };
 ```
 

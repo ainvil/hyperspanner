@@ -42,7 +42,7 @@
   background: var(--petrol);
 }
 
-.session:is([data-phase="error"], [data-phase="conflict"], [data-phase="exited"])::before {
+.session:is([data-phase="error"], [data-phase="conflict"], [data-phase="exited"], [data-asks])::before {
   background: var(--amber);
 }
 
@@ -72,4 +72,8 @@
   color: var(--quiet);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.session[data-asks] .session-status {
+  color: var(--amber);
 }

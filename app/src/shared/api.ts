@@ -15,6 +15,8 @@ export type Session = {
   running: boolean;
   title: string | null;
   phase: string | null;
+  /** A question of one of pi's extensions waits for an answer. */
+  asks: boolean;
 };
 
 export type Connection =

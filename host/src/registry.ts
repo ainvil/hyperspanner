@@ -23,6 +23,8 @@ export type RegistryEntry = {
    * chat's next host says that the run was interrupted.
    */
   phase: Phase | null;
+  /** An extension's question waits for an answer. */
+  asks: boolean;
   /** When the person last sent a message from this chat, in ms, or 0 if they haven't since the host started. For extension/pi-chat-subagents-processes.ts. */
   lastMessageAt: number;
 };
