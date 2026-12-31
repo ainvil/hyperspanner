@@ -10,6 +10,8 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
 - [`app/`](app/) holds the app, in TypeScript with Electron and React.
   Its main process (`src/main/`) holds the connection to the runner and the messages that no host has answered yet.
   The window (`src/renderer/`) runs in Electron's sandbox, and can only call the functions of `src/shared/api.ts`.
+  The mod API is in `src/renderer/mods/`: its types are in `api.ts`, and `hyperspanner.ts` is the module that mods import from.
+  The app's own tool cards (`src/renderer/cards/`) are a mod too, and import from that module only.
 - [`install/`](install/) holds what builds, installs and updates the other three.
   Its `install.sh` runs on the Mac, and starts `hyperspanner-runner install` on the machine with the runner.
   Each push to `main` that passes CI replaces the pre-release `rolling`, from which `install.sh` downloads.

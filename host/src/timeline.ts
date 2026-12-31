@@ -25,7 +25,7 @@ export type ToolDetail =
   | { type: "bash"; command: string; exitCode?: number | null }
   | { type: "read"; path: string; offset?: number; limit?: number }
   | { type: "edit"; path: string; diff: string | null }
-  | { type: "write"; path: string; bytes?: number }
+  | { type: "write"; path: string; bytes?: number; content?: string }
   | { type: "search"; tool: string; query?: string; path?: string }
   | { type: "generic"; server?: string; tool: string }
   | { type: "question"; question: string; answer: string | null };

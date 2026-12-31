@@ -16,6 +16,23 @@
   },
   "overrides": [
     {
+      "includes": ["app/src/renderer/cards/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  { "group": ["../**"], "message": "The app's own cards use the mod API: import from hyperspanner." }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["host/**"],
       "linter": {
         "rules": {

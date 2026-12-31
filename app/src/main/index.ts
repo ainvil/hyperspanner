@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { app, BrowserWindow, dialog, ipcMain } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import type { Api, AppEvent, Connection } from "../shared/api.ts";
 import { Client } from "./client.ts";
 import { type LinkEvents, ProcessLink } from "./link.ts";
@@ -20,8 +20,12 @@ function openWindow(): void {
   window.on("closed", () => {
     window = null;
   });
-  // The window shows the app's own page only.
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  // The window shows the app's own page only. A link in an answer opens in the browser.
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^(https?|mailto):/i.test(url))
+      shell.openExternal(url).catch((e) => dialog.showErrorBox("The link did not open", e.message));
+    return { action: "deny" };
+  });
   window.webContents.on("will-navigate", (e) => e.preventDefault());
   void window.loadURL(PAGE);
 }
