@@ -8,13 +8,13 @@ The app loads a new mod by itself, and shows each saved change about a second la
 
 Make a folder in `~/.config/hyperspanner/mods/`, such as `changed-files`, with these two files.
 
-`mod.json` gives the mod's name, the version of the API that it is for, and the file to start with:
+The file `mod.json` gives the mod's name, the version of the API that it is for, and the file to start with:
 
 ```json
 { "name": "Changed files", "api": 1, "entry": "index.tsx" }
 ```
 
-`index.tsx` exports a function as its default, which adds the mod's parts to the app:
+The file `index.tsx` exports a function as its default, which adds the mod's parts to the app:
 
 ```tsx
 import { Card, type Hyperspanner, Output, sendMessage, type ToolItem, useSession, useTimeline } from "hyperspanner";
