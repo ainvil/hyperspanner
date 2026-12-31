@@ -5,7 +5,34 @@ It is at its very start: so far, there are a runner that starts and lists sessio
 
 The plan is the [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on this repo's wiki.
 
-## Run the runner
+## Install and update
+
+Run this on a Mac with Apple silicon, with the name of the machine that runs Pi in place of `devbox`:
+
+```sh
+curl -fsSL https://github.com/ainvil/hyperspanner/releases/download/rolling/install.sh | sh -s devbox
+```
+
+It installs the app in `/Applications` and the runner and the chat host on `devbox`, and then opens the app.
+The same command updates all three to the newest build of `main`.
+An update does not stop a session: its chat host goes on in the version that it started with, until you close the session and open it again.
+It does restart the app, which loses text that you have typed and not sent.
+
+These conditions must hold:
+
+- The command `ssh devbox` works without a question, such as one for a password.
+- The machine runs Linux on x86-64, with systemd.
+- Its login shell finds Node 24 or newer and `pi`.
+  The runner reads the environment of that shell each time it starts a chat host.
+
+The runner is a systemd user service, `hyperspanner.service`.
+The installer turns on lingering for your user, so that systemd does not end the service and the sessions when you log out.
+The program's files are in `~/.local/share/hyperspanner`, in one folder for each version that is in use.
+
+The app is not signed with an Apple certificate.
+If a browser downloads it, macOS refuses to open it, so install it with the command.
+
+## Run the runner from the source
 
 The runner needs Linux with a systemd user manager, Node 24 or newer, and `pi`.
 
@@ -24,7 +51,7 @@ In another terminal, `connect` joins its input and output to the running runner:
 
 The [protocol of the runner](runner/docs/protocol.md) lists its records.
 
-## Run the app
+## Run the app from the source
 
 The app needs Node 24 or newer, and a runner that runs.
 

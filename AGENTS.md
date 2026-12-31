@@ -10,6 +10,9 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
 - [`app/`](app/) holds the app, in TypeScript with Electron and React.
   Its main process (`src/main/`) holds the connection to the runner and the messages that no host has answered yet.
   The window (`src/renderer/`) runs in Electron's sandbox, and can only call the functions of `src/shared/api.ts`.
+- [`install/`](install/) holds what builds, installs and updates the other three.
+  Its `install.sh` runs on the Mac, and starts `hyperspanner-runner install` on the machine with the runner.
+  Each push to `main` that passes CI replaces the pre-release `rolling`, from which `install.sh` downloads.
 - The server gets a folder of its own once its first code lands.
 
 ## Checks
@@ -34,6 +37,15 @@ xvfb-run -a npm run e2e                # builds the app, and drives it with Play
 
 The tests of `runner/` start the runner and the chat hosts through the systemd user manager, so they need Linux with one.
 So do the Playwright tests in `app/tests/e2e/`, which also build the runner.
+
+The test of the installer needs Docker, since it installs the runner and the host in a container, over SSH:
+
+```sh
+npm run test:linux --workspace @hyperspanner/install
+```
+
+The one for the Mac, `test:mac`, replaces the installed app, so it runs only in CI.
+Never run `install.sh` or `hyperspanner-runner install` to test a change on a machine that someone uses: they replace its runner.
 
 The tests of `host/` run against a fake Pi, and a few files against the real one with a scripted model.
 Those need the real Pi, in the version that CI installs, and skip if there is none:
