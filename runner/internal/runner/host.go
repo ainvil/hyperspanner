@@ -25,6 +25,7 @@ type hostFile struct {
 	Socket string  `json:"socket"`
 	Title  *string `json:"title"`
 	Phase  *string `json:"phase"`
+	Asks   bool    `json:"asks"`
 }
 
 func (r *Runner) hostFilePath(id string) string {

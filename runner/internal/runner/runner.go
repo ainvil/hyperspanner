@@ -47,6 +47,7 @@ type entry struct {
 	Running bool    `json:"running"`
 	Title   *string `json:"title"`
 	Phase   *string `json:"phase"`
+	Asks    bool    `json:"asks"`
 }
 
 type Runner struct {
@@ -182,6 +183,7 @@ func (r *Runner) refresh() {
 		entries[i] = entry{ID: s.ID, Folder: s.Folder, Open: s.Open, Running: running, Title: h.Title}
 		if running {
 			entries[i].Phase = h.Phase
+			entries[i].Asks = h.Asks
 		}
 	}
 	list := record(map[string]any{"t": "sessions", "sessions": entries})

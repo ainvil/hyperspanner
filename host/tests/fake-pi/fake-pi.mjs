@@ -942,7 +942,7 @@ function runScenario() {
       toolResults: count("toolResult"),
       totalMessages: S.messages.length,
       tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-      cost: scenario.cost ?? 0.0123,
+      cost: scenario.cost ?? S.messages.reduce((sum, m) => sum + (m.usage?.cost.total ?? 0), 0),
       ...(cw
         ? {
             contextUsage: {

@@ -100,7 +100,7 @@ export function Composer({ session }: { session: Session }) {
       return true;
     }
     if (e.key === "Escape" && working) {
-      stop();
+      if (!e.repeat) stop(); // a held key has closed a question, a picker or the menu
       return true;
     }
     if (e.key === "ArrowUp" && isEmpty(draft)) {
@@ -119,7 +119,7 @@ export function Composer({ session }: { session: Session }) {
   const editor = useEditor({
     extensions: [Document, Paragraph, Text, UndoRedo, Placeholder.configure({ placeholder: "Message pi" })],
     content: toDoc(draft.text),
-    autofocus: "end",
+    autofocus: state?.dialog && isEmpty(draft) ? false : "end", // the question takes the keyboard
     editorProps: {
       attributes: { class: "composer-text", role: "textbox", "aria-label": "Message", "aria-multiline": "true" },
       handleKeyDown: (_view, e): boolean => !!editor && keys.current(e, editor),

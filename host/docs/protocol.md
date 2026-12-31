@@ -362,6 +362,7 @@ Clients find a host through `<state folder>/chats/<chat>.json`, which only the h
   "agentVersion": "1.5.0", // Pi's, or null
   "title": "…", // for a list of chats; null until the host knows it
   "phase": "idle", // as in ChatState
+  "asks": false, // whether a dialog of an extension is open
   "lastMessageAt": 1766400000000
 } // the person's last `send` to this host, or 0
 ```
