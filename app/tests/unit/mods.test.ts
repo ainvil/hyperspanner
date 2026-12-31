@@ -1,6 +1,9 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Entry, Hyperspanner, ToolCard } from "hyperspanner";
 import { expect, test } from "vitest";
-import { loadMod, toolCard } from "../../src/renderer/mods/registry.ts";
+import { parseKey, pressedKey } from "../../src/renderer/mods/keys.ts";
+import { activeCommands, loadMod, toolCard } from "../../src/renderer/mods/registry.ts";
 import { random } from "./random.ts";
 
 const Card = () => null;
@@ -61,7 +64,76 @@ test("a mod for another version of the API, and one that throws as it starts, ad
   expect(untyped((app) => app.addPanel({ id: "a", title: {} }))).toThrow("start: the `title` of a panel is not a text");
   const panel = { id: "a", title: "A", Panel: Card };
   expect(untyped((app) => [app.addPanel(panel), app.addPanel(panel)])).toThrow('two panels with the ID "a"');
+  const command = { name: "a", description: "A" };
+  expect(untyped((app) => app.addCommand({ name: "a" }))).toThrow("the `description` of a command is not a text");
+  expect(untyped((app) => app.addCommand({ ...command, name: "/a" }))).toThrow('the name "/a" has a slash or a space');
+  expect(untyped((app) => app.addCommand({ ...command, key: "K" }))).toThrow('the key "K" needs Mod, Ctrl or Alt');
+  expect(untyped((app) => [app.addCommand(command), app.addCommand(command)])).toThrow("two commands with the name");
+  expect(activeCommands()).toEqual([]);
+  expect(untyped((app) => app.addTheme({ name: "a", colors: { paper: "red" } }))).toThrow('a colour "paper", which');
+  const item = { id: "a", after: () => true, View: Card };
+  expect(untyped((app) => [app.addTimelineItem(item), app.addTimelineItem(item)])).toThrow("two timeline items");
+  expect(untyped((app) => app.addComposerButton({ id: "a" }))).toThrow("the `label` of a button is not a text");
+  const button = { id: "a", label: "A" };
+  expect(untyped((app) => [app.addComposerButton(button), app.addComposerButton(button)])).toThrow("two buttons with");
   expect(modOf("bash")).toBeUndefined();
+});
+
+test("a mod's command wins its name and its key, and both go back once the mod is gone", () => {
+  const add =
+    (name: string, key?: string): Entry =>
+    (app) =>
+      app.addCommand({ name, key, description: name, run: () => {} });
+  const now = () => activeCommands().map(({ added, key }) => [added.mod, added.value.name, key]);
+  const removes = [loadMod({ name: "app", api: 1 }, add("panel", "Mod+J"))];
+  const ctrlJ = parseKey("Mod+J");
+  removes.push(loadMod({ name: "b", api: 1 }, add("mine", "mod+j"), "b"));
+  expect(now()).toEqual([
+    ["app", "panel", null],
+    ["b", "mine", ctrlJ],
+  ]);
+  removes.push(loadMod({ name: "a", api: 1 }, add("panel"), "a"));
+  expect(now()).toEqual([
+    ["a", "panel", null],
+    ["b", "mine", ctrlJ],
+  ]);
+  removes.pop()?.();
+  removes.pop()?.();
+  expect(now()).toEqual([["app", "panel", ctrlJ]]);
+  removes.pop()?.();
+});
+
+test("a key is found whatever character it types", () => {
+  const press = (key: string, code: string, ...held: ("ctrlKey" | "altKey" | "shiftKey" | "metaKey")[]) =>
+    pressedKey({
+      key,
+      code,
+      ...{ ctrlKey: false, altKey: false, shiftKey: false, metaKey: false },
+      ...Object.fromEntries(held.map((name) => [name, true])),
+    });
+  expect(press("K", "KeyK", "shiftKey", "ctrlKey")).toBe(parseKey("shift+Ctrl+k"));
+  expect(press("˚", "KeyK", "altKey")).toBe(parseKey("Alt+K")); // Option on a Mac
+  expect(press("!", "Digit1", "shiftKey", "altKey")).toBe(parseKey("Alt+Shift+1"));
+  expect(press("л", "KeyK", "ctrlKey")).toBe(parseKey("Ctrl+K")); // a Russian keyboard
+  expect(press("t", "KeyK", "ctrlKey")).toBe(parseKey("Ctrl+T")); // Dvorak
+  expect(press(";", "KeyZ", "ctrlKey")).not.toBe(parseKey("Ctrl+Z"));
+  expect(press("Dead", "KeyE", "altKey")).toBe(parseKey("Alt+E"));
+  expect(press(" ", "Space", "ctrlKey")).toBe(parseKey("Ctrl+Space"));
+  expect(press("F5", "F5")).toBe(parseKey("f5"));
+  expect(press("k", "KeyK")).not.toBe(parseKey("Ctrl+K"));
+  for (const wrong of ["", "Mod+", "Hyper+K", "Mod+ä", "Mod+K+L", "Escape"])
+    expect(() => parseKey(wrong)).toThrow("is not a key such as");
+  expect(() => parseKey("Mod+C")).toThrow("is for selecting and copying text");
+  expect(() => parseKey("Shift+K")).toThrow("needs Mod, Ctrl or Alt");
+});
+
+test("the guide shows the samples as they are", () => {
+  const docs = join(import.meta.dirname, "../../docs");
+  const guide = readFileSync(join(docs, "mods.md"), "utf8");
+  const samples = readdirSync(join(docs, "samples"));
+  expect(samples).toHaveLength(4);
+  for (const sample of samples)
+    expect(guide).toContain(`\`\`\`tsx\n${readFileSync(join(docs, "samples", sample, "index.tsx"), "utf8")}\`\`\``);
 });
 
 test("a mod that loads again keeps its place", () => {

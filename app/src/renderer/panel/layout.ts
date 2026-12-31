@@ -1,7 +1,10 @@
 // How the person has set up the column with the panels. The app keeps it.
 
+import { flushSync } from "react-dom";
 import type { Panel } from "../mods/api.ts";
-import type { Added } from "../mods/registry.ts";
+import { keyLabel } from "../mods/keys.ts";
+import { type Added, hasPanels, useCommands } from "../mods/registry.ts";
+import { composerField } from "../session/composerField.ts";
 import { createState } from "../state.ts";
 
 type Layout = {
@@ -43,7 +46,26 @@ export function showNew(panels: Added<Panel>[]): void {
   if (added[0]) setLayout({ open: true, selected: added[0], known: [...known, ...added] });
 }
 
-const MAC = navigator.platform.startsWith("Mac");
-export const TOGGLE_KEY = MAC ? "⌘J" : "Ctrl+J";
-export const isToggleKey = (e: KeyboardEvent): boolean =>
-  e.key.toLowerCase() === "j" && (MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey;
+/** Shows the panels to the right of the chat, or hides them. Returns false if there are none. */
+export function togglePanel(): boolean {
+  if (!hasPanels()) return false;
+  if (layout.get().open) hidePanels();
+  else {
+    flushSync(() => setLayout({ open: true }));
+    document.querySelector<HTMLElement>(".panels [role=tab][aria-selected=true]")?.focus();
+  }
+  return true;
+}
+
+/** The focus must not get lost with the column. */
+export function hidePanels(): void {
+  const inside = document.querySelector(".panels")?.contains(document.activeElement);
+  setLayout({ open: false });
+  if (inside) composerField()?.focus();
+}
+
+/** The key of the app's command `panel`, for a tooltip. A mod can have a command of that name in its place. */
+export function usePanelKey(): string {
+  const key = useCommands().find(({ added }) => !added.folder && added.value.name === "panel")?.key;
+  return key ? ` (${keyLabel(key)})` : "";
+}

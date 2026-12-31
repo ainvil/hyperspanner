@@ -58,14 +58,12 @@ export default function changedFiles(app: Hyperspanner) {
 ```
 
 The panel opens once the app has built the mod.
-⌘J hides it and shows it again, or Ctrl+J on Linux.
+⌘J hides it and shows it again, or Ctrl+J on Linux, and so does `/panel`.
 
 ## What a mod can use
 
 - **The module `hyperspanner`:** the hooks `useSession`, `useSessionState` and `useTimeline`, the functions `sendMessage` and `request`, and the app's components, such as `Card`, `Code`, `Diff`, `Markdown` and `Output`.
-  The [types of the API](../src/renderer/mods/api.ts) say what a mod can add, and the [app's own cards](../src/renderer/cards/) are built with the same API.
-  So far, the app shows panels and tool cards.
-  It takes commands, themes, timeline items and text box buttons too, but does not show them yet.
+  [Its functions](#read-and-change-the-app) are below.
 - **React:** the app's own, as `react`.
 - **Packages:** those that you install in the mod's folder with `npm install`, if they are ES modules.
 - **Styles:** plain elements in a panel look like the app.
@@ -74,6 +72,136 @@ The panel opens once the app has built the mod.
 
 A mod runs in the app's window.
 It cannot reach the network or read files, so it has pi do that.
+
+## What a mod can add
+
+The entry function gets an object with one function for each place.
+The [types of the API](../src/renderer/mods/api.ts) describe each field.
+The [app's own cards](../src/renderer/cards/) and its [own commands](../src/renderer/commands/) are built with the same API.
+The four samples below are whole mods in [`samples/`](samples/): to try one, copy its folder to `~/.config/hyperspanner/mods/`.
+
+| Function            | What it adds                                        | If several want one place                                                      |
+| ------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `addPanel`          | A tab to the right of the chat                      | Each has its own tab                                                           |
+| `addToolCard`       | The card for the calls of one of pi's tools         | A mod's card wins over the app's own                                           |
+| `addTheme`          | The colours of the window                           | The last theme wins                                                            |
+| `addCommand`        | A command in the slash menu, with a key if you like | A mod's command wins over the app's own and pi's, for its name and for its key |
+| `addTimelineItem`   | Something below items of the timeline               | All show                                                                       |
+| `addComposerButton` | A button next to the text box                       | All show                                                                       |
+
+Where one of two mods wins, it is the one whose folder's name comes last.
+The [first mod](#a-first-mod) above has a panel and a tool card.
+
+### A theme
+
+The window has the colours of a theme as long as its mod is there.
+A colour that the theme leaves out stays the app's own, which differs between light and dark mode.
+So give two values with `light-dark(…, …)`, or give all of the colours.
+
+```tsx
+import type { Hyperspanner } from "hyperspanner";
+
+export default function dusk(app: Hyperspanner) {
+  app.addTheme({
+    name: "Dusk",
+    colors: {
+      canvas: "light-dark(#fdf8f1, #221c26)",
+      side: "light-dark(#f1e6d8, #19141d)",
+      raised: "light-dark(#f7eee2, #2e2633)",
+      line: "light-dark(#dfcfbb, #453a4c)",
+      petrol: "light-dark(#a03c1c, #f0a273)",
+      "on-petrol": "light-dark(#ffffff, #2b150a)",
+    },
+  });
+}
+```
+
+### A command with a key
+
+The person runs it with `/commit`, or with its key.
+A key needs `Mod`, `Ctrl` or `Alt`, except for `F1` to `F12`.
+`Mod` with A, C, V or X is not possible, since these keys select and copy text.
+The text box keeps the keys that it uses itself, such as `Mod+Z`.
+
+```tsx
+import { type Hyperspanner, type Session, sendMessage } from "hyperspanner";
+
+async function commit(session: Session | null) {
+  if (!session) throw new Error("There is no session on screen.");
+  await sendMessage(session.id, "Commit your changes, with a message that says why you made them.");
+}
+
+export default function commitCommand(app: Hyperspanner) {
+  app.addCommand({ name: "commit", description: "Have pi commit its changes", key: "Mod+Shift+K", run: commit });
+}
+```
+
+### An item in the timeline
+
+The app asks `after` about each item on screen, and again after each change, so keep it fast.
+
+```tsx
+import type { Hyperspanner, Item } from "hyperspanner";
+
+function Length({ item }: { item: Item }) {
+  const words = item.kind === "assistant" ? item.text.split(/\s+/).filter(Boolean).length : 0;
+  return <p style={{ color: "var(--quiet)" }}>Words: {words}</p>;
+}
+
+export default function answerLength(app: Hyperspanner) {
+  app.addTimelineItem({
+    id: "length",
+    after: (item, items) => item === items.findLast(({ kind }) => kind === "assistant"),
+    View: Length,
+  });
+}
+```
+
+### A button at the text box
+
+The button has the text of the text box, and can change it.
+Its `label` is its tooltip.
+
+```tsx
+import type { Hyperspanner } from "hyperspanner";
+
+const Icon = () => (
+  <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" aria-hidden="true">
+    <path d="M2 4l1.5 1.5L6 3M2 11l1.5 1.5L6 10M8.5 4.5H14M8.5 11.5H14" />
+  </svg>
+);
+
+export default function planFirst(app: Hyperspanner) {
+  app.addComposerButton({
+    id: "plan",
+    label: "Ask for a plan first",
+    Icon,
+    run: (composer) => composer.setText(`Make a plan, and wait for my yes before you change a file.\n${composer.text}`),
+  });
+}
+```
+
+## Read and change the app
+
+These come from the module `hyperspanner`.
+The hooks work in components only, and the other functions anywhere.
+
+| Function                     | What it does                                                                         |
+| ---------------------------- | ------------------------------------------------------------------------------------ |
+| `useSession()`               | The session on screen, or null                                                       |
+| `useSessionState()`          | What the chat host says about it, such as its phase and its model                    |
+| `useTimeline()`              | The items of its timeline, oldest first, as far as the app has loaded them           |
+| `timelineOf(session)`        | The same items, outside of a component                                               |
+| `sendMessage(session, text)` | Sends a message, as the text box does                                                |
+| `request(session, op, args)` | Any other operation of the [chat host](../../host/docs/protocol.md), such as `abort` |
+| `startSession(folder)`       | Starts a session in this folder, and shows it                                        |
+| `openSavedSessions()`        | Opens the list of all of pi's sessions, to search and choose one                     |
+| `openPicker(picker)`         | Opens the picker `"model"` or `"thinking"`. Returns false if it is not on screen     |
+| `togglePanel()`              | Shows or hides the panels. Returns false if there are none                           |
+| `showToast(level, text)`     | Shows a message for a few seconds. The level is `"info"`, `"warning"` or `"error"`   |
+
+A `session` is the `id` of a session.
+The components are `Card`, `Code`, `Diff`, `DiffCounts`, `Markdown` and `Output`, and the hook `useFullOutput` loads the whole output of a tool call.
 
 ## What happens on each save
 
@@ -100,6 +228,6 @@ To remove a mod, remove its folder.
 ## When a mod fails
 
 If a part of a mod cannot be drawn, the error shows in place of that part.
-An error in the entry function, an event handler or a timer shows above the chat, with the name of the mod.
+An error elsewhere shows above the chat, with the name of the mod: in the entry function, a command, a button, the function `after` of a timeline item, an event handler or a timer.
 The chat goes on in all of these cases.
 Only a loop without an end stops the whole window: correct the mod's file on the machine, then quit the app and open it again.
