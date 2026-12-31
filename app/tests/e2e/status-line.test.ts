@@ -35,6 +35,42 @@ test("the person changes the model and the thinking level, and sees only the lev
   await expect(thinking).toHaveCount(0);
 });
 
+test("/model and /thinking open the pickers", async ({ machine }) => {
+  const page = await machine({ model: "anthropic/claude-haiku-4-5", thinkingLevel: "low" }).open();
+  await startSession(page);
+  const message = page.getByRole("textbox", { name: "Message" });
+  const search = page.getByRole("combobox", { name: "Search models" });
+  const thinking = page.getByRole("combobox", { name: /^Thinking level:/ });
+
+  await message.pressSequentially("/thi");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("option", { name: "low" })).toBeFocused();
+  await expect(message).toHaveText("");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(thinking).toHaveText("Thinking medium");
+  await expect(message).toBeFocused();
+
+  await message.fill("/model");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(search).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(search).toHaveCount(0);
+  await expect(message).toBeFocused();
+
+  await message.pressSequentially("/model");
+  await page.keyboard.press("Enter");
+  await expect(search).toBeFocused();
+  await page.keyboard.type("tiny");
+  await expect(page.getByRole("option")).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(thinking).toHaveCount(0);
+  await expect(message).toBeFocused();
+  await message.pressSequentially("/thinking");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("This model has no thinking levels to choose from.")).toBeVisible();
+});
+
 test("the context and the cost change after a run", async ({ machine }) => {
   const page = await machine({
     prompts: [{ match: "more", steps: [{ assistant: { text: "Much.", inputTokens: 170_000 } }] }],

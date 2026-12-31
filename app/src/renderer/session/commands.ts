@@ -2,6 +2,7 @@
 
 import type { ClientState, Session } from "../../shared/api.ts";
 import { chatOf, startSession, toast } from "../store.ts";
+import { openPicker } from "./pickers.ts";
 
 export type Command = {
   name: string; // without the slash
@@ -22,6 +23,8 @@ export const APP_COMMANDS: AppCommand[] = [
   { name: "new", description: "Start a new session in this folder", run: newSession },
   { name: "clear", description: "Start a new session in this folder, as /new does", run: newSession },
   { name: "copy", description: "Copy pi's last answer", run: copyAnswer },
+  { name: "model", description: "Choose the model", run: chooseModel },
+  { name: "thinking", description: "Choose the thinking level", run: chooseThinking },
 ];
 
 async function copyAnswer(session: Session): Promise<void> {
@@ -29,6 +32,14 @@ async function copyAnswer(session: Session): Promise<void> {
   if (answer?.kind !== "assistant") throw new Error("There is no answer to copy yet.");
   await navigator.clipboard.writeText(answer.text);
   toast("info", "Copied pi's last answer.");
+}
+
+function chooseModel(): void {
+  if (!openPicker("model")) throw new Error("Pi has not named its model yet.");
+}
+
+function chooseThinking(): void {
+  if (!openPicker("thinking")) throw new Error("This model has no thinking levels to choose from.");
 }
 
 /** The app's command that the text calls, with what follows its name. */

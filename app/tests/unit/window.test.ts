@@ -30,6 +30,7 @@ test("the menu has the commands that the app can run, then those of the host and
     return { name, source, handler, description: "" };
   };
   const all = commandsOf([
+    command("resume", "builtin", "client"),
     command("model", "builtin", "client"),
     command("new", "builtin", "client"),
     command("compact", "builtin", "host"),
@@ -37,7 +38,7 @@ test("the menu has the commands that the app can run, then those of the host and
     command("skill:new-page", "skill", "host"),
   ]);
   const names = (typed: string) => matching(all, typed).map((c) => c.name);
-  expect(names("")).toEqual(["new", "clear", "copy", "compact", "skill:new-page"]);
+  expect(names("")).toEqual(["new", "clear", "copy", "model", "thinking", "compact", "skill:new-page"]);
   expect(names("NEW")).toEqual(["new", "skill:new-page"]);
   expect(names("resume")).toEqual([]);
   const templates = ["review-pr", "review", "pre-review"].map((name) => ({ name, description: "" }));

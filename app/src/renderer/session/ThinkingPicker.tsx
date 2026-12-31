@@ -1,16 +1,17 @@
 import { Select } from "@base-ui/react/select";
 import { report } from "../store.ts";
 import { composerField } from "./composerField.ts";
+import { usePicker } from "./pickers.ts";
 
-type Props = { session: string; level: string | null; levels: string[] };
+type Props = { session: string; level: string; levels: string[] };
 
 export function ThinkingPicker({ session, level, levels }: Props) {
-  if (!level || levels.length < 2) return null;
+  const [open, setOpen] = usePicker("thinking");
   const choose = (level: string | null) => {
     if (level) window.hyperspanner.hostOp(session, "set_thinking", { level }).catch(report);
   };
   return (
-    <Select.Root value={level} onValueChange={choose}>
+    <Select.Root value={level} onValueChange={choose} open={open} onOpenChange={setOpen}>
       <Select.Trigger className="button quiet picker" aria-label={`Thinking level: ${level}`}>
         <span className="picker-label">Thinking</span> {level}
       </Select.Trigger>

@@ -1,8 +1,9 @@
 import { Combobox } from "@base-ui/react/combobox";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ClientState } from "../../shared/api.ts";
 import { report } from "../store.ts";
 import { composerField } from "./composerField.ts";
+import { usePicker } from "./pickers.ts";
 
 /** One of the models that the host lists. `enabled`: a favourite in pi's settings. */
 type Model = { provider: string; id: string; name: string; enabled: boolean };
@@ -11,17 +12,18 @@ type Group = { value: string; items: Model[] };
 type Props = { session: string; model: ClientState["model"] };
 
 export function ModelPicker({ session, model }: Props) {
+  const [open, setOpen] = usePicker("model");
   const [models, setModels] = useState<Model[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const load = async () => {
+  useEffect(() => {
+    if (!open) return;
     setError(null);
-    try {
-      setModels(((await window.hyperspanner.hostOp(session, "models")) as { models: Model[] }).models);
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
+    window.hyperspanner
+      .hostOp(session, "models")
+      .then((result) => setModels((result as { models: Model[] }).models))
+      .catch((e: Error) => setError(e.message));
+  }, [open, session]);
   const choose = (m: Model | null) => {
     if (!m) return;
     window.hyperspanner.hostOp(session, "set_model", { provider: m.provider, modelId: m.id }).catch(report);
@@ -32,7 +34,8 @@ export function ModelPicker({ session, model }: Props) {
       items={groups(models ?? [])}
       value={models?.find((m) => m.id === model?.id && m.provider === model.provider) ?? null}
       onValueChange={choose}
-      onOpenChange={(open) => open && void load()}
+      open={open}
+      onOpenChange={setOpen}
       itemToStringLabel={(m: Model) => m.name}
       filter={matches}
       autoHighlight

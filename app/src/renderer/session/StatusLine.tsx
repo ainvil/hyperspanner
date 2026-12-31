@@ -11,7 +11,9 @@ export function StatusLine({ session }: { session: string }) {
   return (
     <footer className="status-line">
       <ModelPicker session={session} model={state.model} />
-      <ThinkingPicker session={session} level={state.thinking} levels={state.thinkingLevels} />
+      {state.thinking && state.thinkingLevels.length > 1 && (
+        <ThinkingPicker session={session} level={state.thinking} levels={state.thinkingLevels} />
+      )}
       <ul className="statuses" aria-label="Statuses of extensions">
         {state.statuses.map(({ key, spans }) => (
           <li key={key} title={plainText(spans)}>
