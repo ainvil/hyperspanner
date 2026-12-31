@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain } from "electron";
 import type { Api, AppEvent, Connection } from "../shared/api.ts";
 import { Client } from "./client.ts";
-import { ProcessLink } from "./link.ts";
+import { type LinkEvents, ProcessLink } from "./link.ts";
 import { PAGE, registerPageScheme, servePage } from "./page.ts";
 import { connectCommand } from "./settings.ts";
 
@@ -67,7 +67,8 @@ else {
     let problem = "";
     try {
       const command = connectCommand(file);
-      client = new Client(join(folder, "outbox.json"), (events) => new ProcessLink(command, events), emit);
+      const link = (events: LinkEvents) => new ProcessLink(command, events);
+      client = new Client(join(folder, "outbox.json"), link, emit, command.install);
     } catch (e) {
       problem = (e as Error).message;
     }
