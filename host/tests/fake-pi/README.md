@@ -78,6 +78,7 @@ Behaviour that mirrors Pi 1.5:
   "startup": [Step, ...],                   // runs at start
   "startupBlocksStdin": false,              // true: stdin is read only after "startup" ends (Pi runs session_start first)
   "historyDelayMs": 0,                      // get_entries answers after this long (not scaled): a long session being read
+  "levelsDelayMs": 0,                       // get_available_thinking_levels answers after this long (not scaled)
   "exitDelayMs": 0,                         // fake-pi exits this long after its stdin closes (not scaled), as when an extension's session_shutdown handler is slow
   "timers": [{"after": 300, "steps": [Step, ...]}],  // after startup; use {"run": [...]} for an autonomous run
   "sessionShutdown": [Step, ...],           // what the old session's extensions do as a command opens another session

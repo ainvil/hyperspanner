@@ -527,3 +527,19 @@ test("a failed automatic compaction shows pi's message as it is", async () => {
     await h.stop();
   }
 });
+
+test("a name given while the host still reads Pi's state after a run stays", async () => {
+  // After a run, the host asks for the state and the thinking levels. Here the name comes between the two answers.
+  const h = await startHost({ name: "name-after-run", scenario: { levelsDelayMs: 400 } });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    await c.req("send", { text: "hello" });
+    await c.waitFor((x) => idle(x) && x.items.length === 2, 5000, "answered");
+    await c.req("set_name", { name: "Auth work" });
+    await sleep(800);
+    assert.equal(c.state.sessionName, "Auth work");
+  } finally {
+    await h.stop();
+  }
+});

@@ -356,6 +356,8 @@ export class PiAdapter {
   private sendOrder: Promise<unknown> = Promise.resolve();
   /** For each extension's command under way: what extensions have set since then. */
   private commandUis = new Set<SetUi[]>();
+  /** How often Pi has said that the session has another name. */
+  private renames = 0;
   /** The session Pi was on when it last answered `get_state`. */
   private sessionId: unknown = undefined;
   /** Changes of the model and the thinking level run one at a time: until Pi has switched the model, it answers about the old one. */
@@ -452,6 +454,7 @@ export class PiAdapter {
   /** Asks Pi for its state and its model's thinking levels, and emits both. The requests go out together, so that both answers are about the same model. */
   private async readState(timeoutMs: number): Promise<{ st: Rec; levels: string[] }> {
     const pi = this.require();
+    const { renames } = this;
     const [st, available] = (await Promise.all([
       pi.request("get_state", {}, timeoutMs),
       pi.request("get_available_thinking_levels", {}, timeoutMs),
@@ -465,7 +468,8 @@ export class PiAdapter {
     this.emit({
       type: "session",
       file: typeof st.sessionFile === "string" ? st.sessionFile : null,
-      name: typeof st.sessionName === "string" ? st.sessionName : null,
+      // A name that came while this waited for both answers is newer than the state.
+      ...(renames === this.renames ? { name: typeof st.sessionName === "string" ? st.sessionName : null } : {}),
     });
     this.sessionId = st.sessionId;
     return { st, levels };
@@ -676,6 +680,7 @@ export class PiAdapter {
         this.onUi(ev);
         return;
       case "session_info_changed":
+        this.renames++;
         this.emit({ type: "session", name: typeof ev.name === "string" && ev.name ? ev.name : null });
         return;
       case "thinking_level_changed":

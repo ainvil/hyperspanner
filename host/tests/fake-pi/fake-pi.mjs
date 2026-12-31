@@ -1042,8 +1042,11 @@ function runScenario() {
       setLevel(S.thinkingLevel);
       respond(rec.id, "set_model", m);
     },
+    // levelsDelayMs: other commands are answered in between.
     get_available_thinking_levels(rec) {
-      respond(rec.id, "get_available_thinking_levels", { levels: levelsOf(S.model) });
+      const answer = () => respond(rec.id, "get_available_thinking_levels", { levels: levelsOf(S.model) });
+      if (scenario.levelsDelayMs) setTimeout(answer, scenario.levelsDelayMs);
+      else answer();
     },
     set_thinking_level(rec) {
       setLevel(rec.level);
