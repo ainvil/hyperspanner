@@ -83,6 +83,10 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     rmSync(join(this.home, "down"));
   }
 
+  slowNetwork(): void {
+    writeFileSync(join(this.home, "slow"), "");
+  }
+
   /** Makes the app and the hosts speak different versions, or the same again. */
   otherVersion(other: boolean): void {
     const file = join(this.home, "other-version");
@@ -92,12 +96,16 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
 
   /** The messages that pi got. */
   prompts(): string[] {
+    return this.promptRecords().map((x) => x.message);
+  }
+
+  /** The same with their pictures, and with `streamingBehavior: "steer"` if they steer a run. */
+  promptRecords(): { message: string; images?: { data: string; mimeType: string }[]; streamingBehavior?: string }[] {
     return readFileSync(join(this.home, "pi.jsonl"), "utf8")
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line))
-      .filter((x) => x.type === "prompt")
-      .map((x) => x.message);
+      .filter((x) => x.type === "prompt");
   }
 
   /** The ID of the only message in the app's outbox. */

@@ -10,6 +10,7 @@ import { after, before, test } from "node:test";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { ProcessLink } from "../../app/src/main/link.ts";
 import { sshCommand } from "../../app/src/main/settings.ts";
+import { PROTOCOL_VERSION } from "../../host/src/version.ts";
 import { localInstaller, stubSsh } from "./stand-ins.ts";
 
 const REPO = join(import.meta.dirname, "../..");
@@ -93,7 +94,7 @@ class App {
   async attach(session: string): Promise<{ pid: number; phase: string; texts: string[] }> {
     this.records = this.records.filter((r) => r.session !== session);
     await this.ask("attach", session);
-    this.send({ session, rec: { t: "hello", v: 1 } });
+    this.send({ session, rec: { t: "hello", v: PROTOCOL_VERSION } });
     const welcome = await this.find("the host's welcome", (r, s) => s === session && r.t === "welcome");
     const snapshot = await this.find("the host's snapshot", (r, s) => s === session && r.t === "snapshot");
     const items = snapshot.items as { kind: string; text: string }[];

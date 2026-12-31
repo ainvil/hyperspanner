@@ -210,7 +210,9 @@ test(
       assert.deepEqual(c.state.queue.steering, ["first", "second", "third"]);
       const [first, , third] = c.state.queue.steeringIds;
       await c.req("queue_remove", { message: first });
-      assert.deepEqual(await c.req("queue_edit", { message: third }), { text: "third", images: [] });
+      await c.req("queue_edit", { message: third });
+      assert.equal(c.state.editorText, "third");
+      await c.req("ack_editor_text");
       await c.req("send", { text: "/say from an extension" });
       await c.waitFor((x) => x.state.queue.followUp.length === 2, 10_000, "the extension's message in the queue");
       assert.deepEqual([c.state.queue.steering, c.state.queue.followUp], [["second"], ["from an extension", "last"]]);
@@ -232,7 +234,8 @@ test(
         10_000,
         "the extension's second message in the queue",
       );
-      assert.deepEqual(await c.req("abort"), { restored: ["never mind", "from an extension"] });
+      await c.req("abort");
+      assert.equal(c.state.editorText, "never mind\n\nfrom an extension");
       await ask(h, "go on");
       assert.deepEqual(sentToModel(h), [...messages, busy, "go on"]);
       h.artifact("real-queue");

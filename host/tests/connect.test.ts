@@ -84,15 +84,15 @@ test("a connection that doesn't start with a hello is closed and gets nothing; o
     await within(8000, "a silent client is closed", silent.ended);
     assert.equal(silent.received(), "");
 
-    for (const v of [0, 2, undefined]) {
+    for (const v of [0, 1, undefined]) {
       const other = await rawClient(path);
       // The request behind the hello isn't run either.
       other.socket.write(`${JSON.stringify({ t: "hello", v })}\n{"t":"req","id":"1","op":"send","text":"hi"}\n`);
       await within(3000, `version ${v} is closed`, other.ended);
       assert.deepEqual(JSON.parse(other.received()), {
         t: "refused",
-        v: 1,
-        reason: `This client speaks version ${v} of the chat's protocol, and the chat's host speaks version 1.`,
+        v: 2,
+        reason: `This client speaks version ${v} of the chat's protocol, and the chat's host speaks version 2.`,
       });
     }
     assert.equal(h.client.items.length, 0);
@@ -110,7 +110,7 @@ test("shutdown ends the host even when a client never closes its side", async ()
   try {
     await h.client.waitFor(idle, 10_000);
     const stuck = await rawClient(h.registry!.socket!, { allowHalfOpen: true });
-    stuck.socket.write('{"t":"hello","v":1}\n');
+    stuck.socket.write('{"t":"hello","v":2}\n');
     while (!stuck.received().includes('"snapshot"')) await sleep(20);
     await h.client.req("shutdown");
     assert.equal(await Promise.race([h.exited, sleep(5000).then(() => "timeout")]), 0);

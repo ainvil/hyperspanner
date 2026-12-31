@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { MAX_RECORD_BYTES } from "../../../host/src/framing.ts";
+import { PIECE_BYTES } from "../../../host/src/imagelimits.ts";
 import { PROTOCOL_VERSION as HOST_VERSION } from "../../../host/src/version.ts";
-import type { AppEvent, Connection, HostRecord, Session, SessionOp } from "../shared/api.ts";
+import type { Api, AppEvent, Connection, HostRecord, Message, Picture, Session, SessionOp } from "../shared/api.ts";
+import { hostId, type PictureRef } from "../shared/pictures.ts";
 import type { Link, LinkEvents } from "./link.ts";
-import { Outbox } from "./outbox.ts";
+import { Outbox, type PictureData } from "./outbox.ts";
 
 /** `ProtocolVersion` in runner/internal/runner/client.go. */
 export const RUNNER_VERSION = 1;
@@ -13,6 +15,12 @@ const ATTACH_AGAIN_MS = 1000;
 
 /** The host drops a larger record, and room for the rest of the request is needed too. */
 const MAX_TEXT_BYTES = MAX_RECORD_BYTES - 1024;
+
+/** The bytes of the pictures that the app keeps, so that one that the person scrolls back to is there at once. */
+const MAX_KEPT_BYTES = 100 * 1024 * 1024;
+
+/** A request got no answer, and can get one on the next connection. */
+class ConnectionLost extends Error {}
 
 type Answer = { ok: boolean; data?: unknown; error?: string };
 type RunnerRecord =
@@ -48,7 +56,16 @@ export class Client {
   private attachAgain = new Map<string, NodeJS.Timeout>();
   private nextId = 0;
   private requests = new Map<string, Request>();
-  private hostRequests = new Map<string, { session: string; answer: (a: Answer) => void }>();
+  private hostRequests = new Map<string, { session: string; resolve(data: unknown): void; reject(e: Error): void }>();
+  /** The host of each session, by `hostId`. */
+  private hosts = new Map<string, string>();
+  /** The messages that went out on the session's current connection. */
+  private sent = new Map<string, Set<string>>();
+  private delivering = new Set<string>();
+  /** Ends when the last piece of a picture has its answer. */
+  private lastPiece: Promise<unknown> = Promise.resolve();
+  /** The pictures read last, by their reference, the newest at the end. */
+  private pictures = new Map<string, Promise<PictureData>>();
 
   private install: string;
 
@@ -95,26 +112,26 @@ export class Client {
 
   hostOp(session: string, op: string, args: Record<string, unknown> = {}): Promise<unknown> {
     if (op === "send") throw new Error("A message goes through the outbox");
-    if (this.attachments.get(session) !== "live") throw new Error("This session is not connected");
+    if (this.attachments.get(session) !== "live") throw new ConnectionLost("This session is not connected");
     const id = `h${++this.nextId}`;
     return new Promise((resolve, reject) => {
-      const answer = (a: Answer) => (a.ok ? resolve(a.data) : reject(new Error(a.error)));
-      this.hostRequests.set(id, { session, answer });
+      this.hostRequests.set(id, { session, resolve, reject });
       this.toHost(session, { ...args, t: "req", id, op });
     });
   }
 
-  send(session: string, text: string): void {
-    if (Buffer.byteLength(JSON.stringify(text)) > MAX_TEXT_BYTES) throw new Error("This message is too large to send.");
-    const message = this.outbox.add(session, text);
-    if (this.attachments.get(session) === "live") this.deliver(session, message);
-    else this.settle();
+  send(session: string, message: Parameters<Api["send"]>[1]): void {
+    if (Buffer.byteLength(JSON.stringify(message.text)) > MAX_TEXT_BYTES)
+      throw new Error("This message is too large to send.");
+    this.outbox.add(session, message);
+    void this.deliver(session);
+    this.settle();
   }
 
   sendAgain(id: string): void {
     const message = this.outbox.renew(id);
-    if (message && this.attachments.get(message.session) === "live") this.deliver(message.session, message);
-    else this.settle();
+    if (message) void this.deliver(message.session);
+    this.settle();
   }
 
   discard(id: string): void {
@@ -248,8 +265,11 @@ export class Client {
     if (rec.t === "res") {
       const request = this.hostRequests.get(rec.id);
       this.hostRequests.delete(rec.id);
-      if (request) request.answer(rec);
-      else this.outbox.answered(rec.id, rec);
+      if (!request) {
+        this.outbox.answered(rec.id, rec);
+        void this.deliver(session); // the next message may have waited for this one
+      } else if (rec.ok) request.resolve(rec.data);
+      else request.reject(new Error(rec.error));
       this.settle();
       return;
     }
@@ -257,20 +277,120 @@ export class Client {
     this.emit({ type: "host", session, rec });
     if (rec.t !== "welcome") return;
     this.attachments.set(session, "live");
-    for (const message of this.outbox.waiting(session)) this.deliver(session, message);
+    this.hosts.set(session, hostId(rec.host));
+    this.sent.set(session, new Set());
+    void this.deliver(session);
     this.settle(); // the person may have selected another session meanwhile
   }
 
-  /** The host's answer has the message's ID. It answers a message that it has seen without a second look at it. */
-  private deliver(session: string, { id, text }: { id: string; text: string }): void {
-    this.toHost(session, { t: "req", id, op: "send", message: id, text });
+  /**
+   * Sends the session's messages in their order, each after its pictures. The host's answer has the message's ID. It
+   * answers a message that it has seen without a second look at it.
+   */
+  private async deliver(session: string): Promise<void> {
+    if (this.delivering.has(session)) return;
+    this.delivering.add(session);
+    while (this.attachments.get(session) === "live") {
+      const message = this.nextMessage(session);
+      if (!message) break;
+      const { id, text, followUp, pictures } = message;
+      try {
+        const images: string[] = [];
+        for (const picture of pictures ?? []) images.push(await this.upload(session, picture));
+        // Meanwhile, the connection may have ended, or the person may have discarded the message.
+        if (this.attachments.get(session) !== "live" || !this.outbox.messages.includes(message)) continue;
+        this.sent.get(session)?.add(id);
+        const mode = followUp ? { mode: "followUp" } : {};
+        this.toHost(session, { t: "req", id, op: "send", message: id, text, ...mode, images });
+      } catch (e) {
+        if (!(e instanceof ConnectionLost)) this.outbox.answered(id, { ok: false, error: (e as Error).message });
+      }
+    }
+    this.delivering.delete(session);
+    this.settle();
+  }
+
+  /** While the host reads the pictures of a message, one behind it could overtake it. So that one waits for the answer. */
+  private nextMessage(session: string): Message | undefined {
+    const sent = this.sent.get(session);
+    for (const message of this.outbox.waiting(session)) {
+      if (!sent?.has(message.id)) return message;
+      if (message.pictures?.length) return;
+    }
+  }
+
+  // ---------------------------------------------------------------- pictures
+
+  /**
+   * One piece of a picture is on its way at a time, over all sessions, so that the records of a run fit in between. Only
+   * the piece of a session that the app has just left can still come beside the next one.
+   */
+  private async piece<T>(session: string, op: string, args: Record<string, unknown>): Promise<T> {
+    const piece = this.lastPiece.then(() => this.hostOp(session, op, args));
+    this.lastPiece = piece.catch(() => {});
+    return (await piece) as T;
+  }
+
+  /** Returns the path that the picture has on the host's machine. */
+  private async upload(session: string, picture: Picture): Promise<string> {
+    if ("path" in picture) return picture.path;
+    const image = picture.file;
+    const { bytes: all } = this.outbox.picture(image);
+    let offset = 0;
+    for (;;) {
+      const data = all.toString("base64", offset, offset + PIECE_BYTES);
+      const args = { image, bytes: all.length, offset, data };
+      const { received, path } = await this.piece<{ received: number; path?: string }>(session, "upload_image", args);
+      if (path) return path;
+      offset = received;
+    }
+  }
+
+  /** Fails if the app has not kept the picture, and is not connected to the host that has it. */
+  picture(ref: PictureRef): Promise<PictureData> {
+    const key = JSON.stringify(ref);
+    const known = this.pictures.get(key);
+    const data = known ?? this.readPicture(ref);
+    this.pictures.delete(key);
+    this.pictures.set(key, data);
+    if (!known)
+      data.then(
+        () => this.forgetPictures(),
+        () => this.pictures.delete(key),
+      );
+    return data;
+  }
+
+  private async forgetPictures(): Promise<void> {
+    let bytes = 0;
+    for (const [key, data] of [...this.pictures].reverse()) {
+      bytes += (await data.catch(() => null))?.bytes.length ?? 0;
+      if (bytes > MAX_KEPT_BYTES) this.pictures.delete(key);
+    }
+  }
+
+  private async readPicture(ref: PictureRef): Promise<PictureData> {
+    if ("file" in ref) return this.outbox.picture(ref.file);
+    const which = "item" in ref ? { item: ref.item, index: Number(ref.index) } : { attachment: ref.attachment };
+    const parts: Buffer[] = [];
+    let offset = 0;
+    for (;;) {
+      type Piece = { data: string; bytes: number; type: string };
+      const piece = await this.piece<Piece>(ref.session, "read_image", { ...which, offset });
+      if ("host" in ref && this.hosts.get(ref.session) !== ref.host)
+        throw new Error("The host of this picture has ended");
+      const part = Buffer.from(piece.data, "base64");
+      parts.push(part);
+      offset += part.length;
+      if (offset >= piece.bytes || !part.length) return { type: piece.type, bytes: Buffer.concat(parts) };
+    }
   }
 
   private failHostRequests(session?: string): void {
     for (const [id, request] of this.hostRequests) {
       if (session !== undefined && request.session !== session) continue;
       this.hostRequests.delete(id);
-      request.answer({ ok: false, error: "The connection to the session ended" });
+      request.reject(new ConnectionLost("The connection to the session ended"));
     }
   }
 

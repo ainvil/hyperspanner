@@ -51,6 +51,19 @@ export function useChat(session: string): Chat {
   return useApp((s) => s.chats[session] ?? EMPTY);
 }
 
+export function chatOf(session: string): Chat {
+  return state.chats[session] ?? EMPTY;
+}
+
+/** Starts a session and shows it, unless `wanted` says that the person went on with something else. */
+export async function startSession(folder: string, wanted = () => true): Promise<void> {
+  if (state.connection.state !== "connected") throw new Error("The app is not connected to the machine.");
+  // With an ID of the app's own, a start that goes out twice makes one session.
+  const id = crypto.randomUUID();
+  await window.hyperspanner.sessionOp("start", id, folder);
+  if (wanted()) select(id);
+}
+
 const SELECTED = "selected session";
 
 export function listen(): void {

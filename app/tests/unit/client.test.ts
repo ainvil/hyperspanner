@@ -1,7 +1,9 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { PIECE_BYTES } from "../../../host/src/imagelimits.ts";
+import { PROTOCOL_VERSION } from "../../../host/src/version.ts";
 import { Client } from "../../src/main/client.ts";
 import type { LinkEvents } from "../../src/main/link.ts";
 import type { AppEvent, Message } from "../../src/shared/api.ts";
@@ -16,7 +18,7 @@ class Machine {
   got: Record<string, string[]> = { one: [], two: [] };
   running: Record<string, boolean> = { one: true, two: true };
   version = 1;
-  hostVersion = 1;
+  hostVersion = PROTOCOL_VERSION;
   up = false;
   private events: LinkEvents | undefined;
   private toApp: object[] = [];
@@ -24,6 +26,16 @@ class Machine {
   private attached = new Set<string>();
   private greeted = new Set<string>();
   private answers = new Map<string, object>();
+  /** The pictures that the hosts have, whole or in part, by session and name. */
+  private uploads = new Map<string, Buffer>();
+  /** The message with pictures that a host is reading, by session. */
+  private reading = new Map<string, string>();
+  /** The pieces of pictures without an answer in the app, with their sessions. */
+  private pieces = new Map<string, string>();
+  mostPieces = 0;
+  /** A picture of the timeline of session "one". */
+  picture = Buffer.alloc(0);
+  refusesPictures = false;
 
   link = (events: LinkEvents) => {
     this.events = events;
@@ -43,6 +55,8 @@ class Machine {
     this.toRunner = [];
     this.attached.clear();
     this.greeted.clear();
+    this.reading.clear();
+    this.pieces.clear();
     this.events?.down("cut");
   }
 
@@ -61,10 +75,19 @@ class Machine {
   /** Moves one record along. False if there is none. */
   step(fromApp: boolean): boolean {
     if (!fromApp) {
-      const rec = this.toApp.shift();
+      const rec = this.toApp.shift() as Rec | undefined;
+      if (rec?.session && rec.rec.t === "res") {
+        this.pieces.delete(rec.rec.id);
+        if (this.reading.get(rec.session) === rec.rec.id) this.reading.delete(rec.session);
+      }
       if (rec) this.events?.record(rec);
       return !!rec;
     }
+    for (const { session, rec } of this.toRunner)
+      if (rec.op === "upload_image" || rec.op === "read_image") this.pieces.set(rec.id, session);
+    this.mostPieces = Math.max(this.mostPieces, this.pieces.size);
+    // The app does not wait for the answer of a session that it has left, so there can be one for each.
+    if (new Set(this.pieces.values()).size < this.pieces.size) throw new Error("two pieces at a time");
     const line = this.toRunner.shift();
     if (line) line.session ? this.host(line.session, line.rec) : this.runner(line.rec);
     return !!line;
@@ -79,6 +102,7 @@ class Machine {
   }
 
   private host(session: string, rec: Rec): void {
+    if (!this.attached.has(session)) this.pieces.delete(rec.id); // it gets no answer
     if (!this.attached.has(session)) return void this.toApp.push({ rec: { t: "detached", session } });
     const reply = (r: object) => this.toApp.push({ session, rec: r });
     if (rec.t === "hello") {
@@ -92,10 +116,31 @@ class Machine {
       return void reply({ t: "snapshot", seq: 1, state: {}, items: [], hasOlder: false });
     }
     if (!this.greeted.has(session)) throw new Error("a request before hello");
+    if (rec.op === "upload_image") {
+      if (this.refusesPictures) return void reply({ t: "res", id: rec.id, ok: false, error: "Not a picture" });
+      const name = `${session} ${rec.image}`;
+      let have = this.uploads.get(name) ?? Buffer.alloc(0);
+      if (rec.offset === have.length) have = Buffer.concat([have, Buffer.from(rec.data, "base64")]);
+      this.uploads.set(name, have);
+      const whole = have.length === rec.bytes ? { path: name } : {};
+      return void reply({ t: "res", id: rec.id, ok: true, data: { received: have.length, ...whole } });
+    }
+    if (rec.op === "read_image") {
+      const data = this.picture.toString("base64", rec.offset, rec.offset + PIECE_BYTES);
+      return void reply({
+        t: "res",
+        id: rec.id,
+        ok: true,
+        data: { data, bytes: this.picture.length, type: "image/png" },
+      });
+    }
     if (rec.op !== "send") return void reply({ t: "res", id: rec.id, ok: true, data: { op: rec.op } });
     let answer = this.answers.get(rec.message);
     if (!answer) {
-      this.got[session]?.push(rec.text);
+      if (this.reading.has(session)) throw new Error("a message overtook the pictures of another");
+      if (rec.images.length) this.reading.set(session, rec.id);
+      const pictures = rec.images.map((path: string) => ` ${this.uploads.get(path)?.at(-1)}`);
+      this.got[session]?.push(`${rec.text}${rec.mode ? ` ${rec.mode}` : ""}${pictures.join("")}`);
       if (rec.text === "bad") answer = { ok: false, error: "Pi says no" };
       else answer = { ok: true, data: { disposition: rec.text === "lost" ? "unknown" : "started" } };
       this.answers.set(rec.message, answer);
@@ -146,8 +191,16 @@ test("random cuts, crashes, restarts of the app and changes of the session: pi g
       else if (what === 3) client.select(session());
       else if (what === 4) {
         const to = session();
-        sent[to]?.push(`${step}`);
-        client.send(to, `${step}`);
+        const followUp = below(3) === 0;
+        // Pictures of one to three pieces, which end in a byte that names them.
+        const pictures = Array.from({ length: below(4) ? 0 : 1 + below(2) }, (_, i) => {
+          const bytes = new Uint8Array(1 + below(3 * PIECE_BYTES));
+          bytes[bytes.length - 1] = (step + i) % 256;
+          return { type: "image/png", bytes };
+        });
+        const names = pictures.map((p) => ` ${p.bytes.at(-1)}`);
+        sent[to]?.push(`${step}${followUp ? " followUp" : ""}${names.join("")}`);
+        client.send(to, { text: `${step}`, followUp, pictures });
       } else if (what === 5) machine.end(session());
       else if (what === 6) {
         machine.running = { one: true, two: true };
@@ -165,6 +218,8 @@ test("random cuts, crashes, restarts of the app and changes of the session: pi g
     await settle();
     expect(outbox(), `seed ${seed}`).toEqual([]);
     expect(machine.got, `seed ${seed}`).toEqual(sent);
+    if (existsSync(join(dir, "outbox-pictures")))
+      expect(readdirSync(join(dir, "outbox-pictures")), `seed ${seed}`).toEqual([]);
     rmSync(file, { force: true });
   }
 });
@@ -173,8 +228,8 @@ test("a message that failed or may be lost stays until the person decides, and g
   const { machine, client, outbox, settle } = setUp();
   machine.connect();
   await settle();
-  client.send("one", "bad");
-  client.send("one", "lost");
+  client.send("one", { text: "bad" });
+  client.send("one", { text: "lost" });
   await settle();
   expect(outbox()).toMatchObject([{ state: "failed", error: "Pi says no" }, { state: "unknown" }]);
   machine.cut();
@@ -207,7 +262,7 @@ test("a request to the runner without an answer goes out again on the next conne
 
 test("a host of another version is named once, until it has ended", async () => {
   const { machine, client, events, settle } = setUp();
-  machine.hostVersion = 2;
+  machine.hostVersion = PROTOCOL_VERSION + 1;
   machine.connect();
   client.select("one");
   await settle();
@@ -215,7 +270,7 @@ test("a host of another version is named once, until it has ended", async () => 
   expect(refused()).toBe(1);
   machine.end("one");
   await settle();
-  machine.hostVersion = 1;
+  machine.hostVersion = PROTOCOL_VERSION;
   machine.running.one = true;
   machine.list();
   await settle();
@@ -226,7 +281,7 @@ test("a host of another version is named once, until it has ended", async () => 
 test("a runner of another version gets nothing", async () => {
   const { machine, client, events, settle } = setUp();
   machine.version = 2;
-  client.send("one", "hello");
+  client.send("one", { text: "hello" });
   machine.connect();
   await settle();
   expect(events).toContainEqual({
@@ -255,6 +310,45 @@ test("an outbox that cannot be read is put aside", () => {
 
 test("a message that the host would drop for its size is refused at once", () => {
   const { client, outbox } = setUp();
-  expect(() => client.send("one", "\n".repeat(5 * 1024 * 1024))).toThrow("too large");
+  expect(() => client.send("one", { text: "\n".repeat(5 * 1024 * 1024) })).toThrow("too large");
   expect(outbox()).toEqual([]);
+});
+
+test("a picture of the timeline comes in pieces, and is asked for once", async () => {
+  const { machine, client, settle } = setUp();
+  machine.picture = Buffer.from(Array.from({ length: 3 * PIECE_BYTES + 7 }, (_, i) => i % 251));
+  machine.connect();
+  client.select("one");
+  const ref = { session: "one", host: "1 1", item: "t1", index: "0" };
+  await expect(client.picture(ref)).rejects.toThrow("not connected");
+  await settle();
+  const second = { ...ref, index: "1" };
+  const [picture] = await Promise.all([client.picture(ref), client.picture(ref), client.picture(second), settle()]);
+  expect(picture.bytes.equals(machine.picture)).toBe(true);
+  expect(machine.mostPieces).toBe(1);
+  machine.cut();
+  expect((await client.picture(ref)).bytes.length).toBe(machine.picture.length);
+  machine.connect();
+  await settle();
+  // An item of another process can have the same ID.
+  const other = expect(client.picture({ ...ref, host: "2 2" })).rejects.toThrow("has ended");
+  await Promise.all([other, settle()]);
+});
+
+test("a picture that the host refuses fails its message, and the next one goes out", async () => {
+  const { machine, client, outbox, settle } = setUp();
+  expect(() =>
+    client.send("one", { text: "", pictures: [{ type: "image/tiff", bytes: new Uint8Array(1) }] }),
+  ).toThrow();
+  machine.refusesPictures = true;
+  machine.connect();
+  client.send("one", { text: "look", pictures: [{ type: "image/png", bytes: new Uint8Array(1) }] });
+  client.send("one", { text: "next" });
+  await settle();
+  expect(machine.got.one).toEqual(["next"]);
+  expect(outbox()).toMatchObject([{ text: "look", state: "failed", error: "Not a picture" }]);
+  machine.refusesPictures = false;
+  client.sendAgain(outbox()[0]?.id ?? "");
+  await settle();
+  expect(machine.got.one).toEqual(["next", "look 0"]);
 });

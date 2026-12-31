@@ -22,7 +22,7 @@ export function useTimeline(): Item[] {
 
 /** Sends a message, as the text box does. It waits in the timeline until the chat host has it. */
 export function sendMessage(session: string, text: string): Promise<void> {
-  return window.hyperspanner.send(session, text);
+  return window.hyperspanner.send(session, { text });
 }
 
 /** Any other operation of the chat host, such as `abort` or `set_model` (host/docs/protocol.md). */
