@@ -9,9 +9,12 @@ export type Command = { file: string; args: string[] };
  */
 const KEEP_ALIVE = ["-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2"];
 
+/** Over a connection that the person's SSH config shares between commands, only the first command's keep-alive counts. */
+const OWN_CONNECTION = ["-o", "ControlPath=none"];
+
 export function sshCommand(machine: string): Command {
   // BatchMode: nobody can answer a question of ssh's here.
-  const options = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", ...KEEP_ALIVE];
+  const options = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", ...KEEP_ALIVE, ...OWN_CONNECTION];
   return { file: "ssh", args: [...options, "--", machine, "~/.local/bin/hyperspanner-runner connect"] };
 }
 
