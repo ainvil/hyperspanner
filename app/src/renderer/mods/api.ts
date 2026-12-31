@@ -30,7 +30,7 @@ export type Hyperspanner = {
 
 /**
  * Draws the calls of one of pi's tools.
- * A mod's card wins over the app's own for the same tool, and the mod loaded last wins over other mods.
+ * A mod's card wins over the app's own for the same tool. Of two mods, the one whose folder's name comes last wins.
  */
 export type ToolCard = {
   /** The tool's name, in any case, such as `bash` or `mcp__figma__get_file`. `*`: each tool that no card names. */
@@ -39,7 +39,10 @@ export type ToolCard = {
   Card: ComponentType<{ item: ToolItem }>;
 };
 
-/** Shows to the right of the chat. */
+/**
+ * Shows to the right of the chat, under a tab with the title. `id`: another one for each panel of the mod.
+ * The app mounts it only while it shows, also while no session is on screen.
+ */
 export type Panel = { id: string; title: string; Panel: ComponentType };
 
 /** Runs from the slash menu, or with its key. */

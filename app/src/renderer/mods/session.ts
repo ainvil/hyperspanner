@@ -20,12 +20,26 @@ export function useTimeline(): Item[] {
   return useApp((s) => (s.chats[s.selected ?? ""] ?? EMPTY).items);
 }
 
+/**
+ * Gives an error the place of the call, since it comes from the main process. If the mod does not catch it, the app
+ * finds the mod by that place.
+ */
+async function fromHere<T>(run: () => Promise<T>): Promise<T> {
+  const here = new Error();
+  try {
+    return await run();
+  } catch (e) {
+    const { message } = e as Error;
+    throw Object.assign(new Error(message, { cause: e }), { stack: here.stack?.replace("Error", `Error: ${message}`) });
+  }
+}
+
 /** Sends a message, as the text box does. It waits in the timeline until the chat host has it. */
 export function sendMessage(session: string, text: string): Promise<void> {
-  return window.hyperspanner.send(session, text);
+  return fromHere(() => window.hyperspanner.send(session, text));
 }
 
 /** Any other operation of the chat host, such as `abort` or `set_model` (host/docs/protocol.md). */
 export function request(session: string, op: string, args?: Record<string, unknown>): Promise<unknown> {
-  return window.hyperspanner.hostOp(session, op, args);
+  return fromHere(() => window.hyperspanner.hostOp(session, op, args));
 }

@@ -64,7 +64,6 @@ else {
     window.focus();
   });
   void app.whenReady().then(() => {
-    servePage();
     const folder = app.getPath("userData");
     const file = join(folder, "settings.json");
     let client: Client | null = null;
@@ -75,6 +74,10 @@ else {
     } catch (e) {
       problem = (e as Error).message;
     }
+    servePage(async (mod, hash) => {
+      if (!client) throw new Error("No machine is set up");
+      return client.modCode(mod, hash);
+    });
     serve(client, { state: "no-machine", file, problem });
     if (client?.outbox.unreadable)
       dialog.showErrorBox(

@@ -1,8 +1,9 @@
 // What the window shows. The main process sends the changes, and the functions here ask it for more.
 
-import { useSyncExternalStore } from "react";
 import type { Api, AppEvent, Connection, Item, Message, Session } from "../shared/api.ts";
 import { addOlder, applyRecord, type Chat, EMPTY } from "./chat.ts";
+import { ModLoader } from "./mods/loader.ts";
+import { createState } from "./state.ts";
 
 declare global {
   interface Window {
@@ -22,30 +23,19 @@ export type State = {
   toasts: Toast[];
 };
 
-let state: State = {
+const state = createState<State>({
   connection: { state: "connecting", error: null },
   sessions: null,
   messages: [],
   chats: {},
   selected: null,
   toasts: [],
-};
-const listeners = new Set<() => void>();
+});
 
-function set(patch: Partial<State>): void {
-  state = { ...state, ...patch };
-  for (const listener of listeners) listener();
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
+const set = (patch: Partial<State>) => state.set({ ...state.get(), ...patch });
 
 /** The function `pick` has to return the same value while nothing has changed: a part of the state, not a new object. */
-export function useApp<T>(pick: (state: State) => T): T {
-  return useSyncExternalStore(subscribe, () => pick(state));
-}
+export const useApp = state.use;
 
 export function useChat(session: string): Chat {
   return useApp((s) => s.chats[session] ?? EMPTY);
@@ -53,7 +43,11 @@ export function useChat(session: string): Chat {
 
 const SELECTED = "selected session";
 
+const mods = new ModLoader((url) => import(/* @vite-ignore */ url));
+
 export function listen(): void {
+  window.addEventListener("error", (e) => mods.uncaught(e.error, e.filename));
+  window.addEventListener("unhandledrejection", (e) => mods.uncaught(e.reason));
   window.hyperspanner.onEvent(receive);
   void window.hyperspanner.ready();
   select(localStorage.getItem(SELECTED));
@@ -67,11 +61,14 @@ function receive(event: AppEvent): void {
     case "messages":
       set({ messages: event.messages });
       break;
+    case "mods":
+      mods.update(event.mods);
+      break;
     case "sessions":
       set({ sessions: event.sessions });
       break;
     case "unreachable":
-      setChat(event.session, { ...(state.chats[event.session] ?? EMPTY), unreachable: event.error });
+      setChat(event.session, { ...(state.get().chats[event.session] ?? EMPTY), unreachable: event.error });
       break;
     case "host": {
       const { session, rec } = event;
@@ -79,7 +76,7 @@ function receive(event: AppEvent): void {
         toast(rec.level, rec.text);
         break;
       }
-      const chat = applyRecord(state.chats[session] ?? EMPTY, rec);
+      const chat = applyRecord(state.get().chats[session] ?? EMPTY, rec);
       if (chat) setChat(session, chat);
       else void window.hyperspanner.resync(session);
     }
@@ -87,7 +84,7 @@ function receive(event: AppEvent): void {
 }
 
 function setChat(session: string, chat: Chat): void {
-  set({ chats: { ...state.chats, [session]: chat } });
+  set({ chats: { ...state.get().chats, [session]: chat } });
 }
 
 export function select(session: string | null): void {
@@ -102,8 +99,8 @@ let toasts = 0;
 
 export function toast(level: Toast["level"], text: string): void {
   const id = ++toasts;
-  set({ toasts: [...state.toasts, { id, level, text }] });
-  setTimeout(() => set({ toasts: state.toasts.filter((t) => t.id !== id) }), TOAST_MS);
+  set({ toasts: [...state.get().toasts, { id, level, text }] });
+  setTimeout(() => set({ toasts: state.get().toasts.filter((t) => t.id !== id) }), TOAST_MS);
 }
 
 /** Shows why something that the person asked for did not work. */
@@ -114,7 +111,7 @@ export function report(e: unknown): void {
 const loading = new Set<string>();
 
 export async function loadOlder(session: string): Promise<void> {
-  const chat = state.chats[session];
+  const chat = state.get().chats[session];
   const before = chat?.items[0]?.id;
   if (!before || !chat.hasOlder || chat.behind || loading.has(session)) return;
   loading.add(session);
@@ -123,7 +120,7 @@ export async function loadOlder(session: string): Promise<void> {
       items: Item[];
       hasOlder: boolean;
     };
-    const now = state.chats[session];
+    const now = state.get().chats[session];
     if (now && now.host === chat.host) setChat(session, addOlder(now, before, page));
   } catch {
     // The connection ended. The list asks again when the person scrolls there again.

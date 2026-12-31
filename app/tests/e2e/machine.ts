@@ -38,8 +38,15 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     execFileSync("systemd-run", [...service, ...env, "--", runnerProgram(), ...serve, ...programs]);
   }
 
-  /** Opens the app, on the same settings each time. `page`: the address of another page for its window. */
-  async open(page?: string): Promise<Page> {
+  /** Saves files of the mod in this folder. */
+  writeMod(folder: string, files: Record<string, string>): void {
+    const dir = join(this.home, ".config/hyperspanner/mods", folder);
+    mkdirSync(dir, { recursive: true });
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+  }
+
+  /** Opens the app, on the same settings each time. */
+  async open(): Promise<Page> {
     const connect = [process.execPath, join(import.meta.dirname, "network.ts"), this.home, runnerProgram()];
     const app = await electron.launch({
       args: [APP, "--no-sandbox", "--disable-gpu", `--user-data-dir=${join(this.home, "app")}`],
@@ -47,7 +54,6 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
         ...(process.env as Record<string, string>),
         HOME: this.home,
         HYPERSPANNER_CONNECT: `${connect.join(" ")} connect --state-dir ${this.state}`,
-        ...(page && { ELECTRON_RENDERER_URL: page }),
       },
     });
     this.apps.push(app);
