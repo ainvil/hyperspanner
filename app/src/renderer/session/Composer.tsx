@@ -57,7 +57,7 @@ export function Composer({ session }: { session: string }) {
       SendKeys.configure({ session }),
     ],
     content: toDoc(draftOf(session).text),
-    autofocus: "end",
+    autofocus: state?.dialog && !draftOf(session).text ? false : "end", // the question takes the keyboard
     editorProps: { attributes: { class: "composer-text", role: "textbox", "aria-label": "Message" } },
     onUpdate: ({ editor }) => {
       draftOf(session).text = textOf(editor);

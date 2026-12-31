@@ -95,7 +95,7 @@ Behaviour that mirrors Pi 1.5:
   "compactMs": 150,
   "compactError": "Nothing to compact (session too small)",  // every compact fails with this error
   "compactReplyDelayMs": 0,                 // wait ms (scaled) after a cancelled or failed compaction's compaction_end before the error reply
-  "cost": 0.0123
+  "cost": 0.0123                            // of the whole session; the sum over its messages if absent
 }
 ```
 
