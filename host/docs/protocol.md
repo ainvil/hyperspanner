@@ -345,6 +345,33 @@ For another session, the client has another host started.
 The host sends every other text with a leading slash to Pi, which knows the commands of extensions, prompts and skills.
 To sign in to a provider, the person runs `pi` in a terminal, and then `/reload` in the chat.
 
+## The command `sessions`
+
+The runner lists and searches all of Pi's saved sessions through `node host/src/main.ts sessions`, which has no chat.
+It reads requests from its input and writes the answers to its output, one JSON record per line.
+It ends when its input ends.
+
+```jsonc
+{"id":1,"query":"parser tests","refresh":true}
+{"id":1,"ok":true,"data":{"sessions":[SavedSession, …],"total":2600,"loading":null}}   // or {"ok":false,"error":"text"}
+```
+
+- Both `query` and `refresh` are optional, and work as in the op `sessions` with the scope `all`.
+  A new request ends a search that still runs, and that one fails.
+- The list `sessions` has at most 200 rows, and `total` says how many sessions were found.
+- The field `loading` is as in the op `sessions`.
+
+```ts
+type SavedSession = {
+  path: string; // Pi's file
+  name: string | null;
+  firstMessage: string; // its first 200 characters
+  modified: number; // ms
+  cwd: string | null; // the folder that the session ran in
+  match?: { text: string; hit?: true }[]; // the piece of a message that the search found; `hit` marks its words
+};
+```
+
 ## Files in the state folder
 
 ### Registry
@@ -395,6 +422,7 @@ The name and the format are those of [pi-chat](https://github.com/ainvil/pi-chat
 
 - If another live process has the lock, the host does not start Pi, and `phase` is `conflict`.
   The field `conflict` names the process, and the chat and terminal if the lock does.
+  The client shows it to the person.
   The person ends the other program, and the client then sends `resume`.
 - If the host cannot write the lock, `phase` is `error`.
 - An extension's command can put Pi on another session.

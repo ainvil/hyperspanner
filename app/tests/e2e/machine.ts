@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test as base, type ElectronApplication, _electron as electron, type Page } from "@playwright/test";
+import { piSession, text } from "../../../host/tests/pi-session.ts";
 
 const APP = join(import.meta.dirname, "../..");
 const HOST = join(APP, "../host");
@@ -36,6 +37,16 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     const service = ["--user", "--collect", "--quiet", `--unit=${this.unit}`];
     const env = [`--setenv=HOME=${this.home}`, "--setenv=SHELL=/bin/bash"];
     execFileSync("systemd-run", [...service, ...env, "--", runnerProgram(), ...serve, ...programs]);
+  }
+
+  /** Writes a session file as pi does, last changed at `time`, and returns its path. The texts are the person's and pi's in turn. */
+  savedSession(name: string, folder: string, time: string, texts: string[], title?: string): string {
+    const dir = join(this.home, "pi/sessions", `--${folder.slice(1).replaceAll("/", "-")}--`);
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `${name}.jsonl`);
+    const messages = texts.map((t, i) => text(i % 2 ? "assistant" : "user", t));
+    piSession(file, folder, time, messages, title);
+    return file;
   }
 
   /** Saves files of the mod in this folder. */

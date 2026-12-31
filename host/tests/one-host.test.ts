@@ -298,11 +298,9 @@ test("one host per chat: a host whose claim somebody deleted still runs the chat
     b = await new Host({ name: "no-claim-new", dir, chat, session }).start();
     await b.client.waitFor((x) => x.state.phase === "conflict", 10_000, "conflict");
     assert.deepEqual(b.client.state.conflict, { chat, terminal: null, pid: old.proc.pid });
-    assert.ok(
-      b.client.items.some(
-        (i) => i.kind === "notice" && i.text.includes(`second host of this chat (pid ${old.proc.pid})`),
-      ),
-      "a notice names the other host",
+    await assert.rejects(
+      b.client.req("send", { text: "hello" }),
+      new RegExp(`second host of this chat \\(pid ${old.proc.pid}\\)`),
     );
     assert.equal(readLock(session)?.pid, old.proc.pid, "the old host keeps the session");
     assert.deepEqual(agents(join(dir, "pi-commands.jsonl")).slice(before), [], "the new host started no agent");

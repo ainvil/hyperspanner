@@ -387,6 +387,30 @@ test("the sample button changes the text box, and goes with the mod", async ({ m
   await expect(other).toHaveCount(0);
   await send(page, "Still here");
   await expect.poll(() => m.prompts()).toEqual([PLAN, "Still here"]);
+
+  // The keyboard goes where the button's code puts it, also with a new text in the text box.
+  m.writeMod("plan-first", {
+    "index.tsx": `import { togglePanel } from "hyperspanner";
+    export default (app) => {
+      app.addPanel({ id: "p", title: "Plans", Panel: () => "No plan" });
+      app.addComposerButton({ id: "plan", label: "Plans", Icon: () => "P", run(composer) {
+        composer.setText(composer.text + "x");
+        togglePanel();
+      } });
+    };`,
+  });
+  await expect(panel(page)).toHaveText("No plan");
+  const twoFrames = () =>
+    page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await textBox(page).focus();
+  await page.getByRole("button", { name: "Plans" }).click();
+  await expect(panel(page)).toHaveCount(0);
+  await twoFrames();
+  await expect(textBox(page)).toBeFocused();
+  await page.getByRole("button", { name: "Plans" }).click();
+  await twoFrames();
+  await expect(page.getByRole("tab", { name: "Plans" })).toBeFocused();
+  await expect(textBox(page)).toHaveText("xx");
   m.removeMod("plan-first");
   await expect(problem).toHaveCount(0);
 });

@@ -143,8 +143,13 @@ export function Composer({ session }: { session: Session }) {
     const { text } = draftOf(id); // it can be newer than the one on screen
     if (!editor || textOf(editor) === text) return;
     editor.commands.setContent(toDoc(text), { emitUpdate: true });
-    // The button that the person pressed may be gone, such as the one of a queued message.
-    if (editor.isFocused || document.activeElement === document.body) editor.commands.focus("end");
+    if (editor.isFocused) {
+      // Not `focus`, which acts a frame later: it would take the keyboard from a dialog that a command has just opened.
+      const end = editor.state.doc.content.size - 1;
+      editor.chain().setTextSelection(end).scrollIntoView().run();
+    } else if (document.activeElement === document.body) {
+      editor.commands.focus("end"); // the button that the person pressed is gone, such as the one of a queued message
+    }
   }, [editor, id, draft.text]);
 
   const option = commands.length ? optionId(index) : null;

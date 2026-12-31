@@ -195,6 +195,7 @@ The hooks work in components only, and the other functions anywhere.
 | `sendMessage(session, text)` | Sends a message, as the text box does                                                |
 | `request(session, op, args)` | Any other operation of the [chat host](../../host/docs/protocol.md), such as `abort` |
 | `startSession(folder)`       | Starts a session in this folder, and shows it                                        |
+| `openSavedSessions()`        | Opens the list of all of pi's sessions, to search and choose one                     |
 | `openPicker(picker)`         | Opens the picker `"model"` or `"thinking"`. Returns false if it is not on screen     |
 | `togglePanel()`              | Shows or hides the panels. Returns false if there are none                           |
 | `showToast(level, text)`     | Shows a message for a few seconds. The level is `"info"`, `"warning"` or `"error"`   |

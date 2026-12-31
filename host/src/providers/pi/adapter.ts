@@ -7,7 +7,6 @@ import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync }
 import { basename, dirname, join, resolve } from "node:path";
 import { Minimatch } from "minimatch";
 import lockfile from "proper-lockfile";
-import { jsonlFiles } from "../../jsonl.ts";
 import { EXTENSION_SENDER } from "../../sender.ts";
 import { newId } from "../../timeline.ts";
 import type {
@@ -34,7 +33,7 @@ import { AgentError } from "../types.ts";
 import { contentText, countImages, echoText, imageBlocks, resultImages, resultText, summaryText } from "./content.ts";
 import type { Oversized, PiRecord } from "./rpc.ts";
 import { PiProcess } from "./rpc.ts";
-import { agentDir, describeSession, sessionDirs, tilde } from "./sessions.ts";
+import { agentDir, sessionSource, tilde } from "./sessions.ts";
 import { expandSkills, PiSkillFiles, piSkillBlock, userText } from "./skill.ts";
 
 type Rec = Record<string, any>;
@@ -1091,16 +1090,9 @@ export class PiAdapter {
     }
   }
 
-  /**
-   * /resume's sessions: as Pi's own picker (Tab for `all`), plus the current session's
-   * folder (a --session given by path). The core keeps only this folder's for `cwd`, by
-   * `SessionInfo.cwd` (a --session-dir holds every folder's).
-   */
-  readonly sessions: SessionSource = {
-    files: (current, scope) =>
-      jsonlFiles([...sessionDirs(this.opts.cwd, this.opts.args, scope), ...(current ? [dirname(current)] : [])]),
-    describe: describeSession,
-  };
+  get sessions(): SessionSource {
+    return sessionSource(this.opts.cwd, this.opts.args);
+  }
 
   listModels() {
     return this.modelsWithFavorites();

@@ -37,6 +37,7 @@ type session struct {
 	Folder  string    `json:"folder"`
 	Open    bool      `json:"open"`
 	Created time.Time `json:"created"`
+	File    string    `json:"file,omitempty"` // the agent's file, if the session began as a saved one
 }
 
 // entry is a session as the apps see it.
@@ -47,6 +48,7 @@ type entry struct {
 	Running bool    `json:"running"`
 	Title   *string `json:"title"`
 	Phase   *string `json:"phase"`
+	File    *string `json:"file"`
 	Asks    bool    `json:"asks"`
 }
 
@@ -180,7 +182,10 @@ func (r *Runner) refresh() {
 	entries := make([]entry, len(sessions))
 	for i, s := range sessions {
 		h, running := r.readHost(s.ID)
-		entries[i] = entry{ID: s.ID, Folder: s.Folder, Open: s.Open, Running: running, Title: h.Title}
+		entries[i] = entry{ID: s.ID, Folder: s.Folder, Open: s.Open, Running: running, Title: h.Title, File: h.SessionFile}
+		if h.SessionFile == nil && s.File != "" {
+			entries[i].File = &s.File
+		}
 		if running {
 			entries[i].Phase = h.Phase
 			entries[i].Asks = h.Asks
@@ -265,11 +270,12 @@ func (r *Runner) lock(id string) (unlock func()) {
 var validID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
 
 // start makes a session and starts its host.
+// If file is not empty, the session goes on in that file of the agent's.
 // The app sends it again if it got no answer.
 // A repeat makes no second session, and leaves a closed one closed.
 // It starts the host of an open one if none runs, since the first start may have been cut off by
 // the runner's end.
-func (r *Runner) start(id, folder string) error {
+func (r *Runner) start(id, folder, file string) error {
 	folder, err := absFolder(folder)
 	if err != nil {
 		return err
@@ -287,14 +293,19 @@ func (r *Runner) start(id, folder string) error {
 	if err := checkFolder(folder); err != nil {
 		return err
 	}
+	if file != "" {
+		if _, err := os.Stat(file); err != nil {
+			return fmt.Errorf("could not read the saved session: %w", err)
+		}
+	}
 	if _, err := os.Stat(r.hostFilePath(id)); err == nil {
 		return errors.New("the new session has the ID of a chat that the runner did not start")
 	}
-	s := session{ID: id, Folder: folder, Open: true, Created: time.Now().UTC()}
+	s := session{ID: id, Folder: folder, Open: true, Created: time.Now().UTC(), File: file}
 	if err := r.put(s); err != nil {
 		return err
 	}
-	if err := r.startHost(id, folder); err != nil {
+	if err := r.startHost(s); err != nil {
 		return errors.Join(err, r.forget(id))
 	}
 	return nil
@@ -321,7 +332,7 @@ func (r *Runner) ensureHost(s session) error {
 	if _, running := r.readHost(s.ID); running {
 		return nil
 	}
-	return r.startHost(s.ID, s.Folder)
+	return r.startHost(s)
 }
 
 func (r *Runner) close(id string) error {

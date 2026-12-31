@@ -163,9 +163,8 @@ test("the slash menu runs commands of pi and of the app, and /new leaves the ses
   const page = await m.open();
   await startSession(page);
   await box(page).press("/");
-  await expect(options(page)).toContainText(["/new", "/clear", "/copy", "/model", "/thinking", "/compact"]);
+  await expect(options(page)).toContainText(["/new", "/clear", "/resume", "/copy", "/model", "/thinking", "/compact"]);
   await expect(options(page)).toContainText(["/greet", "/skill:review"]);
-  await expect(options(page).filter({ hasText: /^\/resume/ })).toHaveCount(0);
   await page.keyboard.type("rev"); // it is not at the start of the name
   await expect(options(page)).toHaveText([/^\/skill:review/]);
   await page.keyboard.press("Tab");

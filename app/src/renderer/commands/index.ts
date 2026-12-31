@@ -3,6 +3,7 @@
 import {
   type Hyperspanner,
   openPicker,
+  openSavedSessions,
   type Session,
   showToast,
   startSession,
@@ -13,6 +14,7 @@ import {
 export default function commands(app: Hyperspanner): void {
   app.addCommand({ name: "new", description: "Start a new session in this folder", run: newSession });
   app.addCommand({ name: "clear", description: "Start a new session in this folder, as /new does", run: newSession });
+  app.addCommand({ name: "resume", description: "Open another of pi's sessions", run: openSavedSessions });
   app.addCommand({ name: "copy", description: "Copy pi's last answer", run: copyAnswer });
   app.addCommand({ name: "model", description: "Choose the model", run: chooseModel });
   app.addCommand({ name: "thinking", description: "Choose the thinking level", run: chooseThinking });

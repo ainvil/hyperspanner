@@ -42,9 +42,19 @@ test("the menu has the commands that the app can run, then those of the host and
     command("skill:new-page", "skill", "host"),
   ]);
   const names = (typed: string) => matching(all, typed).map((c) => c.name);
-  expect(names("")).toEqual(["new", "clear", "copy", "model", "thinking", "panel", "compact", "skill:new-page"]);
+  expect(names("")).toEqual([
+    "new",
+    "clear",
+    "resume",
+    "copy",
+    "model",
+    "thinking",
+    "panel",
+    "compact",
+    "skill:new-page",
+  ]);
   expect(names("NEW")).toEqual(["new", "skill:new-page"]);
-  expect(names("resume")).toEqual([]);
+  expect(names("resume")).toEqual(["resume"]);
   const templates = ["review-pr", "review", "pre-review"].map((name) => ({ name, description: "" }));
   expect(matching(templates, "review").map((c) => c.name)).toEqual(["review", "review-pr", "pre-review"]);
   expect(["/", "/co", "/co ", "co", "a /co", "/co\n"].map(typedCommand)).toEqual(["", "co", null, null, null, null]);

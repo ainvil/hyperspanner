@@ -54,6 +54,11 @@ export function startSession(folder: string): Promise<void> {
   return fromHere(() => store.startSession(folder));
 }
 
+/** Opens the list of all of pi's sessions on the machine, where the person can search and choose one. */
+export function openSavedSessions(): void {
+  store.setResuming(true);
+}
+
 /** Shows a short message for a few seconds. */
 export function showToast(level: "info" | "warning" | "error", text: string): void {
   store.toast(level, String(text));
