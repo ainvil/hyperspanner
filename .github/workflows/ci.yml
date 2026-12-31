@@ -105,3 +105,98 @@ jobs:
           PI_BIN: ${{ env.REAL_PI }}/.bin/pi
           PI_SUBAGENTS: ${{ env.REAL_PI }}/@tintinweb/pi-subagents
           PI_PROCESSES: ${{ env.REAL_PI }}/@aliou/pi-processes
+
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci --ignore-scripts
+
+      - name: Install and update the runner and the chat host in a container
+        run: npm run test:linux --workspace @hyperspanner/install
+
+      - name: Build
+        run: install/build-linux.sh "$(git rev-parse --short=12 HEAD)" release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: release
+
+  mac:
+    needs: install # its test takes the installer and the archive for Linux
+    runs-on: macos-15 # Apple silicon
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5 # the test builds the runner
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci --ignore-scripts
+
+      - name: Build
+        run: install/build-mac.sh "$(git rev-parse --short=12 HEAD)" release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-mac
+          path: release
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-linux
+          path: release
+
+      - name: Install, update and open the app
+        run: RELEASE="$PWD/release" npm run test:mac --workspace @hyperspanner/install
+
+  publish:
+    needs: [go, app, node, install, mac]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: publish
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+
+      # The files have the version in their names, so an install.sh never gets the files of another version.
+      - name: Replace the pre-release
+        run: |
+          if [ "$(gh api "repos/$GH_REPO/compare/rolling...$GITHUB_SHA" --jq .status)" = behind ]; then
+            echo "A newer commit is already published."
+            exit 0
+          fi
+          if gh release view rolling >/dev/null; then gh release delete rolling --cleanup-tag --yes; fi
+          gh release create rolling release/* --prerelease --target "$GITHUB_SHA" --title "Newest build of main" \
+            --notes "Built from $GITHUB_SHA. The README says how to install and update. The next merge to \`main\` replaces this pre-release."

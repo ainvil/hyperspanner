@@ -79,6 +79,8 @@ pre {
   margin: 0;
   background: var(--raised);
   border-radius: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   user-select: all;
 }
 
