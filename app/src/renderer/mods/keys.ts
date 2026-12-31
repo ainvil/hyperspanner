@@ -20,6 +20,8 @@ export function parseKey(text: string): string {
   const modifiers = parts.map((part) => MODIFIERS[part.toLowerCase()]);
   if (!key || !modifiers.every((m) => m !== undefined))
     throw new Error(`"${text}" is not a key such as "Mod+Shift+K" or "F5"`);
+  if (modifiers.length === 1 && modifiers[0] === MODIFIERS.mod && "ACVX".includes(key))
+    throw new Error(`the key "${text}" is for selecting and copying text`);
   // The person could not type with it.
   if (!FUNCTION_KEYS.includes(key) && modifiers.every((m) => m === "Shift"))
     throw new Error(`the key "${text}" needs Mod, Ctrl or Alt`);
@@ -30,9 +32,11 @@ export function parseKey(text: string): string {
 export function pressedKey(e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">) {
   const held = { Ctrl: e.ctrlKey, Alt: e.altKey, Shift: e.shiftKey, Meta: e.metaKey };
   const modifiers = ORDER.filter((m) => held[m as keyof typeof held]);
-  // With Alt or Shift, a letter or a digit can type another character, such as ˚ or !.
-  const [, place] = /^(?:Key|Digit)(.)$/.exec(e.code) ?? [];
-  const key = /^[a-z0-9]$/i.test(e.key) ? e.key.toUpperCase() : (place ?? (e.key === " " ? "Space" : e.key));
+  // The key's place counts where it types something else: a digit with Shift, a letter with Alt or on a keyboard of
+  // another script. On a Dvorak keyboard, the place of a comma is that of another keyboard's letter.
+  const [, digit] = /^Digit(.)$/.exec(e.code) ?? [];
+  const [, letter] = (e.altKey || !/^[ -~]+$/.test(e.key) ? /^Key(.)$/ : /^$/).exec(e.code) ?? [];
+  const key = /^[a-z0-9]$/i.test(e.key) ? e.key.toUpperCase() : (digit ?? letter ?? (e.key === " " ? "Space" : e.key));
   return joined(modifiers, key);
 }
 

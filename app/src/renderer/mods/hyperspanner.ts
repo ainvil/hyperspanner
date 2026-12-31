@@ -5,15 +5,15 @@ export { Code } from "../components/Code.tsx";
 export { Diff, DiffCounts } from "../components/Diff.tsx";
 export { Markdown } from "../components/Markdown.tsx";
 export { Output, useFullOutput } from "../components/Output.tsx";
+export { togglePanel } from "../panel/layout.ts";
+export { openPicker } from "../session/pickers.ts";
 export type * from "./api.ts";
 export {
-  openPicker,
   request,
   sendMessage,
   showToast,
   startSession,
   timelineOf,
-  togglePanel,
   useSession,
   useSessionState,
   useTimeline,

@@ -10,7 +10,7 @@ import { runCommand } from "../mods/run.ts";
 import { report, useChat } from "../store.ts";
 import { CommandMenu, MENU_ID, optionId } from "./CommandMenu.tsx";
 import { ComposerButtons } from "./ComposerButtons.tsx";
-import { commandsOf, type MenuCommand, matching, ownCommand, typedCommand } from "./commands.ts";
+import { calledCommand, commandsOf, type MenuCommand, matching, typedCommand } from "./commands.ts";
 import { changeDraft, draftOf, isEmpty, useDraft, withMore, withReturned } from "./drafts.ts";
 import { addPictures, picturesAdded, removePicture, tooMuch } from "./pictures.ts";
 import { queueRows, takeBack } from "./Queue.tsx";
@@ -30,11 +30,11 @@ async function sendDraft(session: Session, followUp: boolean): Promise<void> {
   await picturesAdded(session.id);
   const { text, pictures } = draftOf(session.id);
   if (isEmpty(draftOf(session.id))) return;
-  const own = ownCommand(text, activeCommands());
-  if (own?.args) return report(`Nothing can follow /${own.command.added.value.name}.`);
-  if (own) {
+  const called = calledCommand(text, activeCommands());
+  if (called?.args) return report(`Nothing can follow /${called.command.added.value.name}.`);
+  if (called) {
     changeDraft(session.id, { text: "" }); // the pictures wait for a message
-    return runCommand(own.command, session);
+    return runCommand(called.command, session);
   }
   const problem = tooMuch(pictures);
   if (problem) return report(problem);
@@ -62,9 +62,9 @@ export function Composer({ session }: { session: Session }) {
   /** The text at which the person closed the menu: it stays closed for what begins with that. */
   const [closedAt, setClosedAt] = useState<string | null>(null);
   const [choice, setChoice] = useState({ typed: "", index: 0 });
-  const own = useCommands();
+  const active = useCommands();
   const typed = closedAt !== null ? null : typedCommand(draft.text);
-  const commands = typed === null ? [] : matching(commandsOf(own, state?.commands ?? []), typed);
+  const commands = typed === null ? [] : matching(commandsOf(active, state?.commands ?? []), typed);
   const index = choice.typed === typed ? Math.min(choice.index, commands.length - 1) : 0;
   const choose = (i: number) => setChoice({ typed: typed ?? "", index: (i + commands.length) % commands.length });
 
@@ -203,7 +203,7 @@ export function Composer({ session }: { session: Session }) {
       )}
       <div className="composer-row">
         <EditorContent editor={editor} className="composer-editor" />
-        <ComposerButtons session={session} onRun={() => editor?.commands.focus()} />
+        <ComposerButtons session={session} />
         {working && (
           <button type="button" className="button" onClick={stop}>
             Stop <Key name="Esc" />

@@ -116,11 +116,14 @@ test("a key is found whatever character it types", () => {
   expect(press("!", "Digit1", "shiftKey", "altKey")).toBe(parseKey("Alt+Shift+1"));
   expect(press("л", "KeyK", "ctrlKey")).toBe(parseKey("Ctrl+K")); // a Russian keyboard
   expect(press("t", "KeyK", "ctrlKey")).toBe(parseKey("Ctrl+T")); // Dvorak
+  expect(press(";", "KeyZ", "ctrlKey")).not.toBe(parseKey("Ctrl+Z"));
+  expect(press("Dead", "KeyE", "altKey")).toBe(parseKey("Alt+E"));
   expect(press(" ", "Space", "ctrlKey")).toBe(parseKey("Ctrl+Space"));
   expect(press("F5", "F5")).toBe(parseKey("f5"));
   expect(press("k", "KeyK")).not.toBe(parseKey("Ctrl+K"));
   for (const wrong of ["", "Mod+", "Hyper+K", "Mod+ä", "Mod+K+L", "Escape"])
     expect(() => parseKey(wrong)).toThrow("is not a key such as");
+  expect(() => parseKey("Mod+C")).toThrow("is for selecting and copying text");
   expect(() => parseKey("Shift+K")).toThrow("needs Mod, Ctrl or Alt");
 });
 

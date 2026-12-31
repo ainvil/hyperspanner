@@ -120,6 +120,7 @@ export default function dusk(app: Hyperspanner) {
 
 The person runs it with `/commit`, or with its key.
 A key needs `Mod`, `Ctrl` or `Alt`, except for `F1` to `F12`.
+`Mod` with A, C, V or X is not possible, since these keys select and copy text.
 The text box keeps the keys that it uses itself, such as `Mod+Z`.
 
 ```tsx

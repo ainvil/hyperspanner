@@ -46,7 +46,7 @@ export function showNew(panels: Added<Panel>[]): void {
   if (added[0]) setLayout({ open: true, selected: added[0], known: [...known, ...added] });
 }
 
-/** Returns false if there is no panel. */
+/** Shows the panels to the right of the chat, or hides them. Returns false if there are none. */
 export function togglePanel(): boolean {
   if (!hasPanels()) return false;
   if (layout.get().open) hidePanels();
@@ -64,8 +64,8 @@ export function hidePanels(): void {
   if (inside) composerField()?.focus();
 }
 
-/** The key of the command that shows and hides the panels, for a tooltip. */
+/** The key of the app's command `panel`, for a tooltip. A mod can have a command of that name in its place. */
 export function usePanelKey(): string {
-  const key = useCommands().find(({ added }) => added.value.name === "panel")?.key;
+  const key = useCommands().find(({ added }) => !added.folder && added.value.name === "panel")?.key;
   return key ? ` (${keyLabel(key)})` : "";
 }

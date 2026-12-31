@@ -16,12 +16,9 @@ const composerOf = (session: string) => ({
   },
 });
 
-/** The buttons that mods add next to the text box. `onRun`: once the person has pressed one. */
-export function ComposerButtons({ session, onRun }: { session: Session; onRun: () => void }) {
-  const press = (added: Added<ComposerButton>) => {
-    void runOf(added, () => added.value.run(composerOf(session.id), session));
-    onRun();
-  };
+/** The buttons that mods add next to the text box. */
+export function ComposerButtons({ session }: { session: Session }) {
+  const press = (added: Added<ComposerButton>) => runOf(added, () => added.value.run(composerOf(session.id), session));
   return useComposerButtons().map((added) => (
     <ErrorBoundary key={`${added.folder}/${added.value.id}`} who={`The mod “${added.mod}”`} of={[added]}>
       <button
@@ -29,7 +26,8 @@ export function ComposerButtons({ session, onRun }: { session: Session; onRun: (
         className="button quiet composer-button"
         aria-label={added.value.label}
         title={added.value.label}
-        onClick={() => press(added)}
+        onMouseDown={(e) => e.preventDefault()} // the text box keeps the focus
+        onClick={() => void press(added)}
       >
         <added.value.Icon />
       </button>

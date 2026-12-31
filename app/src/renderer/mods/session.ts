@@ -2,14 +2,12 @@
 
 import type { Item, Session } from "../../shared/api.ts";
 import { EMPTY } from "../chat.ts";
-import * as panel from "../panel/layout.ts";
-import * as pickers from "../session/pickers.ts";
 import * as store from "../store.ts";
 import type { SessionState } from "./api.ts";
 
 /** The session on screen. */
 export function useSession(): Session | null {
-  return store.useApp((s) => s.sessions?.find((x) => x.id === s.selected)) ?? null;
+  return store.useApp(store.onScreen);
 }
 
 /** Null until the session's chat host has answered. */
@@ -59,14 +57,4 @@ export function startSession(folder: string): Promise<void> {
 /** Shows a short message for a few seconds. */
 export function showToast(level: "info" | "warning" | "error", text: string): void {
   store.toast(level, String(text));
-}
-
-/** Opens a picker below the text box. Returns false if it is not on screen, as when the model has no thinking levels. */
-export function openPicker(picker: "model" | "thinking"): boolean {
-  return pickers.openPicker(picker);
-}
-
-/** Shows the panels to the right of the chat, or hides them. Returns false if there are none. */
-export function togglePanel(): boolean {
-  return panel.togglePanel();
 }

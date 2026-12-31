@@ -14,9 +14,9 @@ export type MenuCommand = {
 };
 
 /** The command of the app or of a mod that the text calls, with what follows its name. */
-export function ownCommand(text: string, own: ActiveCommand[]): { command: ActiveCommand; args: string } | null {
+export function calledCommand(text: string, active: ActiveCommand[]): { command: ActiveCommand; args: string } | null {
   const [, name, args = ""] = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim()) ?? [];
-  const command = own.find(({ added }) => added.value.name === name);
+  const command = active.find(({ added }) => added.value.name === name);
   return command ? { command, args } : null;
 }
 
@@ -24,10 +24,10 @@ export function ownCommand(text: string, own: ActiveCommand[]): { command: Activ
  * All commands of a session. The host also names commands that only an app can run: the menu has the ones of those that
  * this app can run.
  */
-export function commandsOf(own: ActiveCommand[], host: ClientState["commands"]): MenuCommand[] {
-  const others = host.filter((c) => c.handler === "host" && !own.some(({ added }) => added.value.name === c.name));
+export function commandsOf(active: ActiveCommand[], host: ClientState["commands"]): MenuCommand[] {
+  const others = host.filter((c) => c.handler === "host" && !active.some(({ added }) => added.value.name === c.name));
   return [
-    ...own.map(({ added, key }) => ({ name: added.value.name, description: added.value.description, key })),
+    ...active.map(({ added, key }) => ({ name: added.value.name, description: added.value.description, key })),
     ...others.map(({ name, description, args, source }) => ({
       name,
       description,

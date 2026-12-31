@@ -6,7 +6,7 @@ import { expect, test } from "vitest";
 import { connectCommand, sshCommand } from "../../src/main/settings.ts";
 import commands from "../../src/renderer/commands/index.ts";
 import { activeCommands, loadMod } from "../../src/renderer/mods/registry.ts";
-import { commandsOf, matching, ownCommand, typedCommand } from "../../src/renderer/session/commands.ts";
+import { calledCommand, commandsOf, matching, typedCommand } from "../../src/renderer/session/commands.ts";
 import { EMPTY_DRAFT, withReturned } from "../../src/renderer/session/drafts.ts";
 import { tooMuch } from "../../src/renderer/session/pictures.ts";
 
@@ -32,8 +32,8 @@ test("the menu has the commands that the app can run, then those of the host and
     return { name, source, handler, description: "" };
   };
   loadMod({ name: "app", api: 1 }, commands);
-  const own = activeCommands();
-  const all = commandsOf(own, [
+  const active = activeCommands();
+  const all = commandsOf(active, [
     command("resume", "builtin", "client"),
     command("model", "builtin", "client"),
     command("new", "builtin", "client"),
@@ -48,7 +48,7 @@ test("the menu has the commands that the app can run, then those of the host and
   const templates = ["review-pr", "review", "pre-review"].map((name) => ({ name, description: "" }));
   expect(matching(templates, "review").map((c) => c.name)).toEqual(["review", "review-pr", "pre-review"]);
   expect(["/", "/co", "/co ", "co", "a /co", "/co\n"].map(typedCommand)).toEqual(["", "co", null, null, null, null]);
-  const called = (text: string) => ownCommand(text, own);
+  const called = (text: string) => calledCommand(text, active);
   expect(called(" /new ")).toMatchObject({ command: { added: { value: { name: "new" } } }, args: "" });
   expect(called("/new a b")).toMatchObject({ args: "a b" });
   expect(["/news", "new", "/compact", "/new/x"].map(called)).toEqual([null, null, null, null]);
