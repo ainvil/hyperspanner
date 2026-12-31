@@ -171,6 +171,7 @@ func (r *Runner) removeHostFiles(id string) error {
 	for _, path := range []string{
 		filepath.Join("attachments", id),
 		filepath.Join("images", id),
+		filepath.Join("messages", id+".jsonl"),
 		filepath.Join("logs", id+".log"),
 		filepath.Join("logs", id+".out"),
 		filepath.Join("chats", id+".lock"),

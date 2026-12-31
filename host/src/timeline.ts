@@ -33,6 +33,7 @@ export type ToolDetail =
 /**
  * `skills`: the skills the message invokes, in order, and `text` is then what the person wrote after them.
  * `from`: who sent it, when not the person (sender.ts): the name that a `send` request or an envelope gives, or "an extension".
+ * `message`: the ID that its `send` request gave.
  */
 export type UserItem = {
   id: string;
@@ -43,6 +44,7 @@ export type UserItem = {
   imageFiles?: ImageFile[];
   source: UserSource;
   from?: string;
+  message?: string;
   skills?: SkillRef[];
 };
 export type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number | null };

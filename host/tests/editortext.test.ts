@@ -1,11 +1,13 @@
 // Text that the host hands back goes to one chat view only: the one that it came from (src/editortext.ts, protocol.md "Text for the composer").
 
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { test } from "node:test";
 import { Attachments } from "../src/attachments.ts";
 import { Chat } from "../src/chat.ts";
 import type { ChatClient } from "../src/client.ts";
 import { EditorTexts } from "../src/editortext.ts";
+import { Messages } from "../src/messages.ts";
 import { PiAdapter } from "../src/providers/pi/adapter.ts";
 import { FAKE_PI, sleep, tempDir, twoViews } from "./harness.ts";
 
@@ -127,6 +129,7 @@ test("a confirmation that arrives together with new text: the host sends the new
     log: () => {},
     adapter: new PiAdapter({ cwd, command: FAKE_PI, args: [], registry: { chat: "c-a", stateDir: cwd } }),
     attachments: new Attachments(cwd),
+    messages: new Messages(join(cwd, "messages.jsonl")),
   });
   const sent: (string | null)[] = [];
   chat.sinks.push({ patch: () => sent.push(chat.editorTextFor("view-a")), snapshot() {}, toast() {}, bye() {} });

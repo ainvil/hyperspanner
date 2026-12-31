@@ -8,8 +8,8 @@ import { deltaKind, makeDelta } from "./delta.ts";
 import { LineFramer, MAX_RECORD_BYTES } from "./framing.ts";
 import { pidAlive } from "./registry.ts";
 import type { WireItem } from "./timeline.ts";
+import { PROTOCOL_VERSION } from "./version.ts";
 
-export const PROTOCOL_VERSION = 1;
 const HELLO_TIMEOUT_MS = 5000;
 const MAX_CLIENT_BUFFER = 64 * 1024 * 1024;
 

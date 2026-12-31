@@ -35,6 +35,26 @@ export function makeDelta(prev: Record<string, any>, next: Record<string, any>):
   return d;
 }
 
+/** The items that a client holds after a patch, or null if it lacks an item that a delta is for. */
+export function patchItems<T extends { id: string }>(
+  old: T[],
+  upsert: Record<string, any>[],
+  remove: string[],
+): T[] | null {
+  const items = [...old];
+  for (const it of upsert) {
+    // What changes is nearly always at the end.
+    const at = items.findLastIndex((x) => x.id === it.id);
+    const before = items[at];
+    if (it.d === 1 && !before) return null;
+    const next = (it.d === 1 ? applyDelta(before!, it) : it) as T;
+    if (before) items[at] = next;
+    else items.push(next);
+  }
+  const gone = new Set(remove);
+  return gone.size ? items.filter((x) => !gone.has(x.id)) : items;
+}
+
 /** The item a client holds after `d`. */
 export function applyDelta(old: Record<string, any>, d: Record<string, any>): Record<string, any> {
   const { d: _d, textAppend, unset, ...rest } = d;

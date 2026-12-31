@@ -15,6 +15,7 @@ import { EditorTexts } from "./editortext.ts";
 import { FileIndex } from "./files.ts";
 import type { GitState } from "./git.ts";
 import { GitWatch } from "./git.ts";
+import { type Messages, UNKNOWN } from "./messages.ts";
 import type { PiAdapter } from "./providers/pi/adapter.ts";
 import type {
   AdapterHost,
@@ -142,6 +143,7 @@ export type ChatOptions = {
   imageDir?: string | null;
   /** The composer's pasted and dropped images (<stateDir>/attachments/<chat>). The folder outlives this host, so the chat's next host still has them. */
   attachments: Attachments;
+  messages: Messages;
   log: (msg: string) => void;
   onSessionFile?: (file: string | null) => void;
   onVersion?: (v: string | null) => void;
@@ -156,9 +158,17 @@ export type ChatOptions = {
  * `text` and `images` (paths) are what was sent, for taking a queued one back.
  * `view`: the chat view that sent it, which gets the text back.
  */
-type Sent = { source: UserSource; from?: string; view?: string; item?: string; text: string; images: string[] };
+type Sent = {
+  source: UserSource;
+  from?: string;
+  view?: string;
+  message?: string;
+  item?: string;
+  text: string;
+  images: string[];
+};
 /** A follow-up the host holds until the run settles. */
-type Held = { id: string; text: string; images: string[]; from?: string; view?: string };
+type Held = { id: string; text: string; images: string[]; from?: string; view?: string; message?: string };
 const NO_QUEUE: EventOf<"queue_changed"> = {
   type: "queue_changed",
   steering: [],
@@ -951,7 +961,15 @@ export class Chat {
       this.returnToComposer([{ text: h.text, view: h.view ?? null }]);
     };
     this.send(
-      { text: h.text, images: h.images, mode: "auto", source: "queued", from: h.from, view: h.view },
+      {
+        text: h.text,
+        images: h.images,
+        mode: "auto",
+        source: "queued",
+        from: h.from,
+        view: h.view,
+        message: h.message,
+      },
       { onRejected: giveBack },
     )
       .catch((e) => {
@@ -1065,9 +1083,9 @@ export class Chat {
     const shown = p?.item ? this.timeline.get(p.item) : undefined;
     const { text, skills } = this.withSkills(ev.text, ev.skills);
     if (shown?.kind === "user") this.timeline.confirmUser(shown, text, ev.imageBlocks ?? [], ev.ts, skills);
-    // Not one the chat sent: an extension's when the adapter names one as its sender, else a send the chat no longer tracks or one too large to read.
-    else
-      this.timeline.addUser(
+    else {
+      // Not one the chat sent: an extension's when the adapter names one as its sender, else a send the chat no longer tracks or one too large to read.
+      const item = this.timeline.addUser(
         text,
         ev.images,
         p ? p.source : ev.from ? "extension" : "external",
@@ -1076,6 +1094,8 @@ export class Chat {
         ev.imageBlocks ?? [],
         skills,
       );
+      if (p?.message) item.message = p.message;
+    }
     if (p?.from) this.setCause(`Started by a message from ${p.from}.`);
     else if (!p) this.setCause("Started by an extension message.");
     this.schedule();
@@ -1236,7 +1256,15 @@ export class Chat {
    * caller won't learn of it: the caller gives the text back if it is anyone's to keep.
    */
   async send(
-    args: { text?: string; images?: string[]; mode?: string; source?: UserSource; from?: string; view?: string },
+    args: {
+      text?: string;
+      images?: string[];
+      mode?: string;
+      source?: UserSource;
+      from?: string;
+      view?: string;
+      message?: string;
+    },
     opts: { onRejected?: (unheard: boolean) => void } = {},
   ): Promise<{ disposition: string }> {
     const text = String(args.text ?? "");
@@ -1250,6 +1278,7 @@ export class Chat {
         images: imagePaths,
         ...(args.from ? { from: args.from } : {}),
         view: args.view,
+        message: args.message,
       });
       this.publishQueue();
       return { disposition: "queued" };
@@ -1282,11 +1311,18 @@ export class Chat {
     const source: UserSource = working ? "queued" : (args.source ?? "composer");
     // The message is on the timeline at once (the agent may echo it seconds later, when its turn starts); the echo confirms it.
     const id = randomUUID();
-    const sent: Sent = { source, text, images: imagePaths, ...(args.from ? { from: args.from } : {}), view: args.view };
+    const sent: Sent = {
+      source,
+      text,
+      images: imagePaths,
+      ...(args.from ? { from: args.from } : {}),
+      view: args.view,
+      message: args.message,
+    };
     // One split: the pills shown and the skills the agent gets.
     const lead = this.skillLead(message);
     if (!working) {
-      sent.item = this.timeline.addUser(
+      const item = this.timeline.addUser(
         lead ? lead.rest : message,
         images.length,
         source,
@@ -1294,7 +1330,9 @@ export class Chat {
         Date.now(),
         images,
         lead?.skills,
-      ).id;
+      );
+      if (args.message) item.message = args.message;
+      sent.item = item.id;
       this.urgent();
     }
     this.unconfirmed.set(id, sent);
@@ -1352,7 +1390,7 @@ export class Chat {
         return { disposition: String(d.disposition) };
       });
     const exited = (e: unknown) => e instanceof AgentError && e.agentExited;
-    // `send` answers `pending` if the agent hasn't replied in SEND_REPLY_WAIT_MS.
+    // Any other `send` answers `pending` if the agent hasn't replied in SEND_REPLY_WAIT_MS.
     let answeredPending = false;
     let pendingTimer: ReturnType<typeof setTimeout> | undefined;
     const pending = new Promise<{ disposition: string }>((r) => {
@@ -1370,6 +1408,12 @@ export class Chat {
         this.notice("error", `Pi rejected the message: ${errText(e)}`);
       }
     });
+    // A client that gave an ID keeps the message until it is answered, so it waits for the agent.
+    if (args.message)
+      return reply.catch((e) => {
+        if (exited(e)) return UNKNOWN;
+        throw e;
+      });
     // The agent exiting before it replies is reported by the exit notice, not as a failed send.
     const settled = reply
       .catch((e) => {
@@ -1635,25 +1679,31 @@ export class Chat {
       case "send": {
         const from = typeof a.from === "string" ? a.from : undefined;
         const own = a.source !== "external" && !from; // the person's draft, not another sender's message
-        if (own) this.opts.onOwnMessage?.();
         const text = String(a.text ?? "");
+        const message = typeof a.message === "string" && a.message ? a.message : undefined;
         // A draft the client won't hear was rejected (the failed `send` gives it back otherwise) goes back to the composer.
-        const onRejected = own
-          ? (unheard: boolean) => {
-              if (unheard) this.returnToComposer([{ text, view: view ?? null }]);
-            }
-          : undefined;
-        return this.send(
-          {
-            text: a.text,
-            images: a.images,
-            mode: a.mode,
-            source: own ? "composer" : "external",
-            from,
-            view: own ? view : undefined,
-          },
-          { onRejected },
-        );
+        const onRejected =
+          own && !message // a client that gave an ID still has it
+            ? (unheard: boolean) => {
+                if (unheard) this.returnToComposer([{ text, view: view ?? null }]);
+              }
+            : undefined;
+        const send = () => {
+          if (own) this.opts.onOwnMessage?.();
+          return this.send(
+            {
+              text: a.text,
+              images: a.images,
+              mode: a.mode,
+              source: own ? "composer" : "external",
+              from,
+              view: own ? view : undefined,
+              message,
+            },
+            { onRejected },
+          );
+        };
+        return message ? this.opts.messages.once(message, send) : send();
       }
       case "abort":
         return this.abort(view);

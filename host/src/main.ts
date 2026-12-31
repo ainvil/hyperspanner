@@ -9,6 +9,7 @@ import { Attachments } from "./attachments.ts";
 import { Chat } from "./chat.ts";
 import { claimChat } from "./claim.ts";
 import { ChatClient, parseWait } from "./client.ts";
+import { Messages } from "./messages.ts";
 import { PiAdapter } from "./providers/pi/adapter.ts";
 import type { RegistryEntry } from "./registry.ts";
 import { readRegistry, writeRegistry } from "./registry.ts";
@@ -118,6 +119,7 @@ async function serve(a: Args): Promise<void> {
     log,
     imageDir: join(stateDir, "images", chatId),
     attachments,
+    messages: new Messages(join(stateDir, "messages", `${chatId}.jsonl`)),
     onSessionFile: (f) => {
       if (f && f !== entry.sessionFile) save({ sessionFile: f });
     },
