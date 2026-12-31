@@ -12,6 +12,14 @@ npm run build --workspace @hyperspanner/app
 # Vite has put the app's packages into its files, so the app needs no node_modules.
 mkdir "$stage/app"
 cp -R app/package.json app/out "$stage/app"
+# Vite lists the licence of each package, but leaves out the NOTICE files that some packages add to it.
+licenses=$stage/app/out/renderer/licenses.md
+for package in $(sed -nE 's/^## ([^ ]+) - [0-9].*/\1/p' "$licenses" | sort -u); do
+  find node_modules -path "*node_modules/$package/NOTICE*" -type f | while read -r notice; do
+    printf '\n## Notice of %s\n\n' "$package" >>"$licenses"
+    cat "$notice" >>"$licenses"
+  done
+done
 npx electron-packager "$stage/app" Hyperspanner --platform=darwin --arch=arm64 --asar --no-prune \
   --electron-version="$(node -p 'require("electron/package.json").version')" \
   --app-bundle-id=io.github.ainvil.hyperspanner --build-version="$version" --out="$stage"
