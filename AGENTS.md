@@ -1,7 +1,7 @@
 # Hyperspanner
 
 One place to manage coding projects, the machines they run on and the agent sessions that work on them.
-The roadmap in the repo's Discussions holds the design and the phases: read it before you plan a change.
+The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's wiki holds the design and the phases: read it before you plan a change.
 
 - [`server/`](server/) holds the server, in Go.
 - The runner, the chat host and the app get folders of their own once their first code lands.
