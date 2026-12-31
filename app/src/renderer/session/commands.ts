@@ -1,7 +1,7 @@
 // The commands that the text box offers after a slash: the app's own, then those of the session's host and of pi.
 
 import type { ClientState, Session } from "../../shared/api.ts";
-import { chatOf, startSession } from "../store.ts";
+import { chatOf, startSession, toast } from "../store.ts";
 
 export type Command = {
   name: string; // without the slash
@@ -24,10 +24,11 @@ export const APP_COMMANDS: AppCommand[] = [
   { name: "copy", description: "Copy pi's last answer", run: copyAnswer },
 ];
 
-function copyAnswer(session: Session): Promise<void> {
+async function copyAnswer(session: Session): Promise<void> {
   const answer = chatOf(session.id).items.findLast((it) => it.kind === "assistant" && it.text.trim() !== "");
   if (answer?.kind !== "assistant") throw new Error("There is no answer to copy yet.");
-  return navigator.clipboard.writeText(answer.text);
+  await navigator.clipboard.writeText(answer.text);
+  toast("info", "Copied pi's last answer.");
 }
 
 /** The app's command that the text calls, with what follows its name. */
