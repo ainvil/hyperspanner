@@ -10,6 +10,7 @@ import type {
   Message,
   Mod,
   Picture,
+  SavedList,
   Session,
   SessionOp,
 } from "../shared/api.ts";
@@ -119,9 +120,17 @@ export class Client {
     if (this.attachments.get(session) === "live") this.detach(session);
   }
 
-  async sessionOp(op: SessionOp, session: string, folder?: string): Promise<void> {
-    await this.ask({ op, session, ...(folder === undefined ? {} : { folder }) }, true);
+  async sessionOp(op: SessionOp, session: string, folder?: string, file?: string): Promise<void> {
+    await this.ask({ op, session, folder, file }, true);
     if (op === "remove") this.outbox.remove((m) => m.session === session);
+  }
+
+  savedSessions(query: string, refresh: boolean): Promise<SavedList> {
+    return this.ask({ op: "saved_sessions", query, refresh }, true) as Promise<SavedList>;
+  }
+
+  async closeSavedSessions(): Promise<void> {
+    await this.ask({ op: "close_saved_sessions" }, true);
   }
 
   hostOp(session: string, op: string, args: Record<string, unknown> = {}): Promise<unknown> {

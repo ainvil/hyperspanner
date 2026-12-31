@@ -2,11 +2,11 @@
 import type { Stats } from "node:fs";
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
-import { eachLine, realDir, subdirs } from "../../jsonl.ts";
+import { dirname, join, resolve } from "node:path";
+import { eachLine, jsonlFiles, realDir, subdirs } from "../../jsonl.ts";
 import { parseHcEnvelope } from "../../sender.ts";
 import { typedText } from "../../skill.ts";
-import type { SessionContent, SessionScope } from "../types.ts";
+import type { SessionContent, SessionScope, SessionSource } from "../types.ts";
 import { fileArgsAsTyped, userText } from "./skill.ts";
 
 export function agentDir(): string {
@@ -37,6 +37,18 @@ export function sessionDirs(cwd: string, args: string[], scope: SessionScope): s
         .replace(/[/\\:]/g, "-")}--`,
     ),
   ];
+}
+
+/**
+ * /resume's sessions: as Pi's own picker (Tab for `all`), plus the current session's
+ * folder (a --session given by path). The core keeps only this folder's for `cwd`, by
+ * `SessionInfo.cwd` (a --session-dir holds every folder's).
+ */
+export function sessionSource(cwd: string, args: string[]): SessionSource {
+  return {
+    files: (current, scope) => jsonlFiles([...sessionDirs(cwd, args, scope), ...(current ? [dirname(current)] : [])]),
+    describe: describeSession,
+  };
 }
 
 export const tilde = (p: string) => p.replace(/^~(?=\/|$)/, homedir());

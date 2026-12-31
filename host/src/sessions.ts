@@ -47,6 +47,8 @@ function slices(): () => Promise<void> {
   };
 }
 
+export class Replaced extends Error {}
+
 export class SessionCatalog {
   private known = new Map<string, { size: number; mtime: number; content: SessionContent | null }>();
   private passes = new Map<SessionScope, Pass>();
@@ -171,7 +173,7 @@ async function search(
   const pause = slices();
   for (const { info, messages } of list) {
     await pause();
-    if (replaced()) throw new Error("A newer search replaced this one");
+    if (replaced()) throw new Replaced("A newer search replaced this one");
     const about = `${info.name ?? ""}\n${info.firstMessage}`;
     let missing = words.filter((w) => !w.test(about));
     if (!missing.length) {

@@ -1,22 +1,25 @@
 #!/usr/bin/env node
-// The chat host: serve | inspect | send | op
+// The chat host: serve | sessions | inspect | send | op
 import { appendFileSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Args } from "./args.ts";
 import { parseArgs } from "./args.ts";
 import { Attachments } from "./attachments.ts";
-import { Chat } from "./chat.ts";
+import { Chat, titleOf } from "./chat.ts";
 import { claimChat } from "./claim.ts";
 import { ChatClient, parseWait } from "./client.ts";
 import { Messages } from "./messages.ts";
 import { PiAdapter } from "./providers/pi/adapter.ts";
 import type { RegistryEntry } from "./registry.ts";
 import { readRegistry, writeRegistry } from "./registry.ts";
+import { serveSessions } from "./saved.ts";
 import { ChatServer, socketPath } from "./server.ts";
 
 const USAGE = `hyperspanner-host serve   --chat <id> --cwd <dir> [--state-dir <dir>] [--session <file>] [--pi <cmd>] [-- <pi args>]
   (--pi <cmd> or HYPERSPANNER_PI picks the pi binary; the default state folder is ~/.local/state/hyperspanner)
+hyperspanner-host sessions
+  (answers the runner's requests for the list of Pi's saved sessions, until its input ends)
 hyperspanner-host inspect --chat <id> [--state-dir <dir>] [--wait 'phase=idle,items>=3'] [--timeout <s>]
   (inspect/send/op wait up to --timeout seconds, default 10 s for connecting and 30 s for --wait, for a starting host)
 hyperspanner-host send    --chat <id> [--state-dir <dir>] [--mode auto|steer|followUp] [--image <path>]... <text>
@@ -79,6 +82,8 @@ async function serve(a: Args): Promise<void> {
   // Not if the chat starts on another session than its last host had.
   const interrupted =
     sessionFile === previous?.sessionFile && (previous?.phase === "working" || previous?.phase === "compacting");
+  // Until Pi has opened a session that the person resumes, or if another program has it, the list shows its title too.
+  const saved = session && session !== previous?.sessionFile ? adapter.sessions.describe(session)?.info : undefined;
   let entry: RegistryEntry = {
     v: 1,
     chat: chatId,
@@ -87,7 +92,12 @@ async function serve(a: Args): Promise<void> {
     cwd,
     sessionFile,
     agentVersion: null,
-    title: sessionFile === previous?.sessionFile ? (previous?.title ?? null) : null,
+    title:
+      sessionFile === previous?.sessionFile
+        ? (previous?.title ?? null)
+        : saved
+          ? titleOf(saved.name, saved.firstMessage)
+          : null,
     phase: null,
     asks: false,
     lastMessageAt: 0,
@@ -207,6 +217,8 @@ async function main(): Promise<void> {
   switch (a.cmd) {
     case "serve":
       return serve(a);
+    case "sessions":
+      return serveSessions();
     case "inspect": {
       const startedAt = Date.now();
       return withClient(a, async (c) => {

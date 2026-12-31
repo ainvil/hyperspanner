@@ -21,6 +21,8 @@ export type State = {
   chats: Record<string, Chat>;
   selected: string | null;
   toasts: Toast[];
+  /** Whether the list of all of pi's sessions is open. */
+  resuming: boolean;
 };
 
 const state = createState<State>({
@@ -30,6 +32,7 @@ const state = createState<State>({
   chats: {},
   selected: null,
   toasts: [],
+  resuming: false,
 });
 
 const set = (patch: Partial<State>) => state.set({ ...state.get(), ...patch });
@@ -105,6 +108,10 @@ export function select(session: string | null): void {
   if (session) localStorage.setItem(SELECTED, session);
   else localStorage.removeItem(SELECTED);
   void window.hyperspanner.select(session);
+}
+
+export function setResuming(resuming: boolean): void {
+  set({ resuming });
 }
 
 const TOAST_MS = 8000;
