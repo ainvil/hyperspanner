@@ -1,0 +1,19 @@
+{
+  "name": "@hyperspanner/install",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Builds, installs and updates the app, the runner and the chat host",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "test:linux": "node --test --test-timeout=600000 tests/linux.test.ts",
+    "test:mac": "node --test --test-timeout=600000 tests/mac.test.ts"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "@playwright/test": "^1.66.1"
+  }
+}

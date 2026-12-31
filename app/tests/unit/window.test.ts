@@ -67,6 +67,7 @@ test("the settings file names the machine, and the environment can replace the w
   expect(() => connectCommand(file, {})).toThrow('no "machine"');
   writeFileSync(file, '{"machine": "devbox"}');
   expect(connectCommand(file, {}).args.slice(-3)).toEqual(["--", "devbox", "~/.local/bin/hyperspanner-runner connect"]);
+  expect(connectCommand(file, {}).install).toMatch(/install\.sh \| sh -s devbox$/);
   expect(connectCommand(file, { HYPERSPANNER_CONNECT: "other command" }).args).toEqual(["-c", "exec other command"]);
   rmSync(dir, { recursive: true });
 });
