@@ -164,9 +164,10 @@ test("a long output, a long diff, a thought and a picture", async ({ machine }) 
   const page = await m.open();
   await startSession(page);
   await send(page, "Go");
-  await expect(status(page)).toHaveText("Ready");
   await expect(page.getByText(">>>>>>>>")).toBeAttached(); // so many levels did not end the window
   await expect(page.locator(".picture")).toHaveCount(1);
+  // Only now: the status is "Ready" before the run starts too, and the link below is whole only once it ends.
+  await expect(status(page)).toHaveText("Ready");
   const opened = await m.catchLinks();
   await page.getByRole("link", { name: "the docs" }).click();
   await expect.poll(opened).toEqual(["https://example.com/a?b=1&c=2"]);

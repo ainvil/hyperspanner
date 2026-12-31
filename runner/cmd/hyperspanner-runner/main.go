@@ -16,12 +16,14 @@ import (
 // The build sets the version, with -ldflags "-X main.version=…".
 var version = "dev"
 
-const usage = `hyperspanner-runner serve --host <main.ts> [--node <path>] [--pi <path>] [--state-dir <dir>]
+const usage = `hyperspanner-runner serve [--host <main.ts>] [--node <path>] [--pi <path>] [--state-dir <dir>]
   Runs until it is stopped. The chat hosts go on without it.
   --host names the chat host's program, and --node and --pi the programs that run it and that it runs.
-  By default, node and pi come from the PATH of the login shell.
+  By default, the host is host/src/main.ts next to this program, and node and pi come from the PATH of the login shell.
 hyperspanner-runner connect [--state-dir <dir>]
   Joins its input and output to the running runner.
+hyperspanner-runner install
+  Makes this version the one that runs as the user's service (install/install.sh).
 The default state folder is ~/.local/state/hyperspanner.
 `
 
@@ -44,26 +46,40 @@ func main() {
 		flags.StringVar(&c.Pi, "pi", "pi", "")
 		flags.Parse(os.Args[2:])
 		if c.HostMain == "" {
-			log.Fatal("serve needs --host")
+			// The folder of this version, also if a link led here:
+			// a chat host keeps using it after an update.
+			self, err := os.Executable()
+			if err != nil {
+				log.Fatal(err)
+			}
+			c.HostMain = filepath.Join(filepath.Dir(self), "host", "src", "main.ts")
 		}
 		if c.HostMain, err = filepath.Abs(c.HostMain); err == nil {
 			c.StateDir = stateFolder(*stateDir)
-			// Systemd's commands need it.
-			// A terminal without a login session, such as one in a container, lacks it.
-			if os.Getenv("XDG_RUNTIME_DIR") == "" {
-				os.Setenv("XDG_RUNTIME_DIR", fmt.Sprintf("/run/user/%d", os.Getuid()))
-			}
+			setRuntimeDir()
 			err = runner.Serve(c)
 		}
 	case "connect":
 		flags.Parse(os.Args[2:])
 		err = runner.Connect(stateFolder(*stateDir), os.Stdin, os.Stdout)
+	case "install":
+		flags.Parse(os.Args[2:])
+		setRuntimeDir()
+		err = runner.Install(version, stateFolder(""))
 	default:
 		flags.Usage()
 		os.Exit(2)
 	}
 	if err != nil {
 		log.Fatal(err)
+	}
+}
+
+// setRuntimeDir sets the variable that systemd's commands need.
+// A terminal without a login session, such as one in a container, lacks it.
+func setRuntimeDir() {
+	if os.Getenv("XDG_RUNTIME_DIR") == "" {
+		os.Setenv("XDG_RUNTIME_DIR", fmt.Sprintf("/run/user/%d", os.Getuid()))
 	}
 }
 

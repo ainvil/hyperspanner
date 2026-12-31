@@ -53,8 +53,17 @@ export class Client {
   private requests = new Map<string, Request>();
   private hostRequests = new Map<string, { session: string; answer: (a: Answer) => void }>();
 
-  constructor(outboxFile: string, connect: (events: LinkEvents) => Link, emit: (event: AppEvent) => void) {
+  private install: string;
+
+  /** `install`: the command that installs the newest version of the app and the runner. */
+  constructor(
+    outboxFile: string,
+    connect: (events: LinkEvents) => Link,
+    emit: (event: AppEvent) => void,
+    install: string,
+  ) {
     this.emit = emit;
+    this.install = install;
     this.outbox = new Outbox(outboxFile, () => this.emitMessages());
     this.link = connect({ record: (rec) => this.receive(rec), down: (error) => this.down(error) });
     this.link.start();
@@ -147,7 +156,7 @@ export class Client {
       case "welcome":
         if (rec.v !== RUNNER_VERSION) {
           this.link.stop();
-          this.setConnection({ state: "wrong-version", runner: rec.v, app: RUNNER_VERSION });
+          this.setConnection({ state: "wrong-version", runner: rec.v, app: RUNNER_VERSION, install: this.install });
           return;
         }
         this.setConnection({ state: "connected" });

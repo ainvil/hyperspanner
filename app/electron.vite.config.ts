@@ -27,6 +27,7 @@ export default defineConfig({
     plugins: [react(), importMap],
     resolve: { alias },
     build: {
+      license: { fileName: "licenses.md" }, // the app holds the code of these packages, so it carries their licences too
       rollupOptions: {
         input: { index: join(RENDERER, "index.html"), ...modules },
         preserveEntrySignatures: "strict", // the modules keep their exports, which nothing in the build imports

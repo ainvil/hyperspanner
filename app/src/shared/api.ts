@@ -27,7 +27,7 @@ export type Connection =
   | { state: "connecting"; error: string | null } // `error`: why the last try failed
   | { state: "connected" }
   | { state: "no-machine"; file: string; problem: string } // the settings file that has to name it, and what is wrong
-  | { state: "wrong-version"; runner: number; app: number };
+  | { state: "wrong-version"; runner: number; app: number; install: string }; // `install`: the command that updates both
 
 /**
  * A message that has no good answer yet. The app sends a `waiting` one by itself.
