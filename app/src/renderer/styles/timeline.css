@@ -1,0 +1,63 @@
+.timeline {
+  flex: 1;
+  min-height: 0;
+}
+
+.item {
+  max-width: 78ch;
+  padding: 8px 20px;
+  margin: 0 auto;
+}
+
+.text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.user-text {
+  padding: 8px 12px;
+  background: var(--raised);
+  border-radius: 6px;
+}
+
+.quiet-text,
+.from,
+.pending-state {
+  font-size: 13px;
+  color: var(--quiet);
+}
+
+.item[data-state="waiting"] .user-text {
+  color: var(--quiet);
+}
+
+.pending-state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 12px 0;
+}
+
+.item:is([data-state="unknown"], [data-state="failed"]) .pending-state {
+  color: var(--amber);
+}
+
+.tool {
+  display: flex;
+  gap: 12px;
+}
+
+.tool-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-status {
+  color: var(--quiet);
+}
+
+.tool[data-status="error"] .tool-status {
+  color: var(--red);
+}

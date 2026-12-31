@@ -7,7 +7,10 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It runs once on each machine, starts and stops the chat hosts, and passes records between them and the apps, as [`runner/docs/protocol.md`](runner/docs/protocol.md) says.
 - [`host/`](host/) holds the chat host, in TypeScript, which Node runs without a build.
   A chat host runs one agent (`pi --mode rpc`) for one chat, and its clients talk to it over a Unix socket, as [`host/docs/protocol.md`](host/docs/protocol.md) says.
-- The app and the server get folders of their own once their first code lands.
+- [`app/`](app/) holds the app, in TypeScript with Electron and React.
+  Its main process (`src/main/`) holds the connection to the runner and the messages that no host has answered yet.
+  The window (`src/renderer/`) runs in Electron's sandbox, and can only call the functions of `src/shared/api.ts`.
+- The server gets a folder of its own once its first code lands.
 
 ## Checks
 
@@ -24,9 +27,13 @@ go test ./... -count=1
 npm run lint             # Biome: lint rules, format and import order; `npm run format` fixes most findings
 npm run typecheck
 npm test
+
+node node_modules/electron/install.js  # once: it downloads Electron
+xvfb-run -a npm run e2e                # builds the app, and drives it with Playwright
 ```
 
 The tests of `runner/` start the runner and the chat hosts through the systemd user manager, so they need Linux with one.
+So do the Playwright tests in `app/tests/e2e/`, which also build the runner.
 
 The tests of `host/` run against a fake Pi, and a few files against the real one with a scripted model.
 Those need the real Pi, in the version that CI installs, and skip if there is none:

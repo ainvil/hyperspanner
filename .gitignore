@@ -2,3 +2,5 @@ node_modules/
 /dist/
 /hyperspanner-runner
 /host/tests/artifacts/
+/app/out/
+/app/tests/results/

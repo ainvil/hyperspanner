@@ -6,13 +6,15 @@
     "node": ">=24"
   },
   "workspaces": [
-    "host"
+    "host",
+    "app"
   ],
   "scripts": {
     "lint": "biome ci",
     "format": "biome check --write",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "test": "npm run test --workspaces --if-present"
+    "test": "npm run test --workspaces --if-present",
+    "e2e": "npm run e2e --workspace @hyperspanner/app"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",

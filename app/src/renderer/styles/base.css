@@ -1,0 +1,126 @@
+:root {
+  --canvas: light-dark(#ffffff, #171d26);
+  --side: light-dark(#e9eef2, #10151c);
+  --raised: light-dark(#f3f6f8, #212936);
+  --line: light-dark(#ccd5dc, #333d4b);
+  --ink: light-dark(#17212b, #e3e9ef);
+  --quiet: light-dark(#566472, #95a3b3);
+  --petrol: light-dark(#0a6570, #5cc0c9);
+  --on-petrol: light-dark(#ffffff, #0c2125);
+  --amber: light-dark(#8a5200, #e7ae5b);
+  --red: light-dark(#a8291f, #f08c80);
+
+  font:
+    14px / 1.5 system-ui,
+    sans-serif;
+  color: var(--ink);
+  background: var(--canvas);
+  color-scheme: light dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body,
+h1,
+p,
+ul {
+  margin: 0;
+  padding: 0;
+}
+
+code,
+pre {
+  font:
+    0.93em / 1.5 ui-monospace,
+    monospace;
+}
+
+:focus-visible {
+  outline: 2px solid var(--petrol);
+  outline-offset: 1px;
+}
+
+.app {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+  height: 100vh;
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.setup {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  max-width: 60ch;
+  padding: 15vh 40px 0;
+  margin: 0 auto;
+}
+
+.setup h1 {
+  font-size: 20px;
+}
+
+.setup pre {
+  padding: 8px 12px;
+  margin: 0;
+  background: var(--raised);
+  border-radius: 4px;
+  user-select: all;
+}
+
+.nothing {
+  margin: auto;
+  color: var(--quiet);
+}
+
+.connection {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 6px 20px;
+  color: var(--amber);
+  border-bottom: 1px solid var(--line);
+}
+
+.connection-error {
+  flex: 1;
+  overflow: hidden;
+  color: var(--quiet);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toasts {
+  position: fixed;
+  right: 20px;
+  bottom: 90px;
+  display: grid;
+  gap: 8px;
+  max-width: 360px;
+}
+
+.toast {
+  padding: 10px 14px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.error,
+[data-level="error"] {
+  color: var(--red);
+}
+
+[data-level="warning"] {
+  color: var(--amber);
+}

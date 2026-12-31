@@ -40,6 +40,37 @@ jobs:
       - name: Test
         run: go test ./... -count=1
 
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5 # the tests build the runner
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci --ignore-scripts
+
+      - name: Install Electron
+        run: node node_modules/electron/install.js
+
+      - name: Test the app with a runner, a chat host and a fake Pi
+        run: xvfb-run -a npm run e2e
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: app-test-results
+          path: app/tests/results
+
   node:
     runs-on: ubuntu-latest
     timeout-minutes: 10

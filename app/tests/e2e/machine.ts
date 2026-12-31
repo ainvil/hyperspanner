@@ -1,0 +1,127 @@
+// The machine that the app connects to: a real runner as a systemd user service, with the real chat host and the fake
+// pi of the host's tests. Each test has one with a home folder of its own, and never sees the user's sessions.
+
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { test as base, type ElectronApplication, _electron as electron, type Page } from "@playwright/test";
+
+const APP = join(import.meta.dirname, "../..");
+const HOST = join(APP, "../host");
+const runnerProgram = () => process.env.RUNNER ?? "";
+
+process.env.XDG_RUNTIME_DIR ||= `/run/user/${process.getuid?.()}`;
+
+export class Machine {
+  /** Not in Playwright's folder, whose path is too long for a socket. */
+  readonly home = mkdtempSync(join(tmpdir(), "hs-"));
+  readonly state = join(this.home, "state");
+  private unit = `hyperspanner-test-${basename(this.home)}`;
+  private apps: ElectronApplication[] = [];
+
+  /** `scenario`: what the fake pi does (host/tests/fake-pi/README.md). */
+  constructor(scenario: object) {
+    mkdirSync(join(this.home, "project"));
+    writeFileSync(join(this.home, "scenario.json"), JSON.stringify(scenario));
+    writeFileSync(
+      join(this.home, ".profile"),
+      `export PATH="${dirname(process.execPath)}:$PATH" PI_CODING_AGENT_DIR="$HOME/pi"
+export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
+`,
+    );
+    const serve = ["serve", "--state-dir", this.state, "--node", process.execPath];
+    const programs = ["--host", join(HOST, "src/main.ts"), "--pi", join(HOST, "tests/fake-pi/fake-pi.mjs")];
+    const service = ["--user", "--collect", "--quiet", `--unit=${this.unit}`];
+    const env = [`--setenv=HOME=${this.home}`, "--setenv=SHELL=/bin/bash"];
+    execFileSync("systemd-run", [...service, ...env, "--", runnerProgram(), ...serve, ...programs]);
+  }
+
+  /** Opens the app, on the same settings each time. */
+  async open(): Promise<Page> {
+    const connect = [process.execPath, join(import.meta.dirname, "network.ts"), this.home, runnerProgram()];
+    const app = await electron.launch({
+      args: [APP, "--no-sandbox", "--disable-gpu", `--user-data-dir=${join(this.home, "app")}`],
+      env: {
+        ...(process.env as Record<string, string>),
+        HOME: this.home,
+        HYPERSPANNER_CONNECT: `${connect.join(" ")} connect --state-dir ${this.state}`,
+      },
+    });
+    this.apps.push(app);
+    return app.firstWindow();
+  }
+
+  async quit(): Promise<void> {
+    await this.apps.pop()?.close();
+  }
+
+  cutNetwork(): void {
+    writeFileSync(join(this.home, "down"), "");
+  }
+  cutNetworkAtAnswer(): void {
+    writeFileSync(join(this.home, "cut-at-answer"), "");
+  }
+  get networkIsDown(): boolean {
+    return existsSync(join(this.home, "down"));
+  }
+  restoreNetwork(): void {
+    rmSync(join(this.home, "down"));
+  }
+
+  /** Makes the app and the hosts speak different versions, or the same again. */
+  otherVersion(other: boolean): void {
+    const file = join(this.home, "other-version");
+    if (other) writeFileSync(file, "");
+    else rmSync(file);
+  }
+
+  /** The messages that pi got. */
+  prompts(): string[] {
+    return readFileSync(join(this.home, "pi.jsonl"), "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line))
+      .filter((x) => x.type === "prompt")
+      .map((x) => x.message);
+  }
+
+  /** The ID of the only message in the app's outbox. */
+  waitingMessage(): string {
+    return JSON.parse(readFileSync(join(this.home, "app", "outbox.json"), "utf8"))[0].id;
+  }
+
+  /** What the session's host has on disk about itself. */
+  host(session: string): { pid: number; phase: string } {
+    return JSON.parse(readFileSync(join(this.state, "chats", `${session}.json`), "utf8"));
+  }
+
+  /** Kills the session's host, as if it had just taken this message. */
+  killHostWith(session: string, message: string): void {
+    process.kill(this.host(session).pid, "SIGKILL");
+    writeFileSync(join(this.state, "messages", `${session}.jsonl`), `${JSON.stringify({ id: message })}\n`);
+  }
+
+  async end(): Promise<void> {
+    for (const app of this.apps) await app.close();
+    // The scopes of this runner's hosts (`scope` in runner/internal/runner/host.go).
+    const hash = createHash("sha256").update(this.state).digest("hex").slice(0, 8);
+    execFileSync("systemctl", ["--user", "stop", this.unit, `hyperspanner-${hash}-*.scope`]);
+    rmSync(this.home, { recursive: true, force: true });
+  }
+}
+
+/** A test that gets `machine`, a function that sets one up. */
+export const test = base.extend<{ machine: (scenario: object) => Machine }>({
+  // biome-ignore lint/correctness/noEmptyPattern: Playwright reads the names of the fixtures from this pattern
+  machine: async ({}, use) => {
+    const machines: Machine[] = [];
+    await use((scenario) => {
+      const machine = new Machine(scenario);
+      machines.push(machine);
+      return machine;
+    });
+    for (const machine of machines) await machine.end();
+  },
+});
