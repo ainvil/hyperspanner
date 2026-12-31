@@ -202,7 +202,7 @@ type ToolDetail =
   | { type: "bash"; command: string; exitCode?: number | null }
   | { type: "read"; path: string; offset?: number; limit?: number }
   | { type: "edit"; path: string; diff: string | null } // a unified diff
-  | { type: "write"; path: string; bytes?: number }
+  | { type: "write"; path: string; bytes?: number; content?: string } // bytes: the whole file's size; content: its start
   | { type: "search"; tool: string; query?: string; path?: string } // grep, find, ls
   | { type: "generic"; server?: string; tool: string } // MCP tools and all others
   | { type: "question"; question: string; answer: string | null }; // a finished ask_user; null: the person skipped it
@@ -407,6 +407,7 @@ The name and the format are those of [pi-chat](https://github.com/ainvil/pi-chat
 | a record, in both directions                | 8 MiB; the host drops larger ones |
 | `output` of a tool item                     | the last 16 Ki characters         |
 | `args` of a tool item                       | 4 Ki characters                   |
+| `detail.content` of a `write` tool item     | the first 16 Ki characters        |
 | `tool_output`                               | the last 1 Mi characters          |
 | `text` of an `assistant` or `thinking` item | the first 256 Ki characters       |
 | the items of a snapshot or a `history` page | 6 MiB, but at least one item      |

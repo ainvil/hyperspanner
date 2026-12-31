@@ -1,4 +1,6 @@
 import type { Item, ItemOf } from "../../shared/api.ts";
+import { ItemContext } from "../components/kept.ts";
+import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { Assistant } from "./items/Assistant.tsx";
 import { Custom } from "./items/Custom.tsx";
 import { Notice } from "./items/Notice.tsx";
@@ -22,7 +24,11 @@ export function ItemView({ item }: { item: Item }) {
   if (!View) return null;
   return (
     <article className="item" data-kind={item.kind}>
-      <View item={item} />
+      <ItemContext value={item}>
+        <ErrorBoundary who="The app" of={[item]}>
+          <View item={item} />
+        </ErrorBoundary>
+      </ItemContext>
     </article>
   );
 }

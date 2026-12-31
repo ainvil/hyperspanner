@@ -14,7 +14,7 @@ const run = (every: number) => ({
     { assistant: { text: SECOND, chunk: 4, every } },
   ],
 });
-const DONE = ["user: Build it", `assistant: ${FIRST}`, "tool: $ makeDone", `assistant: ${SECOND}`];
+const DONE = ["user: Build it", `assistant: ${FIRST}`, "tool: $ makebuilt", `assistant: ${SECOND}`];
 
 test("the app closes during a run and opens again: the timeline is complete", async ({ machine }) => {
   const m = machine(run(60));

@@ -9,6 +9,12 @@
   --on-petrol: light-dark(#ffffff, #0c2125);
   --amber: light-dark(#8a5200, #e7ae5b);
   --red: light-dark(#a8291f, #f08c80);
+  --green: light-dark(#24713c, #7cc68d);
+  --code-comment: light-dark(#6a7682, #8593a3);
+  --code-keyword: light-dark(#8a3b83, #d79bd2);
+  --code-string: light-dark(#35713a, #96c98f);
+  --code-constant: light-dark(#9a4f0c, #e3ae74);
+  --code-function: light-dark(#1f5fa8, #84b7ec);
 
   font:
     14px / 1.5 system-ui,

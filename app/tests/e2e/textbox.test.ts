@@ -82,7 +82,7 @@ test("steer a run, and queue two messages that pi gets one after the other", asy
   await page.keyboard.press("Alt+Enter");
   await expect(queue(page)).toHaveCount(3);
 
-  const run = ["assistant: On it.", "tool: $ makeDone"];
+  const run = ["assistant: On it.", "tool: $ makebuilt"];
   const first = ["user: work on it", ...run, "user: use tabs", "assistant: Worked."];
   const second = ["user: work more", ...run, "assistant: Worked."];
   await expectTimeline(page, [...first, ...second, "user: then rest a bit", "assistant: Fine."], 30_000);

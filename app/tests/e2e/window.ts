@@ -40,14 +40,18 @@ export function widths(pictures: Locator): Promise<number[]> {
   return pictures.evaluateAll((all) => all.map((img) => (img as HTMLImageElement).naturalWidth));
 }
 
-/** Each item on screen as its kind and text, in the order of the screen: the list reuses its elements in any order. */
+/**
+ * Each item on screen as its kind and text, in the order of the screen: the list reuses its elements in any order.
+ * The state of a tool call is left out, since the time that it took differs from run to run.
+ */
 export async function timeline(page: Page): Promise<string[]> {
   return page.locator(".item").evaluateAll((items) =>
     items
-      .map((it) => ({
-        top: it.getBoundingClientRect().top,
-        text: `${(it as HTMLElement).dataset.kind}: ${it.textContent}`,
-      }))
+      .map((it) => {
+        const copy = it.cloneNode(true) as HTMLElement;
+        for (const state of copy.querySelectorAll(".card-state")) state.remove();
+        return { top: it.getBoundingClientRect().top, text: `${copy.dataset.kind}: ${copy.textContent}` };
+      })
       .sort((a, b) => a.top - b.top)
       .map((it) => it.text),
   );
