@@ -7,8 +7,9 @@ import (
 	"net"
 )
 
-// Connect joins in and out to the runner of the state folder, until the runner
-// has ended the connection. After the end of in, that is no error.
+// Connect joins in and out to the runner of the state folder, until the runner has ended the
+// connection.
+// After the end of in, that is no error.
 func Connect(stateDir string, in io.Reader, out io.Writer) error {
 	conn, err := net.Dial("unix", socketPath(stateDir))
 	if err != nil {

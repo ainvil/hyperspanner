@@ -18,8 +18,8 @@ const (
 	hostStopTimeout  = 10 * time.Second
 )
 
-// hostFile is what the runner reads of the file that a chat host writes about
-// itself (host/docs/protocol.md, "Registry").
+// hostFile is what the runner reads of the file that a chat host writes about itself
+// (host/docs/protocol.md, "Registry").
 type hostFile struct {
 	Pid    int     `json:"pid"`
 	Socket string  `json:"socket"`
@@ -31,8 +31,9 @@ func (r *Runner) hostFilePath(id string) string {
 	return filepath.Join(r.StateDir, "chats", id+".json")
 }
 
-// readHost returns what the session's host wrote last, and whether that host
-// runs and can be reached. A host that crashed leaves its file as it was.
+// readHost returns what the session's host wrote last, and whether that host runs and can be
+// reached.
+// A host that crashed leaves its file as it was.
 func (r *Runner) readHost(id string) (hostFile, bool) {
 	var h hostFile
 	b, err := os.ReadFile(r.hostFilePath(id))
@@ -42,15 +43,15 @@ func (r *Runner) readHost(id string) (hostFile, bool) {
 	return h, h.Socket != "" && r.inScope(h.Pid, id)
 }
 
-// scope is the name of the systemd scope of the session's host. Two runners
-// with state folders of their own never share one.
+// scope is the name of the systemd scope of the session's host.
+// Two runners with state folders of their own never share one.
 func (r *Runner) scope(id string) string {
 	hash := sha256.Sum256([]byte(r.StateDir))
 	return fmt.Sprintf("hyperspanner-%x-%s.scope", hash[:4], id)
 }
 
-// inScope says whether the process runs in the session's scope. So it is never
-// a host that the runner did not start, nor another process that got the same pid.
+// inScope says whether the process runs in the session's scope.
+// So it is never a host that the runner did not start, nor another process that got the same pid.
 func (r *Runner) inScope(pid int, id string) bool {
 	if pid <= 0 {
 		return false
@@ -67,8 +68,8 @@ func (r *Runner) inScope(pid int, id string) bool {
 	return false
 }
 
-// startHost starts the session's host and waits until it listens. If that
-// fails, nothing of the host is left running.
+// startHost starts the session's host and waits until it listens.
+// If that fails, nothing of the host is left running.
 func (r *Runner) startHost(id, folder string) error {
 	if err := checkFolder(folder); err != nil {
 		return err
@@ -132,8 +133,8 @@ func (r *Runner) startHost(id, folder string) error {
 	}
 }
 
-// stopHost ends the session's host and all that it started. The host first
-// gets the time to end pi and to write its file.
+// stopHost ends the session's host and all that it started.
+// The host first gets the time to end pi and to write its file.
 func (r *Runner) stopHost(id string) error {
 	if h, running := r.readHost(id); running {
 		syscall.Kill(h.Pid, syscall.SIGTERM)
@@ -157,10 +158,16 @@ func (r *Runner) stopScope(id string) error {
 	return nil
 }
 
-// removeHostFiles deletes what the session's hosts wrote. Pi's own session
-// file is not among it.
+// removeHostFiles deletes what the session's hosts wrote in the state folder
+// (host/docs/protocol.md, "Files in the state folder").
+// They have ended.
 func (r *Runner) removeHostFiles(id string) error {
-	var errs []error
+	// A host that was killed leaves its socket.
+	sockets, err := filepath.Glob(filepath.Join(r.StateDir, "sockets", id+".*.sock"))
+	errs := []error{err}
+	for _, path := range sockets {
+		errs = append(errs, os.Remove(path))
+	}
 	for _, path := range []string{
 		filepath.Join("attachments", id),
 		filepath.Join("images", id),

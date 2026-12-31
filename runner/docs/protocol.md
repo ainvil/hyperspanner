@@ -69,6 +69,7 @@ The `error` of a failed one is a text for the person.
   It can have 1 to 40 letters, digits, `-` and `_`.
 - **Repeats:** a program that got no answer can send the same request again.
   A `start` with the ID of a session that exists does not make another one, and does not open a closed one.
+  If the session is open and its host does not run, it starts the host, as `open` does.
 - **Order:** the runner works on several requests at once, but on one at a time for each session.
   Wait for the answer before you send what depends on it.
 - **After `attach`:** the program sends the host's `hello` as its first record to the session.

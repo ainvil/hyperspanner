@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// loginEnv returns the environment that the user's login shell sets up. A user
-// service has a bare one, without the PATH and the keys that pi needs.
+// loginEnv returns the environment that the user's login shell sets up.
+// A user service has a bare one, without the PATH and the keys that pi needs.
 func loginEnv() ([]string, error) {
 	shell := os.Getenv("SHELL")
 	if shell == "" {

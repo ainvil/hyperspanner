@@ -333,6 +333,15 @@ Clients find a host through `<state folder>/chats/<chat>.json`, which only the h
   After a crash they are not, so only a `welcome` proves that the host runs.
 - If the last host ended while `phase` was `working` or `compacting`, the next one says in a notice that the run was interrupted.
 
+### Other files of a chat
+
+Whoever takes a chat away for good deletes these with the registry and the claim, once its host has ended:
+
+- `attachments/<chat>/`, the [images of the composer](#attachments)
+- `images/<chat>/`, the images of the timeline
+- `logs/<chat>.log`, the host's log
+- `sockets/<chat>.<pid>.sock`, which only a host that was killed leaves behind
+
 ### One host per chat
 
 Before it does anything else, a host claims its chat in `<state folder>/chats/<chat>.lock/` (`host/src/claim.ts`).

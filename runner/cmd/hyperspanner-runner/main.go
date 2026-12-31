@@ -1,5 +1,6 @@
-// Command hyperspanner-runner starts chat hosts on this machine, and passes
-// records between them and the apps. See runner/docs/protocol.md.
+// Command hyperspanner-runner starts chat hosts on this machine, and passes records between them
+// and the apps.
+// See runner/docs/protocol.md.
 package main
 
 import (
@@ -47,7 +48,8 @@ func main() {
 		}
 		if c.HostMain, err = filepath.Abs(c.HostMain); err == nil {
 			c.StateDir = stateFolder(*stateDir)
-			// Systemd's commands need it. A terminal without a login session, such as one in a container, lacks it.
+			// Systemd's commands need it.
+			// A terminal without a login session, such as one in a container, lacks it.
 			if os.Getenv("XDG_RUNTIME_DIR") == "" {
 				os.Setenv("XDG_RUNTIME_DIR", fmt.Sprintf("/run/user/%d", os.Getuid()))
 			}

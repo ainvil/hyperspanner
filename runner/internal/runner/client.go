@@ -105,7 +105,8 @@ func (r *Runner) serveClient(conn net.Conn) {
 		requests.Go(func() { c.request(q) })
 	}
 
-	// The client sends no more. What it asked for is still done and answered.
+	// The client sends no more.
+	// What it asked for is still done and answered.
 	requests.Wait()
 	r.mu.Lock()
 	delete(r.clients, c)
@@ -122,6 +123,7 @@ func (r *Runner) serveClient(conn net.Conn) {
 func (c *client) request(q request) {
 	res := map[string]any{"t": "res", "id": q.ID, "ok": true, "data": struct{}{}}
 	if err := c.do(q); err != nil {
+		log.Printf("%s %q: %v", q.Op, q.Session, err)
 		res = map[string]any{"t": "res", "id": q.ID, "ok": false, "error": err.Error()}
 	}
 	// As with a host, the client has an operation's effects before its answer.
@@ -154,8 +156,8 @@ func (c *client) do(q request) error {
 	return fmt.Errorf("the runner has no operation %q", q.Op)
 }
 
-// send writes one line. An error needs no answer here: the client is gone, and
-// reading from it ends too.
+// send writes one line.
+// An error needs no answer here: the client is gone, and reading from it ends too.
 func (c *client) send(line []byte) {
 	c.writing.Lock()
 	defer c.writing.Unlock()
@@ -175,18 +177,18 @@ func (c *client) sendList() {
 	}
 }
 
-// attach connects the client to the session's host. The client then says hello
-// to the host itself.
+// attach connects the client to the session's host.
+// The client then says hello to the host itself.
 func (c *client) attach(id string) error {
 	if _, ok := c.r.get(id); !ok {
-		return noSession(id)
+		return errNoSession
 	}
 	c.attaching.Lock()
 	defer c.attaching.Unlock()
 	c.detach(id)
 	host, running := c.r.readHost(id)
 	if !running {
-		return fmt.Errorf("the chat host of the session %s does not run", id)
+		return errors.New("the chat host of this session does not run")
 	}
 	conn, err := net.Dial("unix", host.Socket)
 	if err != nil {
@@ -200,8 +202,8 @@ func (c *client) attach(id string) error {
 	return nil
 }
 
-// detach ends the connection to the session's host, if there is one. After it,
-// nothing more of that connection reaches the client.
+// detach ends the connection to the session's host, if there is one.
+// After it, nothing more of that connection reaches the client.
 func (c *client) detach(id string) {
 	c.mu.Lock()
 	h := c.hosts[id]

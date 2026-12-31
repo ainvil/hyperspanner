@@ -1,5 +1,5 @@
-// Package runner keeps the list of sessions, starts and stops their chat
-// hosts, and passes records between the hosts and the apps.
+// Package runner keeps the list of sessions, starts and stops their chat hosts, and passes records
+// between the hosts and the apps.
 package runner
 
 import (
@@ -18,8 +18,8 @@ import (
 	"time"
 )
 
-// watchInterval is how often the runner reads the hosts' files while an app is
-// connected. That also finds a host that crashed, which writes nothing.
+// watchInterval is how often the runner reads the hosts' files while an app is connected.
+// That also finds a host that crashed, which writes nothing.
 const watchInterval = 500 * time.Millisecond
 
 type Config struct {
@@ -67,7 +67,8 @@ func socketPath(stateDir string) string {
 	return filepath.Join(stateDir, "sockets", "runner.sock")
 }
 
-// Serve runs the runner of a state folder. It returns only if it fails.
+// Serve runs the runner of a state folder.
+// It returns only if it fails.
 func Serve(c Config) error {
 	r := &Runner{Config: c, sessions: map[string]session{}, clients: map[*client]bool{}}
 	sockets := filepath.Dir(socketPath(c.StateDir))
@@ -92,7 +93,8 @@ func Serve(c Config) error {
 	}
 	r.refresh()
 
-	// The last runner's socket. With the lock, no running one can own it.
+	// The last runner's socket.
+	// With the lock, no running one can own it.
 	if err := os.Remove(socketPath(c.StateDir)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -213,8 +215,8 @@ func (r *Runner) put(s session) error {
 	return nil
 }
 
-// forget deletes all that the state folder has of a session whose host has
-// ended. The runner's own file goes last: until then, a remove can be repeated.
+// forget deletes all that the state folder has of a session whose host has ended.
+// The runner's own file goes last: until then, a remove can be repeated.
 func (r *Runner) forget(id string) error {
 	if err := r.removeHostFiles(id); err != nil {
 		return err
@@ -235,12 +237,14 @@ func (r *Runner) lock(id string) (unlock func()) {
 	return m.(*sync.Mutex).Unlock
 }
 
-// An ID is part of file names, of the scope's name and of a socket's path,
-// which has little room.
+// An ID is part of file names, of the scope's name and of a socket's path, which has little room.
 var validID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
 
-// start makes a session and starts its host. The app sends it again if it got
-// no answer, so a repeat finds the session and changes nothing.
+// start makes a session and starts its host.
+// The app sends it again if it got no answer.
+// A repeat makes no second session, and leaves a closed one closed.
+// It starts the host of an open one if none runs, since the first start may have been cut off by
+// the runner's end.
 func (r *Runner) start(id, folder string) error {
 	folder, err := absFolder(folder)
 	if err != nil {
@@ -249,7 +253,7 @@ func (r *Runner) start(id, folder string) error {
 	defer r.lock(id)()
 	if s, ok := r.get(id); ok {
 		if s.Folder != folder {
-			return fmt.Errorf("the session %s is in another folder, %s", id, s.Folder)
+			return fmt.Errorf("this session is in another folder, %s", s.Folder)
 		}
 		if !s.Open {
 			return nil
@@ -260,7 +264,7 @@ func (r *Runner) start(id, folder string) error {
 		return err
 	}
 	if _, err := os.Stat(r.hostFilePath(id)); err == nil {
-		return fmt.Errorf("a chat host that the runner did not start has the ID %s", id)
+		return errors.New("the new session has the ID of a chat that the runner did not start")
 	}
 	s := session{ID: id, Folder: folder, Open: true, Created: time.Now().UTC()}
 	if err := r.put(s); err != nil {
@@ -276,7 +280,7 @@ func (r *Runner) open(id string) error {
 	defer r.lock(id)()
 	s, ok := r.get(id)
 	if !ok {
-		return noSession(id)
+		return errNoSession
 	}
 	before := s
 	s.Open = true
@@ -300,7 +304,7 @@ func (r *Runner) close(id string) error {
 	defer r.lock(id)()
 	s, ok := r.get(id)
 	if !ok {
-		return noSession(id)
+		return errNoSession
 	}
 	if err := r.stopHost(id); err != nil {
 		return err
@@ -309,7 +313,8 @@ func (r *Runner) close(id string) error {
 	return r.put(s)
 }
 
-// remove takes the session off the list. Pi's own session file stays.
+// remove takes the session off the list.
+// Pi's own session file stays.
 func (r *Runner) remove(id string) error {
 	defer r.lock(id)()
 	if _, ok := r.get(id); !ok {
@@ -321,7 +326,7 @@ func (r *Runner) remove(id string) error {
 	return r.forget(id)
 }
 
-func noSession(id string) error { return fmt.Errorf("there is no session %s", id) }
+var errNoSession = errors.New("this session is not in the list")
 
 // absFolder resolves the folder that a person typed.
 func absFolder(folder string) (string, error) {

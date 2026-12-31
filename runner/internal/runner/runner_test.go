@@ -20,9 +20,9 @@ import (
 	"time"
 )
 
-// The tests run the real program as a systemd user service, as the user does,
-// with the real chat host and the fake pi of the host's tests. Each has a state
-// folder and a home folder of its own.
+// The tests run the real program as a systemd user service, as the user does, with the real chat
+// host and the fake pi of the host's tests.
+// Each has a state folder and a home folder of its own.
 
 var program string
 
@@ -136,6 +136,16 @@ func (s *service) folder(name string) string {
 		s.t.Fatal(err)
 	}
 	return path
+}
+
+func (s *service) noFilesOf(session string) {
+	s.t.Helper()
+	filepath.WalkDir(s.StateDir, func(path string, _ os.DirEntry, _ error) error {
+		if strings.HasPrefix(filepath.Base(path), session) {
+			s.t.Errorf("remove left %s", path)
+		}
+		return nil
+	})
 }
 
 func (s *service) eventually(what string, ok func() bool) {
@@ -315,8 +325,8 @@ func (a *app) prompt(session, text string) {
 	a.toHost(session, map[string]any{"t": "req", "id": "p", "op": "send", "text": text})
 }
 
-// timeline returns the session's phase and the texts of its messages, built
-// from the records since the last attach.
+// timeline returns the session's phase and the texts of its messages, built from the records since
+// the last attach.
 func (a *app) timeline(session string) (phase string, texts []string) {
 	var ids []string
 	items := map[string]string{}
@@ -455,12 +465,7 @@ func TestSessionLifecycle(t *testing.T) {
 	if n := len(a.list()); n != 0 {
 		t.Errorf("%d sessions after remove", n)
 	}
-	filepath.WalkDir(s.StateDir, func(path string, _ os.DirEntry, _ error) error {
-		if strings.HasPrefix(filepath.Base(path), "one") {
-			t.Errorf("remove left %s", path)
-		}
-		return nil
-	})
+	s.noFilesOf("one")
 	if files, _ := filepath.Glob(filepath.Join(s.home, "pi", "sessions", "*", "*.jsonl")); len(files) != 1 {
 		t.Errorf("pi's session files after remove: %v", files)
 	}
@@ -546,6 +551,11 @@ func TestHostThatEndsByItself(t *testing.T) {
 	if again := hostPid(a.attach("one")); again == pid {
 		t.Error("open did not start another host")
 	}
+
+	syscall.Kill(hostPid(a.fromHost("one")[0]), syscall.SIGKILL)
+	s.eventually("the app hears that the second host is gone", func() bool { return a.detached("one") == 3 })
+	a.must("remove", "one")
+	s.noFilesOf("one")
 }
 
 func TestHostThatDoesNotStart(t *testing.T) {
@@ -614,8 +624,8 @@ func TestNoNetworkPort(t *testing.T) {
 	}
 }
 
-// Operations in any order leave the list as they should, for two apps and also
-// after a restart of the runner.
+// Operations in any order leave the list as they should, for two apps and also after a restart of
+// the runner.
 func TestRandomOperations(t *testing.T) {
 	s := newService(t)
 	seed := rand.Uint64()
