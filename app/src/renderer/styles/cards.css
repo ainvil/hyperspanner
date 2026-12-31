@@ -1,0 +1,96 @@
+/* The bar at the left of a step shows its state, as it does for a session in the sidebar. */
+.step {
+  position: relative;
+  padding-left: 14px;
+}
+
+.step::before {
+  position: absolute;
+  inset: 5px auto 5px 0;
+  width: 3px;
+  content: "";
+  background: var(--line);
+  border-radius: 2px;
+}
+
+.step:is([data-status="pending"], [data-status="running"])::before {
+  background: var(--petrol);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .step:is([data-status="pending"], [data-status="running"])::before {
+    animation: pulse 1.6s ease-in-out infinite;
+  }
+}
+
+.step[data-status="error"]::before {
+  background: var(--red);
+}
+
+.card-head {
+  display: flex;
+  gap: 0.6em;
+  align-items: baseline;
+  width: 100%;
+  padding: 3px 0;
+  font: inherit;
+  color: var(--quiet);
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+}
+
+.card-subject {
+  overflow: hidden;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-head:hover .card-subject {
+  color: var(--petrol);
+}
+
+.card-meta,
+.card-state {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.card-state {
+  margin-left: auto;
+}
+
+.card[data-status="error"] .card-state {
+  color: var(--red);
+}
+
+.card-body:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 3px 0 5px;
+}
+
+.card-body:empty {
+  display: none;
+}
+
+.diff-counts {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.added {
+  color: var(--green);
+}
+
+.removed {
+  color: var(--red);
+}
+
+.draw-error {
+  overflow-wrap: anywhere;
+}

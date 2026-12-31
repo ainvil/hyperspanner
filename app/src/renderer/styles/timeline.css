@@ -43,21 +43,47 @@
   color: var(--amber);
 }
 
-.tool {
-  display: flex;
-  gap: 12px;
+/* Steps of the work stand closer together than what the person and pi write. */
+.item:is([data-kind="tool"], [data-kind="thinking"]) {
+  padding-block: 4px;
 }
 
-.tool-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tool-status {
+.thinking {
   color: var(--quiet);
 }
 
-.tool[data-status="error"] .tool-status {
-  color: var(--red);
+.thinking summary {
+  padding: 3px 0;
+  cursor: default;
+  list-style: none;
+}
+
+.thinking .markdown {
+  padding: 3px 0 5px;
+  font-size: 13px;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+  list-style: none;
+}
+
+.picture {
+  display: grid;
+  place-items: center;
+  max-width: 100%;
+  font-size: 12px;
+  color: var(--quiet);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 6px;
 }

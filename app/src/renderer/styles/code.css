@@ -1,0 +1,129 @@
+:root {
+  /* The highlighter's theme takes its colours from these names (components/highlight.ts). */
+  --diffs-foreground: var(--ink);
+  --diffs-background: var(--raised);
+  --diffs-token-comment: var(--code-comment);
+  --diffs-token-keyword: var(--code-keyword);
+  --diffs-token-string: var(--code-string);
+  --diffs-token-string-expression: var(--code-string);
+  --diffs-token-constant: var(--code-constant);
+  --diffs-token-parameter: var(--ink);
+  --diffs-token-function: var(--code-function);
+  --diffs-token-punctuation: var(--ink);
+  --diffs-token-link: var(--petrol);
+  --diffs-token-inserted: var(--green);
+  --diffs-token-deleted: var(--red);
+
+  /* The colours of a terminal, dark enough or light enough to read on `--raised`. */
+  --ansi0: light-dark(#17212b, #6b7a8b);
+  --ansi1: var(--red);
+  --ansi2: var(--green);
+  --ansi3: var(--amber);
+  --ansi4: light-dark(#1f5fa8, #84b7ec);
+  --ansi5: light-dark(#8a3b83, #d79bd2);
+  --ansi6: var(--petrol);
+  --ansi7: light-dark(#566472, #c3ccd6);
+  --ansi8: var(--quiet);
+  --ansi9: light-dark(#c2372b, #ffa89e);
+  --ansi10: light-dark(#2a8547, #9adba9);
+  --ansi11: light-dark(#9a6100, #f4c67f);
+  --ansi12: light-dark(#2a74c9, #a9cef5);
+  --ansi13: light-dark(#a34d9b, #e8b9e4);
+  --ansi14: light-dark(#0b7b88, #86d9e0);
+  --ansi15: light-dark(#34414e, #f2f6fa);
+}
+
+.code,
+.output,
+.diff {
+  position: relative;
+  overflow: hidden;
+  background: var(--raised);
+  border-radius: 6px;
+}
+
+:is(.code, .output) pre {
+  padding: 8px 12px;
+  margin: 0;
+  overflow-x: auto;
+  font-size: 12.5px;
+  tab-size: 4;
+}
+
+.code code {
+  font: inherit;
+}
+
+.output > p {
+  padding: 8px 12px 0;
+}
+
+.output pre {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+pre[data-numbers] .code-line::before {
+  display: inline-block;
+  min-width: 2ch;
+  margin-right: 2ch;
+  color: var(--quiet);
+  text-align: right;
+  content: counter(line);
+  counter-increment: line;
+  opacity: 0.75;
+}
+
+.copy {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  padding: 1px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--quiet);
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  opacity: 0;
+}
+
+.copy:focus-visible,
+.copy[data-copied],
+.code:hover .copy {
+  opacity: 1;
+}
+
+.more {
+  display: block;
+  width: 100%;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--petrol);
+  text-align: left;
+  background: none;
+  border: 0;
+}
+
+.more + pre {
+  padding-top: 0;
+}
+
+.more:hover {
+  text-decoration: underline;
+}
+
+.diff-lines {
+  --diffs-font-family: ui-monospace, monospace;
+  --diffs-font-size: 12.5px;
+  --diffs-line-height: 19px;
+  --diffs-addition-color-override: var(--green);
+  --diffs-deletion-color-override: var(--red);
+  --diffs-bg-context-override: var(--raised);
+}
+
+.diff[data-cut] .diff-lines {
+  max-height: 570px;
+  overflow: hidden;
+}
