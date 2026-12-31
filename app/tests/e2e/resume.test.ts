@@ -130,3 +130,28 @@ test("the list says why a session cannot open, and works with the keyboard", asy
   await expect(search(page)).toBeHidden();
   await expect(page.getByRole("button", { name: "Resume…" })).toBeFocused();
 });
+
+test("the command /resume opens the same list, and Escape goes back to the text box", async ({ machine }) => {
+  const m = machine(ECHO);
+  savedSessions(m);
+  const page = await m.open();
+  await startSession(page);
+  const box = page.getByRole("textbox", { name: "Message" });
+  await box.press("/");
+  await page.keyboard.type("res");
+  await page.keyboard.press("Enter");
+  await expect(search(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(search(page)).toBeHidden();
+  await expect(box).toBeFocused();
+  await expect(box).toHaveText("");
+  await page.keyboard.type("/resume");
+  await page.keyboard.press("Enter");
+  await expect(search(page)).toBeFocused();
+  await page.keyboard.type("tokenizer");
+  await expect(options(page)).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expectTimeline(page, TALK_ITEMS);
+  await expect(rows(page)).toHaveCount(2);
+  await expect(box).toBeFocused();
+});

@@ -8,12 +8,14 @@ import { folderName, savedTime } from "./names.ts";
 /** The list of all of pi's sessions on the machine. The person searches it, and opens one. */
 export function Resume() {
   const open = useApp((s) => s.resuming);
-  const resumed = useRef(false);
+  // Where the keyboard goes when the list closes: to the button if the person opened the list with it and chose nothing,
+  // and else to the chat.
+  const toButton = useRef(false);
   return (
     <Dialog.Root
       open={open}
       onOpenChange={(open) => {
-        resumed.current = false;
+        if (open) toButton.current = true;
         setResuming(open);
       }}
     >
@@ -22,14 +24,16 @@ export function Resume() {
         <Dialog.Backdrop className="backdrop" />
         <Dialog.Popup
           className="dialog resume"
-          finalFocus={() =>
-            (resumed.current && document.querySelector<HTMLElement>(".composer-text, .stopped button")) || true
-          }
+          finalFocus={() => {
+            const button = toButton.current;
+            toButton.current = false; // the command /resume opens the list without the button
+            return (!button && document.querySelector<HTMLElement>(".composer-text, .stopped button")) || true;
+          }}
         >
           <Dialog.Title className="dialog-title">Resume a session</Dialog.Title>
           <SavedSessions
             onResumed={() => {
-              resumed.current = true;
+              toButton.current = false;
               setResuming(false);
             }}
           />
