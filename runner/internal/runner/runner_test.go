@@ -230,18 +230,36 @@ func (a *app) send(v map[string]any) {
 // ask sends a request to the runner and returns the answer's error text.
 func (a *app) ask(op, session string, folder ...string) string {
 	a.s.t.Helper()
-	a.ids++
-	id := strconv.Itoa(a.ids)
-	rec := map[string]any{"t": "req", "id": id, "op": op, "session": session}
+	rec := map[string]any{"op": op, "session": session}
 	if folder != nil {
 		rec["folder"] = folder[0]
 	}
+	_, err := a.request(rec)
+	return err
+}
+
+// request sends a request to the runner and returns the answer's data or error text.
+func (a *app) request(rec map[string]any) (data any, err string) {
+	a.s.t.Helper()
+	return a.answer(a.sendRequest(rec))
+}
+
+func (a *app) sendRequest(rec map[string]any) (id string) {
+	a.s.t.Helper()
+	a.ids++
+	id = strconv.Itoa(a.ids)
+	rec["t"], rec["id"] = "req", id
 	a.send(map[string]any{"rec": rec})
-	res := a.find(op+" is answered", func(r map[string]any) bool { return r["t"] == "res" && r["id"] == id })
+	return id
+}
+
+func (a *app) answer(id string) (data any, err string) {
+	a.s.t.Helper()
+	res := a.find("request "+id+" is answered", func(r map[string]any) bool { return r["t"] == "res" && r["id"] == id })
 	if res["ok"] == true {
-		return ""
+		return res["data"], ""
 	}
-	return res["error"].(string)
+	return nil, res["error"].(string)
 }
 
 func (a *app) must(op, session string, folder ...string) {
@@ -586,6 +604,165 @@ func TestHostThatDoesNotStart(t *testing.T) {
 	}
 	if e := b.list()["one"]; e.Open {
 		t.Error("a session whose host did not start is open")
+	}
+}
+
+// savedSession writes a session file as pi does, and returns its path.
+func (s *service) savedSession(name, folder string, texts ...string) string {
+	s.t.Helper()
+	lines := []any{map[string]any{"type": "session", "version": 3, "id": name, "timestamp": "2026-01-02T03:04:05.000Z", "cwd": folder}}
+	for i, text := range texts {
+		var parent any
+		if i > 0 {
+			parent = fmt.Sprintf("m%d", i-1)
+		}
+		lines = append(lines, map[string]any{"type": "message", "id": fmt.Sprintf("m%d", i), "parentId": parent, "timestamp": "2026-01-02T03:04:05.000Z",
+			"message": map[string]any{"role": []string{"user", "assistant"}[i%2], "content": []any{map[string]any{"type": "text", "text": text}}}})
+	}
+	var b strings.Builder
+	for _, line := range lines {
+		l, _ := json.Marshal(line)
+		b.Write(append(l, '\n'))
+	}
+	path := filepath.Join(s.folder(filepath.Join("pi", "sessions", "--"+name+"--")), name+".jsonl")
+	write(s.t, path, b.String())
+	return path
+}
+
+// listing returns the pids of the processes that list the saved sessions.
+func (s *service) listing() []string {
+	out, _ := exec.Command("systemctl", "--user", "show", "--property=ControlGroup", "--value", s.unit).Output()
+	pids, _ := os.ReadFile(filepath.Join("/sys/fs/cgroup", strings.TrimSpace(string(out)), "cgroup.procs"))
+	var found []string
+	for _, pid := range strings.Fields(string(pids)) {
+		b, _ := os.ReadFile(filepath.Join("/proc", pid, "cmdline"))
+		if strings.HasSuffix(string(b), "\x00sessions\x00") {
+			found = append(found, pid)
+		}
+	}
+	return found
+}
+
+func TestResumeSavedSession(t *testing.T) {
+	s := newService(t)
+	folder := s.folder("project")
+	parser := s.savedSession("parser", folder, "Fix the parser", "The tokenizer was wrong.")
+	docs := s.savedSession("docs", folder, "Write the docs", "Done.")
+	gone := s.savedSession("gone", filepath.Join(s.home, "gone"), "In a folder that went", "Fine.")
+	a := s.connect()
+
+	find := func(a *app, query string) (paths []string) {
+		t.Helper()
+		for {
+			data, err := a.request(map[string]any{"op": "saved_sessions", "query": query})
+			if err != "" {
+				t.Fatal(err)
+			}
+			paths = nil
+			for _, row := range data.(map[string]any)["sessions"].([]any) {
+				paths = append(paths, row.(map[string]any)["path"].(string))
+			}
+			if data.(map[string]any)["loading"] == nil {
+				return paths
+			}
+		}
+	}
+	if got := find(a, "TOKENIZER"); !slices.Equal(got, []string{parser}) {
+		t.Errorf("the search found %q", got)
+	}
+	if got := len(find(a, "")); got != 3 {
+		t.Errorf("the list has %d sessions, want 3", got)
+	}
+	first := s.listing()
+	if len(first) != 1 {
+		t.Fatalf("%d processes list the sessions, want one for both requests", len(first))
+	}
+	pid, _ := strconv.Atoi(first[0])
+	syscall.Kill(pid, syscall.SIGKILL)
+	s.eventually("the process has ended", func() bool { return len(s.listing()) == 0 })
+	s.eventually("another process answers", func() bool {
+		_, err := a.request(map[string]any{"op": "saved_sessions"})
+		return err == ""
+	})
+	if _, err := a.request(map[string]any{"op": "close_saved_sessions"}); err != "" {
+		t.Error(err)
+	}
+	if n := len(s.listing()); n != 0 {
+		t.Errorf("%d processes list the sessions after the close", n)
+	}
+	b := s.connect()
+	find(b, "")
+	b.in.Close()
+	s.eventually("the process ends with the connection", func() bool { return len(s.listing()) == 0 })
+
+	start := func(id, folder, file string) string {
+		t.Helper()
+		_, err := a.request(map[string]any{"op": "start", "session": id, "folder": folder, "file": file})
+		return err
+	}
+	if err := start("one", filepath.Join(s.home, "gone"), gone); !strings.Contains(err, "does not exist") {
+		t.Errorf("a session whose folder is gone: %q", err)
+	}
+	if err := start("one", folder, parser+".none"); !strings.Contains(err, "could not read the saved session") {
+		t.Errorf("a session whose file is gone: %q", err)
+	}
+	if n := len(a.list()); n != 0 {
+		t.Errorf("%d sessions are left of the failed starts", n)
+	}
+	if err := start("one", folder, parser); err != "" {
+		t.Fatal(err)
+	}
+	a.attach("one")
+	a.idleWith("one", "Fix the parser", "The tokenizer was wrong.")
+	if e := a.list()["one"]; e.File == nil || *e.File != parser || e.Title == nil || *e.Title != "Fix the parser" {
+		t.Errorf("the list has %+v", e)
+	}
+
+	// An extension can put pi on another session, and the entry then follows it.
+	a.must("close", "one")
+	chat := filepath.Join(s.StateDir, "chats", "one.json")
+	text, err := os.ReadFile(chat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, chat, strings.ReplaceAll(string(text), parser, docs))
+	a.must("open", "one")
+	a.attach("one")
+	a.idleWith("one", "Write the docs", "Done.")
+	if e := a.list()["one"]; e.File == nil || *e.File != docs {
+		t.Errorf("the list has %+v", e)
+	}
+}
+
+// A person types, closes the list and opens it again, all faster than the answers come.
+// The newest search always gets its answer.
+func TestSearchesInOrder(t *testing.T) {
+	s := newService(t)
+	folder := s.folder("project")
+	for i := range 20 {
+		s.savedSession(fmt.Sprintf("s%d", i), folder, fmt.Sprintf("Task %d", i), strings.Repeat("words ", 5000))
+	}
+	a := s.connect()
+	seed := rand.Uint64()
+	t.Logf("seed %d", seed)
+	random := rand.New(rand.NewPCG(seed, 0))
+	for range 10 {
+		for range random.IntN(12) {
+			if random.IntN(4) == 0 {
+				a.sendRequest(map[string]any{"op": "close_saved_sessions"})
+			} else {
+				a.sendRequest(map[string]any{"op": "saved_sessions", "query": strconv.Itoa(random.IntN(20)), "refresh": random.IntN(2) == 0})
+			}
+		}
+		if _, err := a.answer(a.sendRequest(map[string]any{"op": "saved_sessions", "query": "task"})); err != "" {
+			t.Fatal(err)
+		}
+	}
+	for i := range a.ids {
+		a.answer(strconv.Itoa(i + 1))
+	}
+	if n := len(s.listing()); n != 1 {
+		t.Errorf("%d processes list the sessions, want 1", n)
 	}
 }
 

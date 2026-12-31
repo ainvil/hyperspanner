@@ -25,6 +25,9 @@ type hostFile struct {
 	Socket string  `json:"socket"`
 	Title  *string `json:"title"`
 	Phase  *string `json:"phase"`
+	// The agent's own file of the session.
+	// It changes if the agent goes on in another one.
+	SessionFile *string `json:"sessionFile"`
 }
 
 func (r *Runner) hostFilePath(id string) string {
@@ -70,7 +73,8 @@ func (r *Runner) inScope(pid int, id string) bool {
 
 // startHost starts the session's host and waits until it listens.
 // If that fails, nothing of the host is left running.
-func (r *Runner) startHost(id, folder string) error {
+func (r *Runner) startHost(s session) error {
+	id, folder := s.ID, s.Folder
 	if err := checkFolder(folder); err != nil {
 		return err
 	}
@@ -95,9 +99,14 @@ func (r *Runner) startHost(id, folder string) error {
 	defer out.Close()
 
 	// In a scope of its own, the host goes on when the runner's service stops.
-	cmd := exec.Command("systemd-run", "--user", "--scope", "--collect", "--quiet",
-		"--unit="+r.scope(id), "--property=TimeoutStopSec=10", "--",
-		r.Node, r.HostMain, "serve", "--chat", id, "--cwd", folder, "--state-dir", r.StateDir, "--pi", r.Pi)
+	args := []string{"--user", "--scope", "--collect", "--quiet",
+		"--unit=" + r.scope(id), "--property=TimeoutStopSec=10", "--",
+		r.Node, r.HostMain, "serve", "--chat", id, "--cwd", folder, "--state-dir", r.StateDir, "--pi", r.Pi}
+	// A later host goes on in the file that the last one wrote down.
+	if h, _ := r.readHost(id); h.SessionFile == nil && s.File != "" {
+		args = append(args, "--session", s.File)
+	}
+	cmd := exec.Command("systemd-run", args...)
 	cmd.Dir = folder
 	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = out, out

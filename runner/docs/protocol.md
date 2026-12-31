@@ -41,6 +41,7 @@ type Session = {
   running: boolean; // its chat host runs and can be reached
   title: string | null; // null until a host has known it
   phase: string | null; // the chat host's phase, or null if it does not run
+  file: string | null; // the agent's own file of the session, or null until it is known
 };
 ```
 
@@ -53,23 +54,34 @@ The runner does not start the host by itself then: the operation `open` does.
 { "rec": { "t": "req", "id": "r1", "op": "start", "session": "<id>", "folder": "~/projects/x" } }
 ```
 
-Every operation names a `session`.
+The first six operations name a `session`.
 The `error` of a failed one is a text for the person.
 
-| Op       | What it does                                                                                                      |
-| -------- | ----------------------------------------------------------------------------------------------------------------- |
-| `start`  | Makes a session in `folder`, a full path or one that starts with `~/`, and starts its host                        |
-| `open`   | Starts the host of a session that has none running, on the same pi session                                        |
-| `close`  | Stops the host and all that it started. The session stays in the list                                             |
-| `remove` | Does the same, then takes the session off the list and deletes its files in the state folder. Pi's own file stays |
-| `attach` | Connects this program to the session's host. It fails if the host does not run                                    |
-| `detach` | Ends that connection                                                                                              |
+| Op                     | What it does                                                                                                      |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `start`                | Makes a session in `folder`, a full path or one that starts with `~/`, and starts its host                        |
+| `open`                 | Starts the host of a session that has none running, on the same pi session                                        |
+| `close`                | Stops the host and all that it started. The session stays in the list                                             |
+| `remove`               | Does the same, then takes the session off the list and deletes its files in the state folder. Pi's own file stays |
+| `attach`               | Connects this program to the session's host. It fails if the host does not run                                    |
+| `detach`               | Ends that connection                                                                                              |
+| `saved_sessions`       | Lists all saved sessions of the agent, newest first, or searches them for the words of `query`                    |
+| `close_saved_sessions` | Ends the process that `saved_sessions` started                                                                    |
 
 - **IDs:** the program that sends `start` makes up the session's ID, such as a UUID.
   It can have 1 to 40 letters, digits, `-` and `_`.
 - **Repeats:** a program that got no answer can send the same request again.
   A `start` with the ID of a session that exists does not make another one, and does not open a closed one.
   If the session is open and its host does not run, it starts the host, as `open` does.
+- **Saved sessions:** a `start` with a `file`, the `path` of a saved session, goes on in that session.
+  Its `folder` is the one that the saved session ran in.
+  The program first looks for the `file` in the list of sessions, since a second session with it could not open it.
+- **The list of saved sessions:** the first `saved_sessions` starts a process of the chat host, and the `data` is [what that process answers](../../host/docs/protocol.md#the-command-sessions).
+  The runner takes up these two operations in the order in which they come.
+  A new search ends one that still runs, and that one fails.
+  The process keeps what it read, so end it with `close_saved_sessions` when the person closes the list.
+  It also ends with the program's connection.
+  Send `refresh: true` when the person opens the list.
 - **Order:** the runner works on several requests at once, but on one at a time for each session.
   Wait for the answer before you send what depends on it.
 - **After `attach`:** the program sends the host's `hello` as its first record to the session.
@@ -78,7 +90,7 @@ The `error` of a failed one is a text for the person.
 
 ## Files in the state folder
 
-The runner writes `sessions/<id>.json` with the session's ID, its folder and whether it is open.
+The runner writes `sessions/<id>.json` with the session's ID, its folder, whether it is open, and the saved session that it began with.
 The chat host writes the [files of its own](../../host/docs/protocol.md#files-in-the-state-folder), which the runner reads twice a second while a program is connected.
 What a host prints goes to `logs/<id>.out`.
 

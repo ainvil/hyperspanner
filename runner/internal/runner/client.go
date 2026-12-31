@@ -32,6 +32,8 @@ type client struct {
 
 	mu    sync.Mutex
 	hosts map[string]*hostConn // by session ID
+
+	saved *sessionsProcess // nil unless the person has the list of saved sessions open; whose turn it is may use it
 }
 
 // hostConn is a client's own connection to a session's host.
@@ -46,6 +48,17 @@ type request struct {
 	Op      string          `json:"op"`
 	Session string          `json:"session"`
 	Folder  string          `json:"folder"`
+	File    string          `json:"file"`
+	Query   string          `json:"query"`
+	Refresh bool            `json:"refresh"`
+
+	turn turn
+}
+
+// turn puts requests in the order in which they came: each waits for the one before it.
+type turn struct {
+	before <-chan struct{}
+	done   chan struct{}
 }
 
 // record is a line with a record of the runner itself.
@@ -78,6 +91,8 @@ func (r *Runner) serveClient(conn net.Conn) {
 	}()
 
 	var requests sync.WaitGroup
+	lastTurn := make(chan struct{})
+	close(lastTurn)
 	in := bufio.NewReader(conn)
 	for {
 		line, err := in.ReadBytes('\n')
@@ -101,6 +116,10 @@ func (r *Runner) serveClient(conn net.Conn) {
 			log.Printf("dropped a client's record that is not a request: %v", err)
 			continue
 		}
+		if q.Op == "saved_sessions" || q.Op == "close_saved_sessions" {
+			q.turn = turn{lastTurn, make(chan struct{})}
+			lastTurn = q.turn.done
+		}
 		// A start takes seconds, and the other sessions go on meanwhile.
 		requests.Go(func() { c.request(q) })
 	}
@@ -108,6 +127,7 @@ func (r *Runner) serveClient(conn net.Conn) {
 	// The client sends no more.
 	// What it asked for is still done and answered.
 	requests.Wait()
+	c.closeSaved()
 	r.mu.Lock()
 	delete(r.clients, c)
 	r.mu.Unlock()
@@ -121,8 +141,9 @@ func (r *Runner) serveClient(conn net.Conn) {
 }
 
 func (c *client) request(q request) {
-	res := map[string]any{"t": "res", "id": q.ID, "ok": true, "data": struct{}{}}
-	if err := c.do(q); err != nil {
+	data, err := c.do(q)
+	res := map[string]any{"t": "res", "id": q.ID, "ok": true, "data": data}
+	if err != nil {
 		log.Printf("%s %q: %v", q.Op, q.Session, err)
 		res = map[string]any{"t": "res", "id": q.ID, "ok": false, "error": err.Error()}
 	}
@@ -132,13 +153,27 @@ func (c *client) request(q request) {
 	c.send(record(res))
 }
 
-func (c *client) do(q request) error {
+// do returns the answer's data.
+func (c *client) do(q request) (any, error) {
+	switch q.Op {
+	case "saved_sessions":
+		return c.savedSessions(q)
+	case "close_saved_sessions":
+		<-q.turn.before
+		defer close(q.turn.done)
+		c.closeSaved()
+		return struct{}{}, nil
+	}
+	return struct{}{}, c.doWithSession(q)
+}
+
+func (c *client) doWithSession(q request) error {
 	if !validID.MatchString(q.Session) {
 		return errors.New("a session's ID has 1 to 40 letters, digits, - and _")
 	}
 	switch q.Op {
 	case "start":
-		return c.r.start(q.Session, q.Folder)
+		return c.r.start(q.Session, q.Folder, q.File)
 	case "open":
 		return c.r.open(q.Session)
 	case "close":

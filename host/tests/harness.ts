@@ -4,18 +4,9 @@ import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { ChatClient } from "../src/client.ts";
@@ -331,25 +322,7 @@ export const phases = (c: ChatClient): string[] =>
 
 export const idle = (c: ChatClient) => c.state.phase === "idle";
 
-/** A Pi session file as Pi writes it (header, then entries), last written at `t`. */
-export function piSession(path: string, cwd: string, t: string, messages: object[]): void {
-  const entries = messages.map((message, i) => ({
-    type: "message",
-    id: `m${i}`,
-    parentId: i ? `m${i - 1}` : null,
-    timestamp: t,
-    message,
-  }));
-  writeFileSync(
-    path,
-    [{ type: "session", version: 3, id: basename(path), timestamp: t, cwd }, ...entries]
-      .map((e) => JSON.stringify(e))
-      .join("\n") + "\n",
-  );
-  utimesSync(path, new Date(t), new Date(t));
-}
-/** A message for `piSession`. */
-export const text = (role: string, t: string) => ({ role, content: [{ type: "text", text: t }], timestamp: 1 });
+export { piSession, text } from "./pi-session.ts";
 
 /** The variables that our Pi extensions read. */
 export type ExtensionEnv = {
