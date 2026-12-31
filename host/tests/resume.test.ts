@@ -11,7 +11,6 @@ function seen(items: any[]): any[] {
     .filter((i) => i.kind !== "notice")
     .map((i) => {
       const { id, ts, startedAt, durationMs, source, ...rest } = i;
-      void id, ts, startedAt, source;
       if (i.kind === "tool") return { ...rest, ran: durationMs !== undefined };
       return rest;
     });
@@ -44,10 +43,10 @@ test("resume from history: a restarted host on the same session shows the same t
   } finally {
     await live.stop();
   }
-  // A clean exit keeps the session in the registry, clears pid/port, releases the lock.
+  // A clean exit keeps the session in the registry, clears pid and socket, releases the lock.
   const reg = live.registry!;
   assert.equal(reg.pid, null);
-  assert.equal(reg.port, null);
+  assert.equal(reg.socket, null);
   assert.equal(reg.sessionFile, file);
   assert.ok(!existsSync(lockPath(file)));
 

@@ -1,4 +1,5 @@
 // Pi session files for a cwd: where they live and what they contain.
+import type { Stats } from "node:fs";
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -68,7 +69,7 @@ function textOf(content: unknown): string {
 // Only the lines that say something about the session are parsed: the header, the
 // name, and the person's and the agent's messages. Tool output is not.
 export function describeSession(path: string): SessionContent | null {
-  let st;
+  let st: Stats;
   try {
     st = statSync(path);
   } catch {

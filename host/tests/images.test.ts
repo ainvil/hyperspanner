@@ -8,7 +8,7 @@ import { crc32, deflateSync } from "node:zlib";
 import { Host, idle, startHost } from "./harness.ts";
 
 // The host shrinks with sips on macOS, and elsewhere with ImageMagick when this machine has it.
-// clipboard-linux.test.ts checks the ImageMagick path on any machine.
+// shrink-linux.test.ts checks the ImageMagick path on any machine.
 const onPath = (cmd: string) => spawnSync("sh", ["-c", `command -v ${cmd}`]).status === 0;
 const SHRINKS = process.platform === "darwin" || onPath("magick") || onPath("convert");
 
@@ -44,6 +44,7 @@ function pngSize(b: Buffer): { w: number; h: number } {
 const SHOT = makePng(64, 32);
 
 const scenario = {
+  extensionCommands: { fresh: [{ newSession: true }] },
   prompts: [
     {
       match: "png",
@@ -137,7 +138,7 @@ test("images: prompts downscaled to 2000 px, tool-result and user images saved a
     const files = readdirSync(join(again.stateDir, "images", "c-test")).sort();
     assert.deepEqual(files, [`${tool.id}-1.png`, `${user.id}-1.png`].sort());
     again.artifact("image-files-resumed");
-    await c.req("send", { text: "/new" });
+    await c.req("send", { text: "/fresh" });
     await c.waitFor((x) => idle(x) && x.items.length === 0, 5000, "a new session");
     assert.deepEqual(readdirSync(join(again.stateDir, "images", "c-test")), [], "the old session's images go with it");
   } finally {
@@ -183,7 +184,7 @@ test("at most 8 images per tool item", async () => {
   }
 });
 
-const FIXTURES = fileURLToPath(new URL("../fixtures/images/", import.meta.url));
+const FIXTURES = fileURLToPath(new URL("./fixtures/images/", import.meta.url));
 const block = (file: string, mimeType: string) => ({
   type: "image",
   data: readFileSync(join(FIXTURES, file)).toString("base64"),

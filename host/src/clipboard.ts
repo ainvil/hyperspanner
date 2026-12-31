@@ -1,103 +1,11 @@
-// The clipboard image → a PNG file, and image files → ImageContent (base64 + MIME type).
+// Image files → ImageContent (base64 + MIME type).
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { imageSize } from "./imagesize.ts";
-import { IS_MAC, OS } from "./platform.ts";
-
-/**
- * Saves the clipboard's image as `path` (its folder must exist): `path`, or null when it holds none.
- * Throws with a user-facing message when the clipboard can't be read at all (Linux: no display, no tool).
- */
-export function clipboardImage(path: string): Promise<string | null> {
-  if (OS === "linux") return linuxClipboardImage(path);
-  if (!IS_MAC) return Promise.resolve(null);
-  const script = [
-    "set png to (the clipboard as «class PNGf»)",
-    `set f to open for access (POSIX file ${JSON.stringify(path)}) with write permission`,
-    "set eof f to 0",
-    "write png to f",
-    "close access f",
-  ];
-  return new Promise((resolve) => {
-    execFile(
-      "osascript",
-      script.flatMap((l) => ["-e", l]),
-      { timeout: 10_000 },
-      (err) => {
-        if (err || !existsSync(path) || statSync(path).size === 0) {
-          try {
-            unlinkSync(path);
-          } catch {}
-          resolve(null);
-        } else resolve(path);
-      },
-    );
-  });
-}
-
-type Output = { bytes: Buffer } | { missing: true } | { failed: true };
-
-/** A program's whole stdout as bytes; `missing` when it isn't installed. */
-function output(cmd: string, args: string[]): Promise<Output> {
-  return new Promise((resolve) => {
-    execFile(cmd, args, { encoding: "buffer", timeout: 10_000, maxBuffer: MAX_SOURCE_BYTES }, (err, stdout) =>
-      resolve(
-        !err
-          ? { bytes: stdout }
-          : (err as NodeJS.ErrnoException).code === "ENOENT"
-            ? { missing: true }
-            : { failed: true },
-      ),
-    );
-  });
-}
-
-/** A clipboard tool: how it lists the clipboard's types, and how it reads the PNG. */
-type ClipboardTool = { cmd: string; pkg: string; listTypes: string[]; readPng: string[] };
-const WL_PASTE: ClipboardTool = {
-  cmd: "wl-paste",
-  pkg: "wl-clipboard",
-  listTypes: ["--list-types"],
-  readPng: ["--no-newline", "--type", "image/png"],
-};
-const XCLIP: ClipboardTool = {
-  cmd: "xclip",
-  pkg: "xclip",
-  listTypes: ["-selection", "clipboard", "-t", "TARGETS", "-o"],
-  readPng: ["-selection", "clipboard", "-t", "image/png", "-o"],
-};
-
-/**
- * Linux: the clipboard's PNG through wl-clipboard on Wayland, else xclip on X11
- * (whichever the session has). Other image types the clipboard offers are
- * left: the chat attaches PNGs from a paste.
- */
-async function linuxClipboardImage(path: string): Promise<string | null> {
-  const tools = [process.env.WAYLAND_DISPLAY && WL_PASTE, process.env.DISPLAY && XCLIP].filter(
-    (t): t is ClipboardTool => Boolean(t),
-  );
-  if (!tools.length)
-    throw new Error(
-      "Image paste needs a Wayland or X11 session, and the chat's host has neither (no WAYLAND_DISPLAY or DISPLAY)",
-    );
-  let installed = false;
-  for (const tool of tools) {
-    const types = await output(tool.cmd, tool.listTypes);
-    if ("missing" in types) continue;
-    installed = true;
-    if ("failed" in types) continue;
-    if (!types.bytes.toString("utf8").split(/\s+/).includes("image/png")) return null;
-    const png = await output(tool.cmd, tool.readPng);
-    if (!("bytes" in png) || sniff(png.bytes) !== "image/png") return null;
-    writeFileSync(path, png.bytes);
-    return path;
-  }
-  if (!installed) throw new Error(`Image paste needs ${tools.map((t) => `${t.cmd} (${t.pkg})`).join(" or ")}`);
-  return null;
-}
+import { IS_MAC } from "./platform.ts";
 
 const MIME: Record<string, string> = {
   ".png": "image/png",
@@ -145,7 +53,7 @@ function shrinkCommands(file: string): { cmd: string; args: string[] }[] {
 export async function downscale(path: string, bytes: Buffer, mime: string): Promise<Buffer> {
   const dim = imageSize(bytes);
   if (!dim || Math.max(dim.w, dim.h) <= MAX_EDGE) return bytes;
-  const dir = join(tmpdir(), "herdr-chat-images");
+  const dir = join(tmpdir(), "hyperspanner-images");
   mkdirSync(dir, { recursive: true });
   const tmp = join(dir, `scaled-${Date.now()}-${randomBytes(3).toString("hex")}${extname(path) || ".png"}`);
   try {
@@ -166,7 +74,7 @@ export async function downscale(path: string, bytes: Buffer, mime: string): Prom
 
 const MAX_SOURCE_BYTES = 64 * 1024 * 1024;
 
-/** An image file's bytes and MIME type, checked (Orca's checks). Throws with a user-facing message. */
+/** An image file's bytes and MIME type, checked. Throws with a user-facing message. */
 export function readImage(p: string): { bytes: Buffer; mime: string } {
   if (/^[a-z]+:\/\//i.test(p)) throw new Error("Image URLs aren't supported: save the image and attach the file");
   const mime = MIME[extname(p).toLowerCase()];

@@ -1,4 +1,4 @@
-// The text for the composer (`editorText`, protocol.md "v3.13"): which chat view gets which text.
+// The text for the composer (`editorText`, protocol.md "Text for the composer"): which chat view gets which text.
 
 /** Text that goes back to the composer, and the chat view whose message it was (null: no view's). */
 export type Returned = { text: string; view: string | null };

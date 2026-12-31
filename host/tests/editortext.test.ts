@@ -1,4 +1,4 @@
-// Text that the host hands back goes to one chat view only: the one that it came from (host/editortext.ts, protocol.md "v3.13").
+// Text that the host hands back goes to one chat view only: the one that it came from (src/editortext.ts, protocol.md "Text for the composer").
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -7,7 +7,7 @@ import { Chat } from "../src/chat.ts";
 import type { ChatClient } from "../src/client.ts";
 import { EditorTexts } from "../src/editortext.ts";
 import { PiAdapter } from "../src/providers/pi/adapter.ts";
-import { FAKE_PI, sleep, tempDir, twoMacs } from "./harness.ts";
+import { FAKE_PI, sleep, tempDir, twoViews } from "./harness.ts";
 
 const scenario = {
   prompts: [
@@ -30,7 +30,7 @@ function gotNoText(c: ChatClient): void {
 }
 
 test("a failed run: each queued message goes back only to the client that sent it", async () => {
-  await twoMacs({ name: "returned-failed", scenario, speed: 1 }, async (h, a, b) => {
+  await twoViews({ name: "returned-failed", scenario, speed: 1 }, async (h, a, b) => {
     await b.req("send", { text: "crash soon" });
     await a.waitFor(working);
     await a.req("send", { text: "steer from a" });
@@ -39,7 +39,7 @@ test("a failed run: each queued message goes back only to the client that sent i
     await b.waitFor(exited);
     await a.waitFor((x) => x.state.editorText === "steer from a\n\nfollow-up from a");
     // A client that connects now doesn't get it in its snapshot either.
-    const late = await h.connect("test", { view: "mac-c" });
+    const late = await h.connect({ view: "view-c" });
     await sleep(200);
     gotNoText(b);
     gotNoText(late);
@@ -52,7 +52,7 @@ test("a failed run: each queued message goes back only to the client that sent i
 });
 
 test("a failed run: two clients' messages go back to one each", async () => {
-  await twoMacs({ name: "returned-both", scenario, speed: 1 }, async (_h, a, b) => {
+  await twoViews({ name: "returned-both", scenario, speed: 1 }, async (_h, a, b) => {
     await a.req("send", { text: "crash soon" });
     await b.waitFor(working);
     await a.req("send", { text: "from a", mode: "followUp" });
@@ -64,13 +64,13 @@ test("a failed run: two clients' messages go back to one each", async () => {
 });
 
 test("the sender reconnects while its message waits: it still gets the text back", async () => {
-  await twoMacs({ name: "returned-reconnect", scenario, speed: 1 }, async (h, a, b) => {
+  await twoViews({ name: "returned-reconnect", scenario, speed: 1 }, async (h, a, b) => {
     await a.req("send", { text: "crash soon" });
     await b.waitFor(working);
     await a.req("send", { text: "from a", mode: "followUp" });
     a.close();
     await b.req("models"); // the last request is b's
-    const again = await h.connect("test", { view: "mac-a" });
+    const again = await h.connect({ view: "view-a" });
     await again.waitFor((x) => x.state.editorText === "from a");
     await sleep(200);
     gotNoText(b);
@@ -78,13 +78,12 @@ test("the sender reconnects while its message waits: it still gets the text back
 });
 
 test("the sender is gone: the client that sent the last request gets the text", async () => {
-  await twoMacs({ name: "returned-gone", scenario, speed: 1 }, async (h, a, b) => {
-    const c = await h.connect("test", { view: "mac-c" });
+  await twoViews({ name: "returned-gone", scenario, speed: 1 }, async (h, a, b) => {
+    const c = await h.connect({ view: "view-c" });
     await a.req("send", { text: "crash soon" });
     await b.waitFor(working);
     await a.req("send", { text: "from a", mode: "followUp" });
     await b.req("models");
-    await c.req("set_theme", { colors: {}, dark: true }); // the view sends this by itself: it doesn't count
     a.close();
     await b.waitFor((x) => x.state.editorText === "from a");
     await sleep(200);
@@ -97,7 +96,7 @@ test("the sender is gone: the client that sent the last request gets the text", 
 });
 
 test("abort: a client gets its own queued messages back, and the others go to their senders", async () => {
-  await twoMacs({ name: "returned-abort", scenario, speed: 1 }, async (_h, a, b) => {
+  await twoViews({ name: "returned-abort", scenario, speed: 1 }, async (_h, a, b) => {
     await a.req("send", { text: "long build" });
     await b.waitFor(working);
     await a.req("send", { text: "steer from a" });
@@ -110,7 +109,7 @@ test("abort: a client gets its own queued messages back, and the others go to th
 });
 
 test("text from an extension goes to the client that sent the last request", async () => {
-  await twoMacs({ name: "returned-extension", scenario, speed: 1 }, async (_h, a, b) => {
+  await twoViews({ name: "returned-extension", scenario, speed: 1 }, async (_h, a, b) => {
     await b.req("models");
     await a.req("send", { text: "/prefill draft" });
     await a.waitFor((x) => x.state.editorText === "prefilled draft");
@@ -130,13 +129,13 @@ test("a confirmation that arrives together with new text: the host sends the new
     attachments: new Attachments(cwd),
   });
   const sent: (string | null)[] = [];
-  chat.sinks.push({ patch: () => sent.push(chat.editorTextFor("mac-a")), snapshot() {}, toast() {}, bye() {} });
-  chat.viewConnected("mac-a");
-  chat["returnToComposer"]([{ text: "first", view: "mac-a" }]);
+  chat.sinks.push({ patch: () => sent.push(chat.editorTextFor("view-a")), snapshot() {}, toast() {}, bye() {} });
+  chat.viewConnected("view-a");
+  chat["returnToComposer"]([{ text: "first", view: "view-a" }]);
   chat.flush();
   // The confirmation of the first text comes in before the host has sent the second one.
-  chat["returnToComposer"]([{ text: "second", view: "mac-a" }]);
-  await chat.op("ack_editor_text", {}, "mac-a");
+  chat["returnToComposer"]([{ text: "second", view: "view-a" }]);
+  await chat.op("ack_editor_text", {}, "view-a");
   chat.flush();
   assert.deepEqual(sent, ["first", "first\n\nsecond", null]);
 });

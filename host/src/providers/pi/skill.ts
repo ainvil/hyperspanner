@@ -19,7 +19,7 @@ const BLOCK = /^<skill name="([^"]+)"(?: location="([^"]*)")?>\n?([\s\S]*?)\n?<\
 export function parsePiSkills(text: string): { skills: SkillRef[]; text: string } | null {
   const skills: SkillRef[] = [];
   let rest = text;
-  for (let m; (m = BLOCK.exec(rest)); rest = rest.slice(m[0].length)) {
+  for (let m: RegExpExecArray | null; (m = BLOCK.exec(rest)); rest = rest.slice(m[0].length)) {
     const body = m[3]!.replace(/^References are relative to [^\n]*\n\n?/, "");
     skills.push({
       name: m[1]!,

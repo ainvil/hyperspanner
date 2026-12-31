@@ -1,9 +1,7 @@
-// The folder that the host's process is in: the top of the repo that the agent last
-// wrote a file in. Herdr reports a terminal's folder from its foreground process,
-// which for a chat's hidden terminal is the host, and gitview shows the repo of that
-// folder. Pi keeps its own folder, the chat's; a path that the agent names is relative
-// to that one. A file outside any repo leaves the host where it is, and a folder that
-// is gone (a removed worktree) sends it back to the chat's folder.
+// The folder that the agent works in: the top of the repo that it last wrote a file in. The chat's state names the
+// branch of that repo (git.ts). Pi keeps its own folder, the chat's; a path that the agent names is relative to that
+// one. After a file outside any repo, the last folder stays, and a folder that is gone (a removed worktree) gives way
+// to the chat's folder.
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
@@ -22,19 +20,17 @@ export function agentPath(cwd: string, path: string): string {
 }
 
 export class WorkDir {
-  /** The chat's folder: Pi's, and where the host goes back to. */
+  /** The chat's folder: Pi's own, and the one to go back to. */
   private home: string;
   private current: string;
   private onMove: (dir: string) => void;
-  private log: (msg: string) => void;
   /** Goes up with each move or lookup: an older lookup that ends late changes nothing. */
   private seq = 0;
 
-  constructor(home: string, onMove: (dir: string) => void, log: (msg: string) => void) {
+  constructor(home: string, onMove: (dir: string) => void) {
     this.home = home;
     this.current = home;
     this.onMove = onMove;
-    this.log = log;
   }
 
   /** The agent wrote `path` (as it named it): moves to that file's repo, if it is in one. */
@@ -44,7 +40,7 @@ export class WorkDir {
 
   /**
    * The files that a session wrote, oldest first: moves to the repo of the last one that is in one.
-   * A session that wrote into no repo leaves the host where it is.
+   * A session that wrote into no repo changes nothing.
    */
   async followLast(paths: string[]): Promise<void> {
     const seq = ++this.seq;
@@ -68,12 +64,6 @@ export class WorkDir {
 
   private move(dir: string): void {
     if (dir === this.current) return;
-    try {
-      process.chdir(dir);
-    } catch (e) {
-      this.log(`could not move to ${dir}: ${e}`);
-      return;
-    }
     this.current = dir;
     this.onMove(dir);
   }

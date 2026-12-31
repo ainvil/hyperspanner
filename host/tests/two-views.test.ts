@@ -1,10 +1,10 @@
-// Two Macs show one chat: what one of them does shows on the other, and one that is gone doesn't hold the chat up.
+// Two chat views show one chat: what one of them does shows on the other, and one that is gone doesn't hold the chat up.
 // Text that the host hands back is in editortext.test.ts.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChatClient } from "../src/client.ts";
-import { idle, twoMacs } from "./harness.ts";
+import { idle, twoViews } from "./harness.ts";
 
 const say = (text: string) => [{ assistant: { text } }];
 const ASK = [
@@ -18,8 +18,8 @@ const ASK = [
 const answersOf = (x: ChatClient) => x.items.filter((i) => i.kind === "assistant").map((i) => i.text);
 const asks = (method: string) => (x: ChatClient) => x.state.dialog?.method === method;
 
-test("both Macs answer a dialog: the first answer counts, the second is refused, and the dialog closes on both", async () => {
-  await twoMacs({ name: "two-macs-dialog", scenario: { default: ASK } }, async (h, a, b) => {
+test("both views answer a dialog: the first answer counts, the second is refused, and the dialog closes on both", async () => {
+  await twoViews({ name: "two-views-dialog", scenario: { default: ASK } }, async (h, a, b) => {
     const expected: string[] = [];
     // In the last rounds both answers are on their way at once, so either one can be first.
     for (const order of ["a first", "b first", "at once", "at once", "at once"]) {
@@ -64,8 +64,8 @@ test("both Macs answer a dialog: the first answer counts, the second is refused,
   });
 });
 
-test("one Mac switches the model or the thinking level: the other one shows it", async () => {
-  await twoMacs({ name: "two-macs-model" }, async (_h, a, b) => {
+test("one view switches the model or the thinking level: the other one shows it", async () => {
+  await twoViews({ name: "two-views-model" }, async (_h, a, b) => {
     for (const [from, to, modelId, level] of [
       [a, b, "claude-sonnet-5", "high"],
       [b, a, "claude-haiku-4-5", "low"],
@@ -79,11 +79,11 @@ test("one Mac switches the model or the thinking level: the other one shows it",
   });
 });
 
-test("one Mac loses its network during a run: the other one goes on, and the first catches up when it is back", async () => {
-  await twoMacs({ name: "two-macs-network", scenario: { default: ASK } }, async (h, a, b) => {
+test("one view loses its network during a run: the other one goes on, and the first catches up when it is back", async () => {
+  await twoViews({ name: "two-views-network", scenario: { default: ASK } }, async (h, a, b) => {
     await a.req("send", { text: "clean up" });
     await a.waitFor(asks("select"), 5000, "the select");
-    // No network: nothing arrives at this Mac any more, and the host isn't told.
+    // No network: nothing arrives at this view any more, and the host isn't told.
     a.socket.pause();
     await b.waitFor(asks("select"), 5000, "the select");
     await b.req("dialog_answer", { dialog: b.state.dialog.id, option: b.state.dialog.options[0].id });
@@ -91,7 +91,7 @@ test("one Mac loses its network during a run: the other one goes on, and the fir
     const stale = a.state.dialog;
 
     // It comes back with a new connection, while the run still goes on and the host still has the old connection.
-    const again = await h.connect("test", { view: "mac-a" });
+    const again = await h.connect({ view: "view-a" });
     assert.equal(again.state.dialog.method, "confirm", "it shows the question that is open now");
     await assert.rejects(
       again.req("dialog_answer", { dialog: stale.id, option: stale.options[1].id }),

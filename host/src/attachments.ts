@@ -1,11 +1,10 @@
-// The composer's images (protocol.md "Attachments"): a pasted or dropped image
-// is a file of the chat's own, so the chat can show it before it's sent (the
-// app shows only files under its home). They live with the chat, not one host.
+// The composer's images (protocol.md "Attachments"): an attached image is a file of the chat's own, so that it stays
+// as it was when the person attached it. They live with the chat, not one host.
 
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
-import { clipboardImage, readImage } from "./clipboard.ts";
+import { readImage } from "./clipboard.ts";
 import { type ImageFile, imageSize } from "./imagesize.ts";
 
 // A copy's name is `<ms>-<hex>-<name>`: room for the prefix under the usual 255-byte limit.
@@ -20,7 +19,6 @@ function shortened(name: string): string {
 
 export class Attachments {
   readonly dir: string;
-  private closed = new Set<string>();
 
   constructor(dir: string) {
     this.dir = resolve(dir);
@@ -29,12 +27,6 @@ export class Attachments {
   private newPath(name: string): string {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     return join(this.dir, `${Date.now()}-${randomBytes(3).toString("hex")}-${shortened(name)}`);
-  }
-
-  /** The clipboard's image; null when it holds none. */
-  async fromClipboard(): Promise<ImageFile | null> {
-    const path = await clipboardImage(this.newPath("paste.png"));
-    return path ? { path, size: imageSize(readFileSync(path)) } : null;
   }
 
   /** A copy of an image file. Throws with a user-facing message. */
@@ -48,28 +40,5 @@ export class Attachments {
   /** Removes one. Any other path (the person's own file) is left alone. */
   remove(path: string): void {
     if (dirname(resolve(path)) === this.dir) rmSync(path, { force: true });
-  }
-
-  clear(): void {
-    rmSync(this.dir, { recursive: true, force: true });
-  }
-
-  /**
-   * Removes the folders of other chats that are closed: no pane (not in `open`, from the app's layout)
-   * and no live host, in two sweeps in a row, since a layout read mid-change may miss a pane.
-   */
-  sweepClosed(open: Set<string>, live: (chat: string) => boolean): string[] {
-    const root = dirname(this.dir);
-    let names: string[] = [];
-    try {
-      names = readdirSync(root);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-    }
-    const closed = names.filter((c) => c !== basename(this.dir) && !open.has(c) && !live(c));
-    const removed = closed.filter((c) => this.closed.has(c));
-    for (const c of removed) rmSync(join(root, c), { recursive: true, force: true });
-    this.closed = new Set(closed.filter((c) => !removed.includes(c)));
-    return removed;
   }
 }

@@ -23,7 +23,11 @@ export function splitSkills(text: string, skills: Iterable<string>): SkillLead |
   const known = new Set(skills);
   const out: SkillRef[] = [];
   let rest = text.trim();
-  for (let m; (m = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(rest)) && known.has(m[1]!); rest = (m[2] ?? "").trim()) {
+  for (
+    let m: RegExpExecArray | null;
+    (m = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(rest)) && known.has(m[1]!);
+    rest = (m[2] ?? "").trim()
+  ) {
     if (!out.some((s) => s.command === m![1])) out.push(skillRef(m[1]!));
   }
   return out.length ? { skills: out, rest } : null;

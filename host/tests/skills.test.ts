@@ -5,8 +5,8 @@
 //
 // What could go wrong: the echo puts the expanded text back; a resumed session
 // shows the raw `<skill …>` blocks; a command that is not a skill (or a message
-// that only mentions one) becomes a pill; the transcript, the session list or
-// Edit-and-resend lose a `/command`. With several skills: Pi expands only the
+// that only mentions one) becomes a pill; the session list loses a
+// `/command`. With several skills: Pi expands only the
 // first, the rest reach it as the first skill's arguments; a skill whose file
 // can't be read is dropped silently; the pills come back out of order.
 
@@ -60,8 +60,6 @@ test("pi: /skill:name shows a pill at once, Pi's expanded echo keeps it, and a r
     assert.deepEqual(liveUser.skills, [
       { name: "diagnose", command: "skill:diagnose", path: "/skills/diagnose/SKILL.md", body },
     ]);
-    await live.waitTranscript(/^> \/skill:diagnose the crash$/m);
-    assert.ok(!/<skill/.test(live.transcript), "the transcript has the command, not the skill's text");
 
     const listed = await c.req("sessions", {});
     const mine = listed?.sessions?.find((s: any) => s.path === c.state.sessionFile);
@@ -136,7 +134,7 @@ test("pi: a command that isn't a skill, and a message that only mentions one, st
 
 /** A skills folder of real SKILL.md files (frontmatter and all), as an agent lists them. */
 function skillFiles(names: string[]): Record<string, string> {
-  const root = tempDir("herdr-chat-skills-");
+  const root = tempDir("pich-skills-");
   const out: Record<string, string> = {};
   for (const n of names) {
     mkdirSync(join(root, n), { recursive: true });
@@ -206,16 +204,13 @@ test("pi: three skills in one message reach the model as Pi's own blocks, in ord
       live.skills.every((s: any) => /^# \w+\n\nDo the \w+ steps\.$/.test(s.body)),
       "each pill opens its own skill's body",
     );
-    await h.waitTranscript(
-      /^> \/skill:tdd \/skill:diagnose \/skill:review The parser drops trailing commas in arrays\.$/m,
-    );
     const listed = await c.req("sessions", {});
     assert.equal(
       listed?.sessions?.find((s: any) => s.path === c.state.sessionFile)?.firstMessage,
       `/skill:tdd /skill:diagnose /skill:review ${REST}`,
       "the session list shows it as typed",
     );
-    // A skill named twice (hc send, an extension) runs once: Pi gets it once, with nothing left of the repeat.
+    // A skill named twice (by an extension) runs once: Pi gets it once, with nothing left of the repeat.
     await c.req("send", { text: "/skill:tdd /skill:tdd once" });
     await c.waitFor(
       (x) => idle(x) && users(x).length === 2 && x.items.at(-1)?.kind === "assistant",

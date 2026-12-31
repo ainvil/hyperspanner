@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { ChatClient } from "../src/client.ts";
@@ -112,25 +112,6 @@ test("not a repo, then one; a linked worktree from a subfolder", async () => {
   }
 });
 
-/** The folder that the host's process is in: what Herdr reports as the chat's folder, and gitview reads. */
-function hostCwd(h: Host): string {
-  const pid = h.proc.pid!;
-  if (process.platform === "linux") return readlinkSync(`/proc/${pid}/cwd`);
-  const out = execFileSync("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], { encoding: "utf8" });
-  return out
-    .split("\n")
-    .find((l) => l.startsWith("n"))!
-    .slice(1);
-}
-
-async function cwdIs(h: Host, want: string, what: string): Promise<void> {
-  const t0 = Date.now();
-  while (hostCwd(h) !== want) {
-    if (Date.now() - t0 > 3000) assert.fail(`${what}: the host is in ${hostCwd(h)}, not ${want}`);
-    await sleep(20);
-  }
-}
-
 function editScenario(paths: Record<string, { tool: string; path: string }>) {
   return {
     prompts: [
@@ -156,10 +137,11 @@ function editScenario(paths: Record<string, { tool: string; path: string }>) {
       })),
     ],
     default: [{ assistant: { text: "ok" } }],
+    extensionCommands: { fresh: [{ newSession: true }] },
   };
 }
 
-test("the host follows the repo that the agent writes in, and comes back when that repo goes", async () => {
+test("the chat shows the branch of the repo that the agent writes in, and its own folder's again when that repo goes", async () => {
   const dir = tmp();
   const cwd = join(dir, "home");
   mkdirSync(cwd, { recursive: true });
@@ -178,11 +160,9 @@ test("the host follows the repo that the agent writes in, and comes back when th
   try {
     const c = h.client;
     await c.waitFor(idle, 10_000);
-    assert.equal(hostCwd(h), cwd);
     assert.equal(c.state.git, null);
-    // An edit in a repo outside the chat's folder: the host moves to that repo's top, and shows its branch.
+    // An edit in a repo outside the chat's folder: the chat shows that repo's branch.
     await turn(c, "edit one");
-    await cwdIs(h, one, "an edit in repo one");
     await c.waitFor(branchIs("one-branch"), 3000, "repo one's branch");
     // From there, the repo's own switches show.
     git(one, "checkout", "-qb", "one-next");
@@ -190,19 +170,17 @@ test("the host follows the repo that the agent writes in, and comes back when th
     // A failed edit moves nothing.
     await turn(c, "failed edit two");
     await sleep(300);
-    assert.equal(hostCwd(h), one, "a failed edit is not followed");
-    // A relative path is the agent's: relative to the chat's folder, not to where the host is now.
+    assert.equal(c.state.git.name, "one-next", "a failed edit is not followed");
+    // A relative path is the agent's: relative to the chat's folder, not to the repo that the chat follows now.
     await turn(c, "write two");
-    await cwdIs(h, two, "a write by a relative path");
     await c.waitFor(branchIs("main"), 3000, "repo two's branch");
-    // A file outside any repo: the host stays where it is.
+    // A file outside any repo: the branch stays.
     await turn(c, "write outside");
     await sleep(300);
-    assert.equal(hostCwd(h), two, "a file outside a repo is not followed");
-    // The repo goes away while the chat is idle, as a worktree does once its work is done: the host goes home.
+    assert.equal(c.state.git.name, "main", "a file outside a repo is not followed");
+    // The repo goes away while the chat is idle, as a worktree does once its work is done.
     rmSync(two, { recursive: true, force: true });
-    await cwdIs(h, cwd, "the followed repo is gone");
-    await c.waitFor((x) => x.state.git === null, 3000, "no branch at home");
+    await c.waitFor((x) => x.state.git === null, 3000, "the followed repo is gone, and the chat's folder is in none");
     assert.ok(!c.items.some((i: any) => i.kind === "notice" && i.level === "error"), "no error notices");
     h.artifact("git-follow-repo");
   } finally {
@@ -215,7 +193,7 @@ test("the host follows the repo that the agent writes in, and comes back when th
   try {
     const c = again.client;
     await c.waitFor((x) => idle(x) && x.items.some((i: any) => i.kind === "tool"), 10_000, "history loaded");
-    await cwdIs(again, one, "the last write into a repo that is still there");
+    await c.waitFor(branchIs("one-next"), 3000, "the last write into a repo that is still there");
     repo(two);
     mkdirSync(join(two, "notes"));
     await again.stop();
@@ -226,13 +204,12 @@ test("the host follows the repo that the agent writes in, and comes back when th
         10_000,
         "history loaded",
       );
-      await cwdIs(third, two, "the session's last write into a repo");
-      await third.client.waitFor(branchIs("main"), 3000, "its branch after a restart");
-      // A new session has written nothing yet: the host stays where it is.
-      await third.client.req("new_session");
+      await third.client.waitFor(branchIs("main"), 3000, "the session's last write into a repo");
+      // A new session has written nothing yet: the branch stays.
+      await third.client.req("send", { text: "/fresh" });
       await third.client.waitFor((x) => idle(x) && x.items.length === 0, 5000, "a new session");
       await sleep(300);
-      assert.equal(hostCwd(third), two, "a session without writes keeps the folder");
+      assert.equal(third.client.state.git?.name, "main", "a session without writes keeps the branch");
     } finally {
       await third.stop();
     }

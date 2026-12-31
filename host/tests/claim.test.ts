@@ -1,4 +1,4 @@
-// The chat claim under contention (host/claim.ts), with real processes and no host around it:
+// The chat claim under contention (src/claim.ts), with real processes and no host around it:
 // one-host.test.ts starts whole hosts, whose start-up spreads them over ~100 ms. Here the
 // contenders claim within about a millisecond of each other, many rounds over, through:
 //   1. a fresh chat (no claim yet);

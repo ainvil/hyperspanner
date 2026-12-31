@@ -6,7 +6,7 @@
 // host's claim takes it over.
 //
 // The claim is a folder of numbered generations, `<n>.json`, each
-// {pid, started, terminal, at}. The newest is the chat's claim. Claiming reads
+// {pid, started, at}. The newest is the chat's claim. Claiming reads
 // the newest, n, and when it is dead creates n + 1 with an exclusive link of an
 // already written file, so a generation is never seen half written and never
 // changes. Of hosts racing for the chat (two starts at once, two takers of one
@@ -31,7 +31,6 @@ export type Claim = {
   pid: number;
   /** The process's processStamp (its start time): a pid reused by another process has another. Null when `ps` couldn't say. */
   started: string | null;
-  terminal: string | null;
   /** ms, when it claimed the chat. */
   at: number;
 };
@@ -80,11 +79,11 @@ export type ClaimResult =
  * Claims `chat` for this process. Fails with the holder when another live
  * host has it; takes over a dead host's claim. Atomic between processes.
  */
-export function claimChat(stateDir: string, chat: string, terminal: string | null): ClaimResult {
+export function claimChat(stateDir: string, chat: string): ClaimResult {
   const dir = claimDir(stateDir, chat);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stamp = processStamp(process.pid);
-  const claim: Claim = { pid: process.pid, started: stamp === "gone" ? null : stamp, terminal, at: Date.now() };
+  const claim: Claim = { pid: process.pid, started: stamp === "gone" ? null : stamp, at: Date.now() };
   const tmp = join(dir, `.${process.pid}.${Date.now().toString(36)}.tmp`);
   writeFileSync(tmp, JSON.stringify(claim) + "\n", { mode: 0o600 });
   try {

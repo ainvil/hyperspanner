@@ -131,7 +131,7 @@ test("pi: a rejection after send returned pending restores a composer draft via 
     await c.req("ack_editor_text");
     await c.waitFor((x) => x.state.editorText === null, 2000);
 
-    // 2. External send (e.g. hc send) that rejects late must not land in the user's composer.
+    // 2. A message that another program sent, rejected late, must not land in the user's composer.
     const ext = await c.req("send", { text: "nope external", source: "external", from: "reviewer" });
     assert.equal(ext.disposition, "pending");
     await c.waitFor(
@@ -159,14 +159,17 @@ test("pi: a rejection after send returned pending restores a composer draft via 
   }
 });
 
-test("pi: after /new, an extension's command that still waits for an answer doesn't take the next message's echo", async () => {
-  // Pi never echoes an extension's command. If the adapter kept it past /new, the echo of "hello" would confirm it,
+test("pi: after a change of the session, an extension's command that still waits for an answer doesn't take the next message's echo", async () => {
+  // Pi never echoes an extension's command. If the adapter kept it past the change, the echo of "hello" would confirm it,
   // and the chat would show "hello" twice.
   const h = await startHost({
     name: "echo-pi-new-session",
     speed: 1,
     scenario: {
-      extensionCommands: { ask: [{ dialog: { method: "confirm", title: "Delete the branch?" } }] },
+      extensionCommands: {
+        fresh: [{ newSession: true }],
+        ask: [{ dialog: { method: "confirm", title: "Delete the branch?" } }],
+      },
       default: [{ assistant: { text: "done" } }],
     },
   });
@@ -175,7 +178,9 @@ test("pi: after /new, an extension's command that still waits for an answer does
     await c.waitFor(idle, 10_000, "started");
     await c.req("send", { text: "/ask" });
     await c.waitFor((x) => x.state.dialog?.title === "Delete the branch?", 5000, "the command's question");
-    await c.req("new_session");
+    const first = c.state.sessionFile;
+    await c.req("send", { text: "/fresh" });
+    await c.waitFor((x) => idle(x) && x.state.sessionFile !== first, 5000, "the new session");
     await c.req("send", { text: "hello" });
     await c.waitFor(
       (x) => idle(x) && x.items.some((i) => i.kind === "assistant" && i.text === "done"),

@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { ChatClient } from "../src/client.ts";
 import { lockPath, pidAlive } from "../src/registry.ts";
 import { idle, sleep, startHost, tempDir } from "./harness.ts";
 
@@ -73,9 +74,17 @@ test("favorites respect Pi's profile, qualified ids and glob boundaries", async 
   }
 });
 
+/** Commands of an extension that change the session, as a session changes in a chat without a restart of its host. */
+const SESSIONS = { fresh: [{ newSession: true }], goto: [{ switchSession: "{args}" }] };
+async function changeSession(c: ChatClient, command: string): Promise<void> {
+  const from = c.state.sessionFile;
+  await c.req("send", { text: command });
+  await c.waitFor((x) => idle(x) && x.state.sessionFile !== from, 5000, command);
+}
+
 const lastAssistant = (x: any) => x.items.filter((i: any) => i.kind === "assistant").at(-1);
 
-test("models, model and thinking pickers, built-ins: /model, /thinking, /name, /compact, /new", async () => {
+test("models, model and thinking pickers, built-ins: /model, /thinking, /name, /compact", async () => {
   const agentDir = tempDir("pich-agent-");
   writeFileSync(
     join(agentDir, "settings.json"),
@@ -102,7 +111,7 @@ test("models, model and thinking pickers, built-ins: /model, /thinking, /name, /
     await c.req("set_thinking", { level: "high" });
     await c.waitFor((x) => x.state.thinking === "high", 2000);
 
-    // Built-ins typed in the composer (or sent by hc send).
+    // Built-ins typed in the composer (or sent by another program).
     assert.equal((await c.req("send", { text: "/thinking max" })).disposition, "handled");
     await c.waitFor((x) => x.state.thinking === "max", 2000, "/thinking");
     assert.equal((await c.req("send", { text: "/model local/tiny" })).disposition, "handled");
@@ -111,7 +120,7 @@ test("models, model and thinking pickers, built-ins: /model, /thinking, /name, /
     await c.waitFor((x) => x.state.sessionName === "Refactor auth", 2000, "/name");
     await c.req("send", { text: "/model" });
     await c.waitFor(
-      (x) => x.toasts.some((t) => /\/model is available in the chat window/.test(t.text)),
+      (x) => x.toasts.some((t) => /^\/model is a command of the app\.$/.test(t.text)),
       2000,
       "client-only built-in toast",
     );
@@ -127,16 +136,6 @@ test("models, model and thinking pickers, built-ins: /model, /thinking, /name, /
     await c.waitFor(idle, 2000);
     const compact = h.piCommands().find((x) => x.type === "compact");
     assert.equal(compact.customInstructions, "keep the auth notes");
-
-    const oldFile = c.state.sessionFile;
-    const snapshots = c.records.filter((r) => r.t === "snapshot").length;
-    await c.req("send", { text: "/new" });
-    await c.waitFor((x) => x.records.filter((r) => r.t === "snapshot").length === snapshots + 1, 3000, "new snapshot");
-    assert.deepEqual(c.items, []);
-    assert.notEqual(c.state.sessionFile, oldFile);
-    assert.equal(c.state.sessionName, null);
-    assert.ok(!existsSync(lockPath(oldFile)), "old lock released");
-    assert.ok(existsSync(lockPath(c.state.sessionFile)), "new lock taken");
     h.artifact("builtins-and-pickers");
   } finally {
     await h.stop();
@@ -144,7 +143,7 @@ test("models, model and thinking pickers, built-ins: /model, /thinking, /name, /
 });
 
 test("thinking levels: those of Pi's model, from the start and after each change of the model or the session", async () => {
-  const h = await startHost({ name: "levels", speed: 4 });
+  const h = await startHost({ name: "levels", speed: 4, scenario: { extensionCommands: SESSIONS } });
   try {
     const c = h.client;
     const haiku = ["off", "minimal", "low", "medium", "high"];
@@ -157,10 +156,10 @@ test("thinking levels: those of Pi's model, from the start and after each change
     const first = c.state.sessionFile;
     await c.req("set_model", { model: "openai-codex/gpt-5.6-luna" });
     assert.deepEqual(c.state.thinkingLevels, luna);
-    await c.req("new_session");
+    await changeSession(c, "/fresh");
     await c.req("set_model", { model: "local/tiny" });
     assert.deepEqual(c.state.thinkingLevels, [], "a model without reasoning");
-    await c.req("switch_session", { path: first });
+    await changeSession(c, `/goto ${first}`);
     assert.equal(c.state.model.id, "gpt-5.6-luna");
     assert.deepEqual(c.state.thinkingLevels, luna);
     h.artifact("thinking-levels");
@@ -267,15 +266,15 @@ test("a thinking level sent right behind a change of the model is checked agains
   }
 });
 
-test("sessions picker and switch_session: newest first, names and first messages, then the switched timeline", async () => {
-  const h = await startHost({ name: "sessions", speed: 4 });
+test("sessions: newest first, with names and first messages; an extension's switch to one shows its timeline", async () => {
+  const h = await startHost({ name: "sessions", speed: 4, scenario: { extensionCommands: SESSIONS } });
   try {
     const c = h.client;
     await c.waitFor(idle, 10_000);
     await c.req("send", { text: "first session question" });
     await c.waitFor((x) => idle(x) && x.items.length === 2, 5000);
     const first = c.state.sessionFile;
-    await c.req("new_session");
+    await changeSession(c, "/fresh");
     await c.req("send", { text: "second session question" });
     await c.waitFor((x) => idle(x) && x.items.length === 2, 5000);
     await c.req("set_name", { name: "Second" });
@@ -290,7 +289,7 @@ test("sessions picker and switch_session: newest first, names and first messages
     );
     assert.ok(sessions[0].modified >= sessions[1].modified);
     assert.equal(sessions[1].path, first);
-    await c.req("switch_session", { path: first });
+    await changeSession(c, `/goto ${first}`);
     await c.waitFor((x) => x.items.some((i) => i.text === "first session question"), 3000, "switched");
     assert.equal(c.state.sessionFile, first);
     assert.deepEqual(
@@ -298,7 +297,7 @@ test("sessions picker and switch_session: newest first, names and first messages
       ["user", "assistant"],
     );
     assert.ok(existsSync(lockPath(first)));
-    await assert.rejects(c.req("switch_session", { path: `${first}-nope.jsonl` }), /Session not found/);
+    assert.equal(h.registry!.sessionFile, first, "the next host opens the session that the chat is on now");
     h.artifact("sessions-and-switch");
   } finally {
     await h.stop();
@@ -451,7 +450,7 @@ test("shutdown: bye, registry cleared, the Pi process group gone, the host exits
   assert.equal(code, 0);
   const reg = h.registry!;
   assert.equal(reg.pid, null);
-  assert.equal(reg.port, null);
+  assert.equal(reg.socket, null);
   assert.equal(reg.sessionFile, file);
   for (const pid of children) assert.equal(pidAlive(pid), false, `child ${pid} gone`);
   assert.ok(!existsSync(lockPath(file)));

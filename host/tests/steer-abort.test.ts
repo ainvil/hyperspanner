@@ -82,40 +82,7 @@ test("abort mid-tool with a queue: clear_queue then abort, the steer then the he
       "the held follow-up never reached Pi",
     );
     assert.ok(ci >= 0 && types.indexOf("abort") > ci, `clear_queue before abort: ${types.join(",")}`);
-    await h.waitStatus(/^idle$/);
-    await h.waitTranscript(/^· \$ make build ✗$/m);
     h.artifact("abort-mid-tool-with-queue");
-  } finally {
-    await h.stop();
-  }
-});
-
-test("/new during a run: the run stops first, and the new session starts empty", async () => {
-  const h = await startHost({ name: "new-mid-run", scenario: "abort.json" });
-  try {
-    const c = h.client;
-    await c.waitFor(idle, 10_000);
-    await c.req("send", { text: "Build it" });
-    await c.waitFor((x) => x.items.some((i) => i.kind === "tool" && i.status === "running"), 5000, "tool running");
-    const old = c.state.sessionFile;
-    await c.req("send", { text: "/new" });
-    await c.waitFor((x) => idle(x) && x.state.sessionFile !== old, 5000, "a new session");
-    assert.equal(c.items.length, 0);
-    assert.deepEqual(
-      h
-        .piCommands()
-        .map((x) => x.type)
-        .filter((t) => t === "abort" || t === "new_session"),
-      ["abort", "new_session"],
-    );
-    await c.req("send", { text: "a quick one" });
-    await c.waitFor((x) => idle(x) && x.items.at(-1)?.text === "Quick answer.", 5000, "answered");
-    assert.deepEqual(
-      c.items.map((i) => i.text),
-      ["a quick one", "Quick answer."],
-      "nothing of the old run",
-    );
-    h.artifact("new-mid-run");
   } finally {
     await h.stop();
   }
@@ -139,14 +106,14 @@ test("Esc while a dialog is open cancels the dialog and stops the run", async ()
   }
 });
 
-test("a subagent report (hc send) mid-run is queued with its sender, then lands as a user item from it", async () => {
+test("another program's message mid-run is queued with its sender, then lands as a user item from it", async () => {
   const h = await startHost({ name: "steer-report", scenario: "steer.json", speed: 2 });
   try {
     const c = h.client;
     await c.waitFor(idle, 10_000);
     await c.req("send", { text: "Sleep, then report" });
     await c.waitFor((x) => x.items.some((i) => i.kind === "tool" && i.status === "running"), 5000, "tool running");
-    h.writeStdin('\u001b[200~<hc from="t7 review">Two bugs in x.rs</hc>\u001b[201~\r');
+    await c.req("send", { text: "Two bugs in x.rs", source: "external", from: "t7 review" });
     await c.waitFor((x) => x.state.queue.steering.length === 1, 2000, "queue strip");
     const q = c.state.queue;
     assert.deepEqual(
@@ -167,14 +134,14 @@ test("a subagent report (hc send) mid-run is queued with its sender, then lands 
   }
 });
 
-test("abort with an hc envelope in Pi's queue: the text goes back to the composer without its envelope, as its lane showed it", async () => {
+test("abort with a sender's envelope in Pi's queue: the text goes back to the composer without its envelope, as its lane showed it", async () => {
   const h = await startHost({ name: "abort-report", scenario: "abort.json", speed: 1 });
   try {
     const c = h.client;
     await c.waitFor(idle, 10_000);
     await c.req("send", { text: "Build it" });
     await c.waitFor((x) => x.items.some((i) => i.kind === "tool" && i.status === "running"), 5000, "tool running");
-    // Pi's queue holds the text in its envelope, as when an extension queues an `hc send`; the lane shows it without.
+    // Pi's queue holds the text in its envelope, as when an extension queues such a message; the lane shows it without.
     await c.req("send", { text: '<hc from="t7 review">Two bugs in x.rs</hc>', mode: "steer" });
     await c.waitFor((x) => x.state.queue.steering.length === 1, 2000, "queue strip");
     assert.deepEqual([c.state.queue.steering, c.state.queue.steeringFrom], [["Two bugs in x.rs"], ["t7 review"]]);

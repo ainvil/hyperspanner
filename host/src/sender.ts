@@ -1,5 +1,5 @@
-// Who sent a user message (protocol.md "v3.12: the sender"). Decided once, here:
-// the view draws a message with `from` as another agent's report, else as the person's.
+// Who sent a user message (protocol.md "Item"). Decided once, here:
+// the app draws a message with `from` as another agent's report, else as the person's.
 
 /** The sender of a message the agent's own route brought in (a Pi extension). */
 export const EXTENSION_SENDER = "an extension";
@@ -15,7 +15,7 @@ export function parseHcEnvelope(text: string): { text: string; from?: string } {
 /**
  * A user message's text without its envelope, and its sender: the envelope's (it names the
  * agent, wherever the message came through: an extension, the agent's history), else the one
- * given (an `hc send` the host's terminal took, the adapter's "an extension"), else an
+ * given (a `send` request's `from`, the adapter's "an extension"), else an
  * extension for the agent's own route. None: the person.
  */
 export function senderOf(text: string, source: string, from?: string): { text: string; from?: string } {

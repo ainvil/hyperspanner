@@ -1,4 +1,4 @@
-// The session lock under contention (host/registry.ts takeLock), with real processes and no host around it.
+// The session lock under contention (src/registry.ts takeLock), with real processes and no host around it.
 // The hosts in conflict.test.ts seldom get to the lock at the same moment.
 
 import assert from "node:assert/strict";
@@ -54,8 +54,9 @@ test("session lock: of contenders at the same instant, exactly one gets it, what
     "the lock of a dead process": () => write(lock, dead),
     "the lock of a dead process whose pid another one has now": () => write(lock, staleLock(process.pid)),
     "an empty lock": () => writeFileSync(lock, ""), // the server lost power
-    "a dead process's lock, and that of one that died while it replaced it": () =>
-      [lock, `${lock}.next`].forEach((p) => write(p, dead)),
+    "a dead process's lock, and that of one that died while it replaced it": () => {
+      for (const p of [lock, `${lock}.next`]) write(p, dead);
+    },
   };
   const racers = Array.from({ length: CONTENDERS }, () => racer(session));
   const log: unknown[] = [];
@@ -112,7 +113,7 @@ test("session lock: on a file system without hard links, a free lock and a dead 
   const session = join(realpathSync(tempDir("pich-lock-nolinks-")), "chat.jsonl");
   const mine = {
     chat: "c-mine",
-    terminal: process.env.HC_TERMINAL_ID ?? null,
+    terminal: null,
     pid: process.pid,
     stamp: processStamp(process.pid),
   };

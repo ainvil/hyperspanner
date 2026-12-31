@@ -1,52 +1,24 @@
-// Streaming deltas (host/delta.ts): what a client rebuilds from them equals the item the host holds.
+// Streaming deltas (src/delta.ts): what a client rebuilds from them equals the item the host holds.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyDelta as modApply } from "../../herdr-app/mods/chat/delta.js";
 import type { ChatClient } from "../src/client.ts";
 import { applyDelta, makeDelta } from "../src/delta.ts";
 import { idle, startHost } from "./harness.ts";
 
-const item = (text: string, blocks: any, extra = {}) => ({
-  id: "a1",
-  kind: "assistant",
-  ts: 1,
-  text,
-  streaming: true,
-  blocks,
-  ...extra,
-});
-const md = (text: string) => ({ type: "markdown", text });
-
-test("delta: the host's and the mod's applyDelta rebuild the next item from the previous one", () => {
-  const prev = item("one\n\n```js\nlet a", [md("one"), { type: "code", lang: "js", code: "let a", open: true }], {
-    error: "x",
-  });
-  for (const next of [
-    item("one\n\n```js\nlet a = 1;\n```\n\ntwo", [
-      md("one"),
-      { type: "code", lang: "js", code: "let a = 1;", open: false },
-      md("two"),
-    ]), // a fence closes
-    { ...prev, streaming: false, usage: { input: 1 } }, // finishing
-    item("ZZZ", [md("ZZZ")]), // not a prefix
-    item("one", []), // blocks removed
-    { ...prev }, // no change
-  ]) {
-    const d = makeDelta(prev, next);
-    assert.deepEqual(applyDelta(prev, d), next);
-    assert.deepEqual(modApply(prev, d), next, "the mod's applyDelta agrees with the host's");
-  }
-  // Growing prose at the end, a fence opening after it, and blocks the client never had.
-  const prose = item("p1\n\np2", [md("p1\n\np2")]);
-  for (const [a, b] of [
-    [prose, item("p1\n\np2 and more\n\np3", [md("p1\n\np2 and more\n\np3")])],
-    [prose, item("p1\n\np2\n\n```ts\nx", [md("p1\n\np2"), { type: "code", lang: "ts", code: "x", open: true }])],
-    [item("p1", undefined), item("p1 p2", [md("p1 p2")])],
-  ] as const) {
-    const d = makeDelta(a, b);
-    assert.deepEqual(applyDelta(a, d), b);
-    assert.deepEqual(modApply(a, d), b);
+test("delta: applyDelta rebuilds the next item from the previous one", () => {
+  const prev = { id: "a1", kind: "assistant", ts: 1, text: "one", streaming: true, error: "x" };
+  const { error: _, ...withoutError } = prev;
+  for (const [next, fields] of [
+    [{ ...prev, text: "one two" }, ["textAppend"]],
+    [{ ...prev, text: "ZZZ" }, ["text"]], // not a prefix
+    [{ ...prev, streaming: false, usage: { input: 1 } }, ["streaming", "usage"]], // finishing
+    [withoutError, ["unset"]],
+    [{ ...prev }, []],
+  ] as [Record<string, unknown>, string[]][]) {
+    const { id, kind, d, ...changes } = makeDelta(prev, next);
+    assert.deepEqual(Object.keys(changes).sort(), fields);
+    assert.deepEqual(applyDelta(prev, { id, kind, d, ...changes }), next);
   }
 });
 
@@ -66,14 +38,14 @@ test("delta: clients with deltas, from the start and joining mid-stream, end wit
   try {
     const full = h.client;
     await full.waitFor(idle, 15_000, "started");
-    const lean = await h.connect("test", { deltas: true });
+    const lean = await h.connect({ deltas: true });
     await full.req("send", { text: "go" });
     await full.waitFor(
       (c: any) => c.items.some((i: any) => i.kind === "assistant" && i.streaming && i.text.length > text.length / 3),
       60_000,
       "mid-stream",
     );
-    const late = await h.connect("test", { deltas: true });
+    const late = await h.connect({ deltas: true });
     const done = (c: any) =>
       c.state.phase === "idle" && c.items.some((i: any) => i.kind === "assistant" && !i.streaming);
     for (const c of [full, lean, late]) await c.waitFor(done, 60_000, "done");

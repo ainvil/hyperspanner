@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { idle, startHost } from "./harness.ts";
 
-test("a select and a confirm with a timeout, then an input: cards, answers, OSC blocked", async () => {
+test("a select and a confirm with a timeout, then an input: cards and answers", async () => {
   // Real speed for the 5 s confirm timeout would be slow; speed 2 makes it 2.5 s.
   const h = await startHost({ name: "dialogs", scenario: "dialogs.json", speed: 2 });
   try {
@@ -56,13 +56,6 @@ test("a select and a confirm with a timeout, then an input: cards, answers, OSC 
       answers.map((a) => a.value ?? a.confirmed ?? a.cancelled),
       ["Allow", "nightly"],
     );
-    const blocked = h.statuses.filter((s, i, a) => s !== a[i - 1] && s.startsWith("blocked"));
-    assert.deepEqual(blocked, [
-      "blocked(Allow dangerous command?)",
-      "blocked(Also clear the cache?)",
-      "blocked(Name for the backup?)",
-    ]);
-    await h.waitStatus(/^done$/);
     h.artifact("select-confirm-timeout-input");
   } finally {
     await h.stop();
@@ -163,7 +156,7 @@ test("an input's placeholder and an editor's prefill reach the chat without thei
   }
 });
 
-test("an extension command's dialog outside a run: handled, blocked status, answered after the reply race", async () => {
+test("an extension command's dialog outside a run: handled, answered after the reply race", async () => {
   const h = await startHost({ name: "cmd-dialog", scenario: "dialogs.json", speed: 1 });
   try {
     const c = h.client;
@@ -174,12 +167,10 @@ test("an extension command's dialog outside a run: handled, blocked status, answ
     assert.equal(r.disposition, "pending");
     assert.ok(Date.now() - t0 >= 1400);
     await c.waitFor((x) => x.state.dialog?.title === "What is your name?", 2000, "input dialog");
-    await h.waitStatus(/^blocked\(What is your name\?\)$/);
     await c.req("dialog_answer", { dialog: c.state.dialog.id, value: "Ada" });
     await c.waitFor((x) => x.items.some((i) => i.kind === "notice" && i.text === "You entered: Ada"), 3000, "notify");
     await c.waitFor(idle, 3000, "back to idle");
     assert.ok(!c.items.some((i) => i.kind === "user"), "a handled command adds no user item");
-    await h.waitStatus(/^idle$/);
     h.artifact("extension-command-dialog");
   } finally {
     await h.stop();
@@ -201,7 +192,9 @@ test("startup dialog: Pi can't read stdin until session_start ends, the host exp
     );
     assert.match(c.state.error, /"Trust this project's extensions\?"/);
     assert.ok(
-      c.items.some((i) => i.kind === "notice" && i.level === "warning" && i.text.includes("Pi RPC can't deliver")),
+      c.items.some(
+        (i) => i.kind === "notice" && i.level === "warning" && i.text.includes("Pi's RPC mode may not deliver"),
+      ),
     );
     h.artifact("startup-dialog-hang");
   } finally {

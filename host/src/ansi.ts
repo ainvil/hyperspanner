@@ -1,4 +1,5 @@
-// SGR escapes → styled spans; every other escape sequence and control char is dropped.
+// Text with SGR escapes → styled spans, plain text, or the text with only those escapes. Every other escape sequence and
+// control character is dropped.
 
 export type Span = {
   text: string;
@@ -21,6 +22,7 @@ type Pen = {
 };
 
 const ESC = "\u001b";
+const SGR = /\u001b\[([0-9;:]*)m/g;
 
 function cubeColor(n: number): string {
   if (n < 16) return `ansi${n}`;
@@ -111,20 +113,14 @@ function sameStyle(a: Span, b: Span): boolean {
 }
 
 /**
- * Parses one string (newlines kept as text) into spans. CSI sequences other
- * than SGR, OSC strings (BEL or ST terminated), other ESC sequences and C0
+ * Reads a string (newlines kept as text): calls `onText` for each run of text and `onSgr` for each SGR sequence with
+ * its parameters. CSI sequences other than SGR, OSC strings (BEL or ST terminated), other ESC sequences and C0
  * controls except \n and \t are removed.
  */
-export function toSpans(input: string): Span[] {
-  const spans: Span[] = [];
-  const pen: Pen = {};
+function scan(input: string, onText: (text: string) => void, onSgr: (params: string) => void): void {
   let text = "";
   const flush = () => {
-    if (!text) return;
-    const s = spanOf(text, pen);
-    const last = spans[spans.length - 1];
-    if (last && sameStyle(last, s)) last.text += text;
-    else spans.push(s);
+    if (text) onText(text);
     text = "";
   };
   let i = 0;
@@ -146,7 +142,7 @@ export function toSpans(input: string): Span[] {
           const raw = input.slice(start, j);
           if (/^[0-9;:]*$/.test(raw)) {
             flush();
-            applySgr(pen, raw === "" ? [] : raw.split(/[;:]/).map((x) => (x === "" ? 0 : Number(x))));
+            onSgr(raw);
           }
         }
         i = j + 1;
@@ -175,13 +171,83 @@ export function toSpans(input: string): Span[] {
     i++;
   }
   flush();
+}
+
+const sgrParams = (raw: string): number[] => (raw === "" ? [] : raw.split(/[;:]/).map(Number));
+
+export function toSpans(input: string): Span[] {
+  const spans: Span[] = [];
+  const pen: Pen = {};
+  scan(
+    input,
+    (text) => {
+      const s = spanOf(text, pen);
+      const last = spans[spans.length - 1];
+      if (last && sameStyle(last, s)) last.text += text;
+      else spans.push(s);
+    },
+    (raw) => applySgr(pen, sgrParams(raw)),
+  );
   return spans;
 }
 
 export function stripAnsi(input: string): string {
-  return toSpans(input)
-    .map((s) => s.text)
-    .join("");
+  let out = "";
+  scan(
+    input,
+    (text) => {
+      out += text;
+    },
+    () => {},
+  );
+  return out;
+}
+
+/** The text with its SGR escapes, and no others. */
+export function keepSgr(input: string): string {
+  let out = "";
+  scan(
+    input,
+    (text) => {
+      out += text;
+    },
+    (raw) => {
+      out += `${ESC}[${raw}m`;
+    },
+  );
+  return out;
+}
+
+/** The SGR escape that turns a reset pen into `pen`. */
+function sgrOf(pen: Pen): string {
+  const color = (c: string, base: number): number[] => {
+    if (c.startsWith("#")) return [base + 8, 2, ...[1, 3, 5].map((i) => Number.parseInt(c.slice(i, i + 2), 16))];
+    const n = Number(c.slice("ansi".length));
+    return [n < 8 ? base + n : base + 60 + n - 8];
+  };
+  const codes = [
+    ...(pen.bold ? [1] : []),
+    ...(pen.dim ? [2] : []),
+    ...(pen.italic ? [3] : []),
+    ...(pen.underline ? [4] : []),
+    ...(pen.inverse ? [7] : []),
+    ...(pen.fg ? color(pen.fg, 30) : []),
+    ...(pen.bg ? color(pen.bg, 40) : []),
+  ];
+  return codes.length ? `${ESC}[${codes.join(";")}m` : "";
+}
+
+/** The end of `text` (from `keepSgr`), about `limit` characters: it starts in the style that the text has there, never inside an escape. */
+export function sgrTail(text: string, limit: number): string {
+  let cut = text.length - limit;
+  if (cut <= 0) return text;
+  const pen: Pen = {};
+  for (const m of text.matchAll(SGR)) {
+    if (m.index >= cut) break;
+    applySgr(pen, sgrParams(m[1]!));
+    cut = Math.max(cut, m.index + m[0].length);
+  }
+  return sgrOf(pen) + text.slice(cut);
 }
 
 /** Lines of spans for a widget: each input line becomes one span array. */

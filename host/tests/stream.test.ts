@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { idle, startHost } from "./harness.ts";
+import { idle, phases, startHost } from "./harness.ts";
 
 test("multi-tool turn: every tool kind, in order, with the details a user sees", async () => {
   const h = await startHost({ name: "multi-tool", scenario: "tools.json", speed: 5 });
@@ -49,8 +49,11 @@ test("multi-tool turn: every tool kind, in order, with the details a user sees",
     assert.equal(byId.call_bash.title, "$ ls -la && echo done");
     assert.equal(byId.call_bash.status, "done");
     assert.equal(byId.call_bash.detail.exitCode, 0);
-    assert.ok(!byId.call_bash.output.includes("\u001b"), "ANSI stripped from output");
-    assert.match(byId.call_bash.output, /README\.md\ndone/);
+    assert.match(
+      byId.call_bash.output,
+      /\u001b\[34mdrwxr-xr-x\u001b\[0m[^\u001b]*README\.md\ndone/,
+      "a command's output keeps its colours",
+    );
     assert.equal(byId.call_read.title, "Read README.md:10-40");
     assert.deepEqual(byId.call_read.detail, { type: "read", path: "README.md", offset: 10, limit: 31 });
     assert.equal(byId.call_edit.title, "Edit README.md");
@@ -83,18 +86,7 @@ test("multi-tool turn: every tool kind, in order, with the details a user sees",
       c.state.commands.some((x: any) => x.name === "skill:diagnose" && x.source === "skill" && x.handler === "host"),
     );
 
-    // The transcript for `hc read`.
-    await h.waitTranscript(/^Done\. I listed the files/m);
-    const tr = h.transcript;
-    assert.match(tr, /^> Look around the repo$/m);
-    assert.match(tr, /^· \$ ls -la && echo done ✓$/m);
-    assert.match(tr, /^· \$ false ✗$/m);
-    assert.match(tr, /^Done\. I listed the files/m);
-    await h.waitStatus(/^done$/);
-    assert.deepEqual(
-      h.statuses.filter((s, i, a) => s !== a[i - 1]),
-      ["idle", "working", "done"],
-    );
+    assert.deepEqual(phases(c).slice(-3), ["idle", "working", "idle"]);
     h.artifact("multi-tool-turn");
   } finally {
     await h.stop();

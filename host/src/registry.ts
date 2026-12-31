@@ -2,30 +2,29 @@
 // (<sessionFile>.herdr-chat.lock).
 import { chmodSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { Phase } from "./chat.ts";
 import { commandLine, startStamp } from "./process.ts";
-import type { PullRequest } from "./pullrequest.ts";
 
+/** What the runner and the clients read about a chat: which process serves it, and where. */
 export type RegistryEntry = {
   v: 1;
   chat: string;
+  /** The host's process and its Unix socket (protocol.md "Transport"), or null after a clean end. After a crash, they still name the dead host. */
   pid: number | null;
-  /** JSONL over TCP (the CLI, tests, other hosts). */
-  port: number | null;
-  /** WebSocket, for the Herdr mod (protocol.md "Transport"). */
-  wsPort: number | null;
-  token: string;
+  socket: string | null;
   cwd: string;
+  /** Pi's session. It changes if an extension's command puts Pi on another one. */
   sessionFile: string | null;
-  terminal: string | null;
   agentVersion: string | null;
-  /** The release that the host runs (build.ts). The Mac loads the chat view of this release. Hosts from before the launcher don't write it. */
-  release?: string;
+  /** The chat's title: the session's name, else an extension's title, else the first message, else "Pi". Null until the host knows it. */
+  title: string | null;
+  /**
+   * The chat's phase, and once the host has ended, the last one that it had. If that is "working" or "compacting", the
+   * chat's next host says that the run was interrupted.
+   */
+  phase: Phase | null;
   /** When the person last sent a message from this chat, in ms, or 0 if they haven't since the host started. For extension/pi-chat-subagents-processes.ts. */
-  lastMessageAt?: number;
-  /** The chat's pull request (pullrequest.ts), for the chat's next host. */
-  pullRequest?: PullRequest | null;
-  /** Whether Pi works on a run or compacts the conversation. If it did when the host ended, the chat's next host says that the run was interrupted. */
-  working?: boolean;
+  lastMessageAt: number;
 };
 
 export function registryPath(stateDir: string, chat: string): string {
@@ -53,9 +52,9 @@ export function readRegistry(stateDir: string, chat: string): RegistryEntry | nu
 }
 
 /**
- * The `chat` is null when Pi has the session open outside a chat (extension/herdr-chat-lock.ts). The `terminal` is the
- * holder's, or null if it runs outside Herdr. The `stamp` is the holder's processStamp: null when `ps` couldn't say, and
- * absent in a lock that herdr-chat wrote before its 0.6.
+ * The `chat` is null when Pi has the session open outside a chat, where an extension of pi-chat takes the lock. The
+ * `terminal` is the holder's, or null: this host always writes null. The `stamp` is the holder's processStamp: null when `ps` couldn't say, and
+ * absent in a lock that an old herdr-chat wrote.
  */
 export type LockInfo = {
   pid: number;
@@ -66,8 +65,8 @@ export type LockInfo = {
 };
 
 /**
- * The session's lock. Herdr-chat's host writes the same file, and its lock extension reads it as ours does. The name must
- * stay: if a machine has herdr-chat and pi-chat, neither may open a session that the other one has open.
+ * The session's lock. The hosts of herdr-chat and pi-chat write the same file, and so does pi-chat's extension for Pi in a
+ * terminal. The name must stay: none of them may open a session that another one has open.
  */
 export function lockPath(sessionFile: string): string {
   return `${sessionFile}.herdr-chat.lock`;
@@ -105,7 +104,7 @@ export function processRuns(pid: number, stamp: string | null | undefined): bool
   return now === null || now === stamp;
 }
 
-/** Whether `pid` runs `herdr-chat-host serve` for `chat` (its command line); false when `ps` can't say. */
+/** Whether `pid` runs `serve` for `chat` (its command line); false when `ps` can't say. */
 function servesChat(pid: number, chat: string): boolean {
   const args = commandLine(pid) ?? [];
   const at = args.indexOf("--chat");
@@ -124,7 +123,7 @@ export function readLock(sessionFile: string): LockInfo | null {
  * Whether another live process holds the lock `l`, as a host of `chat` sees it: its pid runs, with the start time
  * the lock recorded (a host that died leaves its lock; its pid may go to another process). One of this
  * same chat counts too: a chat has one host (claim.ts), so a live one that isn't this process is
- * a second writer (the mod's orphan sweep ends it). This host didn't see its claim, because it's
+ * a second writer. This host didn't see its claim, because it's
  * in another state folder or somebody deleted it. If such a lock records no start time (`ps`
  * couldn't say), its pid must still run this chat's host (its command line).
  * Pi outside a chat asks with null.
@@ -148,11 +147,10 @@ export function lockHolder(sessionFile: string, chat: string | null): LockInfo |
 export function takeLock(sessionFile: string, chat: string | null): LockInfo | null {
   const path = lockPath(sessionFile);
   const stamp = processStamp(process.pid);
-  const terminal = process.env.HC_TERMINAL_ID ?? null;
   const info: LockInfo = {
     pid: process.pid,
     chat,
-    terminal,
+    terminal: null,
     startedAt: Date.now(),
     stamp: stamp === "gone" ? null : stamp,
   };

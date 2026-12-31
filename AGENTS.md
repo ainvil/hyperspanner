@@ -4,7 +4,9 @@ One place to manage coding projects, the machines they run on and the agent sess
 The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's wiki holds the design and the phases: read it before you plan a change.
 
 - [`server/`](server/) holds the server, in Go.
-- The runner, the chat host and the app get folders of their own once their first code lands.
+- [`host/`](host/) holds the chat host, in TypeScript, which Node runs without a build.
+  A chat host runs one agent (`pi --mode rpc`) for one chat, and its clients talk to it over a Unix socket, as [`host/docs/protocol.md`](host/docs/protocol.md) says.
+- The runner and the app get folders of their own once their first code lands.
 
 ## Checks
 
@@ -15,7 +17,24 @@ gofmt -l .               # prints nothing if all files are formatted
 go vet ./...
 go build ./...
 go test ./... -count=1
+
+npm ci --ignore-scripts  # once, with Node 24 or newer
+npm run lint             # Biome: lint rules, format and import order; `npm run format` fixes most findings
+npm run typecheck
+npm test
 ```
+
+The tests of `host/` run against a fake Pi, and a few files against the real one with a scripted model.
+Those need the real Pi, in the version that CI installs, and skip if there is none:
+
+```sh
+npm ci --ignore-scripts --prefix host/tests/real-pi
+M="$PWD/host/tests/real-pi/node_modules"
+PI_BIN="$M/.bin/pi" PI_SUBAGENTS="$M/@tintinweb/pi-subagents" PI_PROCESSES="$M/@aliou/pi-processes" npm test
+```
+
+The tests use state folders, sockets and sessions of their own.
+Never point one at `~/.local/state` or `~/.pi`: chats that the user has open live there.
 
 ## Rules
 

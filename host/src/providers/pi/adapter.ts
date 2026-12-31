@@ -8,9 +8,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { Minimatch } from "minimatch";
 import lockfile from "proper-lockfile";
 import { jsonlFiles } from "../../jsonl.ts";
-import { withEnv } from "../../process.ts";
 import { EXTENSION_SENDER } from "../../sender.ts";
-import { typedText } from "../../skill.ts";
 import { newId } from "../../timeline.ts";
 import type {
   AdapterHost,
@@ -19,16 +17,13 @@ import type {
   AgentModel,
   AskAnswer,
   AssistantBlock,
-  ClosingQuestion,
   Disposition,
   EventOf,
-  ForkPoint,
   ImageBlock,
   ModelInfo,
   NormalizedEvent,
   Prompt,
   SessionSource,
-  SessionTail,
   SkillLead,
   StartInfo,
   StopReason,
@@ -41,69 +36,17 @@ import type { Oversized, PiRecord } from "./rpc.ts";
 import { PiProcess } from "./rpc.ts";
 import { agentDir, describeSession, sessionDirs, tilde } from "./sessions.ts";
 import { expandSkills, PiSkillFiles, piSkillBlock, userText } from "./skill.ts";
-import { PiSessionTail } from "./tail.ts";
-
-/** A message as the person typed it: Pi's expanded skill blocks back to `/skill:a /skill:b rest`. */
-const typed = (text: string) => {
-  const u = userText(text);
-  return typedText(u.text, u.skills);
-};
 
 type Rec = Record<string, any>;
 
-/** The key of the status that carries the next prompt that extension/pi-chat-suggestions.ts suggests (its SUGGESTION_KEY). */
-const SUGGESTION_KEY = "pi-chat-suggestion";
-
-/** The key of the status that carries the list of subagents from extension/pi-chat-subagents-processes.ts (its SUBAGENTS_KEY). */
-const SUBAGENTS_KEY = "pi-chat-subagents";
-
-/** The list of subagents in that status, as a widget: a line for each subagent. */
-function subagentsWidget(statusText: unknown): EventOf<"widget"> {
-  const list: Rec[] = typeof statusText === "string" && statusText ? JSON.parse(statusText) : [];
-  return {
-    type: "widget",
-    key: "subagents",
-    placement: "aboveEditor",
-    lines: list.length ? list.map((a) => String(a.line)) : null,
-    subagents: list.map((a) => ({
-      id: String(a.id),
-      name: String(a.name),
-      running: a.running === true,
-      ...(typeof a.sessionFile === "string" ? { sessionFile: a.sessionFile } : {}),
-    })),
-  };
-}
-
-/** The question that a call of extension/ask-closing-question.ts asked, from the call's result. */
-function closingQuestion(
-  toolName: unknown,
-  isError: unknown,
-  result: Rec | undefined,
-): { closingQuestion?: ClosingQuestion } {
-  const d = result?.details;
-  if (toolName !== "ask_closing_question" || isError || !d?.question || !Array.isArray(d.answers)) return {};
-  return {
-    closingQuestion: {
-      question: String(d.question),
-      answers: d.answers.map(String),
-      ...(typeof d.closesChat === "string" ? { closesChat: d.closesChat } : {}),
-    },
-  };
-}
-
 /**
- * What extensions have set, asked or shown during one session change, each with the id of the session that Pi was on
- * right after that (undefined until Pi has answered). `set`: statuses, widgets, titles and questions, which the chat shows
- * at once, and which the change shows again after it has cleared them. `held`: notices and texts for the composer, which
- * wait for the end of the change. `sent` marks one that a change has passed on, so that two overlapping changes pass it
- * on only once. An extension's command, which may change the session too, has no `held`: it can run for a long time,
- * and its notices show at once.
+ * What extensions have set or asked while one of their commands ran, since the command may change the session: each with
+ * the id of the session that Pi was on right after that (undefined until Pi has answered). The chat shows it at once.
+ * If the session has changed, the chat clears it and then shows again what came from the new session.
  */
-type SetUi = { ev: EventOf<"status" | "suggestion" | "widget" | "title" | "ask">; session?: string };
-type HeldUi = { ev: EventOf<"notice" | "editor_text">; session?: string; sent?: boolean };
-type ExtensionUi = { set: SetUi[]; held: HeldUi[] | null };
+type SetUi = { ev: EventOf<"status" | "widget" | "title" | "ask">; session?: string };
 
-/** What an event of `set` sets: a later event with the same key replaces it. */
+/** What an event sets: a later event with the same key replaces it. */
 function uiKey(ev: SetUi["ev"]): string {
   switch (ev.type) {
     case "status":
@@ -112,8 +55,6 @@ function uiKey(ev: SetUi["ev"]): string {
       return `widget:${ev.key}`;
     case "title":
       return "title";
-    case "suggestion":
-      return "suggestion";
     case "ask":
       return `ask:${ev.ask.id}`;
   }
@@ -144,7 +85,7 @@ type Favorite = { provider: string; modelId: string; favorite: boolean };
 
 // Unlike a settings lookup, a failed read must never become an empty file on save.
 function settingsForEdit(path: string) {
-  let settings;
+  let settings: Rec;
   try {
     settings = JSON.parse(readFileSync(path, "utf8"));
   } catch (e: any) {
@@ -286,7 +227,7 @@ export function branchMessages(entries: Rec[], leafId: string | null): Rec[] {
 }
 
 /** The message that Pi makes of a session's entry, or null if the entry has none. */
-export function entryMessage(e: Rec): Rec | null {
+function entryMessage(e: Rec): Rec | null {
   const timestamp = Date.parse(e.timestamp);
   switch (e.type) {
     case "message":
@@ -303,7 +244,7 @@ export function entryMessage(e: Rec): Rec | null {
 }
 
 /** Pi's messages → the events that rebuild the timeline. */
-export function historyEvents(messages: Rec[]): NormalizedEvent[] {
+function historyEvents(messages: Rec[]): NormalizedEvent[] {
   const out: NormalizedEvent[] = [];
   for (const m of messages) {
     const ts = num(m.timestamp) ?? Date.now();
@@ -334,7 +275,6 @@ export function historyEvents(messages: Rec[]): NormalizedEvent[] {
           result,
           ...(durationMs !== undefined ? { durationMs } : {}),
           ts,
-          ...closingQuestion(m.toolName, m.isError, result),
         });
         break;
       }
@@ -414,8 +354,8 @@ export class PiAdapter {
    * first looks up skill files can't be overtaken (Pi matches echoes by order).
    */
   private sendOrder: Promise<unknown> = Promise.resolve();
-  /** For each session change under way, and each extension's command (it may change the session): what extensions have set since its command. */
-  private sessionChanges = new Set<ExtensionUi>();
+  /** For each extension's command under way: what extensions have set since then. */
+  private commandUis = new Set<SetUi[]>();
   /** The session Pi was on when it last answered `get_state`. */
   private sessionId: unknown = undefined;
   /** Changes of the model and the thinking level run one at a time: until Pi has switched the model, it answers about the old one. */
@@ -453,20 +393,14 @@ export class PiAdapter {
     this.queueOurs = false;
     const args = ["--mode", "rpc", ...this.opts.args, ...(session ? ["--session", session] : [])];
     // They come from the host's own install, so they always fit this adapter.
-    for (const name of [
-      "open-chat.ts",
-      "ask-closing-question.ts",
-      "pi-chat-subagents-processes.ts",
-      "pi-chat-suggestions.ts",
-    ])
-      args.push("-e", join(import.meta.dirname, "../../../extension", name));
+    for (const file of ["ask-user/pi-chat-ask-user.ts", "pi-chat-subagents-processes.ts"])
+      args.push("-e", join(import.meta.dirname, "../../../extension", file));
     const { chat, stateDir } = this.opts.registry;
     const env = {
       ...process.env,
       HERDR_CHAT_HOST: "1",
       PI_CHAT_ID: chat,
       PI_CHAT_STATE_DIR: stateDir,
-      PI_CHAT_SUBAGENTS: "1",
     };
     host.log(`spawn ${this.opts.command} ${args.join(" ")}`);
     const pi = new PiProcess({ command: this.opts.command, args, cwd: this.opts.cwd, env });
@@ -668,7 +602,6 @@ export class PiAdapter {
           images: resultImages(ev.result),
           result: ev.result,
           ...(durationMs !== undefined ? { durationMs } : {}),
-          ...closingQuestion(ev.toolName, ev.isError, ev.result),
         });
         return;
       }
@@ -731,7 +664,7 @@ export class PiAdapter {
         return;
       case "extension_error": {
         const ext = typeof ev.extensionPath === "string" ? basename(ev.extensionPath) : "an extension";
-        this.emitExtensionUi({
+        this.emit({
           type: "notice",
           level: "error",
           source: "extension_error",
@@ -822,22 +755,10 @@ export class PiAdapter {
         return;
       case "notify": {
         const level = ev.notifyType === "error" ? "error" : ev.notifyType === "warning" ? "warning" : "info";
-        this.emitExtensionUi({ type: "notice", level, source: "notify", text: String(ev.message ?? "") });
+        this.emit({ type: "notice", level, source: "notify", text: String(ev.message ?? "") });
         return;
       }
       case "setStatus":
-        // Our extension pi-chat-suggestions.ts sends the next prompt that it suggests as a status with this key.
-        if (ev.statusKey === SUGGESTION_KEY) {
-          this.emitExtensionUi({
-            type: "suggestion",
-            text: typeof ev.statusText === "string" && ev.statusText.trim() ? ev.statusText.trim() : null,
-          });
-          return;
-        }
-        if (ev.statusKey === SUBAGENTS_KEY) {
-          this.emitExtensionUi(subagentsWidget(ev.statusText));
-          return;
-        }
         this.emitExtensionUi({
           type: "status",
           key: String(ev.statusKey ?? ""),
@@ -856,7 +777,7 @@ export class PiAdapter {
         this.emitExtensionUi({ type: "title", text: typeof ev.title === "string" && ev.title ? ev.title : null });
         return;
       case "set_editor_text":
-        this.emitExtensionUi({ type: "editor_text", text: typeof ev.text === "string" ? ev.text : null });
+        this.emit({ type: "editor_text", text: typeof ev.text === "string" ? ev.text : null });
         return;
       default:
         // An unknown method that may await an answer: cancel it so Pi doesn't hang.
@@ -864,30 +785,18 @@ export class PiAdapter {
     }
   }
 
-  /**
-   * During a session change, this also asks Pi which session it is on (see changeSession). A notice and text for the
-   * composer wait until the change ends. Then changeSession passes on only those from the session that Pi ends on.
-   * It drops those that the old session's extensions show as they end.
-   */
-  private emitExtensionUi(ev: SetUi["ev"] | HeldUi["ev"]): void {
-    if (!this.sessionChanges.size) return this.emit(ev);
-    let ui: SetUi | HeldUi;
-    if (ev.type === "notice" || ev.type === "editor_text") {
-      const holding = [...this.sessionChanges].filter((change) => change.held);
-      if (!holding.length) return this.emit(ev);
-      const held: HeldUi = (ui = { ev });
-      for (const change of holding) change.held!.push(held);
-    } else {
-      const set: SetUi = (ui = { ev });
-      // Only the last event for each status, widget, title or question is shown again, so `set` keeps no other.
-      // A command can run for a long time, as `/handoff` does with a run in the new session.
-      const key = uiKey(ev);
-      for (const change of this.sessionChanges) {
-        const i = change.set.findIndex((x) => uiKey(x.ev) === key);
-        if (i >= 0) change.set.splice(i, 1);
-        change.set.push(set);
-      }
-      this.emit(ev);
+  /** Emits the event. While an extension's command runs, this also asks Pi which session the event came from (see SetUi). */
+  private emitExtensionUi(ev: SetUi["ev"]): void {
+    this.emit(ev);
+    if (!this.commandUis.size) return;
+    const ui: SetUi = { ev };
+    // Only the last event for each status, widget, title or question is shown again, so the list keeps no other.
+    // A command can run for a long time, if it waits for a run in the new session.
+    const key = uiKey(ev);
+    for (const uis of this.commandUis) {
+      const i = uis.findIndex((x) => uiKey(x.ev) === key);
+      if (i >= 0) uis.splice(i, 1);
+      uis.push(ui);
     }
     this.proc?.request("get_state", {}, 0).then(
       (st) => (ui.session = (st as Rec).sessionId),
@@ -980,10 +889,12 @@ export class PiAdapter {
    */
   async prompt(p: Prompt): Promise<{ disposition: Disposition; sessionChanged?: boolean; streaming?: boolean }> {
     if (!/^\/\S/.test(p.text)) return this.send(p);
-    // A command may change the session too, so the adapter keeps what extensions set while it runs, as changeSession does.
     const before = this.sessionId;
-    const change: ExtensionUi = { set: [], held: null };
-    this.sessionChanges.add(change);
+    const uis: SetUi[] = [];
+    this.commandUis.add(uis);
+    // Pi echoes a message only in the session it was sent to. One that Pi hasn't echoed by now, such as an extension's
+    // command that still waits for an answer, would otherwise take the echo of the next message in the new session.
+    const unechoed = new Set(this.unechoed);
     try {
       const r = await this.send(p);
       if (r.disposition !== "handled") return r;
@@ -1004,11 +915,15 @@ export class PiAdapter {
         return r;
       }
       if (st.sessionId === before) return r;
-      this.sessionChanges.delete(change);
-      this.showSet(change, st);
+      this.commandUis.delete(uis);
+      this.unechoed = this.unechoed.filter((u) => !unechoed.has(u));
+      // In RPC mode, Pi doesn't say that what the old session's extensions showed has to go.
+      this.emit({ type: "extension_ui_cleared" });
+      // No session yet: Pi answers in order, so this came after its answer to the command.
+      for (const ui of uis) if (ui.session === undefined || ui.session === st.sessionId) this.emit(ui.ev);
       return { ...r, sessionChanged: true, streaming: st.isStreaming === true };
     } finally {
-      this.sessionChanges.delete(change);
+      this.commandUis.delete(uis);
     }
   }
 
@@ -1145,10 +1060,10 @@ export class PiAdapter {
   }
 
   answer(askId: string, a: AskAnswer): void {
-    // An answered question is over: a session change under way doesn't show it again.
-    for (const change of this.sessionChanges) {
-      const i = change.set.findIndex((ui) => ui.ev.type === "ask" && ui.ev.ask.id === askId);
-      if (i >= 0) change.set.splice(i, 1);
+    // An answered question is over: a change of the session doesn't show it again.
+    for (const uis of this.commandUis) {
+      const i = uis.findIndex((ui) => ui.ev.type === "ask" && ui.ev.ask.id === askId);
+      if (i >= 0) uis.splice(i, 1);
     }
     this.proc?.write({ type: "extension_ui_response", id: askId, ...a });
   }
@@ -1169,11 +1084,6 @@ export class PiAdapter {
         ...historyEvents(messages),
       ];
     }
-  }
-
-  /** Reads the session file of an agent that isn't this one, such as a subagent, as it grows. */
-  follow(file: string): SessionTail {
-    return new PiSessionTail(file);
   }
 
   /**
@@ -1255,41 +1165,6 @@ export class PiAdapter {
     };
   }
 
-  /**
-   * The argv of Pi's own TUI on this session, run in the chat's cwd. `handoffFile`: where
-   * the lock extension writes the session the TUI ends on (HERDR_CHAT_HANDOFF; a fork, a
-   * /resume), so the chat resumes that one.
-   */
-  tuiCommand(session: string, handoffFile: string | null): string[] {
-    return withEnv(handoffFile ? { HERDR_CHAT_HANDOFF: handoffFile } : {}, this.opts.command, ["--session", session]);
-  }
-
-  /**
-   * Pi's built-in commands its RPC mode doesn't run and the chat has no way of its own for
-   * (Pi's BUILTIN_SLASH_COMMANDS). The chat lists them; picked, one opens the TUI on this
-   * session and types `/<name>` there.
-   */
-  tuiCommands(): { name: string; description: string }[] {
-    return [
-      { name: "tree", description: "Navigate the session tree (switch branches)" },
-      { name: "export", description: "Export the session (HTML, or a .html/.jsonl path)" },
-      { name: "import", description: "Import a JSONL session" },
-      { name: "share", description: "Share the session" },
-      { name: "clone", description: "Duplicate the session at the current position" },
-      { name: "session", description: "Show session info and stats" },
-      { name: "changelog", description: "Show Pi's changelog" },
-      { name: "hotkeys", description: "Show Pi's keyboard shortcuts" },
-      { name: "trust", description: "Save the project trust decision" },
-      { name: "logout", description: "Remove provider authentication" },
-      { name: "bug", description: "Report a bug to the Pi developers" },
-    ];
-  }
-
-  /** The argv of /login, /settings and /scoped-models: Pi's TUI with no session. The chat types `/<name>` there, which opens that screen. */
-  utilityCommand(): string[] {
-    return [this.opts.command, "--no-session"];
-  }
-
   private inOrder(change: () => Promise<void>): Promise<void> {
     const run = this.changes.then(change);
     this.changes = run.catch(() => {});
@@ -1323,86 +1198,8 @@ export class PiAdapter {
     await this.require().request("compact", instructions ? { customInstructions: instructions } : {}, 0);
   }
 
-  /**
-   * Has Pi change its session. Before Pi answers, it ends the old session's extensions and starts the new session's.
-   * Pi's terminal UI clears what the old ones showed and closes their open questions, but in RPC mode Pi doesn't say
-   * that these have to go. So this clears everything, then shows again what the new ones have set and asked, and only
-   * then the notices and the text for the composer that the new ones have shown. If the change is cancelled or fails,
-   * Pi stays on its session. Then this passes on every notice and text that it held.
-   *
-   * The old ones can set something after the command too, such as a title as they end. So emitExtensionUi asks Pi each
-   * time which session it is on, and only what came from the final session is shown again. If the chat switches to the
-   * session that it is already on, this can't tell the old ones from the new ones, so all that came after the command stays.
-   *
-   * Neither the command nor get_state has a time limit. An extension may ask the person before Pi changes the session,
-   * and the person takes as long as they need. The host locks the session that Pi is on, so it has to learn which one
-   * that is, however late Pi answers.
-   */
-  private async changeSession(command: string, args: Rec, cancelled: string): Promise<Rec> {
-    const change: ExtensionUi = { set: [], held: [] };
-    this.sessionChanges.add(change);
-    const pass = (ui: HeldUi) => {
-      if (ui.sent) return;
-      ui.sent = true;
-      this.emit(ui.ev);
-    };
-    // Pi echoes a message only in the session it was sent to. One that Pi hasn't echoed by now, such as an extension's
-    // command that still waits for an answer, would otherwise take the echo of the next message in the new session.
-    const before = new Set(this.unechoed);
-    try {
-      const d = (await this.require().request(command, args, 0)) as Rec;
-      if (d?.cancelled) throw new Error(cancelled);
-      this.unechoed = this.unechoed.filter((u) => !before.has(u));
-      const { st } = await this.readState(0);
-      this.sessionChanges.delete(change);
-      // No session yet: Pi answers in order, so this came after its answer to the command.
-      const fromFinal = (ui: SetUi | HeldUi) => ui.session === undefined || ui.session === st.sessionId;
-      this.showSet(change, st);
-      for (const ui of change.held!) if (fromFinal(ui)) pass(ui);
-      return d;
-    } catch (e) {
-      this.sessionChanges.delete(change);
-      for (const ui of change.held!) pass(ui);
-      throw e;
-    }
-  }
-
-  /** Clears what the old session's extensions showed, then shows again what the session that Pi ends on (`st`) has set since the command. */
-  private showSet(change: ExtensionUi, st: Rec): void {
-    this.emit({ type: "extension_ui_cleared" });
-    // No session yet: Pi answers in order, so this came after its answer to the command.
-    for (const ui of change.set) if (ui.session === undefined || ui.session === st.sessionId) this.emit(ui.ev);
-  }
-
-  async newSession(): Promise<void> {
-    await this.changeSession("new_session", {}, "An extension cancelled the new session");
-  }
-
-  async switchSession(path: string): Promise<void> {
-    await this.changeSession("switch_session", { sessionPath: path }, "An extension cancelled the switch");
-  }
-
   async setName(name: string): Promise<void> {
     await this.require().request("set_session_name", { name }, 15_000);
     this.emit({ type: "session", name: name || null });
-  }
-
-  /** The person's messages in this session, oldest first. */
-  async forkPoints(): Promise<ForkPoint[]> {
-    const d = (await this.require().request("get_fork_messages", {}, 15_000)) as Rec;
-    const list: Rec[] = Array.isArray(d?.messages) ? d.messages : [];
-    return list
-      .filter((m) => typeof m?.entryId === "string")
-      .map((m) => ({ id: m.entryId, text: typed(String(m.text ?? "")) }));
-  }
-
-  /**
-   * Pi's own fork: a new session file holding everything before that message (the one it
-   * was forked from stays as it was). Pi switches to it, and the message's text comes
-   * back for the composer.
-   */
-  async fork(point: string): Promise<{ text: string }> {
-    const d = await this.changeSession("fork", { entryId: point }, "An extension cancelled the fork");
-    return { text: typed(String(d?.text ?? "")) };
   }
 }

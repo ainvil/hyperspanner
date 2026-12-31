@@ -1,35 +1,25 @@
 #!/usr/bin/env node
-// herdr-chat-host: serve | inspect | send | op | build
-import { randomBytes } from "node:crypto";
+// The chat host: serve | inspect | send | op
 import { appendFileSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Args } from "./args.ts";
 import { parseArgs } from "./args.ts";
 import { Attachments } from "./attachments.ts";
-import { hostBuild } from "./build.ts";
 import { Chat } from "./chat.ts";
 import { claimChat } from "./claim.ts";
 import { ChatClient, parseWait } from "./client.ts";
-import { PaneWatch } from "./panewatch.ts";
 import { PiAdapter } from "./providers/pi/adapter.ts";
-import { PullRequestWatch } from "./pullrequest.ts";
 import type { RegistryEntry } from "./registry.ts";
 import { readRegistry, writeRegistry } from "./registry.ts";
-import { resumeCommand, resumeReport, takeToken } from "./resume.ts";
-import { ChatServer } from "./server.ts";
-import { Terminal } from "./terminal.ts";
+import { ChatServer, socketPath } from "./server.ts";
 
-const USAGE = `herdr-chat-host serve   --chat <id> --cwd <dir> --state-dir <dir> [--session <file>] [--app-home <dir>] [--pi <cmd>] [-- <pi args>]
-  (--app-home: the Herdr app's home; once its chat's pane is gone, the host asks that app to close its hidden pane and exits.
-   Without it, as on a server, the host only exits. Either way only in a terminal with its chat's label pi-chat.chat)
-  (--pi <cmd> or HERDR_CHAT_PI picks the pi binary)
-herdr-chat-host inspect --chat <id> --state-dir <dir> [--wait 'phase=idle,items>=3'] [--timeout <s>]
+const USAGE = `hyperspanner-host serve   --chat <id> --cwd <dir> [--state-dir <dir>] [--session <file>] [--pi <cmd>] [-- <pi args>]
+  (--pi <cmd> or HYPERSPANNER_PI picks the pi binary; the default state folder is ~/.local/state/hyperspanner)
+hyperspanner-host inspect --chat <id> [--state-dir <dir>] [--wait 'phase=idle,items>=3'] [--timeout <s>]
   (inspect/send/op wait up to --timeout seconds, default 10 s for connecting and 30 s for --wait, for a starting host)
-herdr-chat-host send    --chat <id> --state-dir <dir> [--mode auto|steer|followUp] [--image <path>]... <text>
-herdr-chat-host op      --chat <id> --state-dir <dir> <op> ['<json args>']
-herdr-chat-host build
-  (this host's {version, build} as JSON: the install records it, so a chat can tell a host older than the install)`;
+hyperspanner-host send    --chat <id> [--state-dir <dir>] [--mode auto|steer|followUp] [--image <path>]... <text>
+hyperspanner-host op      --chat <id> [--state-dir <dir>] <op> ['<json args>']`;
 
 /** serve's exit when another live host has the chat (claim.ts). */
 const EXIT_CHAT_TAKEN = 3;
@@ -38,23 +28,27 @@ const EXIT_CHAT_TAKEN = 3;
 let log = (_msg: string): void => {};
 
 function die(msg: string): never {
-  process.stderr.write(`herdr-chat-host: ${msg}\n`);
+  process.stderr.write(`hyperspanner-host: ${msg}\n`);
   process.exit(2);
 }
 
 function defaultStateDir(): string {
-  return join(homedir(), ".local", "state", "pi-chat");
+  return join(homedir(), ".local", "state", "hyperspanner");
 }
 
 async function serve(a: Args): Promise<void> {
-  const resumeToken = takeToken(); // before the host starts anything
   const chatId = a.flags.get("chat")?.[0] ?? die("serve needs --chat");
   if (!/^[\w.-]+$/.test(chatId)) die("--chat must be [A-Za-z0-9_.-]");
   const cwd = resolve(a.flags.get("cwd")?.[0] ?? process.cwd());
   const stateDir = resolve(a.flags.get("state-dir")?.[0] ?? defaultStateDir());
   const sessionArg = a.flags.get("session")?.[0];
   const session = sessionArg ? resolve(sessionArg) : null;
-  const terminalId = process.env.HC_TERMINAL_ID ?? null;
+  let socket: string;
+  try {
+    socket = socketPath(stateDir, chatId);
+  } catch (e) {
+    die((e as Error).message);
+  }
   const logDir = join(stateDir, "logs");
   mkdirSync(logDir, { recursive: true, mode: 0o700 });
   const logFile = join(logDir, `${chatId}.log`);
@@ -65,41 +59,36 @@ async function serve(a: Args): Promise<void> {
   };
   const previous = readRegistry(stateDir, chatId);
   // One host per chat (claim.ts): before the registry, the chat's files or the agent.
-  const claimed = claimChat(stateDir, chatId, terminalId);
+  const claimed = claimChat(stateDir, chatId);
   if (!claimed.ok) {
     const h = claimed.holder;
-    const msg = `chat ${chatId} already has a host (pid ${h.pid}${h.terminal ? `, terminal ${h.terminal}` : ""}): not starting a second one`;
-    log(`refused: ${msg} (pid=${process.pid}${terminalId ? ` terminal=${terminalId}` : ""})`);
-    process.stderr.write(`herdr-chat-host: ${msg}\n`);
+    const msg = `chat ${chatId} already has a host (pid ${h.pid}): not starting a second one`;
+    log(`refused: ${msg} (pid=${process.pid})`);
+    process.stderr.write(`hyperspanner-host: ${msg}\n`);
     process.exit(EXIT_CHAT_TAKEN);
   }
   if (claimed.tookOver) log(`took over the claim of a host that died (pid ${claimed.tookOver.pid})`);
-  const command = a.flags.get("pi")?.[0] || process.env.HERDR_CHAT_PI || "pi";
-  const token = randomBytes(32).toString("hex");
+  const command = a.flags.get("pi")?.[0] || process.env.HYPERSPANNER_PI || "pi";
   const adapter = new PiAdapter({ cwd, command, args: a.after, registry: { chat: chatId, stateDir } });
   log(`serve chat=${chatId} cwd=${cwd} session=${session ?? "-"} cmd=${command} pid=${process.pid}`);
 
   // Images saved by an earlier run of this chat belong to items that no longer exist.
   rmSync(join(stateDir, "images", chatId), { recursive: true, force: true });
   const sessionFile = session ?? previous?.sessionFile ?? null;
-  // A chat that starts on another session than its last host had shows another conversation.
-  const pullRequest = sessionFile === previous?.sessionFile ? (previous?.pullRequest ?? null) : null;
-  const interrupted = sessionFile === previous?.sessionFile && previous?.working === true;
+  // Not if the chat starts on another session than its last host had.
+  const interrupted =
+    sessionFile === previous?.sessionFile && (previous?.phase === "working" || previous?.phase === "compacting");
   let entry: RegistryEntry = {
     v: 1,
     chat: chatId,
     pid: process.pid,
-    port: null,
-    wsPort: null,
-    token,
+    socket: null,
     cwd,
     sessionFile,
-    terminal: terminalId,
     agentVersion: null,
-    release: hostBuild().release,
+    title: sessionFile === previous?.sessionFile ? (previous?.title ?? null) : null,
+    phase: null,
     lastMessageAt: 0,
-    pullRequest,
-    working: false,
   };
   // Only the chat's claim holder writes the registry: none after the claim is released.
   let holding = true;
@@ -121,19 +110,6 @@ async function serve(a: Args): Promise<void> {
   let shuttingDown = false;
   let registryCheck: NodeJS.Timeout | undefined;
   const attachments = new Attachments(join(stateDir, "attachments", chatId));
-  const term = new Terminal(process.stdout, process.stdin);
-  term.pullRequest(pullRequest?.state ?? null);
-  const pullRequests = new PullRequestWatch({
-    home: cwd,
-    last: pullRequest,
-    command: process.env.HERDR_CHAT_GH || "gh",
-    log,
-    ...(Number(process.env.HERDR_CHAT_PR_POLL_MS) > 0 ? { pollMs: Number(process.env.HERDR_CHAT_PR_POLL_MS) } : {}),
-    onChange: (p) => {
-      save({ pullRequest: p });
-      term.pullRequest(p?.state ?? null);
-    },
-  });
   const chat = new Chat({
     chat: chatId,
     cwd,
@@ -142,75 +118,29 @@ async function serve(a: Args): Promise<void> {
     log,
     imageDir: join(stateDir, "images", chatId),
     attachments,
-    stateDir,
-    hcCommand: process.env.HERDR_CHAT_HC || "hc",
-    ...(Number(process.env.HERDR_CHAT_HANDOFF_POLL_MS) > 0
-      ? { handoffPollMs: Number(process.env.HERDR_CHAT_HANDOFF_POLL_MS) }
-      : {}),
-    ...(Number(process.env.HERDR_CHAT_HANDOFF_GRACE_MS) >= 0 && process.env.HERDR_CHAT_HANDOFF_GRACE_MS
-      ? { handoffGraceMs: Number(process.env.HERDR_CHAT_HANDOFF_GRACE_MS) }
-      : {}),
     onSessionFile: (f) => {
-      if (!f || f === entry.sessionFile) return;
-      const other = entry.sessionFile !== null; // else the first session of a new chat
-      save({ sessionFile: f });
-      if (other) pullRequests.forget();
+      if (f && f !== entry.sessionFile) save({ sessionFile: f });
     },
-    onBranch: (dir, git) => pullRequests.look(dir, git),
     onVersion: (v) => save({ agentVersion: v }),
     onOwnMessage: () => save({ lastMessageAt: Date.now() }),
     onShutdown: () => void exit(0),
   });
-  const server = new ChatServer(chat, token, log);
-  chat.onTerminalState = (s, m) => term.status(s, m);
-  chat.sinks.push({
-    patch: (p) => {
-      // Not on the way out: a run that the host's end cuts off stays in the registry, for the next host.
-      const working =
-        p.state.phase === undefined ? entry.working : p.state.phase === "working" || p.state.phase === "compacting";
-      if (working !== entry.working && !shuttingDown) save({ working });
-      term.observe(p.upsert);
-      term.title(chat.chatTitle());
-    },
-    snapshot: () => {
-      term.reset();
-      term.observe(chat.timeline.items);
-      term.title(chat.chatTitle());
-    },
-    toast: (level, text) => term.line(`${level === "info" ? "·" : "!"} ${text}`),
-    bye: () => {},
-  });
-  term.onSubmit = (text, from) => {
-    chat
-      .send({ text, source: "external", ...(from ? { from } : {}) })
-      .catch((e) => term.line(`! ${e instanceof Error ? e.message : e}`));
+  const server = new ChatServer(chat, socket, log);
+  const saveChat = () => {
+    // Not on the way out: a run that the host's end cuts off stays in the registry, for the next host.
+    if (shuttingDown) return;
+    const { phase, historyPending } = chat.state;
+    // Until the session is in the timeline, and if it can't be opened, the title that the chat's last host knew stays.
+    const unknown = historyPending || phase === "starting" || phase === "conflict" || phase === "error";
+    const title = unknown ? entry.title : chat.chatTitle();
+    if (phase !== entry.phase || title !== entry.title) save({ phase, title });
   };
-  term.onAbort = () => void chat.abort();
+  chat.sinks.push({ patch: saveChat, snapshot: saveChat, toast: () => {}, bye: () => {} });
 
-  // Its chat's pane closed: its own hidden pane (and the tab) closes, then it exits (panewatch.ts).
-  // Only then is the chat closed: any other end (a restart, its kill, a take-over) leaves a composer
-  // that still holds the attachments.
-  const appHome = a.flags.get("app-home")?.[0];
-  // A host on a server has no --app-home, and watches too: the core it runs in holds the server's layout document.
-  const watch = terminalId
-    ? new PaneWatch({
-        chat: chatId,
-        terminal: terminalId,
-        appHome: appHome ? resolve(appHome) : null,
-        hc: process.env.HERDR_CHAT_HC || "hc",
-        log,
-        onGone: () => {
-          attachments.clear();
-          void exit(0);
-        },
-      })
-    : null;
   const exit = async (code: number) => {
     if (shuttingDown) return;
     shuttingDown = true;
     log("shutting down");
-    watch?.stop();
-    pullRequests.stop();
     clearInterval(registryCheck);
     try {
       await chat.stopAgent();
@@ -218,11 +148,10 @@ async function serve(a: Args): Promise<void> {
     chat.releaseLock();
     // Cleared only while the registry names this host: a second host of the chat may have
     // written it since, and the chat (connected to that one) must keep finding it.
-    if (readRegistry(stateDir, chatId)?.pid === process.pid) save({ pid: null, port: null, wsPort: null });
-    release();
-    term.status("idle");
-    term.close();
+    if (readRegistry(stateDir, chatId)?.pid === process.pid) save({ pid: null, socket: null });
+    // Before the claim goes: closing removes the socket file, which would else be the next host's.
     await server.close().catch(() => {});
+    release();
     process.exit(code);
   };
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, () => void exit(0));
@@ -237,34 +166,23 @@ async function serve(a: Args): Promise<void> {
     log(`unhandled rejection: ${(e as Error)?.stack ?? e}`);
   });
 
-  save(await server.listen());
+  await server.listen();
+  save({ socket: server.path });
   // The claim says who the chat's host is; the registry is how clients find it, so it must agree.
   // Anything else that wrote it (a second host of the chat) or removed it would leave this host
-  // serving a chat nobody can reach, and the mod starting hosts that refuse.
+  // serving a chat nobody can reach, and the runner starting hosts that refuse.
   registryCheck = setInterval(() => {
-    if (shuttingDown || readRegistry(stateDir, chatId)?.token === entry.token) return;
+    if (shuttingDown || readRegistry(stateDir, chatId)?.pid === process.pid) return;
     log("the registry didn't name this host: written back");
     save({});
-  }, Number(process.env.HERDR_CHAT_REGISTRY_CHECK_MS) || 2000);
+  }, Number(process.env.HYPERSPANNER_REGISTRY_CHECK_MS) || 2000);
   registryCheck.unref();
-  term.line(`herdr-chat-host · chat ${chatId} · ${cwd}`);
-  term.status("idle");
-  term.title(chat.chatTitle());
-  term.start();
-  watch?.start();
   chat.start(entry.sessionFile);
   if (interrupted)
     chat.notice(
       "warning",
       "The chat's host ended while Pi was working, so the run was interrupted. Send a message to go on.",
     );
-  const resume = resumeToken ? resumeCommand(process.argv.slice(2)) : null;
-  if (resumeToken && resume) {
-    const report = resumeReport(resume, process.cwd(), { pid: process.pid, token: resumeToken, now: Date.now() });
-    if (report) process.stdout.write(report);
-    else
-      log("herdr-core can't start this host again after a restart: its command is too long or has a control character");
-  }
 }
 
 async function withClient<T>(a: Args, fn: (c: ChatClient) => Promise<T>): Promise<T> {
@@ -285,9 +203,6 @@ async function main(): Promise<void> {
   switch (a.cmd) {
     case "serve":
       return serve(a);
-    case "build":
-      process.stdout.write(JSON.stringify(hostBuild()) + "\n");
-      return;
     case "inspect": {
       const startedAt = Date.now();
       return withClient(a, async (c) => {

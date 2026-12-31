@@ -28,8 +28,8 @@ test("tool cards: an edit shows its change before Pi's patch arrives", () => {
 
 test("tool cards: a command of several lines, an extension's tool and an MCP call have titles that fit a line", () => {
   assert.equal(card("bash", { command: "npm ci\nnpm test" }).title, "$ npm ci …");
-  assert.deepEqual(card("web_search", { max: 3, query: "herdr mods" }), {
-    title: "web_search herdr mods",
+  assert.deepEqual(card("web_search", { max: 3, query: "unix sockets" }), {
+    title: "web_search unix sockets",
     detail: { type: "generic", tool: "web_search" },
   });
   assert.deepEqual(card("mcp", { server: "github", tool: "search_issues", args: "{}" }), {

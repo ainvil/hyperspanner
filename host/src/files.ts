@@ -1,6 +1,7 @@
 // `@file` search: git ls-files (else a bounded walk), cached 30 s, fuzzy-ranked.
 // Also the files that a path in an answer can mean (`find`), from the same list, read anew.
 import { execFile } from "node:child_process";
+import type { Dirent } from "node:fs";
 import { readdirSync, statSync } from "node:fs";
 import { join, normalize } from "node:path";
 import { agentPath } from "./workdir.ts";
@@ -39,7 +40,7 @@ function walk(cwd: string): string[] {
   const stack = [""];
   while (stack.length && out.length < MAX_FILES) {
     const rel = stack.pop()!;
-    let entries;
+    let entries: Dirent[];
     try {
       entries = readdirSync(join(cwd, rel), { withFileTypes: true });
     } catch {

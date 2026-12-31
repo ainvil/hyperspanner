@@ -1,14 +1,13 @@
 // The composer's images (protocol.md "Attachments"): a pasted or dropped image
 // becomes a file of the chat's own under the state dir, so the chat can show it
 // before it's sent. Its life: ✕ removes it unless a held or queued message
-// lists it, sending keeps it, and every end of a host keeps it (a take-over, a
-// restart's kill): only the chat's pane closing removes it (E2E `thumb`).
+// lists it, sending keeps it, and every end of a host keeps it, also a kill.
 
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
-import { Host, idle, sleep, startHost } from "./harness.ts";
+import { Host, idle, startHost } from "./harness.ts";
 
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
@@ -40,7 +39,6 @@ test("composer images: copied under the state dir, kept while a message or the c
   writeFileSync(own, PNG);
   let sent: string;
   let composed: string;
-  let b: Host | null = null;
   try {
     const c = h.client;
     await c.waitFor(idle, 10_000);
@@ -101,34 +99,14 @@ test("composer images: copied under the state dir, kept while a message or the c
     assert.ok(existsSync(sent), "a sent image stays: a queued edit and a model without image input read it later");
     ({ path: composed } = await c.req("attach_image", { path: own }));
     h.artifact("attachments");
-
-    b = await new Host({
-      name: "attachments-b",
-      dir: h.dir,
-      chat: "c-b",
-      session: c.state.sessionFile!,
-      scenario: SCENARIO,
-      speed: 1,
-    }).start();
-    await b.client.waitFor((x) => x.state.phase === "conflict", 10_000, "conflict");
-    await b.client.req("take_over");
-    assert.equal(
-      await Promise.race([h.exited, sleep(5000).then(() => "timeout")]),
-      0,
-      "the take-over shut chat A's host down",
-    );
-    assert.ok(existsSync(composed), "a take-over keeps chat A's attachments: its pane and composer are still open");
-    assert.ok(existsSync(sent));
-    b.artifact("attachments-take-over");
   } finally {
-    await b?.stop();
     await h.stop();
   }
 
   const again = await new Host({ name: "attachments-again", scenario: SCENARIO, speed: 1, dir: h.dir }).start();
   try {
     await again.client.waitFor(idle, 10_000);
-    assert.ok(existsSync(composed!) && existsSync(sent!), "chat A's next host has them");
+    assert.ok(existsSync(composed!) && existsSync(sent!), "the chat's next host has them");
     again.artifact("attachments-again");
   } finally {
     await again.stop();

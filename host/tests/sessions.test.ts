@@ -283,7 +283,13 @@ test("the host forgets what it read once nobody has asked for the list for 5 min
   piSession(file, "/work", "2025-01-01T00:00:00.000Z", [text("user", "one")]);
   let reads = 0;
   const catalog = new SessionCatalog(
-    { files: () => [file], describe: (path) => (reads++, describeSession(path)) },
+    {
+      files: () => [file],
+      describe: (path) => {
+        reads++;
+        return describeSession(path);
+      },
+    },
     "/work",
     () => null,
   );

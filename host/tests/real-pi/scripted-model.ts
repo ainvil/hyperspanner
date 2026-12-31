@@ -1,4 +1,4 @@
-// A pi extension with a model for the tests that start the real pi (tests/host/real-pi.ts).
+// A pi extension with a model for the tests that start the real pi (real-pi.ts).
 // The model needs neither a login nor the network: the message says what it does.
 // A message is a script if each of its lines is `<step> {json}`:
 //
@@ -13,7 +13,7 @@
 // and "$AGENT" for the ID of the last subagent that pi-subagents named.
 // With the results of tools, and no answer left in the script, the model answers "Done."
 // It answers any other message with the user messages that it was sent, as JSON.
-// So a test can check what pi told the model, such as after a fork.
+// So a test can check what pi told the model, such as in a new session.
 // At a thinking level, the model first thinks "Thinking at <level>."
 
 import type {

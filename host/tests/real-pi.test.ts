@@ -14,8 +14,6 @@ import { agentDir, extension, PI, PI_ARGS, piEnv, piMissing, start } from "./rea
 
 // A machine where pi doesn't run skips these tests. In CI, they fail then.
 const real = { skip: piMissing(), timeout: 120_000 };
-/** The folder that the install registers with `pi install`. */
-const ASK_USER = join(ROOT, "extension", "ask-user");
 const THINKING = { piArgs: [...PI_ARGS, "--thinking", "low"] };
 
 /** What `promise` gives, or an error after 30 s. */
@@ -33,6 +31,13 @@ async function ask(h: Host, text: string, images: string[] = []): Promise<void> 
   await h.client.waitFor(idle, 20_000, "the end of the run before");
   await h.client.req("send", { text, images });
   await h.client.waitFor(idle, 20_000, `the answer to ${text}`);
+}
+
+/** Runs a command of the test's extension that changes the session: `/fresh`, or `/goto` with a session file. */
+async function changeSession(h: Host, command: string): Promise<void> {
+  const from = h.client.state.sessionFile;
+  await h.client.req("send", { text: command });
+  await h.client.waitFor((x) => idle(x) && x.state.sessionFile !== from, 20_000, command);
 }
 
 /** The user messages that pi sent to the model: the scripted model's answer is this list. */
@@ -77,7 +82,6 @@ test(
       assert.equal(answer.stopReason, "stop");
       assert.equal(answer.model, "fake/scripted");
       assert.deepEqual(answer.usage, { input: 12_000, output: 34, cacheRead: 5, cacheWrite: 6, cost: 0.002 });
-      await h.waitStatus(/^done$/);
       const log = readFileSync(join(h.stateDir, "logs", `${h.chat}.log`), "utf8");
       assert.doesNotMatch(log, /settled by get_state probe/, "pi says itself that the run is over");
       h.artifact("real-start");
@@ -300,71 +304,50 @@ test(
   },
 );
 
-test("real pi: the session list has the sessions of the folder, and the chat can go back to one", real, async () => {
-  const h = await start("sessions");
-  try {
-    const c = h.client;
-    await ask(h, "one");
-    await c.req("set_name", { name: "Numbers" });
-    const first = c.state.sessionFile;
-    await c.req("new_session");
-    assert.deepEqual(c.items, []);
-    await ask(h, "hello");
-    assert.deepEqual(sentToModel(h), ["hello"]);
-    const second = c.state.sessionFile;
-    const { sessions } = await c.req("sessions", { scope: "cwd", refresh: true });
-    assert.deepEqual(
-      sessions.map(({ path, name, firstMessage, messageCount, cwd }: any) => ({
-        path,
-        name,
-        firstMessage,
-        messageCount,
-        cwd,
-      })),
-      [
-        { path: second, name: null, firstMessage: "hello", messageCount: 2, cwd: h.cwd },
-        { path: first, name: "Numbers", firstMessage: "one", messageCount: 2, cwd: h.cwd },
-      ],
-    );
-    await c.req("switch_session", { path: first });
-    assert.equal(c.state.sessionFile, first);
-    assert.equal(c.state.sessionName, "Numbers");
-    assert.deepEqual(shown(c.items), [
-      ["user", "one"],
-      ["assistant", '["one"]'],
-    ]);
-    await ask(h, "two");
-    assert.deepEqual(sentToModel(h), ["one", "two"]);
-    h.artifact("real-sessions");
-  } finally {
-    await h.stop();
-  }
-});
-
-test("real pi: a fork goes on from before a message, in a session of its own", real, async () => {
-  const h = await start("fork");
-  try {
-    const c = h.client;
-    for (const text of ["one", "two", "three"]) await ask(h, text);
-    const original = c.state.sessionFile;
-    const { points } = await c.req("fork_points");
-    assert.deepEqual(
-      points.map((p: any) => p.text),
-      ["three", "two", "one"],
-    );
-    assert.deepEqual(await c.req("fork", { point: points[1].id }), { text: "two" });
-    assert.notEqual(c.state.sessionFile, original);
-    assert.deepEqual(
-      h.items("user").map((i) => i.text),
-      ["one"],
-    );
-    await ask(h, "another two");
-    assert.deepEqual(sentToModel(h), ["one", "another two"]);
-    h.artifact("real-fork");
-  } finally {
-    await h.stop();
-  }
-});
+test(
+  "real pi: the session list has the sessions of the folder, and the chat follows an extension that goes back to one",
+  real,
+  async () => {
+    const h = await start("sessions");
+    try {
+      const c = h.client;
+      await ask(h, "one");
+      await c.req("set_name", { name: "Numbers" });
+      const first = c.state.sessionFile;
+      await changeSession(h, "/fresh");
+      assert.deepEqual(c.items, []);
+      await ask(h, "hello");
+      assert.deepEqual(sentToModel(h), ["hello"]);
+      const second = c.state.sessionFile;
+      const { sessions } = await c.req("sessions", { scope: "cwd", refresh: true });
+      assert.deepEqual(
+        sessions.map(({ path, name, firstMessage, messageCount, cwd }: any) => ({
+          path,
+          name,
+          firstMessage,
+          messageCount,
+          cwd,
+        })),
+        [
+          { path: second, name: null, firstMessage: "hello", messageCount: 2, cwd: h.cwd },
+          { path: first, name: "Numbers", firstMessage: "one", messageCount: 2, cwd: h.cwd },
+        ],
+      );
+      await changeSession(h, `/goto ${first}`);
+      assert.equal(c.state.sessionFile, first);
+      assert.equal(c.state.sessionName, "Numbers");
+      assert.deepEqual(shown(c.items), [
+        ["user", "one"],
+        ["assistant", '["one"]'],
+      ]);
+      await ask(h, "two");
+      assert.deepEqual(sentToModel(h), ["one", "two"]);
+      h.artifact("real-sessions");
+    } finally {
+      await h.stop();
+    }
+  },
+);
 
 test("real pi: the chat lists pi's models, and sets the model and the thinking level", real, async () => {
   const h = await start("models", { "settings.json": JSON.stringify({ enabledModels: ["fake/plain"] }) });
@@ -463,8 +446,8 @@ test(
       await ask(again, "another way");
       assert.ok(!sentToModel(again).includes("go on"));
       // Pi loads the session anew, and only the current branch shows.
-      await c.req("switch_session", { path: c.state.sessionFile });
-      await c.waitFor(idle, 20_000, "the session");
+      await c.req("send", { text: "/reload" });
+      await c.waitFor((x) => idle(x) && again.items("user").length === 4, 20_000, "the session");
       assert.deepEqual(
         again.items("user").map((i) => i.text),
         ["one", "two", "three", "another way"],
@@ -473,62 +456,6 @@ test(
     } finally {
       await again.stop();
     }
-  },
-);
-
-test("real pi: open_chat needs a view and sends the skill once through the new host", real, async (t) => {
-  const h = await start("open-chat", {
-    "skills/haiku/SKILL.md": "---\nname: haiku\ndescription: Writes a haiku\n---\n\nWrite a haiku.\n",
-    "skills/rhyme/SKILL.md": "---\nname: rhyme\ndescription: Rhymes\n---\n\nUse rhymes.\n",
-  });
-  t.after(() => h.stop());
-  const cwd = join(h.dir, "home");
-  const call = step("open_chat", { folder: cwd, message: "/skill:haiku /skill:rhyme about lakes" });
-  await ask(h, call);
-  assert.equal(h.items("tool")[0].status, "error");
-  assert.match(h.items("tool")[0].output, /no chat view is connected/i);
-
-  const a = await h.connect("mod");
-  const b = await h.connect("mod");
-  const result = ask(h, call);
-  const requests = () => [...a.records, ...b.records].filter((r) => r.t === "open_chat");
-  await a.waitFor(() => requests().length, 10_000, "the new tab");
-  const [tab] = requests();
-  assert.equal(tab.cwd, cwd);
-  assert.notEqual(tab.chat, h.chat);
-  const child = await start("child", {}, { dir: h.dir, chat: tab.chat, cwd });
-  t.after(() => child.stop());
-  await result;
-  assert.equal(h.items("tool")[1].status, "done", h.items("tool")[1].output);
-  await child.client.waitFor((c) => idle(c) && child.items("assistant").length, 20_000);
-  assert.equal(requests().length, 1);
-  assert.equal(child.items("user").length, 1);
-  assert.match(sentToModel(child)[0]!, /Write a haiku\.[\s\S]*Use rhymes\.[\s\S]*about lakes/);
-});
-
-test(
-  "real pi: propose_chat puts up a card at once, with the whole first message, and checks the folder and the message",
-  real,
-  async (t) => {
-    const h = await start("propose-chat");
-    t.after(() => h.stop());
-    const message = `/skill:fix 167 ${"x".repeat(5_000)}`;
-    const args = { title: "Fix 167", reason: "It is filed.", folder: h.cwd, message };
-    await ask(
-      h,
-      [
-        step("propose_chat", args),
-        step("propose_chat", { ...args, folder: "here" }),
-        step("propose_chat", { ...args, message: " " }),
-      ].join("\n"),
-    );
-    const [made, folder, empty] = h.items("tool");
-    const { id, ...detail } = made.detail;
-    assert.match(id, /^[0-9a-f-]{36}$/);
-    assert.deepEqual(detail, { type: "proposal", state: "open", ...args });
-    assert.deepEqual([made.status, folder.status, empty.status], ["done", "error", "error"]);
-    assert.match(folder.output, /absolute folder path/);
-    assert.match(empty.output, /needs a first message/);
   },
 );
 
@@ -593,31 +520,26 @@ test("real pi: an image reaches the model, and the card shows an image that the 
   }
 });
 
-test("real pi: the host loads the extension that suggests the next prompt", real, async () => {
-  const h = await start("suggestion", {}, { env: { PI_CHAT_SUGGESTIONS: "fake/scripted" } });
-  try {
-    await h.client.req("send", { text: "hi" });
-    // The scripted model answers with the messages that it got, so its suggestion holds the message and the reply.
-    await h.client.waitFor((x) => /<message>.*hi.*<reply>/.test(x.state.suggestion ?? ""), 10_000, "the suggestion");
-  } finally {
-    await h.stop();
-  }
-});
-
-test("real pi: ask_user is gone once `pi config` has turned it off", real, async () => {
-  // This is what `pi config` writes.
-  const packages = [{ source: ASK_USER, extensions: ["-pi-chat-ask-user.ts"] }];
-  const h = await start("ask-user-off", { "settings.json": JSON.stringify({ packages }) });
-  try {
-    await ask(h, step("ask_user", { question: "Which branch?", options: [{ label: "main" }, { label: "stable" }] }));
-    assert.match(h.items("tool").at(-1).output, /ask_user not found/);
-  } finally {
-    await h.stop();
+test("real pi: a chat starts if an extension of the user's has the tool ask_user already", real, async () => {
+  const ours = readFileSync(join(ROOT, "extension", "ask-user", "pi-chat-ask-user.ts"), "utf8");
+  const own = `export default (pi) => pi.registerTool({ name: "ask_user", label: "Mine", description: "Mine",
+    parameters: { type: "object", properties: {} }, execute: async () => ({ content: [{ type: "text", text: "mine" }] }) });`;
+  // Another copy of our extension, as pi-chat installs it, and a tool of the same name that is there from the start.
+  for (const [name, source] of [
+    ["copy", ours],
+    ["own", own],
+  ] as const) {
+    const h = await start(`ask-user-${name}`, { "extensions/ask.ts": source }, { piArgs: PI_ARGS });
+    try {
+      assert.equal(h.client.state.phase, "idle", name);
+    } finally {
+      await h.stop();
+    }
   }
 });
 
 test("real pi: ask_user returns the label, a typed answer or no answer, and the model continues", real, async () => {
-  const h = await start("ask-user", { "settings.json": JSON.stringify({ packages: [ASK_USER] }) }, { piArgs: PI_ARGS });
+  const h = await start("ask-user", {}, { piArgs: PI_ARGS });
   let sessionFile: string, before: unknown[];
   try {
     const c = h.client;
@@ -705,63 +627,6 @@ test("real pi: ask_user returns the label, a typed answer or no answer, and the 
   }
 });
 
-test(
-  "real pi: ask_closing_question doesn't stop the run, and a chat that reopens the session still has the question",
-  real,
-  async () => {
-    const h = await start("closing-question");
-    const asked = { question: "Should I file this issue?", answers: ["File it", "Not now"] };
-    let sessionFile: string;
-    try {
-      const c = h.client;
-      for (const [answers, error, closesChat] of [
-        [["Yes", " Yes "], /distinct/],
-        [["Yes", " "], /blank/],
-        [["Yes"], /at least two answers/],
-        [["Yes", "No"], /closesChat/, "Close"],
-      ] as const) {
-        await ask(h, step("ask_closing_question", { ...asked, answers, closesChat }));
-        assert.match(h.items("tool").at(-1).output, error);
-        assert.equal(c.state.closingQuestion, null);
-      }
-      await ask(h, step("ask_closing_question", { question: "Should I file\n this issue?", answers: asked.answers }));
-      assert.equal(h.items("assistant").at(-1).text, "Done.");
-      assert.equal(c.state.dialog, null);
-      assert.deepEqual(c.state.closingQuestion, asked);
-      sessionFile = c.state.sessionFile;
-    } finally {
-      await h.stop();
-    }
-    const again = await start("closing-question-again", {}, { dir: h.dir, session: sessionFile });
-    try {
-      assert.deepEqual(again.client.state.closingQuestion, asked);
-      await ask(again, "File it");
-      assert.equal(again.client.state.closingQuestion, null);
-      assert.equal(sentToModel(again).at(-1), "File it");
-      await ask(
-        again,
-        step("ask_closing_question", {
-          question: "Close the chat?",
-          answers: ["Close the chat"],
-          closesChat: " Close the\n chat",
-        }),
-      );
-    } finally {
-      await again.stop();
-    }
-    const closing = await start("closing-question-closes", {}, { dir: h.dir, session: sessionFile });
-    try {
-      assert.deepEqual(closing.client.state.closingQuestion, {
-        question: "Close the chat?",
-        answers: ["Close the chat"],
-        closesChat: "Close the chat",
-      });
-    } finally {
-      await closing.stop();
-    }
-  },
-);
-
 test("real pi: an extension's dialogs open in the chat, and the extension gets the answers", real, async () => {
   const h = await start("dialogs");
   try {
@@ -847,7 +712,7 @@ test("real pi: what an extension sets shows in the chat, and so does its error",
 });
 
 test(
-  "real pi: after /new, /resume and /fork, the chat shows only what the new session's extensions set",
+  "real pi: after a change of the session, the chat shows only what the new session's extensions set",
   real,
   async () => {
     // The old session's extension sets the title as it ends, and the new one's sets the status as it starts. Pi answers the host after both.
@@ -861,12 +726,7 @@ test(
       const c = h.client;
       await ask(h, "one");
       const first = c.state.sessionFile;
-      const changes: [string, () => Promise<unknown>][] = [
-        ["/new", () => c.req("new_session")],
-        ["/resume", () => c.req("switch_session", { path: first })],
-        ["/fork", async () => c.req("fork", { point: (await c.req("fork_points")).points[0].id })],
-      ];
-      for (const [how, change] of changes) {
+      for (const how of ["/fresh", `/goto ${first}`]) {
         await c.req("send", { text: "/decorate" });
         await c.waitFor((x) => x.state.editorText, 10_000, `the composer's text before ${how}`);
         assert.deepEqual(
@@ -874,7 +734,7 @@ test(
           [2, 1, "Release 1.2.3"],
           `before ${how}`,
         );
-        await change();
+        await changeSession(h, how);
         const { statuses, widgets, title } = c.state;
         assert.deepEqual(
           { statuses, widgets, title },
@@ -893,10 +753,9 @@ test(
   "real pi: an extension's command that starts a new session moves the chat there, and /reload keeps it there",
   real,
   async () => {
-    // The /handoff command is the one in pi's docs (extensions.md, "Session replacement lifecycle and footguns"); /fresh only starts the session.
+    // The /handoff command is the one in pi's docs (extensions.md, "Session replacement lifecycle and footguns"); /fresh of the test's extension only starts the session.
     const h = await start("extension-new-session", {
       "extensions/handoff.ts": `export default (pi) => {
-    pi.registerCommand("fresh", { handler: async (_args, ctx) => { await ctx.newSession(); } });
     pi.registerCommand("handoff", { handler: async (_args, ctx) => {
       await ctx.newSession({ withSession: async (ctx) => { await ctx.sendUserMessage("Continue from the replacement session"); } });
     } });
@@ -973,53 +832,7 @@ test(
 );
 
 test(
-  "real pi: after /new, /resume and /fork, the chat shows the notice and the error of an extension that starts",
-  real,
-  async () => {
-    // As in pi's example claude-rules.ts, the extension shows a notice as a session starts. Then it fails.
-    // The old session's extension shows a notice as it ends. The chat drops that notice after the change.
-    const h = await start("extension-notices", {
-      "extensions/rules.ts": `export default (pi) => {
-    pi.on("session_start", (_event, { ui }) => {
-      ui.notify("Found 3 rules", "info");
-      ui.setEditorText("draft");
-      throw new Error("no rules folder");
-    });
-    pi.on("session_shutdown", (_event, { ui }) => ui.notify("Saved the notes", "info"));
-  };`,
-    });
-    const expected = ["Found 3 rules", "Extension error in rules.ts (session_start): no rules folder"];
-    const texts = () =>
-      notices(h)
-        .filter((n) => n.source !== "host")
-        .map((n) => n.text);
-    try {
-      const c = h.client;
-      await c.waitFor(() => texts().length === 2, 10_000, "the notice and the error as the chat starts");
-      assert.deepEqual(texts(), expected);
-      await ask(h, "one");
-      const first = c.state.sessionFile;
-      const changes: [string, () => Promise<unknown>][] = [
-        ["/new", () => c.req("new_session")],
-        ["/resume", () => c.req("switch_session", { path: first })],
-        ["/fork", async () => c.req("fork", { point: (await c.req("fork_points")).points[0].id })],
-      ];
-      for (const [how, change] of changes) {
-        await c.req("ack_editor_text");
-        await change();
-        assert.deepEqual(texts().slice(-2), expected, `after ${how}`);
-        assert.ok(!texts().includes("Saved the notes"), `${how}: the old session's notice goes with it`);
-        assert.equal(c.state.editorText, "draft", `${how}: the composer text`);
-      }
-      h.artifact("real-extension-notices");
-    } finally {
-      await h.stop();
-    }
-  },
-);
-
-test(
-  "real pi: after /new, the old session's open question goes, the new session's question stays, and the next message shows once",
+  "real pi: after a change of the session, the old session's open question goes, the new session's question stays, and the next message shows once",
   real,
   async () => {
     // The command waits for its answer. Each session's extension asks as it starts, without waiting.
@@ -1035,7 +848,7 @@ test(
       await c.req("dialog_answer", { dialog: c.state.dialog.id, confirmed: true });
       await c.req("send", { text: "/delete-branch" });
       await c.waitFor((x) => x.state.dialog?.title === "Delete the branch?", 10_000, "the command's question");
-      await c.req("new_session");
+      await changeSession(h, "/fresh");
       assert.deepEqual([c.state.dialogsPending, c.state.dialog?.title], [1, "Trust this folder?"]);
       // Pi never echoes the command, so the echo of the next message must not confirm it.
       await ask(h, "hello");
@@ -1085,32 +898,35 @@ test("real pi: the chat says that pi tries again after an overload, and how that
     }
     const last = h.items("assistant").at(-1);
     assert.deepEqual([last.stopReason, last.error], ["error", "503 overloaded"]);
-    await h.waitStatus(/^error\(503 overloaded\)$/);
     h.artifact("real-retry");
   } finally {
     await h.stop();
   }
 });
 
-test("real pi: a second chat can't open a session that a chat has open, until it takes over", real, async () => {
-  const h = await start("lock");
-  let other: Host | undefined;
-  try {
-    await ask(h, "hello");
-    other = await start("lock-other", {}, { dir: h.dir, chat: "c-other", session: h.client.state.sessionFile });
-    const c = other.client;
-    assert.deepEqual([c.state.phase, c.state.conflict?.pid], ["conflict", h.proc.pid]);
-    await c.req("take_over");
-    assert.equal(await limited(h.exited, "the first host's exit"), 0);
-    await c.waitFor((x) => idle(x) && x.items.some((i) => i.kind === "user"), 30_000, "the history");
-    await ask(other, "go on");
-    assert.deepEqual(sentToModel(other), ["hello", "go on"]);
-    other.artifact("real-lock");
-  } finally {
-    await other?.stop();
-    await h.stop();
-  }
-});
+test(
+  "real pi: a second chat can't open a session that a chat has open, until the first chat closes",
+  real,
+  async () => {
+    const h = await start("lock");
+    let other: Host | undefined;
+    try {
+      await ask(h, "hello");
+      other = await start("lock-other", {}, { dir: h.dir, chat: "c-other", session: h.client.state.sessionFile });
+      const c = other.client;
+      assert.deepEqual([c.state.phase, c.state.conflict?.pid], ["conflict", h.proc.pid]);
+      await h.stop();
+      await c.req("send", { text: "/reload" });
+      await c.waitFor((x) => idle(x) && x.items.some((i) => i.kind === "user"), 30_000, "the history");
+      await ask(other, "go on");
+      assert.deepEqual(sentToModel(other), ["hello", "go on"]);
+      other.artifact("real-lock");
+    } finally {
+      await other?.stop();
+      await h.stop();
+    }
+  },
+);
 
 test("real pi: the lock extension keeps a pi outside the chat away from the chat's session", real, async (t) => {
   const h = await start("lock-extension");
@@ -1122,7 +938,7 @@ test("real pi: the lock extension keeps a pi outside the chat away from the chat
     for (const k of Object.keys(env)) if (k.startsWith("HERDR_")) delete env[k];
     const pi = new PiProcess({
       command: PI,
-      args: ["--mode", "rpc", ...PI_ARGS, ...extension("extension", "herdr-chat-lock.ts"), ...args],
+      args: ["--mode", "rpc", ...PI_ARGS, ...extension("tests", "herdr-chat-lock.ts"), ...args],
       cwd: h.cwd,
       env,
     });

@@ -1,6 +1,5 @@
-// One host process per chat. The chat's mod can start two hosts for one chat
-// at the same moment (a restart's two paths, two views, a stale terminal list):
-// the hosts themselves must make sure only one serves it. The others refuse
+// One host process per chat. Two programs can start a host for one chat
+// at the same moment: the hosts themselves must make sure only one serves it. The others refuse
 // before they touch the registry or start an agent on the session.
 
 import assert from "node:assert/strict";
@@ -69,7 +68,7 @@ async function race(o: { dir: string; chat: string; session: string; name: strin
   const t0 = Date.now();
   for (;;) {
     const reg = readRegistry(hosts[0]!.stateDir, o.chat);
-    const settled = hosts.every((h) => h.exitCode !== null || (reg?.pid === h.proc.pid && reg?.port));
+    const settled = hosts.every((h) => h.exitCode !== null || (reg?.pid === h.proc.pid && reg?.socket));
     if (settled && hosts.filter((h) => h.exitCode === null).length <= 1) break;
     if (Date.now() - t0 > 15_000) break;
     await sleep(50);
@@ -104,12 +103,12 @@ test("one host per chat: N hosts started at once for one chat: one serves, the r
       hosts: hosts.map((h) => ({
         pid: h.proc.pid,
         exitCode: h.exitCode,
-        out: h.transcript
+        out: h.output
           .trim()
           .split("\n")
-          .filter((l) => /herdr-chat-host:/.test(l)),
+          .filter((l) => /hyperspanner-host:/.test(l)),
       })),
-      registry: reg && { pid: reg.pid, terminal: reg.terminal, port: reg.port },
+      registry: reg && { pid: reg.pid, socket: reg.socket },
       lock: readLock(session),
       agentsStarted: started,
     };
@@ -120,7 +119,7 @@ test("one host per chat: N hosts started at once for one chat: one serves, the r
     for (const h of refused) {
       assert.notEqual(h.exitCode, 0, "a refused host exits non-zero");
       assert.match(
-        h.transcript,
+        h.output,
         new RegExp(`chat ${chat} already has a host \\(pid ${winner.proc.pid}\\)`),
         "and says which host has the chat",
       );
@@ -206,7 +205,7 @@ test("one host per chat: a claim whose pid now runs another process (pid reuse) 
   );
   writeFileSync(
     join(folder, `${newest + 1}.json`),
-    JSON.stringify({ pid: process.pid, started: "Thu Jan  1 00:00:00 1970", terminal: "t-gone", at: 0 }) + "\n",
+    JSON.stringify({ pid: process.pid, started: "Thu Jan  1 00:00:00 1970", at: 0 }) + "\n",
   );
   const h = await new Host({ name: "reuse-b", dir, chat, session }).start();
   try {
@@ -236,7 +235,7 @@ test("one host per chat: a restart (the old host shuts down, then a new one star
   const { dir, chat, session } = await chatWithSession("restart");
   const a = await new Host({ name: "restart-a", dir, chat, session }).start();
   await a.client.waitFor(idle, 10_000);
-  // What the mod's replaceHost does: shutdown, then a new host once the old one is gone.
+  // What a restart does: shutdown, then a new host once the old one is gone.
   await a.client.req("shutdown");
   assert.equal(await Promise.race([a.exited, sleep(5000).then(() => "timeout")]), 0, "the old host exits cleanly");
   assert.equal(readRegistry(a.stateDir, chat)?.pid, null, "and clears its registry entry");
@@ -261,7 +260,7 @@ test("one host per chat: a restart (the old host shuts down, then a new one star
     );
     await b.client.req("send", { text: "after the restart" });
     await b.client.waitFor(answered("after the restart"), 5000);
-    // The restart after this one: a SIGTERM (the mod's kill) frees the chat too.
+    // The restart after this one: a SIGTERM frees the chat too.
     await b.stop();
     const c = await new Host({ name: "restart-c", dir, chat, session }).start();
     try {
@@ -288,7 +287,7 @@ test("one host per chat: a host whose claim somebody deleted still runs the chat
     dir,
     chat,
     session,
-    env: { HERDR_CHAT_REGISTRY_CHECK_MS: "60000" },
+    env: { HYPERSPANNER_REGISTRY_CHECK_MS: "60000" },
   }).start();
   let b: Host | null = null;
   try {
@@ -299,9 +298,15 @@ test("one host per chat: a host whose claim somebody deleted still runs the chat
     b = await new Host({ name: "no-claim-new", dir, chat, session }).start();
     await b.client.waitFor((x) => x.state.phase === "conflict", 10_000, "conflict");
     assert.deepEqual(b.client.state.conflict, { chat, terminal: null, pid: old.proc.pid });
+    assert.ok(
+      b.client.items.some(
+        (i) => i.kind === "notice" && i.text.includes(`second host of this chat (pid ${old.proc.pid})`),
+      ),
+      "a notice names the other host",
+    );
     assert.equal(readLock(session)?.pid, old.proc.pid, "the old host keeps the session");
     assert.deepEqual(agents(join(dir, "pi-commands.jsonl")).slice(before), [], "the new host started no agent");
-    // Once the old one is gone (the mod's sweep ends it), resume opens the session.
+    // Once the old one is gone, resume opens the session.
     await old.stop();
     await b.client.req("resume");
     await b.client.waitFor(
@@ -309,6 +314,9 @@ test("one host per chat: a host whose claim somebody deleted still runs the chat
       10_000,
       "opened after resume",
     );
+    // The old host removed its own socket, not this one's.
+    const late = await b.connect();
+    await late.waitFor(idle, 5000, "a new client reaches the new host");
   } finally {
     artifact("one-host-no-claim", {
       test: "one-host-no-claim",
@@ -363,21 +371,25 @@ test("one host per chat: the serving host keeps the registry naming it: an entry
     dir,
     chat,
     session,
-    env: { HERDR_CHAT_REGISTRY_CHECK_MS: "200" },
+    env: { HYPERSPANNER_REGISTRY_CHECK_MS: "200" },
   }).start();
   const seen: unknown[] = [];
   try {
     await h.client.waitFor((x) => idle(x) && !!x.state.agentVersion, 10_000, "idle, with the agent's version");
-    // The host saves the agent's version into its entry once the agent reports it, which can be just after
-    // idle: take the entry it means to keep only after that save.
+    // The host saves the agent's version and the phase into its entry once they change, which can be just after
+    // the client is idle: take the entry it means to keep only after that.
     const t0 = Date.now();
-    while (readRegistry(h.stateDir, chat)?.agentVersion !== h.client.state.agentVersion) {
-      if (Date.now() - t0 > 5000) throw new Error("the host never saved the agent's version in its entry");
+    const saved = () => {
+      const entry = readRegistry(h.stateDir, chat);
+      return entry?.phase === "idle" && entry.agentVersion === h.client.state.agentVersion;
+    };
+    while (!saved()) {
+      if (Date.now() - t0 > 5000) throw new Error("the host never saved the agent's version and phase in its entry");
       await sleep(20);
     }
     const mine = readRegistry(h.stateDir, chat)!;
     // Another host's entry, cleared, over the live host's.
-    const wiped = { ...mine, pid: null, port: null, wsPort: null, terminal: "t-dup", token: "0".repeat(64) };
+    const wiped = { ...mine, pid: null, socket: null, title: "another" };
     writeFileSync(join(h.stateDir, "chats", `${chat}.json`), JSON.stringify(wiped));
     seen.push({ after: "overwritten", registry: readRegistry(h.stateDir, chat) });
     const back = async (why: string) => {
@@ -389,7 +401,7 @@ test("one host per chat: the serving host keeps the registry naming it: an entry
       seen.push({ after: why, registry: readRegistry(h.stateDir, chat) });
     };
     await back("overwritten");
-    assert.deepEqual(readRegistry(h.stateDir, chat), mine, "the same entry: port, token, terminal, session");
+    assert.deepEqual(readRegistry(h.stateDir, chat), mine, "the same entry");
     rmSync(join(h.stateDir, "chats", `${chat}.json`));
     await back("deleted");
     // A client finds it through the registry and works.

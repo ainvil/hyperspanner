@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import type { Span } from "../src/ansi.ts";
 import type { ChatClient } from "../src/client.ts";
 import { lockPath } from "../src/registry.ts";
-import { FAKE_PI, idle, piSession, ROOT, startHost, tempDir, text } from "./harness.ts";
+import { FAKE_PI, idle, startHost, tempDir } from "./harness.ts";
 
 test("Pi crashes mid-run: the run closes, the error shows, the next send restarts Pi on the same session", async () => {
   const h = await startHost({ name: "crash", scenario: "crash.json", speed: 2 });
@@ -28,7 +28,6 @@ test("Pi crashes mid-run: the run closes, the error shows, the next send restart
     assert.equal(notice.kind, "notice");
     assert.equal(notice.level, "error");
     assert.equal(notice.text, "Pi exited (code 1)\nSend a message or use /reload to restart Pi on this session.");
-    await h.waitStatus(/^error\(Pi exited \(code 1\)\)$/);
     assert.ok(!existsSync(lockPath(file)), "lock released when Pi is gone");
 
     // Sending again restarts Pi with --session and resumes from its history.
@@ -93,27 +92,6 @@ test("/reload while Pi runs: a new Pi on the same session, with the conversation
   }
 });
 
-// The status in Herdr: a reload ends the run or the error, and `hc wait` waits for that.
-for (const [what, scenario, before, status] of [
-  ["Pi runs", "abort.json", "build it", /^working/],
-  ["Pi has exited", "crash.json", "/die", /^error\(Pi exited \(code 3\)\)$/],
-] as const)
-  test(`/reload while ${what}: Herdr shows the chat as idle`, async () => {
-    const h = await startHost({ name: "reload-status", scenario, speed: 1 });
-    try {
-      const c = h.client;
-      await c.waitFor(idle, 10_000);
-      await c.req("send", { text: before });
-      await h.waitStatus(status);
-      await c.req("send", { text: "/reload" });
-      await c.waitFor((x) => idle(x) && x.state.error === null, 10_000, "idle after reload");
-      await h.waitStatus(/^idle$/);
-      h.artifact(`reload-status-${scenario.replace(".json", "")}`);
-    } finally {
-      await h.stop();
-    }
-  });
-
 test("/reload again, and a message, while Pi is still exiting or starting: one Pi at a time, each request answered", async () => {
   // As with an extension whose session_shutdown and session_start handlers are slow.
   const h = await startHost({
@@ -149,31 +127,6 @@ test("/reload again, and a message, while Pi is still exiting or starting: one P
       "each Pi had exited before the next started",
     );
     h.artifact("reload-twice");
-  } finally {
-    await h.stop();
-  }
-});
-
-test("/reload while the host reads the history of another session: the chat is idle only once that history is in", async () => {
-  const dir = realpathSync(tempDir("pich-reload-change-"));
-  const other = join(dir, "sessions", "other.jsonl");
-  mkdirSync(dirname(other));
-  piSession(other, join(dir, "cwd"), "2026-01-01T00:00:00.000Z", [text("user", "in the other session")]);
-  const h = await startHost({ name: "reload-change", dir, scenario: { historyDelayMs: 400 } });
-  try {
-    const c = h.client;
-    await c.waitFor(idle, 10_000);
-    const change = c.req("switch_session", { path: other });
-    await h.waitPi("get_entries", 1);
-    const reload = c.req("send", { text: "/reload" });
-    await c.waitFor((x) => x.state.phase === "starting", 5000, "starting");
-    await c.waitFor(idle, 10_000, "idle");
-    assert.deepEqual(
-      c.items.map((i) => i.text),
-      ["in the other session"],
-    );
-    await Promise.all([change, reload]);
-    h.artifact("reload-change");
   } finally {
     await h.stop();
   }
@@ -313,85 +266,50 @@ function extensionUi(c: ChatClient): { statuses: string[]; widgets: string[]; ti
   };
 }
 
-test("after /new, /resume and /fork, the chat shows only what the new session's extensions set", async () => {
-  // The extensions of every session set `start` as they start. The old session's also set something after the command,
-  // then ask a question. That keeps Pi on the old session until the host has asked which one it is on.
-  const start = [status("branch", "main"), widget("files", "3 files")];
+test("after an extension's command changes the session, the chat shows only what the new session's extensions set and still ask", async () => {
+  // The old session's /ask waits for its answer. Each new session's extension asks two questions as it starts, without
+  // waiting for the answers, and then takes a while. The test answers one of them meanwhile.
   const h = await startHost({
     name: "ext-ui-session",
     scenario: {
-      startup: start,
+      startup: [status("branch", "main")],
       extensionCommands: {
         show: [status("build", "building"), widget("todo", "1. compile", "2. test"), title("Build")],
+        ask: [{ dialog: { method: "confirm", title: "Delete the branch?" } }],
+        fresh: [{ newSession: true }],
       },
-      sessionShutdown: [
-        status("build", "stopping"),
-        widget("files", "closing"),
-        title("Bye"),
-        { dialog: { method: "confirm", title: "Stop the build?" } },
+      // The wait keeps Pi on the old session until the host has asked which one this came from.
+      sessionShutdown: [status("build", "stopping"), title("Bye"), { wait: 300 }],
+      sessionStart: [
+        status("branch", "main"),
+        { ui: { method: "confirm", title: "Trust this folder?", id: "trust" } },
+        { ui: { method: "confirm", title: "Load the plugins?" } },
+        { wait: 500 },
       ],
-      sessionStart: start,
     },
   });
   try {
     const c = h.client;
-    await c.waitFor((x) => idle(x) && x.state.widgets.length === 1, 10_000, "started");
-    await c.req("send", { text: "hello" });
-    await c.waitFor((x) => idle(x) && x.items.length === 2, 5000, "answered");
+    await c.waitFor((x) => idle(x) && x.state.statuses.length === 1, 10_000, "started");
     const first = c.state.sessionFile;
-    const changes: [string, () => Promise<unknown>][] = [
-      ["/new", () => c.req("new_session")],
-      ["/resume", () => c.req("switch_session", { path: first })],
-      ["/fork", async () => c.req("fork", { point: (await c.req("fork_points")).points[0].id })],
-    ];
-    for (const [how, change] of changes) {
-      await c.req("send", { text: "/show" });
-      await c.waitFor((x) => idle(x) && x.state.title === "Build", 5000, `shown before ${how}`);
-      assert.deepEqual(extensionUi(c), {
-        statuses: ["branch: main", "build: building"],
-        widgets: ["files: 3 files", "todo: 1. compile / 2. test"],
-        title: "Build",
-      });
-      const before = c.state.sessionFile;
-      const changed = change();
-      await c.waitFor((x) => x.state.dialog, 5000, `the question during ${how}`);
-      await c.req("dialog_answer", { dialog: c.state.dialog.id, confirmed: true });
-      await changed;
-      assert.notEqual(c.state.sessionFile, before, `${how}: another session`);
-      assert.deepEqual(
-        extensionUi(c),
-        { statuses: ["branch: main"], widgets: ["files: 3 files"], title: null },
-        `after ${how}`,
-      );
-    }
-    h.artifact("extension-ui-session-change");
-  } finally {
-    await h.stop();
-  }
-});
-
-test("after /new, the title of the new session's extension stays, and the old one's status goes", async () => {
-  const h = await startHost({
-    name: "ext-title",
-    scenario: {
-      extensionCommands: { show: [status("build", "building"), title("Build")] },
-      sessionStart: [title("Main")],
-    },
-  });
-  try {
-    const c = h.client;
-    await c.waitFor(idle, 10_000);
     await c.req("send", { text: "/show" });
-    await c.waitFor((x) => idle(x) && x.state.title === "Build", 5000, "the title");
-    await c.req("new_session");
-    assert.deepEqual(extensionUi(c), { statuses: [], widgets: [], title: "Main" });
+    await c.waitFor((x) => x.state.title === "Build", 5000, "shown");
+    await c.req("send", { text: "/ask" });
+    await c.waitFor((x) => x.state.dialog?.title === "Delete the branch?", 5000, "the old session's question");
+    const changed = c.req("send", { text: "/fresh" });
+    await c.waitFor((x) => x.state.dialogsPending === 3, 5000, "the new session's questions");
+    await c.req("dialog_answer", { dialog: "trust", confirmed: true });
+    await changed;
+    await c.waitFor((x) => x.state.sessionFile !== first && x.state.dialogsPending === 1, 5000, "the new session");
+    assert.equal(c.state.dialog?.title, "Load the plugins?");
+    assert.deepEqual(extensionUi(c), { statuses: ["branch: main"], widgets: [], title: null });
   } finally {
     await h.stop();
   }
 });
 
 test("an extension's command that starts a new session moves the chat there, and /reload keeps it there", async () => {
-  // As in Pi's docs: /fresh only calls ctx.newSession(); /handoff also sends a message in the new session.
+  // As in Pi's docs: /fresh only calls ctx.newSession(); /continue also sends a message in the new session.
   const h = await startHost({
     name: "ext-new-session",
     speed: 4,
@@ -400,7 +318,7 @@ test("an extension's command that starts a new session moves the chat there, and
       extensionCommands: {
         show: [status("build", "building")],
         fresh: [{ newSession: true }],
-        handoff: [{ newSession: true }, { prompt: "Continue from the replacement session" }],
+        continue: [{ newSession: true }, { prompt: "Continue from the replacement session" }],
       },
       sessionStart: [status("branch", "main")],
     },
@@ -433,8 +351,8 @@ test("an extension's command that starts a new session moves the chat there, and
     assert.equal(c.state.sessionFile, second);
     assert.deepEqual(texts(c), ["second message", "ok: second message"]);
 
-    await c.req("send", { text: "/handoff" });
-    await c.waitFor((x) => idle(x) && x.state.sessionFile !== second, 5000, "/handoff: the new session");
+    await c.req("send", { text: "/continue" });
+    await c.waitFor((x) => idle(x) && x.state.sessionFile !== second, 5000, "/continue: the new session");
     assert.deepEqual(texts(c), ["Continue from the replacement session", "ok: Continue from the replacement session"]);
     const third = c.state.sessionFile;
     await c.req("send", { text: "/reload" });
@@ -503,7 +421,7 @@ test("an extension's command that starts a run in its new session without waitin
     name: "ext-new-session-unawaited",
     speed: 4,
     scenario: {
-      extensionCommands: { handoff: [{ newSession: true }, { prompt: "Continue", noWait: true }] },
+      extensionCommands: { continue: [{ newSession: true }, { prompt: "Continue", noWait: true }] },
       prompts: [{ match: "Continue", steps: [{ wait: 2000 }, { assistant: { text: "done" } }] }],
     },
   });
@@ -511,7 +429,7 @@ test("an extension's command that starts a run in its new session without waitin
     const c = h.client;
     await c.waitFor(idle, 10_000);
     const first = c.state.sessionFile;
-    assert.equal((await c.req("send", { text: "/handoff" })).disposition, "handled");
+    assert.equal((await c.req("send", { text: "/continue" })).disposition, "handled");
     await c.waitFor((x) => x.state.sessionFile !== first, 5000, "the new session");
     // Pi still works on the run: the chat says so, and doesn't go idle before Pi's answer.
     assert.equal(c.state.phase, "working");
@@ -529,156 +447,10 @@ test("an extension's command that starts a run in its new session without waitin
   }
 });
 
-test("/new while an extension's command runs in its new session: the chat ends on the session of /new", async () => {
-  // The chat stops the command's run before /new, so the command ends while the chat changes the session.
-  const h = await startHost({
-    name: "ext-new-during-command",
-    speed: 4,
-    scenario: {
-      extensionCommands: { handoff: [{ newSession: true }, { prompt: "slow handoff" }] },
-      prompts: [{ match: "slow", steps: [{ wait: 16_000 }, { assistant: { text: "done slowly" } }] }],
-    },
-  });
-  try {
-    const c = h.client;
-    await c.waitFor(idle, 10_000);
-    const sent = c.req("send", { text: "/handoff" });
-    await c.waitFor((x) => x.items.some((i: any) => i.text === "slow handoff"), 5000, "the command's run");
-    await c.req("new_session");
-    await sent;
-    await c.req("send", { text: "after new" });
-    await c.waitFor(
-      (x) => idle(x) && x.items.at(-1)?.text === "ok: after new",
-      5000,
-      "the answer in the session of /new",
-    );
-    const file = c.state.sessionFile;
-    await c.req("send", { text: "/reload" });
-    await c.waitFor((x) => idle(x) && x.items.length === 2, 5000, "reloaded");
-    assert.equal(c.state.sessionFile, file);
-    assert.deepEqual(
-      c.items.map((i: any) => i.text),
-      ["after new", "ok: after new"],
-    );
-  } finally {
-    await h.stop();
-  }
-});
-
-test("after /new, the old session's open question goes, and the new session's questions stay unless answered", async () => {
-  // The old session's command asks and waits. Each new session's extension asks two questions as it starts, without
-  // waiting for the answers, then takes a while before Pi answers the host. The test answers one of them meanwhile.
-  const h = await startHost({
-    name: "ext-ask-session",
-    scenario: {
-      extensionCommands: { ask: [{ dialog: { method: "confirm", title: "Delete the branch?" } }] },
-      sessionStart: [
-        { ui: { method: "confirm", title: "Trust this folder?", id: "trust" } },
-        { ui: { method: "confirm", title: "Load the plugins?" } },
-        { wait: 500 },
-      ],
-    },
-  });
-  try {
-    const c = h.client;
-    await c.waitFor(idle, 10_000);
-    await c.req("send", { text: "/ask" });
-    await c.waitFor((x) => x.state.dialog?.title === "Delete the branch?", 5000, "the old session's question");
-    const changed = c.req("new_session");
-    await c.waitFor((x) => x.state.dialogsPending === 3, 5000, "the new session's questions");
-    await c.req("dialog_answer", { dialog: "trust", confirmed: true });
-    await changed;
-    assert.equal(c.state.dialogsPending, 1);
-    assert.equal(c.state.dialog?.title, "Load the plugins?");
-  } finally {
-    await h.stop();
-  }
-});
-
-test("a session change that an extension cancels, or that fails, leaves what extensions show", async () => {
-  const h = await startHost({
-    name: "ext-ui-cancel",
-    scenario: {
-      cancelNewSession: true,
-      cancelFork: true,
-      extensionCommands: { show: [status("build", "building"), widget("todo", "1. compile"), title("Build")] },
-    },
-  });
-  try {
-    const c = h.client;
-    await c.waitFor(idle, 10_000);
-    await c.req("send", { text: "hello" });
-    await c.waitFor((x) => idle(x) && x.items.length === 2, 5000, "answered");
-    await c.req("send", { text: "/show" });
-    await c.waitFor((x) => idle(x) && x.state.title === "Build", 5000, "shown");
-    const shown = extensionUi(c);
-    assert.deepEqual(shown, { statuses: ["build: building"], widgets: ["todo: 1. compile"], title: "Build" });
-    const { points } = await c.req("fork_points");
-    await assert.rejects(c.req("new_session"), /cancelled the new session/);
-    await assert.rejects(c.req("fork", { point: points[0].id }), /cancelled the fork/);
-    await assert.rejects(c.req("switch_session", { path: join(h.dir, "missing.jsonl") }), /Session not found/);
-    // A client that connects now gets the host's state as it is. A change would reach the first client a little later.
-    assert.deepEqual(extensionUi(await h.connect()), shown);
-  } finally {
-    await h.stop();
-  }
-});
-
-// What an extension shows in the timeline or puts into the composer, as a step of the fake Pi.
+// What an extension shows in the timeline, as a step of the fake Pi.
 const notify = (message: string, notifyType = "info") => ({ ui: { method: "notify", message, notifyType } });
-const editorText = (t: string) => ({ ui: { method: "set_editor_text", text: t } });
 const extensionNotices = (c: ChatClient) =>
   c.items.filter((i) => i.kind === "notice" && i.source !== "host").map((i) => i.text);
-
-test("after /new, /resume and /fork, the chat shows the notices, errors and composer text of the new session's extensions", async () => {
-  // The extensions of every session show a notice, fail and fill the composer as they start, and show another notice later.
-  // The old session's extensions show a notice as they end.
-  const start = [
-    notify("Found 3 rules"),
-    { extensionError: { path: "/ext/rules.ts", event: "session_start", error: "no rules folder" } },
-    editorText("draft"),
-  ];
-  const h = await startHost({
-    name: "ext-notices-session",
-    scenario: {
-      startup: start,
-      sessionStart: start,
-      sessionStarted: [{ wait: 50 }, notify("Indexed 12 files")],
-      // The wait keeps Pi on the old session until the host has asked which one it is on.
-      sessionShutdown: [notify("Saved the notes", "warning"), { wait: 200 }],
-    },
-  });
-  const expected = [
-    "Found 3 rules",
-    "Extension error in rules.ts (session_start): no rules folder",
-    "Indexed 12 files",
-  ];
-  try {
-    const c = h.client;
-    await c.waitFor((x) => idle(x) && x.state.editorText === "draft", 10_000, "started");
-    assert.deepEqual(extensionNotices(c), expected.slice(0, 2));
-    await c.req("send", { text: "hello" });
-    await c.waitFor((x) => idle(x) && x.items.some((i) => i.kind === "assistant"), 5000, "answered");
-    const first = c.state.sessionFile;
-    const changes: [string, () => Promise<unknown>][] = [
-      ["/new", () => c.req("new_session")],
-      ["/resume", () => c.req("switch_session", { path: first })],
-      ["/fork", async () => c.req("fork", { point: (await c.req("fork_points")).points[0].id })],
-    ];
-    for (const [how, change] of changes) {
-      await c.req("ack_editor_text");
-      await c.waitFor((x) => x.state.editorText === null, 5000, `composer text taken before ${how}`);
-      await change();
-      await c.waitFor((x) => extensionNotices(x).length >= 3, 5000, `the later notice after ${how}`);
-      // The history comes first: after /resume, the first session's own notices are in it.
-      assert.deepEqual(extensionNotices(c).slice(-3), expected, `after ${how}`);
-      assert.ok(!extensionNotices(c).includes("Saved the notes"), `${how}: the old session's notice goes with it`);
-      assert.equal(c.state.editorText, "draft", `${how}: the composer text`);
-    }
-  } finally {
-    await h.stop();
-  }
-});
 
 test("an extension's notice during its command shows at once, not when the command ends", async () => {
   // The chat keeps what extensions set while a command runs, since the command may change the session.
@@ -701,29 +473,12 @@ test("an extension's notice during its command shows at once, not when the comma
   }
 });
 
-test("a session change that an extension cancels leaves the notice it showed", async () => {
-  const h = await startHost({
-    name: "ext-notice-cancel",
-    scenario: { cancelNewSession: true, beforeSwitch: [notify("Commit your changes first", "warning")] },
-  });
-  try {
-    const c = h.client;
-    await c.waitFor(idle, 10_000);
-    await assert.rejects(c.req("new_session"), /cancelled the new session/);
-    await c.waitFor((x) => extensionNotices(x).length > 0, 5000, "the notice");
-    assert.deepEqual(extensionNotices(c), ["Commit your changes first"]);
-  } finally {
-    await h.stop();
-  }
-});
-
 test("an autonomous run: adopted, labelled by its cause, retry and compaction inside it", async () => {
   const h = await startHost({ name: "autonomous", scenario: "autonomous.json", speed: 1 });
   try {
     const c = h.client;
-    // The run starts 300 ms after Pi and is short: on a loaded machine it can be over before the
-    // client connects (its first snapshot already idle). So the passing phases aren't waited for;
-    // the run is checked by what it leaves: its items, and the host's statuses (from its start).
+    // The run starts 300 ms after Pi and is short: on a loaded machine it can be over before the client connects. So the
+    // run is checked by what it leaves.
     await c.waitFor(
       (x) => idle(x) && x.items.some((i) => i.kind === "notice" && i.source === "compaction"),
       10_000,
@@ -743,11 +498,6 @@ test("an autonomous run: adopted, labelled by its cause, retry and compaction in
     assert.match(retry.text, /^Retry succeeded/);
     assert.equal(answer.autonomous, true);
     assert.match(compaction.text, /^Compacted the conversation: 150k → 32k tokens\.$/);
-    await h.waitStatus(/^done$/);
-    assert.deepEqual(
-      h.statuses.filter((s, i, a) => s !== a[i - 1]),
-      ["idle", "working", "done"],
-    );
     h.artifact("autonomous-run");
   } finally {
     await h.stop();
@@ -841,13 +591,10 @@ test("a lost agent_settled: the get_state probe settles the run", async () => {
   }
 });
 
-test("a command that never answers: a hint after 10 s, Esc still stops it; the child gets HERDR_CHAT_HOST and HC_TERMINAL_ID", async () => {
-  // (The stand-in core has no terminal t42, so the host's pane watch turns itself off.)
-  const fakeHc = { HERDR_CHAT_HC: join(ROOT, "tests", "fake-hc", "hc.mjs"), FAKE_HC_DIR: tempDir("pich-") };
+test("a command that never answers: a hint after 10 s, Esc still stops it; Pi gets HERDR_CHAT_HOST", async () => {
   const h = await startHost({
     name: "hung-cmd",
     speed: 1,
-    env: { HC_TERMINAL_ID: "t42", ...fakeHc },
     scenario: { extensionCommands: { panel: [{ hang: true }] } },
   });
   try {
@@ -855,13 +602,12 @@ test("a command that never answers: a hint after 10 s, Esc still stops it; the c
     await c.waitFor(idle, 10_000);
     const start = h.piCommands()[0];
     assert.equal(start.type, "_start");
-    assert.deepEqual(start.env, { HERDR_CHAT_HOST: "1", HC_TERMINAL_ID: "t42" });
+    assert.deepEqual(start.env, { HERDR_CHAT_HOST: "1" });
     assert.deepEqual(start.argv.slice(0, 2), ["--mode", "rpc"]);
-    assert.equal(h.registry!.terminal, "t42");
     assert.equal((await c.req("send", { text: "/panel" })).disposition, "pending");
     assert.equal(c.state.phase, "working");
     await c.waitFor(
-      (x) => x.items.some((i) => i.kind === "notice" && /\/panel hasn't answered.*\/tui/.test(i.text)),
+      (x) => x.items.some((i) => i.kind === "notice" && /\/panel hasn't answered/.test(i.text)),
       12_000,
       "hint",
     );
@@ -873,7 +619,7 @@ test("a command that never answers: a hint after 10 s, Esc still stops it; the c
   }
 });
 
-test("Pi auto-retries after an errored request: a recovered retry ends done and sends the follow-up; a failed one ends in error", async () => {
+test("Pi auto-retries after an errored request: a recovered retry sends the follow-up; a failed one returns it", async () => {
   // As real Pi does: the failed request ends as an errored assistant message, then auto_retry_start/end.
   const failed = { assistant: { text: "", stopReason: "error", errorMessage: "Headers Timeout Error" } };
   const h = await startHost({
@@ -908,8 +654,6 @@ test("Pi auto-retries after an errored request: a recovered retry ends done and 
       5000,
       "the follow-up ran",
     );
-    await h.waitStatus(/^done/);
-    assert.ok(!h.statuses.some((s) => s.startsWith("error")), `no error status: ${h.statuses.join(", ")}`);
     assert.equal(c.state.editorText ?? "", "", "nothing bounced back to the composer");
 
     await c.req("send", { text: "down for good" });
@@ -920,44 +664,8 @@ test("Pi auto-retries after an errored request: a recovered retry ends done and 
       5000,
       "the retry failed",
     );
-    await h.waitStatus(/^error\(Headers Timeout Error\)$/);
     assert.equal(c.state.editorText, "follow up again", "the follow-up waits in the composer");
     h.artifact("retry-recovers");
-  } finally {
-    await h.stop();
-  }
-});
-
-test("a message, /name or /model right after /new reaches the new session", async () => {
-  // Pi takes 400 ms for the new session, as on a busy machine.
-  const h = await startHost({ name: "after-new", scenario: { sessionShutdown: [{ wait: 400 }] } });
-  try {
-    const c = h.client;
-    await c.waitFor(idle, 10_000);
-    const old = c.state.sessionFile;
-    await Promise.all(h.atOnce(() => [c.req("send", { text: "/new" }), c.req("send", { text: "Run the task" })]));
-    await c.waitFor(
-      (x) => idle(x) && x.items.some((i) => i.kind === "assistant" && i.text === "ok: Run the task"),
-      10_000,
-      "the answer",
-    );
-    assert.notEqual(c.state.sessionFile, old);
-    assert.deepEqual(
-      c.items.filter((i) => i.kind === "user").map((i) => i.text),
-      ["Run the task"],
-    );
-    assert.match(readFileSync(c.state.sessionFile, "utf8"), /Run the task/);
-
-    await Promise.all(
-      h.atOnce(() => [
-        c.req("send", { text: "/new" }),
-        c.req("send", { text: "/name Refactor auth" }),
-        c.req("send", { text: "/model local/tiny" }),
-      ]),
-    );
-    assert.equal(c.state.sessionName, "Refactor auth");
-    assert.equal(c.state.model.id, "tiny");
-    assert.equal(c.items.filter((i) => i.kind === "user").length, 0, "a new session again");
   } finally {
     await h.stop();
   }
@@ -974,71 +682,6 @@ test("a command right after /reload waits for the new Pi", async () => {
     );
     await c.waitFor((x) => x.state.sessionName === "Refactor auth", 2000, "/name");
     assert.deepEqual(h.piLives, ["_start", "_exit", "_start"]);
-
-    // A switch to another session (/resume) waits for the new Pi too.
-    await c.req("send", { text: "Remember this" }); // fake-pi writes the session file with its first message
-    await c.waitFor((x) => idle(x) && x.items.some((i) => i.kind === "assistant"), 10_000, "the answer");
-    const other = c.state.sessionFile;
-    await c.req("new_session");
-    await Promise.all(h.atOnce(() => [c.req("send", { text: "/reload" }), c.req("switch_session", { path: other })]));
-    assert.equal(c.state.sessionFile, other);
-    assert.ok(
-      c.items.some((i) => i.kind === "user" && i.text === "Remember this"),
-      "its history",
-    );
-  } finally {
-    await h.stop();
-  }
-});
-
-test("/tui at the same moment as /new hands off the new session", async () => {
-  const h = await startHost({ name: "tui-after-new", scenario: { sessionShutdown: [{ wait: 400 }] } });
-  try {
-    const c = h.client;
-    await c.waitFor(idle, 10_000);
-    const old = c.state.sessionFile;
-    const [, handoff] = await Promise.all(h.atOnce(() => [c.req("new_session"), c.req("handoff")]));
-    assert.equal(c.state.phase, "handoff");
-    assert.notEqual(handoff.sessionFile, old);
-    assert.equal(c.state.sessionFile, handoff.sessionFile);
-  } finally {
-    await h.stop();
-  }
-});
-
-test("a suggestion for the next prompt is not a status, and goes when a run starts or the session changes", async () => {
-  // Our extension pi-chat-suggestions.ts sends the suggestion as a status with this key, once a run has settled.
-  // Pi says that a run has ended only once every extension's agent_settled handler has ended, so the suggestion can come first.
-  // Here it comes at the end of the run (the flow `suggestion` in tests/e2e has it come after).
-  const suggest = (text: string) => status("pi-chat-suggestion", text);
-  const h = await startHost({
-    name: "ext-suggestion",
-    scenario: {
-      prompts: [
-        { match: "^hello$", steps: [{ assistant: { text: "Done. Commit it?" } }, suggest("commit it")] },
-        { match: "^next$", steps: [{ wait: 300 }, { assistant: { text: "Done. Push it?" } }, suggest("push it")] },
-      ],
-    },
-  });
-  try {
-    const c = h.client;
-    await c.waitFor(idle, 10_000);
-    await c.req("send", { text: "hello" });
-    await c.waitFor((x) => idle(x) && x.state.suggestion === "commit it", 5000, "the suggestion after the run");
-    assert.deepEqual(extensionUi(c).statuses, []);
-
-    await c.req("send", { text: "next" });
-    // The chat works from the moment it sends the message; the run that Pi then starts drops the suggestion.
-    await c.waitFor(
-      (x) => x.state.phase === "working" && x.state.suggestion === null,
-      5000,
-      "a run that starts drops it",
-    );
-    await c.waitFor(idle, 5000, "the run's end");
-    assert.equal(c.state.suggestion, "push it", "the next run's suggestion");
-
-    await c.req("new_session");
-    assert.equal(c.state.suggestion, null, "a new session drops it");
   } finally {
     await h.stop();
   }

@@ -1,4 +1,4 @@
-// The branch of the folder that the host is in (workdir.ts), shown under the composer.
+// The branch of the folder that the agent works in (workdir.ts), for the chat's state.
 // Read when the agent starts, when a run settles (a repo it made), and when
 // the repo's HEAD changes (a switch from the agent's bash or another
 // terminal). A folder that isn't a repo is looked at again on each ask.

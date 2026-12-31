@@ -56,7 +56,7 @@ log({
   pid: process.pid,
   ppid: process.ppid,
   argv,
-  env: { HERDR_CHAT_HOST: process.env.HERDR_CHAT_HOST ?? null, HC_TERMINAL_ID: process.env.HC_TERMINAL_ID ?? null },
+  env: { HERDR_CHAT_HOST: process.env.HERDR_CHAT_HOST ?? null },
   cwd: process.cwd(),
 });
 process.on("exit", () => log({ type: "_exit", pid: process.pid }));
@@ -120,8 +120,8 @@ const scaled = (ms) => Math.max(0, Math.round(ms / SPEED));
 // With `-e <file>`, fake-pi loads an extension, as Pi does. The extension hears when a session or a run starts and when
 // a session ends, and it has no UI. Its `ctx.mode` is MODE.
 const extension = {};
-// Only real Pi supplies the tool API and pi-ai that open-chat.ts needs (real-pi.test.ts).
-if (flag("-e") && !flag("-e").endsWith("/open-chat.ts")) {
+// Only real Pi supplies the package that pi-chat-ask-user.ts needs (real-pi.test.ts).
+if (flag("-e") && !flag("-e").endsWith("/pi-chat-ask-user.ts")) {
   const { default: factory } = await import(pathToFileURL(resolve(flag("-e"))).href);
   factory({ on: (name, handler) => void (extension[name] = handler) });
   for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, quit);
@@ -182,7 +182,7 @@ function runScenario() {
 
   const cwd = process.cwd();
   const noSession = argv.includes("--no-session");
-  // As Pi: <agent dir>/sessions/--<cwd>--/ ($PI_CODING_AGENT_DIR, as the E2E sets it; else a temp dir, never ~/.pi).
+  // As Pi: <agent dir>/sessions/--<cwd>--/ ($PI_CODING_AGENT_DIR, if it is set; else a temp dir, never ~/.pi).
   const sessionDir =
     flag("--session-dir") ??
     join(
@@ -347,34 +347,6 @@ function runScenario() {
   function persistEntry(entry) {
     if (!S.sessionFile || !S.headerWritten) return;
     appendFileSync(S.sessionFile, addEntry(entry));
-  }
-
-  // The session's message entries, oldest first (the fake's sessions are linear).
-  function forkEntries() {
-    if (!S.sessionFile || !existsSync(S.sessionFile)) return [];
-    const out = [];
-    for (const line of readFileSync(S.sessionFile, "utf8").split("\n")) {
-      try {
-        const e = JSON.parse(line);
-        if (
-          e.type === "message" &&
-          e.message &&
-          (e.message.role === "user" || e.message.role === "assistant" || e.message.role === "toolResult")
-        )
-          out.push(e);
-      } catch {}
-    }
-    return out;
-  }
-  function textOfContent(c) {
-    return typeof c === "string"
-      ? c
-      : Array.isArray(c)
-        ? c
-            .filter((b) => b?.type === "text")
-            .map((b) => b.text)
-            .join("\n")
-        : "";
   }
 
   const sessionArg = flag("--session");
@@ -751,12 +723,11 @@ function runScenario() {
       S.failNext.add(String(step.failNext));
     } else if (step.newSession) {
       // An extension command's `ctx.newSession()`. Pi runs it as new_session, but in RPC mode it tells the client nothing.
-      if (!scenario.cancelNewSession) await new Promise((done) => changeSession(openNewSession, done));
+      await new Promise((done) => changeSession(openNewSession, done));
     } else if (step.switchSession) {
       // An extension command's `ctx.switchSession(path)`. Pi runs it as switch_session, and again the client is not told.
       const p = String(step.switchSession);
       if (canSwitchTo(p)) {
-        await runSteps(scenario.beforeSwitch, makeCtx("switch"));
         await new Promise((done) => changeSession(() => openSwitched(p), done));
       }
     } else if (step.compaction) {
@@ -903,7 +874,7 @@ function runScenario() {
   }
 
   // Aborts the run, if there is one, and calls `then` once it has settled. Pi also ends the run before it
-  // replaces the session (new_session, switch_session, fork): the run's last messages go to the run's own session.
+  // replaces the session: the run's last messages go to the run's own session.
   function stopRun(then) {
     const run = S.run;
     if (!run) return then();
@@ -915,14 +886,12 @@ function runScenario() {
 
   // Opens another session with `open`, then answers with `reply`. As in Pi, the old session's extensions end before that
   // and the new session's start after it, all before the reply. Other commands are answered meanwhile.
-  // A scenario without such steps gets it all at once, because `handoff.test.ts` sends a prompt right behind `new_session`.
   function changeSession(open, reply) {
     stopRun(async () => {
       if (scenario.sessionShutdown) await runSteps(scenario.sessionShutdown, makeCtx("extension"));
       open();
       if (scenario.sessionStart) await runSteps(scenario.sessionStart, makeCtx("extension"));
       reply();
-      if (scenario.sessionStarted) await runSteps(scenario.sessionStarted, makeCtx("extension"));
     });
   }
 
@@ -1127,65 +1096,6 @@ function runScenario() {
       S.lastUsage = null;
       respond(rec.id, "compact", result);
     },
-    // beforeSwitch: what an extension's handler does before Pi leaves the session, such as asking the person.
-    async new_session(rec) {
-      // Only with such steps: handoff.test.ts sends a prompt right behind `new_session`.
-      if (scenario.beforeSwitch) await runSteps(scenario.beforeSwitch, makeCtx("switch"));
-      if (scenario.cancelNewSession) return respond(rec.id, "new_session", { cancelled: true });
-      changeSession(openNewSession, () => respond(rec.id, "new_session", { cancelled: false }));
-    },
-    async switch_session(rec) {
-      const p = rec.sessionPath;
-      if (!canSwitchTo(p)) return respond(rec.id, "switch_session", undefined, `Session not found: ${p}`);
-      await runSteps(scenario.beforeSwitch, makeCtx("switch"));
-      changeSession(
-        () => openSwitched(p),
-        () => respond(rec.id, "switch_session", { cancelled: false }),
-      );
-    },
-    // Pi's fork: the person's messages (entry ids from the session file), and a
-    // new session file holding what came before one of them (Pi switches to it).
-    get_fork_messages(rec) {
-      respond(rec.id, "get_fork_messages", {
-        messages: forkEntries()
-          .filter((e) => e.message.role === "user")
-          .map((e) => ({ entryId: e.id, text: textOfContent(e.message.content) })),
-      });
-    },
-    async fork(rec) {
-      const entries = forkEntries();
-      const i = entries.findIndex((e) => e.id === rec.entryId && e.message.role === "user");
-      if (i < 0) return respond(rec.id, "fork", undefined, `Entry not found: ${rec.entryId}`);
-      await runSteps(scenario.beforeSwitch, makeCtx("switch"));
-      if (scenario.cancelFork) return respond(rec.id, "fork", { text: "", cancelled: true });
-      changeSession(
-        () => {
-          const parent = S.sessionFile;
-          S.sessionName = null;
-          replaceSession("fork", () => {
-            openSession(undefined);
-            if (S.sessionFile) {
-              mkdirSync(dirname(S.sessionFile), { recursive: true });
-              writeFileSync(
-                S.sessionFile,
-                JSON.stringify({
-                  type: "session",
-                  version: 3,
-                  id: S.sessionId,
-                  timestamp: new Date().toISOString(),
-                  cwd,
-                  parentSession: parent,
-                }) + "\n",
-              );
-              S.headerWritten = true;
-            }
-            for (const e of entries.slice(0, i)) persist(e.message);
-          });
-          S.lastUsage = null;
-        },
-        () => respond(rec.id, "fork", { text: textOfContent(entries[i].message.content), cancelled: false }),
-      );
-    },
     set_session_name(rec) {
       S.sessionName = rec.name || null;
       persistEntry({ type: "session_info", name: rec.name });
@@ -1362,7 +1272,7 @@ function runReplay(path) {
       }));
       return respond(rec.id, rec.type, { entries, leafId: entries.at(-1)?.id ?? null });
     }
-    if (!list || !list.length) return respond(rec.id, rec.type, undefined, `fake-pi replay: no recorded ${rec.type}`);
+    if (!list?.length) return respond(rec.id, rec.type, undefined, `fake-pi replay: no recorded ${rec.type}`);
     // The latest recorded answer at or before the playback position, else the first.
     let pick = list[0];
     for (const a of list) if (a.at <= pos) pick = a;

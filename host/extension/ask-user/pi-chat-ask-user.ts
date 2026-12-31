@@ -47,7 +47,7 @@ export default function askUser(pi: ExtensionAPI) {
           );
         }
         const choice = await ctx.ui.select(`Choose an option\n${question}`, [...rows, other], { signal });
-        let answer;
+        let answer: string | undefined;
         if (choice === other) answer = await ctx.ui.input(`Your answer\n${question}`, undefined, { signal });
         else if (choice !== undefined) answer = labels[rows.indexOf(choice)];
         if (signal?.aborted) throw new Error("The run was stopped before the user answered.");

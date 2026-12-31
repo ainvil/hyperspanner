@@ -4,7 +4,7 @@ import { claimChat } from "../src/claim.ts";
 
 const [stateDir, chat, at] = [process.argv[2]!, process.argv[3]!, Number(process.argv[4])];
 while (Date.now() < at) {} // a busy wait: the contenders claim within a millisecond or so of each other
-const r = claimChat(stateDir, chat, `t-${process.pid}`);
+const r = claimChat(stateDir, chat);
 process.stdout.write(
   JSON.stringify({
     pid: process.pid,

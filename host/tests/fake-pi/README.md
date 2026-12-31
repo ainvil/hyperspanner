@@ -6,24 +6,23 @@ U+2028/U+2029. Use it wherever the real host would start `pi`:
 
 ```sh
 FAKE_PI_SCENARIO=tests/fake-pi/scenarios/tools.json \
-  bin/herdr-chat-host serve --chat c-test --cwd /tmp/x --state-dir /tmp/s --pi tests/fake-pi/fake-pi.mjs
+  node src/main.ts serve --chat c-test --cwd /tmp/x --state-dir /tmp/s --pi tests/fake-pi/fake-pi.mjs
 ```
 
 ## Command line and environment
 
 - Pi's normal flags are accepted and mostly ignored. It reads these:
   - `--session <file>` loads that Pi session file if it exists. Otherwise it starts a session at that path, seeded with the scenario's `history`.
-  - `--session-dir <dir>` is where new session files go. The default is Pi's `$PI_CODING_AGENT_DIR/sessions/--<cwd>--/` when that's set (the E2E sets it), else `$TMPDIR/fake-pi-sessions/--<cwd>--/`.
+  - `--session-dir <dir>` is where new session files go. The default is Pi's `$PI_CODING_AGENT_DIR/sessions/--<cwd>--/` when that's set, else `$TMPDIR/fake-pi-sessions/--<cwd>--/`.
   - `--no-session` means no session file.
   - `--model provider/id`, `--thinking <level>` and `--name <name>` set the start state.
-  - `-e <file>` loads an extension. It gets Pi's events `session_start`, `agent_start` and `session_shutdown`, without a UI. Its `ctx.mode` comes from `FAKE_PI_MODE` (below). If it throws, fake-pi reports an `extension_error` and goes on. With `extension/herdr-chat-lock.ts`, fake-pi stands in for the person's own Pi in a terminal.
+  - `-e <file>` loads an extension. It gets Pi's events `session_start`, `agent_start` and `session_shutdown`, without a UI. Its `ctx.mode` comes from `FAKE_PI_MODE` (below). If it throws, fake-pi reports an `extension_error` and goes on. With `tests/herdr-chat-lock.ts`, fake-pi stands in for the person's own Pi in a terminal.
   - `--version` prints `1.5.0` and exits.
 - `FAKE_PI_SCENARIO=<file.json>`: the script (format below). Without it, every prompt gets the answer `ok: <prompt>`.
 - `FAKE_PI_REPLAY=<fixture.jsonl>`: replay a recorded real session instead (see "Replay mode").
 - `FAKE_PI_MODE=<mode>`: the `ctx.mode` that an extension sees. Without it, fake-pi takes the mode from `--mode`, and uses `tui` if that flag is missing too, as Pi does. Tests drive a terminal's Pi over RPC, so they set `FAKE_PI_MODE=tui` for it.
 - `FAKE_PI_SPEED=<n>`: divides every wait by `n`, including the `timeout` a dialog advertises. Scenarios are written at real speed; tests use 1–5.
-- `HERDR_CHAT_HANDOFF=<file>` (outside the host, without `HERDR_CHAT_HOST=1`): like the herdr-chat-lock extension in a hand-off TUI, it writes `{sessionFile, pid, at}` there whenever it opens a session (start, `new_session`, `switch_session`).
-- `FAKE_PI_LOG=<file>`: appends every command fake-pi receives, one JSON per line, after a first `{"type":"_start", pid, ppid, argv, env: {HERDR_CHAT_HOST, HC_TERMINAL_ID}, cwd}` line (`ppid`: the host that started it). Fake-pi appends a last `{"type":"_exit", pid}` line as it exits, unless a signal kills it. Use the log to assert what the host sent, such as `clear_queue` before `abort`.
+- `FAKE_PI_LOG=<file>`: appends every command fake-pi receives, one JSON per line, after a first `{"type":"_start", pid, ppid, argv, env: {HERDR_CHAT_HOST}, cwd}` line (`ppid`: the host that started it). Fake-pi appends a last `{"type":"_exit", pid}` line as it exits, unless a signal kills it. Use the log to assert what the host sent, such as `clear_queue` before `abort`.
 
 Like Pi, fake-pi persists messages to its session file (a session header,
 then `message` entries, plus `session_info`, `model_change`,
@@ -36,7 +35,7 @@ conversation, and `get_entries` returns it.
 `abort`, `clear_queue`, `get_state`, `get_entries`, `get_messages`, `get_commands`,
 `get_available_models`, `set_model`, `get_available_thinking_levels`,
 `set_thinking_level`,
-`get_session_stats`, `compact`, `new_session`, `switch_session`,
+`get_session_stats`, `compact`,
 `set_session_name`, `get_last_assistant_text`, `extension_ui_response`.
 Anything else gets `{"success":false,"error":"Unknown command: …"}`.
 
@@ -50,9 +49,8 @@ Behaviour that mirrors Pi 1.5:
 - A run is `agent_start`, `turn_start`, the user message (`message_start`/`message_end`, `role: "user"`), the script's steps, `turn_end`, `agent_end`, `agent_settled {aborted}`.
 - Steering is delivered at the next turn: `queue_update` with the queue emptied, then a user message. The next turn starts when an `assistant` step follows a tool call. Steering left at the end of a run, then follow-ups, each get another turn in the same run, answered by the next matching prompt script.
 - `abort` interrupts the current step (waits, streaming, a running tool, a dialog). An open tool ends with `isError: true` and "Command aborted"; a streaming message ends with `stopReason: "aborted"`. After tool calls, like Pi 1.5, an empty assistant message follows with `stopReason: "error"` and `errorMessage: "This operation was aborted"`. Then come `turn_end`, `agent_end` and `agent_settled {aborted:true}`. The `abort` reply comes after the settle. Like Pi, messages still queued after an abort start a new run, which is why a client sends `clear_queue` first.
-- If a run is going, `new_session`, `switch_session` and `fork` abort it and wait until it settles. Its last messages then stay in its own session, as with Pi.
-- On `new_session`, `switch_session` or `fork`, fake-pi first plays the scenario's `beforeSwitch`. Then it cancels `new_session` or `fork` if `cancelNewSession` or `cancelFork` says so.
-- On `new_session`, `switch_session` or `fork`, fake-pi plays the scenario's `sessionShutdown`, opens the new session, plays `sessionStart`, and only then replies. After the reply, it plays `sessionStarted`. As with Pi, it answers other commands meanwhile, so `get_state` names the old session until the new one is open.
+- If a run is going, a change of the session aborts it and waits until it settles. Its last messages then stay in its own session, as with Pi.
+- An extension's command can open another session, with the steps `newSession` and `switchSession`. Then fake-pi plays the scenario's `sessionShutdown`, opens the session, and plays `sessionStart`. As with Pi, it answers other commands meanwhile, so `get_state` names the old session until the new one is open.
 - `compact` emits `compaction_start {reason:"manual"}` and `compaction_end`, then replies with the result.
   An `abort` during the compaction cancels it: `compaction_end` has `aborted: true`, and the reply is the error "Compaction cancelled".
   With `compactError`, the compaction fails: `compaction_end` has `errorMessage` "Compaction failed: " and the error, and the reply is the error alone.
@@ -62,7 +60,7 @@ Behaviour that mirrors Pi 1.5:
   After a `set_model`, the current level changes in the same way if the new model lacks it.
   Both emit `thinking_level_changed` if the level changes.
 - `set_model` takes 20 ms, because Pi first checks the model's login. Until then, the fake answers other commands about the old model, as Pi does.
-- The session file keeps the model and the thinking level, and `switch_session` brings them back. A `--model` on the command line wins over the session's model.
+- The session file keeps the model and the thinking level, and opening the session again brings them back. A `--model` on the command line wins over the session's model.
 - `get_session_stats` derives `contextUsage` from the last assistant usage and the model's `contextWindow`.
 
 ## Scenario format
@@ -76,15 +74,14 @@ Behaviour that mirrors Pi 1.5:
   "sessionName": null,
   "commands": [{"name","description","source","sourceInfo"?}],  // get_commands; a default list of 3 if absent. A relative sourceInfo.path is resolved against the scenario file
   "history": [AgentMessage, ...],           // seeds a new session given with --session (or always, with "historyAlways": true)
-  "sessions": {"/abs/path.jsonl": {"history": [...], "name": "x"}},  // extra sessions for switch_session
+  "sessions": {"/abs/path.jsonl": {"history": [...], "name": "x"}},  // extra sessions for the step switchSession
   "startup": [Step, ...],                   // runs at start
   "startupBlocksStdin": false,              // true: stdin is read only after "startup" ends (Pi runs session_start first)
   "historyDelayMs": 0,                      // get_entries answers after this long (not scaled): a long session being read
   "exitDelayMs": 0,                         // fake-pi exits this long after its stdin closes (not scaled), as when an extension's session_shutdown handler is slow
   "timers": [{"after": 300, "steps": [Step, ...]}],  // after startup; use {"run": [...]} for an autonomous run
-  "sessionShutdown": [Step, ...],           // what the old session's extensions do as new_session, switch_session or fork ends them
-  "sessionStart": [Step, ...],              // what the new session's extensions do as they start, before the reply to that command
-  "sessionStarted": [Step, ...],            // what the new session's extensions do after the reply, as with work that their handler doesn't wait for
+  "sessionShutdown": [Step, ...],           // what the old session's extensions do as a command opens another session
+  "sessionStart": [Step, ...],              // what the new session's extensions do as they start, before the command goes on
   "settled": [Step, ...],                   // what extensions do after a run that wasn't aborted has settled, as with work that their agent_settled handler doesn't wait for
   "prompts": [{"match": "regex", "once": true, "steps": [Step, ...]}],  // the first unused match runs
   "default": [Step, ...],                   // when no prompt matches
@@ -97,9 +94,6 @@ Behaviour that mirrors Pi 1.5:
   "compactMs": 150,
   "compactError": "Nothing to compact (session too small)",  // every compact fails with this error
   "compactReplyDelayMs": 0,                 // wait ms (scaled) after a cancelled or failed compaction's compaction_end before the error reply
-  "beforeSwitch": [Step, ...],              // new_session, switch_session and fork run these first, like an extension's handler that asks the person (a dialog)
-  "cancelNewSession": false,
-  "cancelFork": false,  // an extension cancels `fork` (get_fork_messages and fork are Pi's own)
   "cost": 0.0123
 }
 ```
@@ -126,8 +120,8 @@ Behaviour that mirrors Pi 1.5:
 | `{"run": [Step, …]}`                                                                                    | A whole run nobody prompted (an autonomous run)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `{"prompt": "text"}`                                                                                    | A run with this user message, as an extension's awaited `sendUserMessage`. The next step waits until the run settles. With `"noWait": true`, it stands for an unawaited `sendUserMessage`, and the next step runs at once                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `{"failNext": "type"}`                                                                                  | Pi's next answer to a request of this type is an error. A command can use it to make `get_state` fail after the command                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `{"newSession": true}`                                                                                  | An extension command's `ctx.newSession()`. It does what `new_session` does, `cancelNewSession` included, but as with Pi in RPC mode, the client is not told                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `{"switchSession": "path"}`                                                                             | An extension command's `ctx.switchSession(path)`. It does what `switch_session` does, but the client is not told. If `switch_session` would refuse the path, the step does nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `{"newSession": true}`                                                                                  | An extension command's `ctx.newSession()`. As with Pi in RPC mode, the client is not told                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `{"switchSession": "path"}`                                                                             | An extension command's `ctx.switchSession(path)`. The client is not told. If the path is not a session, the step does nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `{"hang": ms?}`                                                                                         | Waits for an abort (or `ms`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `{"crash": code}`                                                                                       | Exits with that code at once                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
@@ -136,23 +130,15 @@ Behaviour that mirrors Pi 1.5:
 | File                                    | What it exercises                                                                                                                                                                                                                                                                            |
 | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `scenarios/tools.json`                  | Every kind of tool in one prompt: thinking, a streamed bash with ANSI output and exit code, read with offset/limit, edit with Pi's `details.patch`, write, grep, find, ls, an MCP tool (`mcp__figma__get_file`), a failing bash. Startup sends ANSI statuses, a widget, a notify and a title |
-| `scenarios/slow-history.json`           | `tools.json` with `historyDelayMs` 3000: Pi takes 3 s to read the session, so a restarted chat waits on its history (flow `update`)                                                                                                                                                          |
 | `scenarios/long-markdown.json`          | A ~6 KB streamed markdown answer (headings, lists, a code block, a table, U+2028/U+2029 inside a quote) after a thinking block                                                                                                                                                               |
 | `scenarios/dialogs.json`                | A select (Allow/Block, 10 s timeout) guarding a bash call, a confirm (5 s timeout), an input. `/rpc-input` is an extension command that opens an input dialog outside a run                                                                                                                  |
-| `scenarios/long-dialog.json`            | A select whose title is a 64-line command, as Pi extensions put it in `ctx.ui.select(title, …)` (Allow once / for the session / Block)                                                                                                                                                       |
 | `scenarios/abort.json`                  | A bash that ticks every 100 ms until aborted. Prompts containing `quick` answer at once (use them to queue follow-ups and steers)                                                                                                                                                            |
 | `scenarios/steer.json`                  | A 1.5 s bash; a steer sent meanwhile arrives as a user message before the next model call                                                                                                                                                                                                    |
 | `scenarios/autonomous.json`             | 300 ms after start, an extension posts a `subagent-notify` custom message and Pi runs on its own, with an auto-retry and a threshold compaction                                                                                                                                              |
-| `scenarios/skills.json`                 | `/skill:diagnose [text]` expands like Pi does (a `<skill …>` block with a location, then the text); a short answer. `skill:verify` lists a real file (`skills/verify/SKILL.md`), for messages with two skills                                                                                |
 | `scenarios/crash.json`                  | Exit 1 mid-tool for prompts starting with "Run". `/die` makes Pi exit 3 while idle                                                                                                                                                                                                           |
 | `scenarios/oversized.json`              | A 9 MiB `tool_execution_update` mid-tool, then the tool and the answer finish normally                                                                                                                                                                                                       |
-| `scenarios/accounts.json`               | Six model providers, two of them Claude Code logins (`claude-code`, `claude-code-2`) serving the same model id: the model picker's widest tab strip, and a pick from one account's tab                                                                                                       |
 | `scenarios/startup-dialog.json`         | An extension awaits a confirm in `session_start`; stdin is never read, so Pi hangs at startup                                                                                                                                                                                                |
 | `scenarios/startup-dialog-timeout.json` | The same with a 12 s timeout: Pi resolves it itself, then works                                                                                                                                                                                                                              |
-| `scenarios/rich.json`                   | v2 rich content: streamed prose with a `ts` block, a mermaid flowchart and a `~~~sh` fence inside a list item; a bash with ANSI colours (exit 1), a read of a `.ts` file, an edit with a patch (+2 −1), then a closing answer                                                                |
-| `scenarios/spacing.json`                | The timeline's spacing (flow `spacing`): an answer with headings, paragraphs, a list and a code block (`answer`); prose, three tools, prose (`tools`); one-line answers (`first`, `second`); an answer then a warning notify (`warn`)                                                        |
-| `scenarios/closing-question.json`       | A run that ends with a closing question (flow `closing-question`): a call of `ask_closing_question` with the result that our extension `ask-closing-question.ts` gives, then the last message a few seconds later                                                                            |
-| `scenarios/suggestion.json`             | A suggestion for the next prompt (flow `suggestion`). Each answer ends on a question. Once the run has settled, a status with the key `pi-chat-suggestion` follows, as our extension `pi-chat-suggestions.ts` sends it                                                                       |
 
 ## Replay mode
 

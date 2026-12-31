@@ -1,10 +1,9 @@
-// What the host core and Pi's adapter (pi/adapter.ts) tell each other (docs/dev/providers.md).
+// What the host core and Pi's adapter (pi/adapter.ts) tell each other.
 //
 // The adapter spawns and talks to Pi, turns Pi's records into NormalizedEvents,
 // and carries out commands. The core owns everything a user sees: phase and
-// settle, items, coalescing, blocks/highlighting/mermaid, images on disk, the
-// transcript, OSC 7501, `hc send`, the registry, session locks and the
-// built-in slash commands.
+// settle, items, coalescing, images on disk, the registry, session locks and
+// the built-in slash commands.
 import type { NoticeItem, StopReason, ToolDetail, Usage, UserSource } from "../timeline.ts";
 
 export type { StopReason, ToolDetail, Usage, UserSource };
@@ -13,14 +12,14 @@ export type { StopReason, ToolDetail, Usage, UserSource };
 export type ImageBlock = { data: string; mimeType: string };
 
 /**
- * A skill a user message invokes (host/skill.ts). `command`: what the person
+ * A skill a user message invokes (skill.ts). `command`: what the person
  * types to run it again, without the slash (Pi "skill:name"). `path`: its
  * SKILL.md. `body`: what the agent got, when known.
  */
 export type SkillRef = { name: string; command: string; path?: string; body?: string };
 
 /**
- * The skills a message starts with, split once by the core (host/skill.ts)
+ * The skills a message starts with, split once by the core (skill.ts)
  * from the chat's skill commands: in order, each once, then `rest`. The
  * adapter only says them Pi's way (its blocks).
  */
@@ -160,8 +159,6 @@ export type NormalizedEvent = Common &
         result?: unknown;
         durationMs?: number;
         lostBytes?: number;
-        /** The call asked the question that the agent ends its work with. */
-        closingQuestion?: ClosingQuestion;
       }
 
     // ---- asks
@@ -170,18 +167,14 @@ export type NormalizedEvent = Common &
     // ---- decoration
     /** `text: null` removes it. */
     | { type: "status"; key: string; text: string | null }
-    /** The prompt that the person is likely to send next, which an extension suggests once a run has ended. `text: null` removes it. */
-    | { type: "suggestion"; text: string | null }
-    /** A list of subagents names in `subagents` the subagent that each line is about. */
     | {
         type: "widget";
         key: string;
         placement: "aboveEditor" | "belowEditor";
         lines: string[] | null;
-        subagents?: Subagent[];
       }
     | { type: "title"; text: string | null }
-    /** The old session's extensions have ended: every status, the suggestion, every widget, the title and every open ask go. What the new session's have set and asked comes after it. */
+    /** The old session's extensions have ended: every status, every widget, the title and every open ask go. What the new session's have set and asked comes after it. */
     | { type: "extension_ui_cleared" }
     | { type: "editor_text"; text: string | null }
     /** `once: "run"`: at most one such notice per run. `summary`: Markdown that the notice opens to. */
@@ -195,7 +188,7 @@ export type NormalizedEvent = Common &
       }
 
     // ---- session
-    /** Omitted fields are unchanged. `file` is what the session lock and hand-off use. */
+    /** Omitted fields are unchanged. `file` is what the session lock uses. */
     | { type: "session"; file?: string | null; name?: string | null }
     | { type: "model"; model: ModelInfo }
     /** The model's thinking levels, lowest first; [] = it has none. */
@@ -227,20 +220,6 @@ export type NormalizedEvent = Common &
         command: string;
       }
   );
-
-/** A question at the end of the agent's work, and its likely answers. The first is the one that the agent recommends.
- *  The field `closesChat` names the one of them that closes the chat instead of being sent. */
-export type ClosingQuestion = { question: string; answers: string[]; closesChat?: string };
-
-/** A subagent that the chat lists. It is `running` while it works. It has no `sessionFile` if it hasn't started, or doesn't save its session. */
-export type Subagent = { id: string; name: string; running: boolean; sessionFile?: string };
-
-/** Reads a session file that Pi may still write. Each `read` returns the events that are new since the last one. */
-export interface SessionTail {
-  /** The folder that the session works in, once `read` has seen it. */
-  readonly cwd: string | null;
-  read(): NormalizedEvent[];
-}
 
 export type EventOf<T extends NormalizedEvent["type"]> = Extract<NormalizedEvent, { type: T }>;
 
@@ -290,7 +269,7 @@ export type SessionContent = { info: SessionInfo; messages: string[] };
 /** Which sessions /resume lists: this chat's folder, or every folder (Pi's Tab in its own picker). */
 export type SessionScope = "cwd" | "all";
 /**
- * Where /resume's sessions come from (the core lists and searches them: host/sessions.ts):
+ * Where /resume's sessions come from (the core lists and searches them: sessions.ts):
  * session files, which the core reads with `describe` (synchronous, one file at a
  * time; it keeps the result until the file's size or mtime changes, or the list has gone unused for a while). `current`: the
  * session open now, null before one.
@@ -331,9 +310,6 @@ export type StartInfo = {
   /** The session has messages to load with `history()`. */
   hasHistory: boolean;
 };
-
-/** A message the session can be forked before: the agent's id for it, and its text as typed. */
-export type ForkPoint = { id: string; text: string };
 
 export type AdapterOptions = {
   cwd: string;

@@ -48,7 +48,6 @@ test("fixture bash-read: two tools in parallel, interleaved updates, both finish
     assert.equal(tools[0].detail.exitCode, 0);
     assert.match(tools[0].output, /README\.md/);
     assert.match(tools[1].output, /^# Fixture project/);
-    await h.waitTranscript(/^· \$ ls ✓$/m);
     h.artifact("fixture-bash-read");
   } finally {
     await h.stop();
@@ -117,7 +116,6 @@ test("fixture abort: abort mid-bash with a message in Pi's queue", async () => {
     const last = c.items.filter((i) => i.kind === "assistant").at(-1);
     assert.equal(last.stopReason, "aborted");
     assert.equal(last.error, "This operation was aborted");
-    await h.waitStatus(/^idle$/);
     h.artifact("fixture-abort");
   } finally {
     await h.stop();
@@ -145,7 +143,6 @@ test("fixture dialog: /rpc-input outside a run, then a select from a tool_call h
     });
     await c.waitFor((x) => x.state.dialog?.method === "select", 10_000, "select");
     assert.equal(c.state.dialog.title, "Dangerous command: rm -rf ./tmpdir");
-    await h.waitStatus(/^blocked\(Dangerous command: rm -rf \.\/tmpdir\)$/);
     await c.req("dialog_answer", {
       dialog: c.state.dialog.id,
       option: c.state.dialog.options.find((o: any) => o.text === "Block").id,

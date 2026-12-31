@@ -10,7 +10,7 @@ Each line is `{"t": ms, "dir": "in" | "out", "rec": {...}}`: `in` is what the
 recorder sent, `out` is what Pi wrote. Home and temp paths are scrubbed to
 `/home/user` and `/tmp/pi-fixture`, signatures to `"sig"`, and system
 messages to a stub. `fake-pi` replays them (`FAKE_PI_REPLAY`, see
-`tests/fake-pi/README.md`); `tests/host/fixtures.test.ts` drives each one
+`tests/fake-pi/README.md`); `tests/fixtures.test.ts` drives each one
 through the real host.
 
 | Fixture     | What it pins                                                                                                                                                                                                                        |
@@ -27,4 +27,4 @@ Re-record when Pi changes: `node tests/fixtures/record.ts [name …]`.
 
 # Image fixtures
 
-`images/`: one small real file per image format and header shape the host reads sizes from (`host/imagesize.ts`), for `tests/host/images.test.ts`. Each one's size and shape is in `images/make.py`, which writes them (needs Pillow): `python3 tests/fixtures/images/make.py`.
+`images/`: one small real file per image format and header shape the host reads sizes from (`src/imagesize.ts`), for `tests/images.test.ts`. Each one's size and shape is in `images/make.py`, which writes them (needs Pillow): `python3 tests/fixtures/images/make.py`.

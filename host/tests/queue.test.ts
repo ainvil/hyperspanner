@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
 import type { Host } from "./harness.ts";
-import { idle, sleep, startHost } from "./harness.ts";
+import { idle, phases, sleep, startHost } from "./harness.ts";
 
 const SCENARIO = {
   prompts: [
@@ -49,8 +49,6 @@ const answered = (re: RegExp) => (x: any) =>
   idle(x) && x.items.some((i: any) => i.kind === "assistant" && re.test(i.text) && !i.streaming);
 const users = (c: any) => c.items.filter((i: any) => i.kind === "user").map((i: any) => `${i.source}:${i.text}`);
 const prompts = (h: Host) => h.piCommands().filter((x) => x.type === "prompt");
-/** OSC 7501 states with repeats folded: one run from the user's view is working once, then done. */
-const runs = (h: Host) => h.statuses.map((s) => s.replace(/\(.*/, "")).filter((s, i, a) => s !== a[i - 1]);
 
 async function pi(name: string): Promise<Host> {
   const h = await startHost({ name, scenario: SCENARIO, speed: 1 });
@@ -82,8 +80,7 @@ test("follow-up (pi): held by the host while working, then sent as the next prom
       !c.items.some((i: any) => i.kind === "notice" && /on its own/.test(i.text)),
       "the follow-up's run is the user's, not autonomous",
     );
-    await h.waitStatus(/^done/);
-    assert.deepEqual(runs(h), ["idle", "working", "done"], "no done between the run and its follow-up");
+    assert.deepEqual(phases(c).slice(-3), ["idle", "working", "idle"], "not idle between the run and its follow-up");
     h.artifact("queue-followup");
   } finally {
     await h.stop();
@@ -246,7 +243,7 @@ test("reconnect (pi): a client that connects mid-run sees the held follow-ups in
     await c.req("send", { text: "fu held", mode: "followUp" });
     await c.waitFor((x) => x.state.queue.followUp.length === 1, 2000, "held");
     c.close();
-    const d = await h.connect("again");
+    const d = await h.connect();
     await d.waitFor((x) => x.state.queue?.followUp?.length === 1, 2000, "snapshot has it");
     assert.deepEqual(d.state.queue.followUp, ["fu held"]);
     assert.deepEqual(d.state.queue.followUpRemovable, [true]);

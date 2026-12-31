@@ -22,7 +22,8 @@
           "suspicious": {
             "noExplicitAny": "off",
             "noAssignInExpressions": "off",
-            "noControlCharactersInRegex": "off"
+            "noControlCharactersInRegex": "off",
+            "noThenProperty": "off"
           },
           "style": {
             "noNonNullAssertion": "off"

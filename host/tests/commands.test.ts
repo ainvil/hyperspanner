@@ -1,61 +1,33 @@
-// The slash menu: the built-ins, terminal utilities with the adapter's argv,
-// Pi's TUI-only commands, and what the chat types into a terminal it opens so
-// the person lands on that screen.
+// The slash menu: Pi's built-ins that the chat has, and the commands that Pi lists.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as commands from "../src/commands.ts";
-import { FAKE_PI, idle, startHost } from "./harness.ts";
+import { idle, startHost } from "./harness.ts";
 
 // The protocol's contract is the name and handler table (protocol.md "Built-in slash commands"), in menu order.
-const builtins = (state: any) =>
-  state.commands
-    .filter((c: any) => c.source === "builtin")
-    .map((c: any) => [c.name, c.handler, ...(c.argv ? [c.argv] : []), ...(c.input ? [{ input: c.input }] : [])]);
-
-test("menu: Pi's built-ins, with descriptions that name Pi, and its terminal utilities", async () => {
-  const pi = await startHost({ name: "menu-pi", speed: 4 });
+test("menu: the built-ins of the chat, with descriptions that name Pi", async () => {
+  const h = await startHost({ name: "menu", speed: 4 });
   try {
-    await pi.client.waitFor(idle, 10_000);
-    const utility = [FAKE_PI, "--no-session"];
-    assert.deepEqual(builtins(pi.client.state), [
-      ["model", "client"],
-      ["thinking", "client"],
-      ["compact", "host"],
-      ["new", "host"],
-      ["clear", "host"],
-      ["name", "host"],
-      ["resume", "client"],
-      ["reload", "host"],
-      ["copy", "client"],
-      ["transcript", "client"],
-      ["tui", "client"],
-      ["login", "client", utility, { input: "/login" }],
-      ["settings", "client", utility, { input: "/settings" }],
-      ["scoped-models", "client", utility, { input: "/scoped-models" }],
-      ["fork", "client"],
-      ...[
-        "tree",
-        "export",
-        "import",
-        "share",
-        "clone",
-        "session",
-        "changelog",
-        "hotkeys",
-        "trust",
-        "logout",
-        "bug",
-      ].map((n) => [n, "client", { input: `/${n}` }]),
-    ]);
-    const desc = (name: string) =>
-      pi.client.state.commands.find((c: any) => c.source === "builtin" && c.name === name).description;
-    assert.match(desc("reload"), /^Restart Pi on this session/);
-    assert.match(desc("tui"), /in Pi's terminal UI$/);
-    assert.deepEqual(await pi.client.req("utility", { name: "scoped-models" }), { argv: utility });
-    await assert.rejects(pi.client.req("utility", { name: "nope" }), /Pi has no \/nope/);
+    await h.client.waitFor(idle, 10_000);
+    const builtins = h.client.state.commands.filter((c: any) => c.source === "builtin");
+    assert.deepEqual(
+      builtins.map((c: any) => [c.name, c.handler]),
+      [
+        ["model", "client"],
+        ["thinking", "client"],
+        ["compact", "host"],
+        ["new", "client"],
+        ["clear", "client"],
+        ["name", "host"],
+        ["resume", "client"],
+        ["reload", "host"],
+        ["copy", "client"],
+      ],
+    );
+    assert.match(builtins.find((c: any) => c.name === "reload").description, /^Restart Pi on this session/);
   } finally {
-    await pi.stop();
+    await h.stop();
   }
 });
 

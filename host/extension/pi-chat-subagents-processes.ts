@@ -6,8 +6,6 @@
 // But both extensions answer requests for their lists on Pi's event bus.
 // After each event that may have changed a list, this extension asks for that list again.
 // It sends the chat its lines as plain text, which Pi passes on in RPC mode.
-// A host that can open a subagent's conversation sets PI_CHAT_SUBAGENTS=1.
-// It gets the list of subagents as JSON instead, in a status under the key below, with the session file of each one.
 // If one of the two extensions isn't installed, nobody answers the requests for its lists, and the chat shows nothing for it.
 //
 // The chat lists only what its session started itself, and not what its subagents or workflows start.
@@ -15,7 +13,7 @@
 // A chat's host sets HERDR_CHAT_HOST=1 for its own Pi.
 // Without that variable, as in the TUI, this extension does nothing, because the TUI has the panels.
 //
-// The host passes this extension to its Pi with -e (host/providers/pi/adapter.ts).
+// The host passes this extension to its Pi with -e (src/providers/pi/adapter.ts).
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -25,7 +23,6 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 type Subagent = {
   id: string;
   type: string;
-  sessionFile?: string;
   description?: string;
   status: string;
   error?: string;
@@ -35,9 +32,6 @@ type Subagent = {
 };
 type Workflow = { name: string; description: string; status: string };
 type Process = { name: string; pid: number; status: string };
-
-/** The key of the status that carries the list of subagents. The host's adapter knows it too. */
-const SUBAGENTS_KEY = "pi-chat-subagents";
 
 // What the chat says for each status of a process.
 // A process with any other status has ended, so the chat doesn't list it.
@@ -50,11 +44,9 @@ const STATUS: Record<string, string> = {
 /** Whether a subagent failed. One with the status "stopped" didn't: somebody ended it on purpose. */
 const hasFailed = (a: Subagent) => a.status === "error" || a.status === "aborted";
 
-const subagentName = (a: Subagent) => (a.description ? `${a.type} · ${a.description}` : a.type);
-
 /** A subagent's line in the chat. */
 function subagentLine(a: Subagent): string {
-  const parts = [subagentName(a)];
+  const parts = [a.type, ...(a.description ? [a.description] : [])];
   if (a.status === "queued") parts.push("waiting");
   if (hasFailed(a)) {
     // Pi-subagents ends a subagent as "aborted" at its turn limit, and gives no error for that.
@@ -74,7 +66,7 @@ function stillRuns(pid: number): boolean {
 }
 
 /**
- * When the person sent their last message, as the chat's host wrote it in the chat's registry (host/registry.ts).
+ * When the person sent their last message, as the chat's host wrote it in the chat's registry (src/registry.ts).
  * Pi can't tell: it gets a queued message only when the host sends it, and gets other senders' messages in the same way.
  */
 function lastMessageAt(): number {
@@ -94,18 +86,6 @@ export default function piChatSubagentsProcesses(pi: ExtensionAPI) {
   const show = (key: "subagents" | "workflows" | "processes", lines: string[]) =>
     ui?.setWidget(key, lines.length ? lines : undefined);
 
-  const showSubagents = (list: Subagent[]) => {
-    if (process.env.PI_CHAT_SUBAGENTS !== "1") return show("subagents", list.map(subagentLine));
-    const data = list.map((a) => ({
-      id: a.id,
-      name: subagentName(a),
-      line: subagentLine(a),
-      running: a.status === "running",
-      sessionFile: a.sessionFile,
-    }));
-    ui?.setStatus(SUBAGENTS_KEY, data.length ? JSON.stringify(data) : undefined);
-  };
-
   let nextList: NodeJS.Timeout | undefined;
   const askForSubagents = () => pi.events.emit("subagents:rpc:list", { requestId: "pi-chat" });
   pi.events.on("subagents:rpc:list:reply:pi-chat", (reply) => {
@@ -117,7 +97,7 @@ export default function piChatSubagentsProcesses(pi: ExtensionAPI) {
     const failed = own.filter((a) => hasFailed(a) && a.completedAt! > since);
     const active = own.filter((a) => a.status === "running" || a.status === "queued");
     // The failed ones come first, because a closed widget shows only its first line.
-    showSubagents([...failed, ...active]);
+    show("subagents", [...failed, ...active].map(subagentLine));
     // Pi-subagents sends no event when somebody stops a waiting subagent, or when it drops the record of a failed one.
     // So this extension asks again every 30 seconds while the chat lists such a subagent.
     clearTimeout(nextList);
@@ -170,9 +150,9 @@ export default function piChatSubagentsProcesses(pi: ExtensionAPI) {
     askForProcesses();
   });
   pi.on("session_shutdown", () => {
-    // After /new, the same chat shows another session, and Pi starts a new instance of this extension for it.
+    // After an extension's command that changes the session, the same chat shows another one, and Pi starts a new instance of this extension for it.
     // So this instance takes its lists away, and shows nothing from here on.
-    showSubagents([]);
+    show("subagents", []);
     show("workflows", []);
     show("processes", []);
     clearTimeout(nextList);

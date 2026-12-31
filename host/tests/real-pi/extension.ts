@@ -1,4 +1,4 @@
-// A pi extension for tests/host/real-pi.test.ts.
+// A pi extension for real-pi.test.ts.
 // It does what an extension can do in a chat: it opens dialogs, sets a status and a widget, fails, sends messages,
 // goes back to an earlier message and holds up a compaction.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -37,6 +37,14 @@ export default function extension(pi: ExtensionAPI) {
     handler: async () => {
       throw new Error("no such server");
     },
+  });
+  pi.registerCommand("fresh", {
+    description: "Starts a new session",
+    handler: async (_args, ctx) => void (await ctx.newSession()),
+  });
+  pi.registerCommand("goto", {
+    description: "Opens the session in this file",
+    handler: async (args, ctx) => void (await ctx.switchSession(args)),
   });
   // These two start a run as they end, so the run is the extension's own, not the command's.
   pi.registerCommand("remind", {

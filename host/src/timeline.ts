@@ -2,19 +2,10 @@
 // through the injected image saver. Callers read `dirty` to know which items changed.
 
 import type { Span } from "./ansi.ts";
-import { stripAnsi, toSpans } from "./ansi.ts";
+import { keepSgr, sgrTail, stripAnsi, toSpans } from "./ansi.ts";
 import { type ImageFile, type ImageSize, imageSize } from "./imagesize.ts";
-import type { Proposal } from "./proposals.ts";
-import type {
-  AssistantBlock,
-  ClosingQuestion,
-  EventOf,
-  ImageBlock,
-  NormalizedEvent,
-  SkillRef,
-} from "./providers/types.ts";
+import type { AssistantBlock, EventOf, ImageBlock, NormalizedEvent, SkillRef } from "./providers/types.ts";
 import { senderOf } from "./sender.ts";
-import { typedText } from "./skill.ts";
 import { applyResult, presentTool, prettyArgs } from "./tools.ts";
 
 export type { ImageBlock, SkillRef };
@@ -25,8 +16,6 @@ export const LIMITS = {
   args: 4 * 1024,
   fullOutput: 1024 * 1024,
   text: 256 * 1024,
-  /** Characters of a turn's prompt and reply in the list of turns. */
-  preview: 160,
 };
 
 export type UserSource = "composer" | "external" | "queued" | "extension";
@@ -35,27 +24,15 @@ export type StopReason = "stop" | "length" | "toolUse" | "error" | "aborted";
 export type ToolDetail =
   | { type: "bash"; command: string; exitCode?: number | null }
   | { type: "read"; path: string; offset?: number; limit?: number }
-  | { type: "edit"; path: string; diff: string | null; added?: number; removed?: number; diffLines?: DiffLine[] }
+  | { type: "edit"; path: string; diff: string | null }
   | { type: "write"; path: string; bytes?: number }
   | { type: "search"; tool: string; query?: string; path?: string }
   | { type: "generic"; server?: string; tool: string }
-  | { type: "question"; question: string; answer: string | null }
-  | ProposalDetail;
+  | { type: "question"; question: string; answer: string | null };
 
 /**
- * A chat that the agent proposed (proposals.ts). `starting`: the tab is open, and its first message is on the way.
- * `chat`: the chat that the start opened. `problem`: why the first message may be missing there.
- */
-export type ProposalDetail = {
-  type: "proposal";
-  state: "open" | "starting" | "started" | "dismissed";
-  chat?: string;
-  problem?: string;
-} & Proposal;
-
-/**
- * `skills`: the skills the message invokes, in order, drawn as pills; `text` is then what the person wrote after them.
- * `from`: who sent it, when not the person (sender.ts): an `hc send` sender, or "an extension".
+ * `skills`: the skills the message invokes, in order, and `text` is then what the person wrote after them.
+ * `from`: who sent it, when not the person (sender.ts): the name that a `send` request or an envelope gives, or "an extension".
  */
 export type UserItem = {
   id: string;
@@ -68,11 +45,6 @@ export type UserItem = {
   from?: string;
   skills?: SkillRef[];
 };
-export type DiffLine = { kind: "hunk" | "add" | "del" | "ctx" | "meta"; old?: number; new?: number; spans: Span[] };
-export type Block =
-  | { type: "markdown"; text: string }
-  | { type: "code"; lang: string | null; code: string; open: boolean; lines?: Span[][] }
-  | { type: "mermaid"; source: string; open: boolean; svg?: string; ascii?: Span[][]; error?: string };
 export type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number | null };
 export type AssistantItem = {
   id: string;
@@ -83,7 +55,6 @@ export type AssistantItem = {
   stopReason?: StopReason;
   error?: string;
   autonomous?: true;
-  blocks?: Block[];
   model?: string;
   durationMs?: number;
   usage?: Usage;
@@ -105,13 +76,13 @@ export type ToolItem = {
   title: string;
   status: "pending" | "running" | "done" | "error";
   args: string;
+  /** The end of the output, as plain text. That of a `bash` tool keeps its SGR escapes (its colours). */
   output: string;
   outputTruncated: boolean;
   /** When it began to run: `ts` is when the agent began to write the call. */
   startedAt?: number;
   durationMs?: number;
   imageFiles?: ImageFile[];
-  outputLines?: Span[][];
   detail: ToolDetail;
 };
 /** `summary`: Markdown that the notice opens to: what the agent wrote in place of the messages it no longer sees. */
@@ -130,49 +101,13 @@ export type Item = UserItem | AssistantItem | ThinkingItem | ToolItem | NoticeIt
 
 /**
  * An item as the wire carries it. Saved images go as parallel arrays, paths
- * (`imagePaths` on user items, `images` on tool items) and `imageSizes` (v3.7).
+ * (`imagePaths` on user items, `images` on tool items) and `imageSizes`.
  */
 type WireImages<K extends string> = { [P in K]?: string[] } & { imageSizes?: (ImageSize | null)[] };
 export type WireItem =
   | Exclude<Item, UserItem | ToolItem>
   | (Omit<UserItem, "imageFiles"> & WireImages<"imagePaths">)
   | (Omit<ToolItem, "imageFiles"> & WireImages<"images">);
-
-/** A user message and what followed it. `prompt` and `reply` are previews; `reply` is absent until an answer is finished. */
-export type Turn = { id: string; prompt: string; reply?: string };
-
-/** The start of a text, on one line. */
-function preview(text: string): string {
-  // Only the start is read: a message can hold 256 KiB. Cut by code points, so no emoji is cut in half.
-  const line = [
-    ...text
-      .trimStart()
-      .slice(0, LIMITS.preview * 8)
-      .replace(/\s+/g, " ")
-      .trim(),
-  ];
-  return line.length > LIMITS.preview
-    ? line
-        .slice(0, LIMITS.preview - 1)
-        .join("")
-        .trimEnd() + "…"
-    : line.join("");
-}
-
-/** Markdown without its markup: a preview shows it as plain text. */
-function unmarked(md: string): string {
-  const code: string[] = []; // set aside, since what looks like markup in code isn't
-  return md
-    .replace(/^[ \t]*(?:`{3,}|~{3,}).*$/gm, "")
-    .replace(/`+([^`\n]+)`+/g, (_all, text: string) => `\uE000${code.push(text) - 1}\uE001`)
-    .replace(/^[ \t]*(?:(?:>|#{1,6}|[-*+])[ \t]+)+/gm, "")
-    .replace(/!?\[([^[\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)/g, "$1")
-    .replace(/(\*\*|__|~~)(?=\S)(.+?)(?<=\S)\1/g, "$2")
-    .replace(/(?<![\w*])([*_])(?=[^\s*_])([^*_\n]+)(?<=\S)\1(?![\w*])/g, "$2")
-    .replace(/\uE000(\d+)\uE001/g, (_all, i: string) => code[Number(i)] ?? "");
-}
-
-const attached = (images: number): string => (images === 1 ? "1 image" : images ? `${images} images` : "");
 
 export function toWire(item: Item): WireItem {
   const it = structuredClone(item);
@@ -232,12 +167,9 @@ export class Timeline {
   dirty = new Set<string>();
   removed = new Set<string>();
   toolsByCall = new Map<string, string>(); // toolCallId -> item id
-  fullOutput = new Map<string, string>(); // tool item id -> full text (≤ 1 MiB)
-  rawOutput = new Map<string, string>(); // tool item id -> output tail with its ANSI escapes, for `outputLines`
+  fullOutput = new Map<string, string>(); // tool item id -> full text (≤ 1 MiB), with a `bash` tool's SGR escapes
   /** Usage and time of assistant messages with no text item yet; added to the next one (so a run's items sum to its total). */
   private carry: { usage?: Usage; durationMs?: number } = {};
-  /** The agent's last closing question, until the person writes or another run starts. `stop`: how the assistant message after it ended. */
-  private asked: (ClosingQuestion & { stop?: StopReason }) | null = null;
   cwd: string;
   /** Set by the session while a run nobody prompted is active. */
   autonomous = false;
@@ -266,27 +198,6 @@ export class Timeline {
     this.byId.set(item.id, item);
     this.dirty.add(item.id);
     return item;
-  }
-
-  /** The question that the agent ended its work with and that nobody has answered. A run that was stopped or failed has none. */
-  get closingQuestion(): ClosingQuestion | null {
-    if (!this.asked) return null;
-    const { stop, ...question } = this.asked;
-    return Timeline.ends(stop) ? question : null;
-  }
-
-  /** An assistant message that ends like this is the last one of its run. */
-  private static ends(stop?: StopReason): boolean {
-    return stop === "stop" || stop === "length";
-  }
-
-  /** The person has written, or a run has started. */
-  dropClosingQuestion(): void {
-    this.asked = null;
-  }
-
-  touch(id: string): void {
-    if (this.byId.has(id)) this.dirty.add(id);
   }
 
   get(id: string): Item | undefined {
@@ -370,7 +281,7 @@ export class Timeline {
 
   updateNotice(id: string, patch: Partial<Pick<NoticeItem, "level" | "text" | "summary">>): void {
     const n = this.byId.get(id);
-    if (!n || n.kind !== "notice") return;
+    if (n?.kind !== "notice") return;
     if (patch.level) n.level = patch.level;
     if (patch.text !== undefined) {
       const spans = toSpans(patch.text);
@@ -454,19 +365,13 @@ export class Timeline {
   }
 
   private setToolOutput(item: ToolItem, text: string): void {
-    const clean = stripAnsi(text);
-    if (clean.length !== text.length)
-      this.rawOutput.set(item.id, text.length > LIMITS.output * 4 ? text.slice(-LIMITS.output * 4) : text);
-    else this.rawOutput.delete(item.id);
-    const full = clean.length > LIMITS.fullOutput ? clean.slice(-LIMITS.fullOutput) : clean;
+    const full =
+      item.detail.type === "bash"
+        ? sgrTail(keepSgr(text), LIMITS.fullOutput)
+        : stripAnsi(text).slice(-LIMITS.fullOutput);
     this.fullOutput.set(item.id, full);
-    if (clean.length > LIMITS.output) {
-      item.output = clean.slice(-LIMITS.output);
-      item.outputTruncated = true;
-    } else {
-      item.output = clean;
-      item.outputTruncated = false;
-    }
+    item.output = item.detail.type === "bash" ? sgrTail(full, LIMITS.output) : full.slice(-LIMITS.output);
+    item.outputTruncated = full.length > LIMITS.output;
     this.dirty.add(item.id);
   }
 
@@ -487,12 +392,9 @@ export class Timeline {
   apply(ev: NormalizedEvent, now = ev.ts ?? Date.now()): boolean {
     switch (ev.type) {
       case "user_message":
-        this.dropClosingQuestion();
         this.addUser(ev.text, ev.images, ev.source ?? "extension", ev.from, now, ev.imageBlocks ?? [], ev.skills);
         return true;
       case "custom":
-        // Pi may go on after an error, but an extension's message then starts another run.
-        if (this.asked?.stop === "error") this.asked = null;
         this.addCustom(ev.customType, ev.text, now);
         return true;
       case "notice":
@@ -551,9 +453,6 @@ export class Timeline {
       }
       case "assistant_end":
         this.finishAssistant(ev, now);
-        // After the run's last message, another one is from a later run: history has no other sign of a run that no message started.
-        if (ev.stopReason === "aborted" || Timeline.ends(this.asked?.stop)) this.asked = null;
-        else if (this.asked) this.asked.stop = ev.stopReason;
         return true;
       case "tool_started": {
         const known = this.toolsByCall.has(ev.callId);
@@ -576,7 +475,6 @@ export class Timeline {
       case "tool_ended": {
         const t = this.toolItem(ev.callId, ev.name, ev.args, now);
         this.endTool(t, ev);
-        if (ev.closingQuestion) this.asked = { ...ev.closingQuestion };
         return true;
       }
     }
@@ -708,12 +606,7 @@ export class Timeline {
   /** Rebuilds items from the adapter's `history()`, matching what live events produce. */
   load(events: NormalizedEvent[]): void {
     for (const ev of events) this.apply(ev, ev.ts ?? Date.now());
-    this.closeUnanswered();
-    this.msg = null;
-  }
-
-  /** The session has ended or belongs to an agent that isn't running: a tool call without a result did not finish. */
-  closeUnanswered(): void {
+    // A tool call without a result did not finish.
     for (const it of this.items) {
       if (it.kind === "tool" && it.status === "pending") {
         it.status = "error";
@@ -722,36 +615,6 @@ export class Timeline {
       }
       this.loaded.add(it.id);
     }
-  }
-
-  /**
-   * The turns, oldest first: each from one user message to the next.
-   * What comes before the first user message belongs to no turn.
-   */
-  turns(): Turn[] {
-    const out: Turn[] = [];
-    for (const it of this.items) {
-      if (it.kind === "user")
-        out.push({ id: it.id, prompt: preview(typedText(it.text, it.skills)) || attached(it.images) });
-      else if (
-        it.kind === "assistant" &&
-        out.length &&
-        !it.streaming &&
-        it.stopReason !== "aborted" &&
-        it.stopReason !== "error"
-      ) {
-        const reply = preview(unmarked(it.text.trimStart().slice(0, LIMITS.preview * 8)));
-        if (reply) out.at(-1)!.reply = reply;
-      }
-    }
-    return out;
-  }
-
-  lastAssistantText(): string | null {
-    for (let i = this.items.length - 1; i >= 0; i--) {
-      const it = this.items[i]!;
-      if (it.kind === "assistant" && it.text) return it.text;
-    }
-    return null;
+    this.msg = null;
   }
 }

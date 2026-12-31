@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { Host, idle, startHost } from "./harness.ts";
+import { Host, idle } from "./harness.ts";
 
 const LIVE = process.env.LIVE === "1";
 
@@ -42,7 +42,6 @@ test("live: real Pi — a bash turn, an abort mid-tool, then resume on the same 
     assert.equal(tool.detail.exitCode, 0);
     assert.match(tool.output, /live-ok/);
     await c.waitFor((x) => x.state.usage?.contextTokens > 0, 10_000, "usage");
-    await h.waitStatus(/^done/);
 
     await c.req("send", { text: "Use the bash tool to run `sleep 20`." });
     await c.waitFor(

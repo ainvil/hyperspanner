@@ -1,0 +1,364 @@
+# Protocol of the chat host (version 1)
+
+The contract between a chat's host, which runs `pi --mode rpc`, and its clients: the app, the command line (`node host/src/main.ts` with `inspect`, `send` or `op`) and the tests.
+The chat host is `host/src/main.ts`, started with `serve --chat <id> --cwd <dir>`.
+
+## Transport
+
+The host listens on a Unix socket, `<state folder>/sockets/<chat>.<pid>.sock`.
+The [registry](#registry) names it.
+Only the user can open the folder `sockets` (mode 0700), because whoever connects can run commands as them.
+The default state folder is `~/.local/state/hyperspanner`, and `--state-dir` names another one.
+
+- Both sides send JSON records in UTF-8, one per line.
+  Split on `\n` only, never on U+2028 or U+2029.
+- A client first sends `hello`.
+  The host closes a connection that sends anything else first, or that sends no `hello` within 5 s.
+- Several clients can be connected at once.
+  They all get the same records, except for `state.editorText` (see [Text for the composer](#text-for-the-composer)).
+- The host cuts off a client that does not read once more than 64 MiB wait for it.
+
+### Records from the client
+
+```jsonc
+{"t":"hello","v":1,"deltas":true,"view":"…"}   // deltas and view are optional: see Deltas and Text for the composer
+{"t":"req","id":"r1","op":"<op>", …}           // see Ops
+```
+
+### Records from the host
+
+```jsonc
+{"t":"welcome","v":1,"chat":"c-…","host":{"pid":1,"version":"0.0.0","startedAt":1793700000000}}
+{"t":"refused","v":1,"reason":"…"}             // instead of welcome: see Versions
+{"t":"snapshot","seq":1,"state":ChatState,"items":[Item, …],"hasOlder":false}
+{"t":"patch","seq":2,"state":{…},"upsert":[Item, …],"remove":["id", …]}
+{"t":"res","id":"r1","ok":true,"data":{…}}     // or {"ok":false,"error":"text"}
+{"t":"toast","level":"info"|"warning"|"error","text":"…"}
+{"t":"bye","reason":"…"}
+```
+
+- The host sends a `snapshot` right after `welcome`, and again if it replaces the whole timeline.
+  A snapshot holds the newest items, at most 200, oldest first.
+  If `hasOlder` is true, the client gets the others with the op `history`.
+- The number `seq` grows by 1 with each snapshot and patch of a connection.
+- A client applies a `patch` in this order:
+  1. It merges `state` into its copy, one level deep.
+  2. It replaces each item of `upsert` that it has, by `id`, and appends the others.
+     An item with `"d": 1` is a delta (see [Deltas](#deltas)).
+  3. It drops the items that `remove` names.
+- The host sends the effects of an op before its `res`.
+- The host sends changes at most every 50 ms.
+  Changes to `phase`, `dialog`, `dialogsPending`, `queue`, `error` and `conflict` go out at once.
+
+## Versions
+
+The `v` of `hello` and `welcome` is the version of this protocol, `PROTOCOL_VERSION` in `host/src/server.ts`.
+Raise it with a change that breaks existing clients.
+The host answers a client that speaks another version with `refused` and closes the connection.
+The `reason` is a text for the person.
+
+## Deltas
+
+If the `hello` says `deltas: true`, the host sends a streaming `assistant` or `thinking` item that the client already has as a delta.
+A delta has `id`, `kind`, `"d": 1`, and the fields that changed.
+If `text` only grew, the delta has `textAppend`, which is the added text, instead of `text`.
+The field `unset` lists the fields that the item no longer has.
+
+The client keeps the other fields, takes over the changed ones, appends `textAppend` to `text`, and deletes the fields in `unset`.
+A client that gets a delta for an item that it does not have has missed something, and connects again.
+After a snapshot, the first patch of a streaming item can carry it whole.
+
+## ChatState
+
+```ts
+type ChatState = {
+  phase: "starting" | "idle" | "working" | "compacting" | "exited" | "error" | "conflict";
+  error: string | null; // the last fatal or startup error
+  cwd: string;
+  sessionFile: string | null;
+  sessionName: string | null;
+  agentVersion: string | null;
+  model: {
+    provider: string;
+    id: string;
+    name: string;
+    reasoning: boolean;
+    contextWindow: number | null;
+    input: string[];
+  } | null;
+  thinking: string | null;
+  thinkingLevels: string[]; // the model's levels, lowest first; empty if it has none or Pi has not answered yet
+  usage: {
+    contextTokens: number | null;
+    contextWindow: number | null;
+    percent: number | null;
+    cost: number | null;
+  } | null;
+  queue: Queue; // see The queue
+  dialog: Dialog | null; // the oldest open dialog of an extension
+  dialogsPending: number; // all open dialogs, with `dialog`
+  statuses: { key: string; spans: Span[] }[]; // an extension's setStatus
+  widgets: { key: string; placement: "aboveEditor" | "belowEditor"; lines: Span[][] }[];
+  title: string | null; // an extension's setTitle
+  editorText: string | null; // see Text for the composer
+  commands: Command[]; // the slash menu: the built-in commands, then Pi's
+  conflict: { chat: string | null; terminal: string | null; pid: number } | null; // see One chat per session
+  git: { name: string; detached: boolean } | null; // the branch of the folder, or the short commit; null outside a repo
+  historyPending: boolean; // Pi is starting on a session whose history is not in the timeline yet
+};
+
+type Span = { text: string; fg?: string; bg?: string; bold?: true; dim?: true; italic?: true; underline?: true };
+// fg and bg: "ansi0" to "ansi15", the theme's terminal colours, or "#rrggbb"
+
+type Dialog = {
+  id: string;
+  method: "select" | "confirm" | "input" | "editor";
+  title: string;
+  message?: string;
+  placeholder?: string;
+  prefill?: string;
+  options?: { id: string; text: string }[]; // of a select, in order; two can have the same text
+  timeoutAt?: number; // when Pi answers the dialog itself, in ms since 1970
+};
+
+type Command = {
+  name: string; // without the slash
+  description: string;
+  source: "builtin" | "extension" | "prompt" | "skill";
+  handler: "host" | "client"; // who runs it
+  args?: string; // a hint, such as "[instructions]"
+};
+```
+
+While `historyPending` is true, a client that already shows the conversation keeps what it shows, such as after a restart of the host.
+The snapshot that carries the history also ends `historyPending`.
+
+## Item
+
+Each item has an `id`, a `kind` and a time `ts` in ms since 1970.
+The items come in the order of the timeline.
+The host builds the same items from the history of a session as it does live.
+
+```ts
+type Item =
+  | {
+      id;
+      kind: "user";
+      ts;
+      text: string;
+      images: number;
+      imagePaths?: string[];
+      imageSizes?: ({ w: number; h: number } | null)[];
+      source: "composer" | "external" | "queued" | "extension";
+      from?: string; // who sent it, if not the person
+      skills?: { name: string; command: string; path?: string; body?: string }[];
+    }
+  | {
+      id;
+      kind: "assistant";
+      ts;
+      text: string;
+      streaming: boolean; // text is Markdown
+      stopReason?: "stop" | "length" | "toolUse" | "error" | "aborted";
+      error?: string;
+      autonomous?: true; // from a run that the person did not start
+      model?: string;
+      durationMs?: number;
+      usage?: { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number | null };
+    }
+  | { id; kind: "thinking"; ts; text: string; streaming: boolean; durationMs?: number }
+  | {
+      id;
+      kind: "tool";
+      ts;
+      toolCallId: string;
+      name: string;
+      title: string; // one line, such as "$ ls -la" or "Read src/x.ts:10-40"
+      status: "pending" | "running" | "done" | "error";
+      args: string; // JSON
+      output: string; // the end of the output
+      outputTruncated: boolean; // the op `tool_output` gives more
+      startedAt?: number; // when the call began to run; ts is when the agent began to write it
+      durationMs?: number;
+      images?: string[];
+      imageSizes?: ({ w: number; h: number } | null)[];
+      detail: ToolDetail;
+    }
+  | {
+      id;
+      kind: "notice";
+      ts;
+      level: "info" | "warning" | "error";
+      source: "notify" | "retry" | "compaction" | "extension_error" | "host";
+      text: string;
+      spans?: Span[];
+      summary?: string;
+    } // Markdown: what the agent wrote in place of messages that it no longer sees
+  | { id; kind: "custom"; ts; customType: string; text: string }; // an extension's own message
+
+type ToolDetail =
+  | { type: "bash"; command: string; exitCode?: number | null }
+  | { type: "read"; path: string; offset?: number; limit?: number }
+  | { type: "edit"; path: string; diff: string | null } // a unified diff
+  | { type: "write"; path: string; bytes?: number }
+  | { type: "search"; tool: string; query?: string; path?: string } // grep, find, ls
+  | { type: "generic"; server?: string; tool: string } // MCP tools and all others
+  | { type: "question"; question: string; answer: string | null }; // a finished ask_user; null: the person skipped it
+```
+
+- **Drawing:** the host does not draw code, diffs or diagrams.
+  The app does that from `text`, `output` and `diff`.
+- **Colours:** the `output` of a `bash` tool keeps its colour codes (SGR escape sequences) and no other escape sequences.
+  If the host cuts the output, the part that it sends starts with the codes that hold there.
+  The output of every other tool is plain text.
+- **Images:** the host saves the images of tool results and user messages as files, at most 8 per item, and sends their absolute paths.
+  An entry of `imageSizes` is the size in pixels of the image at the same place, or null if the host cannot read it.
+- **Senders:** `from` is the name that the `send` request gives, or that a leading `<hc from="…">` in the message gives.
+  It is "an extension" for a message that a Pi extension sends.
+- **Skills:** a message can start with several skill commands, as in `/skill:a /skill:b text`.
+  The item then lists them in `skills`, and `text` is what follows them.
+  If the host cannot read the file of a skill, it refuses the message.
+
+## Attachments
+
+The images of the composer are files in `<state folder>/attachments/<chat>/`.
+The op `attach_image` copies an image file there, and the client sends the path of the copy with `send`.
+The files stay when the host ends, because the composer can still hold them.
+
+## Ops
+
+A request fails with an `error` text for the person.
+
+| Op                | Arguments                                                                                                  | Data                                                         | Notes                                                                                                                                                                                                                               |
+| ----------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `send`            | `text`, `images?` (absolute paths), `mode?` (`auto`, `steer`, `followUp`), `from?`, `source?` (`external`) | `{disposition}`: `started`, `queued`, `handled` or `pending` | With `auto`, the message steers Pi if it works, and else starts a run. The host holds a `followUp` until the run has ended. If Pi does not answer within 1.5 s, the disposition is `pending`, and a later failure comes as a notice |
+| `abort`           |                                                                                                            | `{restored: string[]}`                                       | Stops the run. `restored` has the queued texts for this client's composer                                                                                                                                                           |
+| `queue_remove`    | `message`                                                                                                  | `{}`                                                         | See [The queue](#the-queue)                                                                                                                                                                                                         |
+| `queue_edit`      | `message`                                                                                                  | `{text, images}`                                             | Takes the message out of the queue, for the composer                                                                                                                                                                                |
+| `queue_move`      | `message`, `to` (`steer`, `followUp`)                                                                      | `{}`                                                         |                                                                                                                                                                                                                                     |
+| `dialog_answer`   | `dialog`, and `option`, `confirmed`, `value` or `cancelled: true`                                          | `{}`                                                         | A select takes the `id` of an `option`, a confirm takes `confirmed`, an input or an editor takes `value`                                                                                                                            |
+| `ack_editor_text` |                                                                                                            | `{}`                                                         | See [Text for the composer](#text-for-the-composer)                                                                                                                                                                                 |
+| `models`          |                                                                                                            | `{models: {provider, id, name, reasoning, enabled}[]}`       | `enabled` marks a favourite                                                                                                                                                                                                         |
+| `set_favorite`    | `provider`, `modelId`, `favorite`                                                                          | as `models`                                                  | Edits `enabledModels` in Pi's settings                                                                                                                                                                                              |
+| `set_model`       | `provider`, `modelId`                                                                                      | `{}`                                                         |                                                                                                                                                                                                                                     |
+| `set_thinking`    | `level`                                                                                                    | `{}`                                                         |                                                                                                                                                                                                                                     |
+| `compact`         | `instructions?`                                                                                            | `{}`                                                         |                                                                                                                                                                                                                                     |
+| `set_name`        | `name`                                                                                                     | `{}`                                                         |                                                                                                                                                                                                                                     |
+| `sessions`        | `scope?` (`cwd`, `all`), `query?`, `refresh?`                                                              | `{sessions, loading}`                                        | The saved sessions, newest first. While the host still reads files, `loading` is `{done, total}`, and the client asks again                                                                                                         |
+| `files`           | `query`, `limit?`                                                                                          | `{files}`                                                    | Files of the folder, best match first, with paths relative to it                                                                                                                                                                    |
+| `find_file`       | `path`                                                                                                     | `{files, partial}`                                           | The files that a path in an answer can mean, with absolute paths. The flag `partial` says that the folder has more files than the host lists                                                                                        |
+| `attach_image`    | `path`                                                                                                     | `{path, size}`                                               | See [Attachments](#attachments)                                                                                                                                                                                                     |
+| `detach_image`    | `path`                                                                                                     | `{}`                                                         | Removes an attachment, unless a queued message has it                                                                                                                                                                               |
+| `history`         | `before` (an item's id), `limit?` (100, at most 500)                                                       | `{items, hasOlder}`                                          | The items just before that one, oldest first. There are fewer than `limit` if they would not fit in a record                                                                                                                        |
+| `tool_output`     | `item`                                                                                                     | `{text}`                                                     | The end of a tool's output, up to 1 MiB, with colours as in `output`                                                                                                                                                                |
+| `resume`          |                                                                                                            | `{}`                                                         | Starts Pi again on the same session. In a conflict, it checks again whether the session is free                                                                                                                                     |
+| `shutdown`        |                                                                                                            | `{}`                                                         | Ends Pi and the host                                                                                                                                                                                                                |
+
+If Pi is starting again, `send` and the ops that need Pi wait for it.
+
+### Text for the composer
+
+Several clients can show one chat, and each has a composer of its own.
+So the host gives each text for a composer to one client only, in its `state.editorText`.
+
+- A client names itself with `view` in its `hello`, and uses the same `view` when it connects again.
+- A message that Pi did not take goes back to the client that sent it.
+  If that client is not connected, the text goes to the client that the person used last.
+- An extension's `set_editor_text` goes to the client that the person used last.
+- The client adds the text to what its composer holds, and then sends `ack_editor_text`.
+  Until then, the host keeps the text and adds later ones to it.
+
+### The queue
+
+```ts
+type Queue = {
+  steering: string[];
+  followUp: string[]; // the texts, oldest first
+  steeringIds?: (string | null)[];
+  followUpIds?: (string | null)[]; // for the queue ops; null: the host cannot take it back
+  steeringRemovable?: boolean[];
+  followUpRemovable?: boolean[]; // whether the host can take it back now
+  steeringFrom?: (string | null)[];
+  followUpFrom?: (string | null)[]; // who sent it; null: the person
+};
+```
+
+The other lists are in the order of the texts.
+Pi has the steering messages, and the host has the follow-ups.
+Once a run has ended, the host sends the oldest follow-up.
+If the run was stopped or failed, the follow-ups go back to the composers instead.
+The queue is lost if the host ends.
+
+## Built-in slash commands
+
+| Command          | Run by | What it does                                          |
+| ---------------- | ------ | ----------------------------------------------------- |
+| `/model`         | client | Picks a model, with `models` and `set_model`          |
+| `/thinking`      | client | Picks a thinking level, with `set_thinking`           |
+| `/compact`       | host   | Compacts the conversation                             |
+| `/new`, `/clear` | client | Starts a new session                                  |
+| `/name`          | host   | Names the session                                     |
+| `/resume`        | client | Opens another session, from `sessions`                |
+| `/reload`        | host   | Starts Pi again on the same session, as `resume` does |
+| `/copy`          | client | Copies the last answer                                |
+
+A host keeps the session that it started with.
+For another session, the client has another host started.
+The host sends every other text with a leading slash to Pi, which knows the commands of extensions, prompts and skills.
+To sign in to a provider, the person runs `pi` in a terminal, and then `/reload` in the chat.
+
+## Files in the state folder
+
+### Registry
+
+Clients find a host through `<state folder>/chats/<chat>.json`, which only the host writes, with mode 0600:
+
+```jsonc
+{
+  "v": 1,
+  "chat": "c-…",
+  "pid": 4242,
+  "socket": "/abs/sockets/c-….4242.sock",
+  "cwd": "/abs/dir",
+  "sessionFile": "/abs/x.jsonl", // or null
+  "agentVersion": "1.5.0", // Pi's, or null
+  "title": "…", // for a list of chats; null until the host knows it
+  "phase": "idle", // as in ChatState
+  "lastMessageAt": 1766400000000
+} // the person's last `send` to this host, or 0
+```
+
+- The host writes the file anew and renames it, so a reader never sees half of it.
+- Once the host has ended, `pid` and `socket` are null.
+  After a crash they are not, so only a `welcome` proves that the host runs.
+- If the last host ended while `phase` was `working` or `compacting`, the next one says in a notice that the run was interrupted.
+
+### One host per chat
+
+Before it does anything else, a host claims its chat in `<state folder>/chats/<chat>.lock/` (`host/src/claim.ts`).
+If another live host has the chat, the new one exits with code 3.
+
+### One chat per session
+
+Two Pi processes that write one session file corrupt it.
+So the host takes a lock beside the file, `<session>.herdr-chat.lock` (`host/src/registry.ts`), before its Pi opens the session.
+The name and the format are those of [pi-chat](https://github.com/ainvil/pi-chat), so that its chats, and a Pi in a terminal that has its lock extension, respect the lock too.
+
+- If another live process has the lock, the host does not start Pi, and `phase` is `conflict`.
+  The field `conflict` names the process, and the chat and terminal if the lock does.
+  The person ends the other program, and the client then sends `resume`.
+- If the host cannot write the lock, `phase` is `error`.
+- An extension's command can put Pi on another session.
+  The host then moves the lock, sends a new snapshot, and writes the new `sessionFile` to the registry.
+  If another process has that session, the host stops Pi, and `phase` is `conflict`.
+
+## Limits
+
+| What                                        | Limit                             |
+| ------------------------------------------- | --------------------------------- |
+| a record, in both directions                | 8 MiB; the host drops larger ones |
+| `output` of a tool item                     | the last 16 Ki characters         |
+| `args` of a tool item                       | 4 Ki characters                   |
+| `tool_output`                               | the last 1 Mi characters          |
+| `text` of an `assistant` or `thinking` item | the first 256 Ki characters       |
+| the items of a snapshot or a `history` page | 6 MiB, but at least one item      |
