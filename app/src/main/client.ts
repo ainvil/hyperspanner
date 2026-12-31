@@ -2,7 +2,17 @@ import { randomUUID } from "node:crypto";
 import { MAX_RECORD_BYTES } from "../../../host/src/framing.ts";
 import { PIECE_BYTES } from "../../../host/src/imagelimits.ts";
 import { PROTOCOL_VERSION as HOST_VERSION } from "../../../host/src/version.ts";
-import type { Api, AppEvent, Connection, HostRecord, Message, Picture, Session, SessionOp } from "../shared/api.ts";
+import type {
+  Api,
+  AppEvent,
+  Connection,
+  HostRecord,
+  Message,
+  Mod,
+  Picture,
+  Session,
+  SessionOp,
+} from "../shared/api.ts";
 import { hostId, type PictureRef } from "../shared/pictures.ts";
 import type { Link, LinkEvents } from "./link.ts";
 import { Outbox, type PictureData } from "./outbox.ts";
@@ -26,6 +36,7 @@ type Answer = { ok: boolean; data?: unknown; error?: string };
 type RunnerRecord =
   | { t: "welcome"; v: number }
   | { t: "sessions"; sessions: Session[] }
+  | { t: "mods"; mods: Mod[] }
   | ({ t: "res"; id: string } & Answer)
   | { t: "detached"; session: string };
 type Request = { rec: object; repeat: boolean; answer: (a: Answer) => void };
@@ -51,6 +62,8 @@ export class Client {
   private connection: Connection = { state: "connecting", error: null };
   /** Null until the runner has sent its list. */
   private sessions: Session[] | null = null;
+  /** The same for the mods. */
+  private mods: Mod[] | null = null;
   private selected: string | null = null;
   private attachments = new Map<string, Attachment>();
   private attachAgain = new Map<string, NodeJS.Timeout>();
@@ -89,6 +102,7 @@ export class Client {
   windowReady(): void {
     this.emit({ type: "connection", connection: this.connection });
     if (this.sessions) this.emit({ type: "sessions", sessions: this.sessions });
+    if (this.mods) this.emit({ type: "mods", mods: this.mods });
     this.emitMessages();
     this.selected = null;
     for (const [session, attachment] of this.attachments)
@@ -139,6 +153,19 @@ export class Client {
     this.settle();
   }
 
+  /** The code of a mod's build. It fails if the runner has another build by now. */
+  async modCode(mod: string, hash: string): Promise<Buffer> {
+    const pieces: Buffer[] = [];
+    for (let offset = 0; ; ) {
+      const data = await this.ask({ op: "mod_code", mod, hash, offset }, true);
+      const { code, bytes } = data as { code: string; bytes: number };
+      const piece = Buffer.from(code, "base64");
+      pieces.push(piece);
+      offset += piece.length;
+      if (offset >= bytes || !piece.length) return Buffer.concat(pieces);
+    }
+  }
+
   stop(): void {
     this.link.stop();
   }
@@ -170,6 +197,10 @@ export class Client {
           if (attachment === "refused" && !this.running(session)) this.attachments.delete(session);
         this.settle();
         return;
+      case "mods":
+        this.mods = rec.mods;
+        this.emit({ type: "mods", mods: rec.mods });
+        return;
       case "res": {
         const request = this.requests.get(rec.id);
         this.requests.delete(rec.id);
@@ -192,11 +223,11 @@ export class Client {
   }
 
   /** `repeat`: a request that gets no answer goes out again on the next connection. */
-  private ask(request: Record<string, unknown>, repeat: boolean): Promise<void> {
+  private ask(request: Record<string, unknown>, repeat: boolean): Promise<unknown> {
     const id = `r${++this.nextId}`;
     const rec = { t: "req", id, ...request };
     return new Promise((resolve, reject) => {
-      const answer = (a: Answer) => (a.ok ? resolve() : reject(new Error(a.error)));
+      const answer = (a: Answer) => (a.ok ? resolve(a.data) : reject(new Error(a.error)));
       this.requests.set(id, { rec, repeat, answer });
       if (this.connection.state === "connected") this.link.send({ rec });
     });

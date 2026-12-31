@@ -44,16 +44,34 @@ test("mods that load and go in any order leave the cards of those that are loade
 
 test("a mod for another version of the API, and one that throws as it starts, add nothing and are named", () => {
   expect(() => loadMod({ name: "newer", api: 2 }, cards("bash"))).toThrow(
-    'The mod "newer" is for version 2 of the mod API, and this app has version 1.',
+    "The mod “newer” is for version 2 of the mod API, and this app has version 1.",
   );
   const broken = (app: Hyperspanner) => {
     cards("bash")(app);
     throw new Error("no luck");
   };
-  expect(() => loadMod({ name: "broken", api: 1 }, broken)).toThrow('The mod "broken" could not start: no luck');
+  expect(() => loadMod({ name: "broken", api: 1 }, broken)).toThrow("The mod “broken” could not start: no luck");
   const asynchronous = (async () => {}) as unknown as Entry;
-  expect(() => loadMod({ name: "async", api: 1 }, asynchronous)).toThrow('The mod "async" could not start: its entry');
+  expect(() => loadMod({ name: "async", api: 1 }, asynchronous)).toThrow("The mod “async” could not start: its entry");
+  type Untyped = Record<keyof Hyperspanner, (value: object) => void>;
+  const untyped = (add: (app: Untyped) => void) => () => loadMod({ name: "untyped", api: 1 }, add as unknown as Entry);
+  expect(untyped((app) => app.addToolCard({ tools: "bash", Card }))).toThrow(
+    "start: the `tool` of a card is not a text",
+  );
+  expect(untyped((app) => app.addPanel({ id: "a", title: {} }))).toThrow("start: the `title` of a panel is not a text");
+  const panel = { id: "a", title: "A", Panel: Card };
+  expect(untyped((app) => [app.addPanel(panel), app.addPanel(panel)])).toThrow('two panels with the ID "a"');
   expect(modOf("bash")).toBeUndefined();
+});
+
+test("a mod that loads again keeps its place", () => {
+  const load = (folder: string) => loadMod({ name: folder, api: 1 }, cards("bash"), folder);
+  const removes = [load("b"), load("a")];
+  expect(modOf("bash")).toBe("b");
+  removes[1]?.();
+  removes[1] = load("a");
+  expect(modOf("bash")).toBe("b");
+  for (const remove of removes) remove();
 });
 
 test("the cleanup function runs once the mod is removed, and the mod can add nothing after that", () => {

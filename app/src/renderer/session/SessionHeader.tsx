@@ -1,4 +1,5 @@
 import type { Session } from "../../shared/api.ts";
+import { PanelButton } from "../panel/PanelButton.tsx";
 import { sessionStatus, sessionTitle } from "../sessions/names.ts";
 import { SessionMenu } from "./SessionMenu.tsx";
 
@@ -12,6 +13,7 @@ export function SessionHeader({ session }: { session: Session }) {
       <span className="chat-status" role="status">
         {sessionStatus(session)}
       </span>
+      <PanelButton />
       <SessionMenu session={session} />
     </header>
   );

@@ -75,9 +75,13 @@ else {
     } catch (e) {
       problem = (e as Error).message;
     }
-    servePage(async (ref) => {
+    const machine = () => {
       if (!client) throw new Error("No machine is set up");
-      return client.picture(ref);
+      return client;
+    };
+    servePage({
+      picture: async (ref) => machine().picture(ref),
+      modCode: async (mod, hash) => machine().modCode(mod, hash),
     });
     serve(client, { state: "no-machine", file, problem });
     if (client?.outbox.unreadable)

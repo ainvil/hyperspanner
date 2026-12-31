@@ -1,13 +1,6 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
-import react from "@vitejs/plugin-react";
-import { build, type PreviewServer, preview } from "vite";
-import { alias } from "../../electron.vite.config.ts";
 import { test } from "./machine.ts";
-import { send, startSession, status, widths } from "./window.ts";
+import { screenshot, send, startSession, status, widths } from "./window.ts";
 
 const ANSWER = `## What I did
 
@@ -84,14 +77,6 @@ const work = (ms: number) => ({
 
 const card = (page: Page, title: string) =>
   page.locator(".card").filter({ has: page.getByTitle(title, { exact: true }) });
-
-/** Where the tests put screenshots, if the person who runs them asks for some. */
-async function screenshot(page: Page, name: string): Promise<void> {
-  const folder = process.env.SCREENSHOTS;
-  if (!folder) return;
-  mkdirSync(folder, { recursive: true });
-  await page.screenshot({ path: join(folder, `${name}.png`) });
-}
 
 const colours = (page: Page, text: string) =>
   page
@@ -223,38 +208,39 @@ test("all of an output goes on growing while the command runs", async ({ machine
   await expect(page.getByText("first line")).toBeAttached();
 });
 
-test.describe("with a mod whose cards throw", () => {
-  let out: string;
-  let server: PreviewServer;
+test("a mod whose cards throw is named in their place, and the rest of the timeline stays usable", async ({
+  machine,
+}) => {
+  const m = machine(work(1000));
+  m.writeMod("broken", {
+    "mod.json": '{"name": "broken", "api": 1, "entry": "index.tsx"}',
+    "index.tsx": `
+import type { Hyperspanner, ToolItem } from "hyperspanner";
 
-  // Until the app loads mods from a folder, only a page of its own can have one more.
-  test.beforeAll(async () => {
-    out = mkdtempSync(join(tmpdir(), "hs-page-"));
-    const page = { root: join(import.meta.dirname, "broken-mod"), configFile: false, logLevel: "warn" } as const;
-    await build({ ...page, plugins: [react()], resolve: { alias }, build: { outDir: out, emptyOutDir: true } });
-    server = await preview({ ...page, build: { outDir: out }, preview: { host: "127.0.0.1", port: 0 } });
+function Broken(): never {
+  throw new Error("no such colour");
+}
+function BrokenAtFirst({ item }: { item: ToolItem }) {
+  if (item.status !== "done") throw new Error("not done yet");
+  return <p>{item.name} is done</p>;
+}
+export default (app: Hyperspanner) => {
+  app.addToolCard({ tool: "bash", Card: Broken });
+  app.addToolCard({ tool: "read", Card: BrokenAtFirst });
+};`,
   });
-  test.afterAll(async () => {
-    await server.close();
-    rmSync(out, { recursive: true });
-  });
-
-  test("shows an error that names the mod, and the rest of the timeline stays usable", async ({ machine }) => {
-    const { port } = server.httpServer.address() as AddressInfo;
-    const page = await machine(work(1000)).open(`http://127.0.0.1:${port}/`);
-    await startSession(page);
-    await send(page, "Make the greeting polite");
-    const errors = page.locator('[data-kind="tool"]').getByText("The mod “broken” could not draw this: no such colour");
-    await expect(errors).toHaveCount(2);
-    await expect(page.getByRole("heading", { name: "What I did" })).toBeVisible();
-    await expect(status(page)).toHaveText("Ready");
-    await screenshot(page, "broken-mod");
-    await card(page, "mcp figma · get_file").getByRole("button").click();
-    await expect(page.getByText("abc123")).toBeVisible();
-    await page.locator(".timeline").evaluate((e) => e.scrollTo(0, 0));
-    await expect(page.getByText("read is done")).toBeVisible(); // its card threw while the call ran
-    await expect(card(page, "Edit src/greet.ts").getByText("// Be polite.")).toBeVisible();
-    await send(page, "Thanks");
-    await expect(page.locator('[data-kind="user"]', { hasText: "Thanks" })).toBeVisible();
-  });
+  const page = await m.open();
+  await startSession(page);
+  await send(page, "Make the greeting polite");
+  const errors = page.locator('[data-kind="tool"]').getByText("The mod “broken” could not draw this: no such colour");
+  await expect(errors).toHaveCount(2);
+  await expect(page.getByRole("heading", { name: "What I did" })).toBeVisible();
+  await expect(status(page)).toHaveText("Ready");
+  await card(page, "mcp figma · get_file").getByRole("button").click();
+  await expect(page.getByText("abc123")).toBeVisible();
+  await page.locator(".timeline").evaluate((e) => e.scrollTo(0, 0));
+  await expect(page.getByText("read is done")).toBeVisible(); // its card threw while the call ran
+  await expect(card(page, "Edit src/greet.ts").getByText("// Be polite.")).toBeVisible();
+  await send(page, "Thanks");
+  await expect(page.locator('[data-kind="user"]', { hasText: "Thanks" })).toBeVisible();
 });

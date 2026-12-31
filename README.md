@@ -68,6 +68,12 @@ The app cannot answer a question of `ssh`, so `ssh devbox` has to work without a
 
 While you change the window, use `npm run dev --workspace @hyperspanner/app`: it shows each saved change at once.
 
+## Change the app with a mod
+
+A mod is a folder in `~/.config/hyperspanner/mods/` on the machine that runs pi.
+It can add a panel to the right of the chat, and draw the calls of a tool in its own way.
+[Write a mod](app/docs/mods.md) has an example.
+
 ## Run a chat without the runner
 
 The chat host needs Node 24 or newer, and `pi` on the `PATH`.

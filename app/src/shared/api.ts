@@ -17,6 +17,12 @@ export type Session = {
   phase: string | null;
 };
 
+/**
+ * A mod in the runner's list. `id`: its folder's name. `hash`: names the last build that worked, and `error` says why
+ * there is none of the files as they are now.
+ */
+export type Mod = { id: string; name: string; api: number; hash: string | null; error: string | null };
+
 export type Connection =
   | { state: "connecting"; error: string | null } // `error`: why the last try failed
   | { state: "connected" }
@@ -51,6 +57,7 @@ export type HostRecord =
 export type AppEvent =
   | { type: "connection"; connection: Connection }
   | { type: "sessions"; sessions: Session[] }
+  | { type: "mods"; mods: Mod[] }
   | { type: "messages"; messages: Message[] }
   | { type: "unreachable"; session: string; error: string }
   | { type: "host"; session: string; rec: HostRecord };

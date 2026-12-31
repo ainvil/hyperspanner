@@ -1,5 +1,7 @@
 // What the tests do and see in the app's window.
 
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
 
 export async function startSession(page: Page, folder = "~/project"): Promise<void> {
@@ -59,4 +61,12 @@ export async function timeline(page: Page): Promise<string[]> {
 
 export async function expectTimeline(page: Page, items: string[], timeout?: number): Promise<void> {
   await expect.poll(() => timeline(page), { timeout }).toEqual(items);
+}
+
+/** Where the tests put screenshots, if the person who runs them asks for some. */
+export async function screenshot(page: Page, name: string): Promise<void> {
+  const folder = process.env.SCREENSHOTS;
+  if (!folder) return;
+  mkdirSync(folder, { recursive: true });
+  await page.screenshot({ path: join(folder, `${name}.png`) });
 }

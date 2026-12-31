@@ -50,7 +50,7 @@ pre {
 
 .app {
   display: grid;
-  grid-template-columns: 250px minmax(0, 1fr);
+  grid-template-columns: 250px minmax(0, 1fr) auto;
   height: 100vh;
 }
 
@@ -104,6 +104,30 @@ pre {
   color: var(--quiet);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.mod-problem {
+  padding: 6px 12px 6px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.mod-problem-head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  color: var(--amber);
+}
+
+.mod-problem-head p {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mod-problem .code {
+  max-height: 30vh;
+  margin: 6px 8px 6px 0;
+  overflow: auto;
 }
 
 .toasts {
