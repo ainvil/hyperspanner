@@ -31,3 +31,38 @@ jobs:
 
       - name: Test
         run: go test ./... -count=1
+
+  node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      REAL_PI: ${{ github.workspace }}/host/tests/real-pi/node_modules
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            host/tests/real-pi/package-lock.json
+
+      - name: Install
+        run: npm ci --ignore-scripts
+
+      - name: Lint and format
+        run: npm run lint
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Install the real Pi for the tests
+        run: npm ci --ignore-scripts --prefix host/tests/real-pi
+
+      - name: Test
+        run: npm test
+        env:
+          PI_BIN: ${{ env.REAL_PI }}/.bin/pi
+          PI_SUBAGENTS: ${{ env.REAL_PI }}/@tintinweb/pi-subagents
+          PI_PROCESSES: ${{ env.REAL_PI }}/@aliou/pi-processes
