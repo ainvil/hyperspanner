@@ -5,6 +5,7 @@ import { PI_TOOLS } from "./providers/pi/tools.ts";
 import type { ToolDetail } from "./timeline.ts";
 
 export const ARGS_LIMIT = 4 * 1024;
+export const CONTENT_LIMIT = 16 * 1024;
 
 type Rec = Record<string, any>;
 
@@ -97,7 +98,13 @@ export function presentTool(name: string, args: unknown, cwd: string): Presented
       const content = str(a.content);
       return {
         title: `Write ${rel(path)}`,
-        detail: { type: "write", path, ...(content !== undefined ? { bytes: Buffer.byteLength(content) } : {}) },
+        detail: {
+          type: "write",
+          path,
+          ...(content !== undefined
+            ? { bytes: Buffer.byteLength(content), content: content.slice(0, CONTENT_LIMIT) }
+            : {}),
+        },
       };
     }
     case "search": {
