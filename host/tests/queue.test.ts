@@ -153,8 +153,9 @@ test("remove, edit, move (pi): × drops a follow-up, a click takes it back with 
     await c.req("queue_remove", { message: drop });
     await c.waitFor((x) => x.state.queue.followUp.length === 2, 2000, "removed");
     assert.deepEqual(c.state.queue.followUp, ["fu keep", "fu edit"]);
-    const back = await c.req("queue_edit", { message: edit });
-    assert.deepEqual(back, { text: "fu edit", images: [shot] });
+    assert.deepEqual(c.state.queue.followUpImages, [0, 1]);
+    await c.req("queue_edit", { message: edit });
+    assert.deepEqual([c.state.editorText, c.state.editorImages], ["fu edit", [shot]]);
     await c.waitFor((x) => x.state.queue.followUp.length === 1, 2000, "edited out");
     await c.req("queue_move", { message: keep, to: "steer" });
     await c.waitFor((x) => x.state.queue.followUp.length === 0, 2000, "moved out of the follow-ups");
@@ -215,7 +216,9 @@ test("steer edit and move (pi): a click takes a steer back with its image, ⇄ m
     await c.req("send", { text: "steer move" });
     await c.waitFor((x) => x.state.queue.steering.length === 3, 2000, "three steers");
     const [, edit, move] = c.state.queue.steeringIds;
-    assert.deepEqual(await c.req("queue_edit", { message: edit }), { text: "steer edit", images: [shot] });
+    assert.deepEqual(c.state.queue.steeringImages, [0, 1, 0]);
+    await c.req("queue_edit", { message: edit });
+    assert.deepEqual([c.state.editorText, c.state.editorImages], ["steer edit", [shot]]);
     await c.waitFor((x) => x.state.queue.steering.length === 2, 2000, "edited out");
     await c.req("queue_move", { message: move, to: "followUp" });
     await c.waitFor(
@@ -247,8 +250,8 @@ test("reconnect (pi): a client that connects mid-run sees the held follow-ups in
     await d.waitFor((x) => x.state.queue?.followUp?.length === 1, 2000, "snapshot has it");
     assert.deepEqual(d.state.queue.followUp, ["fu held"]);
     assert.deepEqual(d.state.queue.followUpRemovable, [true]);
-    const { restored } = await d.req("abort");
-    assert.deepEqual(restored, ["fu held"]);
+    await d.req("abort");
+    assert.equal(d.state.editorText, "fu held");
     h.client = d;
     h.artifact("queue-reconnect");
   } finally {
@@ -266,9 +269,12 @@ for (const end of ["reload", "exit"] as const) {
       await c.req("send", { text: end === "reload" ? "long build" : "crash soon" });
       await c.waitFor((x) => x.state.phase === "working", 5000, "working");
       await c.req("send", { text: "steer kept" });
-      await c.req("send", { text: "fu kept", mode: "followUp" });
+      const shot = join(h.cwd, "shot.png");
+      writeFileSync(shot, png(8, 8));
+      await c.req("send", { text: "", images: [shot], mode: "steer" });
+      await c.req("send", { text: "fu kept", images: [shot], mode: "followUp" });
       await c.waitFor(
-        (x) => x.state.queue.steering.length === 1 && x.state.queue.followUp.length === 1,
+        (x) => x.state.queue.steering.length === 2 && x.state.queue.followUp.length === 1,
         2000,
         "both lanes",
       );
@@ -280,6 +286,7 @@ for (const end of ["reload", "exit"] as const) {
       }
       assert.deepEqual(c.state.queue, { steering: [], followUp: [] });
       assert.equal(c.state.editorText, "steer kept\n\nfu kept", "both back in the composer, steer first");
+      assert.deepEqual(c.state.editorImages, [shot, shot], "with their images, also of the one without a text");
       assert.ok(!prompts(h).some((p) => p.message === "fu kept"), "the follow-up was not sent");
       h.artifact(`queue-gone-${end}`);
     } finally {

@@ -17,19 +17,33 @@ export type Session = {
   title: string | null;
   phase: string | null;
   file: string | null;
+  /** A question of one of pi's extensions waits for an answer. */
+  asks: boolean;
 };
+
+/**
+ * A mod in the runner's list. `id`: its folder's name. `hash`: names the last build that worked, and `error` says why
+ * there is none of the files as they are now.
+ */
+export type Mod = { id: string; name: string; api: number; hash: string | null; error: string | null };
 
 export type Connection =
   | { state: "connecting"; error: string | null } // `error`: why the last try failed
   | { state: "connected" }
   | { state: "no-machine"; file: string; problem: string } // the settings file that has to name it, and what is wrong
-  | { state: "wrong-version"; runner: number; app: number };
+  | { state: "wrong-version"; runner: number; app: number; install: string }; // `install`: the command that updates both
 
 /**
  * A message that has no good answer yet. The app sends a `waiting` one by itself.
  * `unknown`: its chat host ended before it answered, so the message may not have arrived.
  */
-export type Message = { id: string; session: string; text: string } & MessageState;
+export type Message = Content & { id: string; session: string } & MessageState;
+/** `followUp`: pi gets it after the run. Without it, the message steers the run, or starts one. */
+export type Content = { text: string; followUp?: boolean; pictures?: Picture[] };
+/** A picture of a message: a file of the app's outbox, or an attachment that the host has already, by its path there. */
+export type Picture = { file: string } | { path: string };
+/** A picture that the window adds to a message. */
+export type NewPicture = { type: string; bytes: Uint8Array } | { path: string };
 export type MessageState = { state: "waiting" } | { state: "unknown" } | { state: "failed"; error: string };
 
 export type SessionOp = "start" | "open" | "close" | "remove";
@@ -47,6 +61,7 @@ export type HostRecord =
 export type AppEvent =
   | { type: "connection"; connection: Connection }
   | { type: "sessions"; sessions: Session[] }
+  | { type: "mods"; mods: Mod[] }
   | { type: "messages"; messages: Message[] }
   | { type: "unreachable"; session: string; error: string }
   | { type: "host"; session: string; rec: HostRecord };
@@ -70,7 +85,7 @@ export type Api = {
   closeSavedSessions(): Promise<void>;
   /** Any operation of the session's host but `send`. It fails if the connection ends. */
   hostOp(session: string, op: string, args?: Record<string, unknown>): Promise<unknown>;
-  send(session: string, text: string): Promise<void>;
+  send(session: string, message: { text: string; followUp?: boolean; pictures?: NewPicture[] }): Promise<void>;
   /** Sends a failed or unknown message as a new one. */
   sendAgain(message: string): Promise<void>;
   discard(message: string): Promise<void>;

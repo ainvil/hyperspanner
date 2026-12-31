@@ -22,11 +22,12 @@ const hostWriteTimeout = 10 * time.Second
 // client is one connected program: an app, through the command connect.
 type client struct {
 	r       *Runner
-	changed chan struct{} // the list of sessions has changed
+	changed chan struct{} // the list of sessions or of mods has changed
 
-	writing sync.Mutex // guards conn's output and sent
-	conn    net.Conn
-	sent    int // the version of the list that the client has
+	writing  sync.Mutex // guards conn's output, sent and sentMods
+	conn     net.Conn
+	sent     int // the version of the list of sessions that the client has
+	sentMods int // the same for the mods
 
 	attaching sync.Mutex // held by attach and detach
 
@@ -51,6 +52,9 @@ type request struct {
 	File    string          `json:"file"`
 	Query   string          `json:"query"`
 	Refresh bool            `json:"refresh"`
+	Mod     string          `json:"mod"`
+	Hash    string          `json:"hash"`
+	Offset  int             `json:"offset"`
 
 	turn turn
 }
@@ -77,13 +81,13 @@ func (r *Runner) serveClient(conn net.Conn) {
 	r.clients[c] = true
 	r.mu.Unlock()
 	r.refresh() // nothing did while no client was connected
-	c.sendList()
+	c.sendLists()
 	done := make(chan struct{})
 	go func() {
 		for {
 			select {
 			case <-c.changed:
-				c.sendList()
+				c.sendLists()
 			case <-done:
 				return
 			}
@@ -149,7 +153,7 @@ func (c *client) request(q request) {
 	}
 	// As with a host, the client has an operation's effects before its answer.
 	c.r.refresh()
-	c.sendList()
+	c.sendLists()
 	c.send(record(res))
 }
 
@@ -163,6 +167,9 @@ func (c *client) do(q request) (any, error) {
 		defer close(q.turn.done)
 		c.closeSaved()
 		return struct{}{}, nil
+	case "mod_code":
+		code, bytes, err := c.r.mods.piece(q.Mod, q.Hash, q.Offset)
+		return map[string]any{"code": code, "bytes": bytes}, err
 	}
 	return struct{}{}, c.doWithSession(q)
 }
@@ -199,8 +206,8 @@ func (c *client) send(line []byte) {
 	c.conn.Write(line)
 }
 
-// sendList sends the newest list, unless the client has it.
-func (c *client) sendList() {
+// sendLists sends the newest lists of sessions and mods, unless the client has them.
+func (c *client) sendLists() {
 	c.writing.Lock()
 	defer c.writing.Unlock()
 	c.r.mu.Lock()
@@ -208,6 +215,13 @@ func (c *client) sendList() {
 	c.r.mu.Unlock()
 	if version != c.sent {
 		c.sent = version
+		c.conn.Write(list)
+	}
+	c.r.mods.mu.Lock()
+	list, version = c.r.mods.list, c.r.mods.version
+	c.r.mods.mu.Unlock()
+	if version != c.sentMods {
+		c.sentMods = version
 		c.conn.Write(list)
 	}
 }

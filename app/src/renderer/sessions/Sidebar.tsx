@@ -30,6 +30,7 @@ function SessionRow({ session, selected }: { session: Session; selected: boolean
         className="session"
         aria-current={selected || undefined}
         data-phase={session.running ? session.phase : "stopped"}
+        data-asks={session.asks || undefined}
         onClick={() => select(session.id)}
       >
         <span className="session-title">{sessionTitle(session)}</span>

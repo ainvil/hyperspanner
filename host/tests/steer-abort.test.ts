@@ -57,10 +57,10 @@ test("abort mid-tool with a queue: clear_queue then abort, the steer then the he
       2000,
       "two queued",
     );
-    const { restored } = await c.req("abort");
-    assert.deepEqual(
-      restored,
-      ["quick: and use verbose output", "quick: then run the tests"],
+    await c.req("abort");
+    assert.equal(
+      c.state.editorText,
+      "quick: and use verbose output\n\nquick: then run the tests",
       "Pi's steers first, then the host's held follow-up",
     );
     await c.waitFor(idle, 5000, "idle after abort");
@@ -145,8 +145,8 @@ test("abort with a sender's envelope in Pi's queue: the text goes back to the co
     await c.req("send", { text: '<hc from="t7 review">Two bugs in x.rs</hc>', mode: "steer" });
     await c.waitFor((x) => x.state.queue.steering.length === 1, 2000, "queue strip");
     assert.deepEqual([c.state.queue.steering, c.state.queue.steeringFrom], [["Two bugs in x.rs"], ["t7 review"]]);
-    const { restored } = await c.req("abort");
-    assert.deepEqual(restored, ["Two bugs in x.rs"]);
+    await c.req("abort");
+    assert.equal(c.state.editorText, "Two bugs in x.rs");
     await c.waitFor(idle, 5000, "idle after abort");
     assert.deepEqual(c.state.queue, { steering: [], followUp: [] });
     h.artifact("abort-report");
@@ -185,7 +185,8 @@ test("abort before Pi echoes a held follow-up it was sent: the echo confirms the
       10_000,
       "the follow-up sent",
     );
-    assert.deepEqual(await c.req("abort"), { restored: [] });
+    await c.req("abort");
+    assert.equal(c.state.editorText, null);
     await c.waitFor(
       (x) => idle(x) && x.items.some((i) => i.kind === "assistant" && i.text === "Followed up." && !i.streaming),
       10_000,

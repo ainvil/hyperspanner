@@ -5,6 +5,7 @@ import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import type { Chat, ClientState, Patch, Sink } from "./chat.ts";
 import { deltaKind, makeDelta } from "./delta.ts";
+import type { ForComposer } from "./editortext.ts";
 import { LineFramer, MAX_RECORD_BYTES } from "./framing.ts";
 import { pidAlive } from "./registry.ts";
 import type { WireItem } from "./timeline.ts";
@@ -53,8 +54,8 @@ class Client {
   ready = false;
   /** The chat view's own id (hello `view`), the same when it reconnects. A client that isn't a chat view sends none, and gets one for this connection. */
   view: string = randomUUID();
-  /** The `editorText` that this client has. */
-  private editorText: string | null = null;
+  /** What this client has for its composer, as JSON. */
+  private forComposer = "";
   /** The client asked for deltas (hello `deltas: true`). */
   deltas = false;
   /** Streaming items as this client last got them, to diff against. Cleared on every snapshot. */
@@ -62,16 +63,17 @@ class Client {
   constructor(socket: Socket) {
     this.socket = socket;
   }
-  snapshot(snap: ReturnType<Chat["snapshotData"]>, editorText: string | null): void {
+  snapshot(snap: ReturnType<Chat["snapshotData"]>, forComposer: ForComposer): void {
     this.sent.clear();
-    this.editorText = editorText;
-    const state: ClientState = { ...snap.state, editorText };
+    this.forComposer = JSON.stringify(forComposer);
+    const state: ClientState = { ...snap.state, ...forComposer };
     this.send({ t: "snapshot", seq: ++this.seq, ...snap, state });
   }
-  patch(p: Patch, editorText: string | null): void {
-    const state: Partial<ClientState> = editorText === this.editorText ? p.state : { ...p.state, editorText };
-    this.editorText = editorText;
-    // Another client's `editorText` changed, and nothing else.
+  patch(p: Patch, forComposer: ForComposer): void {
+    const json = JSON.stringify(forComposer);
+    const state: Partial<ClientState> = json === this.forComposer ? p.state : { ...p.state, ...forComposer };
+    this.forComposer = json;
+    // What another client has for its composer changed, and nothing else.
     if (!Object.keys(state).length && !p.upsert.length && !p.remove.length) return;
     this.send({
       t: "patch",
@@ -214,16 +216,16 @@ export class ChatServer implements Sink {
   }
 
   private sendSnapshot(client: Client): void {
-    client.snapshot(this.chat.snapshotData(), this.chat.editorTextFor(client.view));
+    client.snapshot(this.chat.snapshotData(), this.chat.forComposer(client.view));
   }
 
   // Sink
   patch(p: Patch): void {
-    for (const c of this.clients) c.patch(p, this.chat.editorTextFor(c.view));
+    for (const c of this.clients) c.patch(p, this.chat.forComposer(c.view));
   }
   snapshot(): void {
     const snap = this.chat.snapshotData();
-    for (const c of this.clients) c.snapshot(snap, this.chat.editorTextFor(c.view));
+    for (const c of this.clients) c.snapshot(snap, this.chat.forComposer(c.view));
   }
   toast(level: "info" | "warning" | "error", text: string): void {
     for (const c of this.clients) c.send({ t: "toast", level, text });

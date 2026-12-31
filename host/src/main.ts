@@ -99,6 +99,7 @@ async function serve(a: Args): Promise<void> {
           ? titleOf(saved.name, saved.firstMessage)
           : null,
     phase: null,
+    asks: false,
     lastMessageAt: 0,
   };
   // Only the chat's claim holder writes the registry: none after the claim is released.
@@ -141,11 +142,12 @@ async function serve(a: Args): Promise<void> {
   const saveChat = () => {
     // Not on the way out: a run that the host's end cuts off stays in the registry, for the next host.
     if (shuttingDown) return;
-    const { phase, historyPending } = chat.state;
+    const { phase, historyPending, dialog } = chat.state;
     // Until the session is in the timeline, and if it can't be opened, the title that the chat's last host knew stays.
     const unknown = historyPending || phase === "starting" || phase === "conflict" || phase === "error";
     const title = unknown ? entry.title : chat.chatTitle();
-    if (phase !== entry.phase || title !== entry.title) save({ phase, title });
+    const asks = dialog !== null;
+    if (phase !== entry.phase || title !== entry.title || asks !== entry.asks) save({ phase, title, asks });
   };
   chat.sinks.push({ patch: saveChat, snapshot: saveChat, toast: () => {}, bye: () => {} });
 

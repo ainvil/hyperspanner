@@ -1,4 +1,6 @@
 import { ConnectionBar } from "./ConnectionBar.tsx";
+import { ModProblems } from "./ModProblems.tsx";
+import { Panels } from "./panel/Panels.tsx";
 import { SessionView } from "./session/SessionView.tsx";
 import { Sidebar } from "./sessions/Sidebar.tsx";
 import { useApp } from "./store.ts";
@@ -23,8 +25,9 @@ export function App() {
       <Setup title="The app and the runner have different versions">
         <p>
           The runner on the machine speaks version {connection.runner} of the protocol, and this app speaks version{" "}
-          {connection.app}. Install the same release of both, then open the app again.
+          {connection.app}. Run this in a terminal to install the newest version of both.
         </p>
+        <pre>{connection.install}</pre>
       </Setup>
     );
   return (
@@ -32,8 +35,10 @@ export function App() {
       <Sidebar />
       <main className="main">
         <ConnectionBar connection={connection} />
+        <ModProblems />
         {session ? <SessionView key={session.id} session={session} /> : <Nothing />}
       </main>
+      <Panels />
       <Toasts />
     </div>
   );

@@ -25,6 +25,7 @@ type hostFile struct {
 	Socket string  `json:"socket"`
 	Title  *string `json:"title"`
 	Phase  *string `json:"phase"`
+	Asks   bool    `json:"asks"`
 	// The agent's own file of the session.
 	// It changes if the agent goes on in another one.
 	SessionFile *string `json:"sessionFile"`

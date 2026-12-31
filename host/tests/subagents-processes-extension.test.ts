@@ -164,6 +164,7 @@ function registryOf(t: TestContext) {
       agentVersion: null,
       title: null,
       phase: null,
+      asks: false,
       lastMessageAt,
     });
   return { env: { PI_CHAT_ID: "c-a", PI_CHAT_STATE_DIR: stateDir }, personSentAt };

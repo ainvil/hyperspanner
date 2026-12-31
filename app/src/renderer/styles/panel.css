@@ -1,0 +1,134 @@
+.panels {
+  position: relative;
+  /* The chat stays wide enough to read. */
+  width: min(var(--panels), 100vw - 250px - 380px);
+  min-height: 0;
+  background: var(--canvas);
+  border-left: 1px solid var(--line);
+}
+
+/* There is no room for both then, so the panel lies over the chat. */
+@media (max-width: 850px) {
+  .panels {
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: min(var(--panels), 100vw - 250px);
+    box-shadow: 0 0 24px rgb(9 14 20 / 25%);
+  }
+}
+
+.panels-edge {
+  position: absolute;
+  inset: 0 auto 0 -4px;
+  z-index: 1;
+  width: 7px;
+  cursor: col-resize;
+  outline: none;
+}
+
+.panels-edge::before {
+  position: absolute;
+  inset: 0 2px;
+  content: "";
+}
+
+.panels-edge:is(:hover, :active, :focus-visible)::before {
+  background: var(--petrol);
+}
+
+.panels-tabs {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.panels-head {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-height: 62px; /* as high as the header of a chat */
+  padding: 0 8px 0 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.panels-list {
+  display: flex;
+  align-self: end;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+/* The bar below a tab says which one shows, as the bar at the left does for the state of a session. */
+.panels-tab {
+  position: relative;
+  flex: none;
+  max-width: 24ch;
+  padding: 10px;
+  overflow: hidden;
+  font: inherit;
+  color: var(--quiet);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  outline-offset: -3px;
+}
+
+.panels-tab:hover,
+.panels-tab[data-active] {
+  color: var(--ink);
+}
+
+.panels-tab[data-active]::after {
+  position: absolute;
+  inset: auto 10px 0;
+  height: 3px;
+  content: "";
+  background: var(--petrol);
+  border-radius: 2px 2px 0 0;
+}
+
+.panels-body {
+  flex: 1;
+  min-height: 0;
+  padding: 14px 16px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  outline-offset: -2px;
+}
+
+.panel-button {
+  display: grid;
+  padding: 6px 8px;
+  color: var(--quiet);
+}
+
+/* What a mod draws with plain elements looks like the app. A class of the mod's own wins over these. */
+:where(.panels-body) :is(h2, h3, p, ul, ol, table) {
+  margin: 0 0 8px;
+}
+
+:where(.panels-body) :is(h2, h3) {
+  font-size: 1em;
+  font-weight: 600;
+}
+
+:where(.panels-body) :is(ul, ol) {
+  padding-left: 1.4em;
+}
+
+:where(.panels-body) :is(button, input, select, textarea):where(:not([class], [type="checkbox"], [type="radio"])) {
+  padding: 5px 12px;
+  font: inherit;
+  color: inherit;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+
+:where(.panels-body) button:where(:not([class], :disabled):hover) {
+  border-color: var(--quiet);
+}

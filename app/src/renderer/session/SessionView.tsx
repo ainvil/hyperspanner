@@ -4,9 +4,12 @@ import { report, useChat } from "../store.ts";
 import { Timeline } from "../timeline/Timeline.tsx";
 import { Composer } from "./Composer.tsx";
 import { InUse } from "./InUse.tsx";
+import { Question } from "./Question.tsx";
 import { Queue } from "./Queue.tsx";
 import { SessionHeader } from "./SessionHeader.tsx";
+import { StatusLine } from "./StatusLine.tsx";
 import { OtherVersion, Stopped } from "./Stopped.tsx";
+import { Widgets } from "./Widgets.tsx";
 
 export function SessionView({ session }: { session: Session }) {
   const chat = useChat(session.id);
@@ -42,7 +45,8 @@ export function SessionView({ session }: { session: Session }) {
                   {error}
                 </p>
               )}
-              <Queue queue={chat.state?.queue} />
+              <Question session={session.id} />
+              <Queue session={session.id} queue={chat.state?.queue} />
               {conflict ? (
                 <InUse
                   session={session.id}
@@ -52,7 +56,12 @@ export function SessionView({ session }: { session: Session }) {
                   onCheck={() => void check()}
                 />
               ) : (
-                <Composer session={session.id} />
+                <>
+                  <Widgets widgets={chat.state?.widgets} placement="aboveEditor" />
+                  <Composer session={session} />
+                  <Widgets widgets={chat.state?.widgets} placement="belowEditor" />
+                  <StatusLine session={session.id} />
+                </>
               )}
             </>
           ) : (

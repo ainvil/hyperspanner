@@ -358,3 +358,9 @@ export async function loadExtension(
   });
   return { handlers, events };
 }
+
+/** Random whole numbers below n, the same ones in each run. */
+export function dice(seed: number): (n: number) => number {
+  let x = seed * 7919;
+  return (n) => (x = (x * 48_271) % 2_147_483_647) % n;
+}

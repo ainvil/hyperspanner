@@ -1,8 +1,8 @@
 import { join } from "node:path";
-import { app, BrowserWindow, dialog, ipcMain } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import type { Api, AppEvent, Connection } from "../shared/api.ts";
 import { Client } from "./client.ts";
-import { ProcessLink } from "./link.ts";
+import { type LinkEvents, ProcessLink } from "./link.ts";
 import { PAGE, registerPageScheme, servePage } from "./page.ts";
 import { connectCommand } from "./settings.ts";
 
@@ -20,8 +20,12 @@ function openWindow(): void {
   window.on("closed", () => {
     window = null;
   });
-  // The window shows the app's own page only.
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  // The window shows the app's own page only. A link in an answer opens in the browser.
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^(https?|mailto):/i.test(url))
+      shell.openExternal(url).catch((e) => dialog.showErrorBox("The link did not open", e.message));
+    return { action: "deny" };
+  });
   window.webContents.on("will-navigate", (e) => e.preventDefault());
   void window.loadURL(PAGE);
 }
@@ -44,7 +48,7 @@ function serve(client: Client | null, notConnected: Connection): void {
     savedSessions: (query, refresh) => need().savedSessions(query, refresh),
     closeSavedSessions: () => need().closeSavedSessions(),
     hostOp: (session, op, args) => need().hostOp(session, op, args),
-    send: (session, text) => need().send(session, text),
+    send: (session, message) => need().send(session, message),
     sendAgain: (message) => need().sendAgain(message),
     discard: (message) => need().discard(message),
   };
@@ -62,17 +66,25 @@ else {
     window.focus();
   });
   void app.whenReady().then(() => {
-    servePage();
     const folder = app.getPath("userData");
     const file = join(folder, "settings.json");
     let client: Client | null = null;
     let problem = "";
     try {
       const command = connectCommand(file);
-      client = new Client(join(folder, "outbox.json"), (events) => new ProcessLink(command, events), emit);
+      const link = (events: LinkEvents) => new ProcessLink(command, events);
+      client = new Client(join(folder, "outbox.json"), link, emit, command.install);
     } catch (e) {
       problem = (e as Error).message;
     }
+    const machine = () => {
+      if (!client) throw new Error("No machine is set up");
+      return client;
+    };
+    servePage({
+      picture: async (ref) => machine().picture(ref),
+      modCode: async (mod, hash) => machine().modCode(mod, hash),
+    });
     serve(client, { state: "no-machine", file, problem });
     if (client?.outbox.unreadable)
       dialog.showErrorBox(

@@ -1,7 +1,9 @@
 // The text for the composer (`editorText`, protocol.md "Text for the composer"): which chat view gets which text.
 
-/** Text that goes back to the composer, and the chat view whose message it was (null: no view's). */
-export type Returned = { text: string; view: string | null };
+/** What goes back to the composer: a text with the paths of its images, and the chat view whose message it was (null: no view's). */
+export type Returned = { text: string; images?: string[]; view: string | null };
+/** What a view has to put into its composer. `editorText` is null if no text waits. */
+export type ForComposer = { editorText: string | null; editorImages: string[] };
 
 /**
  * Each text goes to one chat view, and stays there until the view confirms it or is no longer connected.
@@ -44,7 +46,8 @@ export class EditorTexts {
   }
 
   add(texts: Returned[]): void {
-    this.texts.push(...texts.filter((t) => t.text).map((t) => ({ text: t.text, view: t.view ?? this.current() })));
+    const some = texts.filter((t) => t.text || t.images?.length);
+    this.texts.push(...some.map((t) => ({ ...t, view: t.view ?? this.current() })));
     this.reassign();
   }
 
@@ -64,15 +67,10 @@ export class EditorTexts {
     this.texts = [];
   }
 
-  /** The view's `editorText`. */
-  for(view: string): string | null {
+  for(view: string): ForComposer {
     const mine = this.texts.filter((t) => t.view === view);
-    return mine.length ? mine.map((t) => t.text).join("\n\n") : null;
-  }
-
-  /** The view that gets a text which came from `view` now. */
-  recipient(view: string | null): string | null {
-    return view !== null && this.links.has(view) ? view : this.current();
+    const texts = mine.map((t) => t.text).filter(Boolean);
+    return { editorText: texts.join("\n\n") || null, editorImages: mine.flatMap((t) => t.images ?? []) };
   }
 
   private current(): string | null {
@@ -83,7 +81,7 @@ export class EditorTexts {
   private reassign(): void {
     if (!this.views.length) return;
     const here = (t: Returned) => t.view !== null && this.links.has(t.view);
-    const moved = this.texts.filter((t) => !here(t)).map((t) => ({ text: t.text, view: this.current() }));
+    const moved = this.texts.filter((t) => !here(t)).map((t) => ({ ...t, view: this.current() }));
     if (moved.length) this.texts = [...this.texts.filter(here), ...moved];
   }
 }
