@@ -1,0 +1,21 @@
+{
+  "name": "@hyperspanner/host",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Runs pi for one session, and keeps its timeline and queue",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=4 --test-timeout=120000 --import ./tests/end-leftovers.ts 'tests/*.test.ts'",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "minimatch": "^11.0.31",
+    "proper-lockfile": "^4.1.2"
+  },
+  "devDependencies": {
+    "@types/proper-lockfile": "^4.1.4"
+  }
+}
