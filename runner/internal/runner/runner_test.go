@@ -304,7 +304,7 @@ func (a *app) attach(session string) map[string]any {
 	a.mu.Lock()
 	a.hosts[session] = nil
 	a.mu.Unlock()
-	a.toHost(session, map[string]any{"t": "hello", "v": 1})
+	a.toHost(session, map[string]any{"t": "hello", "v": 2})
 	a.s.eventually("the snapshot of "+session, func() bool { return len(a.fromHost(session)) >= 2 })
 	return a.fromHost(session)[0]
 }

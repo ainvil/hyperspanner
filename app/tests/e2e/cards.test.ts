@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { test } from "./machine.ts";
-import { screenshot, send, startSession, status } from "./window.ts";
+import { screenshot, send, startSession, status, widths } from "./window.ts";
 
 const ANSWER = `## What I did
 
@@ -165,11 +165,12 @@ test("a long output, a long diff, a thought and a picture", async ({ machine }) 
   await startSession(page);
   await send(page, "Go");
   await expect(page.getByText(">>>>>>>>")).toBeAttached(); // so many levels did not end the window
-  await expect(page.locator(".picture")).toHaveCount(1);
-  // Only now: the status is "Ready" before the run starts too, and the link below is whole only once it ends.
-  await expect(status(page)).toHaveText("Ready");
+  await expect.poll(() => widths(page.locator(".picture img"))).toEqual([1]); // the picture itself, one pixel wide
+  const link = page.getByRole("link", { name: "the docs" });
+  // The address grows with the answer, and its end can show later than the status "Ready".
+  await expect(link).toHaveAttribute("href", "https://example.com/a?b=1&c=2");
   const opened = await m.catchLinks();
-  await page.getByRole("link", { name: "the docs" }).click();
+  await link.click();
   await expect.poll(opened).toEqual(["https://example.com/a?b=1&c=2"]);
   await expect(page.getByRole("link")).toHaveCount(1); // a path leads nowhere yet
 

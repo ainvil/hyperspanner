@@ -12,7 +12,7 @@ export function Tool({ item }: { item: ItemOf<"tool"> }) {
           <card.value.Card item={item} />
         </ErrorBoundary>
       )}
-      <Pictures count={item.images?.length ?? 0} sizes={item.imageSizes} />
+      <Pictures item={item} />
     </>
   );
 }

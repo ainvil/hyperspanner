@@ -46,7 +46,7 @@ function serve(client: Client | null, notConnected: Connection): void {
     resync: (session) => need().resync(session),
     sessionOp: (op, session, folder) => need().sessionOp(op, session, folder),
     hostOp: (session, op, args) => need().hostOp(session, op, args),
-    send: (session, text) => need().send(session, text),
+    send: (session, message) => need().send(session, message),
     sendAgain: (message) => need().sendAgain(message),
     discard: (message) => need().discard(message),
   };
@@ -75,9 +75,13 @@ else {
     } catch (e) {
       problem = (e as Error).message;
     }
-    servePage(async (mod, hash) => {
+    const machine = () => {
       if (!client) throw new Error("No machine is set up");
-      return client.modCode(mod, hash);
+      return client;
+    };
+    servePage({
+      picture: async (ref) => machine().picture(ref),
+      modCode: async (mod, hash) => machine().modCode(mod, hash),
     });
     serve(client, { state: "no-machine", file, problem });
     if (client?.outbox.unreadable)

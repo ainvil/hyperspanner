@@ -24,8 +24,8 @@ export function SessionView({ session }: { session: Session }) {
                   {error}
                 </p>
               )}
-              <Queue queue={chat.state?.queue} />
-              <Composer session={session.id} />
+              <Queue session={session.id} queue={chat.state?.queue} />
+              <Composer session={session} />
             </>
           ) : (
             <Stopped session={session} />

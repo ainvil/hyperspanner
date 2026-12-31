@@ -9,7 +9,7 @@ import type { ChatClient } from "../src/client.ts";
 import { EditorTexts } from "../src/editortext.ts";
 import { Messages } from "../src/messages.ts";
 import { PiAdapter } from "../src/providers/pi/adapter.ts";
-import { FAKE_PI, sleep, tempDir, twoViews } from "./harness.ts";
+import { dice, FAKE_PI, sleep, tempDir, twoViews } from "./harness.ts";
 
 const scenario = {
   prompts: [
@@ -104,9 +104,9 @@ test("abort: a client gets its own queued messages back, and the others go to th
     await a.req("send", { text: "steer from a" });
     await a.req("send", { text: "from a", mode: "followUp" });
     await b.req("send", { text: "from b", mode: "followUp" });
-    assert.deepEqual(await b.req("abort"), { restored: ["from b"] });
+    await b.req("abort");
+    assert.equal(b.state.editorText, "from b");
     await a.waitFor((x) => x.state.editorText === "steer from a\n\nfrom a");
-    gotNoText(b);
   });
 });
 
@@ -132,7 +132,12 @@ test("a confirmation that arrives together with new text: the host sends the new
     messages: new Messages(join(cwd, "messages.jsonl")),
   });
   const sent: (string | null)[] = [];
-  chat.sinks.push({ patch: () => sent.push(chat.editorTextFor("view-a")), snapshot() {}, toast() {}, bye() {} });
+  chat.sinks.push({
+    patch: () => sent.push(chat.forComposer("view-a").editorText),
+    snapshot() {},
+    toast() {},
+    bye() {},
+  });
   chat.viewConnected("view-a");
   chat["returnToComposer"]([{ text: "first", view: "view-a" }]);
   chat.flush();
@@ -143,17 +148,12 @@ test("a confirmation that arrives together with new text: the host sends the new
   assert.deepEqual(sent, ["first", "first\n\nsecond", null]);
 });
 
-/** Random whole numbers below n, the same ones in each run (as in tests/view/harness.ts, which loads the stand-in app). */
-function dice(seed: number): (n: number) => number {
-  let x = seed * 7919;
-  return (n) => (x = (x * 48_271) % 2_147_483_647) % n;
-}
-
 test("random orders of connects, requests, returns and confirmations: each text is with one view, none is lost, and each view only gains text at the end", () => {
   for (let seed = 1; seed <= 500; seed++) {
     const pick = dice(seed);
     const views = ["a", "b", "c", "d"].slice(0, 1 + pick(4));
     const t = new EditorTexts();
+    const textOf = (view: string) => t.for(view).editorText;
     const links = new Map<string, number>(views.map((v) => [v, 0]));
     const open = new Set<string>(); // returned, and not confirmed
     let n = 0;
@@ -161,7 +161,7 @@ test("random orders of connects, requests, returns and confirmations: each text 
     for (let i = 0; i < 60; i++) {
       const v = views[pick(views.length)]!;
       const up = links.get(v)! > 0;
-      const before = new Map(views.map((x) => [x, t.for(x)]));
+      const before = new Map(views.map((x) => [x, textOf(x)]));
       const op = ["connect", "disconnect", "ask", "return", "ack"][pick(5)]!;
       steps.push(`${op} ${v}`);
       if (op === "connect") {
@@ -178,22 +178,22 @@ test("random orders of connects, requests, returns and confirmations: each text 
         t.add([{ text, view: from }]);
         if (from && up)
           assert.ok(
-            t.for(from)?.split("\n\n").includes(text),
+            textOf(from)?.split("\n\n").includes(text),
             `seed ${seed}: ${from} is connected, and did not get its own text`,
           );
       } else if (op === "ack" && up) {
-        for (const x of t.for(v)?.split("\n\n") ?? []) open.delete(x);
+        for (const x of textOf(v)?.split("\n\n") ?? []) open.delete(x);
         t.ack(v);
       }
       const why = `seed ${seed}: ${steps.join(", ")}`;
       const connected = views.filter((x) => links.get(x)! > 0);
-      const shown = connected.flatMap((x) => t.for(x)?.split("\n\n") ?? []);
+      const shown = connected.flatMap((x) => textOf(x)?.split("\n\n") ?? []);
       assert.equal(new Set(shown).size, shown.length, `a text is with two views. ${why}`);
       if (connected.length) assert.deepEqual([...shown].sort(), [...open].sort(), `a text is lost. ${why}`);
       for (const x of connected) {
         const had = before.get(x);
         if (had && !(op === "ack" && x === v))
-          assert.ok(t.for(x) === had || t.for(x)?.startsWith(`${had}\n\n`), `${x}'s text changed. ${why}`);
+          assert.ok(textOf(x) === had || textOf(x)?.startsWith(`${had}\n\n`), `${x}'s text changed. ${why}`);
       }
     }
   }
