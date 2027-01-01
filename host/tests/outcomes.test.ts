@@ -261,10 +261,18 @@ test("a message that Pi queues right behind a stop stays in the lane, and the ne
   await chat("stop-then-send", stopThenSend, { ...SCENARIO, clearWithPrompt: true });
 });
 
+/** Answers both dialogs of an "ask" run, which waits for that: the messages sent before stay in Pi's queue until then. */
+async function answerAsk(c: ChatClient) {
+  await c.waitFor((x) => x.state.dialog?.method === "confirm", 5000);
+  await c.req("dialog_answer", { dialog: c.state.dialog!.id, confirmed: true });
+  await c.waitFor((x) => x.state.dialog?.method === "input", 5000);
+  await c.req("dialog_answer", { dialog: c.state.dialog!.id, value: "x" });
+}
+
 test("a message that comes while another one is removed from Pi's queue reaches Pi once, and the removed one is lost", async () => {
   const removeAndSend = (first: string, second: string) => async (h: Host, c: ChatClient) => {
-    await c.req("send", { text: "work" });
-    await c.waitFor(running, 5000);
+    await c.req("send", { text: "ask" });
+    await c.waitFor((x) => !!x.state.dialog, 5000);
     await c.req("send", { text: first, mode: "steer", message: "m1", ...OTHER });
     await c.waitFor((x) => x.state.queue.steering.length === 1, 5000);
     const [removed] = await h.atOnce(() =>
@@ -273,12 +281,13 @@ test("a message that comes while another one is removed from Pi's queue reaches 
         c.req("send", { text: second, mode: "steer", message: "m2", ...OTHER }),
       ]),
     );
+    await answerAsk(c);
     await c.waitFor((x) => idle(x) && ended(h, "m2")(), 5000);
     assert.deepEqual([became(h, "m1"), became(h, "m2")], [["lost"], ["taken", "done"]]);
     assert.equal(removed.status, "fulfilled");
     assert.deepEqual(
       h.items("user").map((i) => i.text),
-      ["work", second],
+      ["ask", second],
     );
   };
   // Pi's answers to the two requests come one by one, or in one packet.
@@ -332,6 +341,26 @@ test("a follow-up in Pi's queue keeps its ID if a message before it is removed",
     await c.waitFor(idle, 5000);
     assert.deepEqual([became(h, "m1"), became(h, "m2")], [["lost"], ["lost"]]);
     assert.deepEqual(shown, followUpIds);
+  });
+});
+
+test("Pi takes a follow-up from its own queue after a message before it was removed: a stop doesn't end it as lost", async () => {
+  await chat("remove-then-take", async (h, c) => {
+    await c.req("send", { text: "crash" });
+    await c.waitFor((x) => x.state.phase === "exited", 5000);
+    await h.atOnce(() =>
+      Promise.all([
+        c.req("send", { text: "ask" }),
+        c.req("send", { text: "long", mode: "followUp", message: "m1", ...OTHER }),
+        c.req("send", { text: "gone", mode: "steer", message: "m2", ...OTHER }),
+      ]),
+    );
+    await c.waitFor((x) => x.state.queue.steering.length === 1 && x.state.queue.followUp.length === 1, 5000);
+    await c.req("queue_remove", { message: c.state.queue.steeringIds[0] });
+    await answerAsk(c);
+    await c.waitFor((x) => running(x) && x.items.some((i) => i.kind === "user" && i.text === "long"), 5000);
+    await c.req("resume");
+    assert.deepEqual([became(h, "m1"), became(h, "m2")], [["taken", "stopped"], ["lost"]]);
   });
 });
 
