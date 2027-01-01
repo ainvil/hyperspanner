@@ -117,14 +117,15 @@ void keepAlive;
 const sleepRaw = (ms) => new Promise((r) => setTimeout(r, ms));
 const scaled = (ms) => Math.max(0, Math.round(ms / SPEED));
 
-// With `-e <file>`, fake-pi loads an extension, as Pi does. The extension hears when a session or a run starts and when
-// a session ends, and it has no UI. Its `ctx.mode` is MODE.
+// With `-e <file>`, fake-pi loads an extension, as Pi does, but only the first one. A chat host's first one is
+// pi-chat-session-change.ts. The extension hears when a session or a run starts and when a session ends. Of Pi's UI, it
+// has only `setStatus`, so its `ctx.hasUI` is false. Its `ctx.mode` is MODE.
 const extension = {};
-// Only real Pi supplies the package that pi-chat-ask-user.ts needs (real-pi.test.ts).
-if (flag("-e") && !flag("-e").endsWith("/pi-chat-ask-user.ts")) {
+if (flag("-e")) {
   const { default: factory } = await import(pathToFileURL(resolve(flag("-e"))).href);
   factory({ on: (name, handler) => void (extension[name] = handler) });
-  for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, quit);
+  // Without these, a signal would end fake-pi before the extension hears that the session ends.
+  if (extension.session_shutdown) for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, quit);
 }
 
 if (replayPath) {
@@ -269,7 +270,15 @@ function runScenario() {
     try {
       extension[type]?.(
         { type, ...event },
-        { hasUI: false, mode: MODE, sessionManager: { getSessionFile: () => S.sessionFile ?? undefined } },
+        {
+          hasUI: false,
+          ui: {
+            setStatus: (statusKey, statusText) =>
+              out({ type: "extension_ui_request", id: `ui-${++S.uiSeq}`, method: "setStatus", statusKey, statusText }),
+          },
+          mode: MODE,
+          sessionManager: { getSessionFile: () => S.sessionFile ?? undefined },
+        },
       );
     } catch (e) {
       out({ type: "extension_error", extensionPath: flag("-e"), event: type, error: e.message });
