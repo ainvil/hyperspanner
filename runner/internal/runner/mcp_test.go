@@ -168,9 +168,7 @@ func TestTools(t *testing.T) {
 	me.refused("not in the list", "read_session", args{"session": "none"})
 
 	me.must("close_session", args{"session": id})
-	if e := a.list()[id]; e.ID != id || e.Open {
-		t.Errorf("after close_session: %+v", e)
-	}
+	s.eventually("the app sees the closed session", func() bool { e := a.list()[id]; return e.ID == id && !e.Open })
 	me.refused("this session is closed", "read_session", args{"session": id})
 	me.refused("this session is closed", "send_message", args{"session": id, "message": "x"})
 	me.refused("this session is closed", "stop_run", args{"session": id})
