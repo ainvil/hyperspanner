@@ -22,7 +22,7 @@ import (
 
 // The steps of the sign-in are in server/docs/protocol.md.
 
-const maxAppName = 100
+const maxName = 100
 
 // attempt is a sign-in on its way through the login provider.
 // The browser keeps it in a cookie, so that calls of the login page cost the server no memory.
@@ -41,7 +41,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	port, err := strconv.Atoi(q.Get("port"))
 	name := strings.Join(strings.Fields(q.Get("name")), " ")
 	challenge, challengeErr := base64.RawURLEncoding.DecodeString(q.Get("code_challenge"))
-	if !validAppName(name) {
+	if !validName(name) {
 		slog.Warn("refused a sign-in", "why", "the app's name is not valid")
 		showPage(w, http.StatusBadRequest, page{
 			Title: "This sign-in cannot start",
@@ -74,9 +74,9 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, p.oauth.AuthCodeURL(a.State, oidc.Nonce(a.Nonce), oauth2.S256ChallengeOption(a.Verifier)), http.StatusSeeOther)
 }
 
-// validAppName refuses what could make a name look like another one, such as marks that turn the direction of text.
-func validAppName(name string) bool {
-	return name != "" && utf8.ValidString(name) && utf8.RuneCountInString(name) <= maxAppName &&
+// validName refuses what could make a name look like another one, such as marks that turn the direction of text.
+func validName(name string) bool {
+	return name != "" && utf8.ValidString(name) && utf8.RuneCountInString(name) <= maxName &&
 		!strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) })
 }
 
@@ -280,5 +280,6 @@ func (s *server) attempt(r *http.Request) (a attempt, ok bool) {
 	if err != nil || json.Unmarshal(value, &a) != nil {
 		return a, false
 	}
-	return a, a.State != ""
+	// The browser could have changed the name since the login page checked it.
+	return a, a.State != "" && validName(a.AppName)
 }

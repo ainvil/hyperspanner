@@ -1,0 +1,228 @@
+// Package wire is what the server and the runner share: the WebSockets between them, and which addresses are safe.
+package wire
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+)
+
+const pingEvery = 5 * time.Second
+
+// CloseRefused is the close code for a token or a key that does not work any more. The reason is the refusal's code.
+const CloseRefused = 4001
+
+// Conn is a WebSocket of the server, on either end.
+// It carries either JSON records, one in each message, or a stream, of which a message holds any part.
+type Conn struct {
+	ws   *websocket.Conn
+	net  *netConn
+	rest io.Reader // of the message that Read is in
+}
+
+// Accept makes a WebSocket of a request, or answers it with an error.
+func Accept(w http.ResponseWriter, r *http.Request) (*Conn, error) {
+	h := &hijacker{ResponseWriter: w}
+	ws, err := websocket.Accept(h, r, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &Conn{ws: ws, net: h.conn}, nil
+}
+
+// hijacker gives the WebSocket library a netConn in place of the request's connection.
+type hijacker struct {
+	http.ResponseWriter
+	conn *netConn
+}
+
+func (h *hijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, buffered, err := http.NewResponseController(h.ResponseWriter).Hijack()
+	if err != nil {
+		return nil, nil, err
+	}
+	h.conn = newNetConn(conn)
+	return h.conn, bufio.NewReadWriter(buffered.Reader, bufio.NewWriter(h.conn)), nil
+}
+
+// Refusal is the server's answer to a request that it does not serve.
+type Refusal struct {
+	Code string `json:"code"`
+	Text string `json:"error"`
+}
+
+func (r *Refusal) Error() string { return r.Text }
+
+// Dial opens a WebSocket to the server with the secret in its header.
+// The error is a *Refusal if the server refuses.
+func Dial(ctx context.Context, address, secret string) (*Conn, error) {
+	var conn *netConn
+	client := &http.Client{
+		Transport: &http.Transport{
+			Proxy:             http.ProxyFromEnvironment,
+			DisableKeepAlives: true,
+			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				c, err := new(net.Dialer).DialContext(ctx, network, address)
+				if err != nil {
+					return nil, err
+				}
+				conn = newNetConn(c)
+				return conn, nil
+			},
+		},
+		CheckRedirect: NoRedirect,
+	}
+	ws, res, err := websocket.Dial(ctx, address, &websocket.DialOptions{
+		HTTPClient: client,
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + secret}},
+	})
+	if err != nil {
+		if res != nil && res.StatusCode != http.StatusSwitchingProtocols {
+			return nil, ReadRefusal(res)
+		}
+		return nil, err
+	}
+	return &Conn{ws: ws, net: conn}, nil
+}
+
+// NoRedirect keeps a secret from following a redirect to another address.
+func NoRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+// ReadRefusal reads an answer that is not the one asked for.
+// It comes from the server as a *Refusal, or from something in front of it.
+func ReadRefusal(res *http.Response) error {
+	var why Refusal
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1024)).Decode(&why); err != nil || why.Code == "" {
+		return fmt.Errorf("the address answers with %s", res.Status)
+	}
+	// The text goes to a log and a terminal, and a wrong address could send anything.
+	why.Text = strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return ' '
+		}
+		return r
+	}, why.Text)
+	return &why
+}
+
+// WriteRecord does not wait for the other end.
+func (c *Conn) WriteRecord(record any) error {
+	return wsjson.Write(context.Background(), c.ws, record)
+}
+
+func (c *Conn) ReadRecord(ctx context.Context, record any) error {
+	return wsjson.Read(ctx, c.ws, record)
+}
+
+// Read reads the stream. Its end is io.EOF only if the other end closed it in the normal way.
+func (c *Conn) Read(p []byte) (int, error) {
+	for {
+		if c.rest == nil {
+			c.ws.SetReadLimit(-1) // nobody holds a whole message
+			_, message, err := c.ws.Reader(context.Background())
+			if code := websocket.CloseStatus(err); code == websocket.StatusNormalClosure || code == websocket.StatusGoingAway {
+				return 0, io.EOF
+			}
+			if err != nil {
+				return 0, err
+			}
+			c.rest = message
+		}
+		n, err := c.rest.Read(p)
+		if err == io.EOF {
+			c.rest, err = nil, nil
+		}
+		if n > 0 || err != nil {
+			return n, err
+		}
+	}
+}
+
+// Write writes to the stream, as fast as the other end reads.
+func (c *Conn) Write(p []byte) (written int, err error) {
+	for len(p) > 0 {
+		piece := p[:min(len(p), 32<<10)]
+		if err := c.net.waitForRoom(); err != nil {
+			return written, err
+		}
+		if err := c.ws.Write(context.Background(), websocket.MessageBinary, piece); err != nil {
+			return written, err
+		}
+		written += len(piece)
+		p = p[len(piece):]
+	}
+	return written, nil
+}
+
+// KeepPinging sends a ping every five seconds, until ctx or the connection ends.
+// The pings also show the other end that this one is there, if it is too busy to read and to answer.
+func (c *Conn) KeepPinging(ctx context.Context) error {
+	tick := time.NewTicker(pingEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+		}
+		// A missing answer does not matter here: Read gives up if nothing comes.
+		if err := c.Ping(ctx, pingEvery); err != nil && !errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+	}
+}
+
+// Ping waits for the answer to a ping. Somebody has to read meanwhile.
+func (c *Conn) Ping(ctx context.Context, limit time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	return c.ws.Ping(ctx)
+}
+
+// End ends the connection within half a second.
+// If why is a websocket.CloseError, the other end gets its code and its reason.
+func (c *Conn) End(why error) {
+	own, ok := why.(websocket.CloseError)
+	if !ok {
+		c.ws.CloseNow()
+		return
+	}
+	// The library waits longer for the other end, and without any limit for the rest of a message that it has begun.
+	late := time.AfterFunc(closeTimeout, c.net.cut)
+	defer late.Stop()
+	c.ws.Close(own.Code, own.Reason)
+}
+
+// Close is the normal end of a stream.
+func (c *Conn) Close() error {
+	c.End(websocket.CloseError{Code: websocket.StatusNormalClosure})
+	return nil
+}
+
+// ParseAddress takes only an address to which a secret can go: https://, or http:// on this computer.
+func ParseAddress(value string) (*url.URL, error) {
+	u, err := url.Parse(value)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+		u.Scheme != "https" && !(u.Scheme == "http" && isLoopback(u.Hostname())) {
+		return nil, errors.New("it has to be an https:// address, or an http:// one of this computer")
+	}
+	return u, nil
+}
+
+func isLoopback(host string) bool {
+	ip, err := netip.ParseAddr(host)
+	return host == "localhost" || err == nil && ip.IsLoopback()
+}

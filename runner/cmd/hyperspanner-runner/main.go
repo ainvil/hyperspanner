@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/ainvil/hyperspanner/runner/internal/runner"
 )
@@ -22,6 +23,8 @@ const usage = `hyperspanner-runner serve [--host <main.ts>] [--node <path>] [--p
   By default, the host is host/src/main.ts next to this program, and node and pi come from the PATH of the login shell.
 hyperspanner-runner connect [--state-dir <dir>]
   Joins its input and output to the running runner.
+hyperspanner-runner join <address> [--state-dir <dir>]
+  Connects the running runner to the server at this address. It reads the machine's token, which the server gave out, from its input.
 hyperspanner-runner install
   Makes this version the one that runs as the user's service (install/install.sh).
 The default state folder is ~/.local/state/hyperspanner.
@@ -62,6 +65,19 @@ func main() {
 	case "connect":
 		flags.Parse(os.Args[2:])
 		err = runner.Connect(stateFolder(*stateDir), os.Stdin, os.Stdout)
+	case "join":
+		if len(os.Args) < 3 || strings.HasPrefix(os.Args[2], "-") {
+			flags.Usage()
+			os.Exit(2)
+		}
+		flags.Parse(os.Args[3:])
+		if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
+			fmt.Fprint(os.Stderr, "The machine's token: ")
+		}
+		var machine string
+		if machine, err = runner.Join(stateFolder(*stateDir), os.Args[2], os.Stdin); err == nil {
+			fmt.Printf("This machine has joined the server as %q.\n", machine)
+		}
 	case "install":
 		flags.Parse(os.Args[2:])
 		setRuntimeDir()

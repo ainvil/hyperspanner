@@ -3,10 +3,11 @@ package server
 import (
 	"errors"
 	"fmt"
-	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
 // Config is what the person who runs the server sets. The README lists the variables.
@@ -40,11 +41,9 @@ func ReadConfig(lookup func(string) (string, bool)) (Config, error) {
 		if value == "" {
 			return nil
 		}
-		u, err := url.Parse(value)
-		if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
-			u.Scheme != "https" && !(u.Scheme == "http" && isLoopback(u.Hostname())) {
-			errs = append(errs, fmt.Errorf("%s has to be an https:// address, or an http:// one of this computer", name))
-			return nil
+		u, err := wire.ParseAddress(value)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", name, err))
 		}
 		return u
 	}
@@ -82,9 +81,4 @@ func ReadConfig(lookup func(string) (string, bool)) (Config, error) {
 		}
 	}
 	return c, errors.Join(errs...)
-}
-
-func isLoopback(host string) bool {
-	ip, err := netip.ParseAddr(host)
-	return host == "localhost" || err == nil && ip.IsLoopback()
 }

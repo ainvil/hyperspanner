@@ -1,4 +1,4 @@
-// Package server signs in people and their apps, and holds the control connection of each app.
+// Package server signs in people and their apps, and joins the apps to the runners of their machines.
 package server
 
 import (
@@ -19,6 +19,8 @@ type server struct {
 	store    *store
 	provider atomic.Pointer[provider] // nil until the first sign-in has reached the login provider
 	conns    conns
+	runners  runners
+	calls    calls
 }
 
 // Serve runs the server until ctx ends.
@@ -39,9 +41,6 @@ func Serve(ctx context.Context, c Config) error {
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    16 << 10,
-		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
-			return context.WithValue(ctx, netConn{}, conn)
-		},
 	}
 	served := make(chan error, 1)
 	go func() { served <- h.Serve(listener) }()
@@ -61,15 +60,13 @@ func Serve(ctx context.Context, c Config) error {
 	return nil
 }
 
-// netConn is the key under which a request's context has its network connection.
-type netConn struct{}
-
 // route is one address of the server.
-// It has either open, which anybody can call, or app, which needs the token of an app.
+// It has one of open, which anybody can call, app, which needs the token of an app, and runner, which needs the key of a runner.
 type route struct {
 	pattern string
 	open    http.HandlerFunc
 	app     func(http.ResponseWriter, *http.Request, App)
+	runner  func(http.ResponseWriter, *http.Request, Machine)
 }
 
 // A test calls each of these without a token.
@@ -82,7 +79,16 @@ func (s *server) routes() []route {
 		{pattern: "POST /login/token", open: s.exchange},
 		{pattern: "GET /api/apps", app: s.listApps},
 		{pattern: "DELETE /api/apps/{id}", app: s.removeApp},
-		{pattern: "GET /api/app/control", app: s.control},
+		{pattern: "GET /api/app/control", app: s.appControl},
+		{pattern: "GET /api/machines", app: s.listMachines},
+		{pattern: "POST /api/machines", app: s.addMachine},
+		{pattern: "PATCH /api/machines/{id}", app: s.renameMachine},
+		{pattern: "DELETE /api/machines/{id}", app: s.removeMachine},
+		{pattern: "POST /api/machines/{id}/token", app: s.renewToken},
+		{pattern: "GET /api/machines/{id}/connect", app: s.connectMachine},
+		{pattern: "POST /api/runner/join", open: s.joinRunner},
+		{pattern: "GET /api/runner/control", runner: s.runnerControl},
+		{pattern: "GET /api/runner/connect/{id}", runner: s.connectRunner},
 	}
 }
 
@@ -91,7 +97,10 @@ func (s *server) handler() http.Handler {
 	for _, r := range s.routes() {
 		handle := r.open
 		if r.app != nil {
-			handle = s.withApp(r.app)
+			handle = with(s.authorize, r.app)
+		}
+		if r.runner != nil {
+			handle = with(s.authorizeRunner, r.runner)
 		}
 		mux.HandleFunc(r.pattern, handle)
 	}
@@ -102,28 +111,51 @@ func (s *server) handler() http.Handler {
 	})
 }
 
-// withApp lets only an app with a token that works through to handle.
-func (s *server) withApp(handle func(http.ResponseWriter, *http.Request, App)) http.HandlerFunc {
+// with lets only those through to handle whose token or key works.
+func with[T any](authorize func(*http.Request) (T, error), handle func(http.ResponseWriter, *http.Request, T)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		app, err := s.authorize(r)
+		who, err := authorize(r)
 		if err != nil {
 			fail(w, err)
 			return
 		}
-		handle(w, r, app)
+		handle(w, r, who)
 	}
 }
 
 // authorize is the only check of an app's token and of whether its person is on the list.
 func (s *server) authorize(r *http.Request) (App, error) {
-	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-	if !strings.EqualFold(scheme, "Bearer") || token == "" {
+	token := secretOf(r)
+	if token == "" {
 		return App{}, refusedNoToken
 	}
-	// Without the limit, a database that hangs would hold up the end of the server.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	ctx, cancel := checking(r)
 	defer cancel()
 	return s.store.useToken(ctx, token, s.Allowed)
+}
+
+// authorizeRunner is the same for the key of a runner.
+func (s *server) authorizeRunner(r *http.Request) (Machine, error) {
+	key := secretOf(r)
+	if key == "" {
+		return Machine{}, refusedNoKey
+	}
+	ctx, cancel := checking(r)
+	defer cancel()
+	return s.store.useKey(ctx, key, s.Allowed)
+}
+
+func secretOf(r *http.Request) string {
+	scheme, secret, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !strings.EqualFold(scheme, "Bearer") {
+		return ""
+	}
+	return secret
+}
+
+// checking is the time for a check. Without the limit, a database that hangs would hold up the end of the server.
+func checking(r *http.Request) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 }
 
 func (s *server) allows(sub string) bool {
@@ -148,7 +180,19 @@ var (
 	refusedNoApp   = &refusal{http.StatusNotFound, "no_app", "There is no such app."}
 	refusedRequest = &refusal{http.StatusBadRequest, "bad_request", "The request is not valid."}
 	refusedCode    = &refusal{http.StatusForbidden, "bad_code", "This sign-in has ended. Sign in again."}
-	refusedStop    = &refusal{http.StatusServiceUnavailable, "stopping", "The server is stopping."}
+
+	refusedNoKey          = &refusal{http.StatusUnauthorized, "no_key", "This address needs the key of a runner."}
+	refusedUnknownKey     = &refusal{http.StatusUnauthorized, "unknown_key", "The server does not know this key. Another runner may have joined as the same machine."}
+	refusedMachineRemoved = &refusal{http.StatusUnauthorized, "removed", "This machine was removed on the server. Add it again in the app."}
+	refusedName           = &refusal{http.StatusBadRequest, "bad_name", "A name has 1 to 100 characters, without line breaks and invisible marks."}
+	refusedToken          = &refusal{http.StatusForbidden, "bad_token", "This token does not work. It works once, and for ten minutes. Get a new one in the app."}
+	refusedNoMachine      = &refusal{http.StatusNotFound, "no_machine", "There is no such machine."}
+	refusedNotConnected   = &refusal{http.StatusServiceUnavailable, "not_connected", "The machine is not connected to the server."}
+	refusedNoAnswer       = &refusal{http.StatusGatewayTimeout, "no_answer", "The machine did not answer."}
+	refusedSameKey        = &refusal{http.StatusConflict, "same_key", "Another runner with the same key is connected."}
+	refusedNoCall         = &refusal{http.StatusNotFound, "no_call", "No app waits for this connection."}
+
+	refusedStop = &refusal{http.StatusServiceUnavailable, "stopping", "The server is stopping."}
 )
 
 // fail answers with the refusal that err is.

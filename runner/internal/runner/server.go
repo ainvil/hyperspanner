@@ -1,0 +1,267 @@
+package runner
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/ainvil/hyperspanner/internal/wire"
+)
+
+// The runner connects out to the server, as server/docs/protocol.md says.
+
+// controlVersion is the `v` of the runner's hello.
+const controlVersion = 1
+
+const (
+	// After a lost connection, the runner waits from retryFirst up to retryMost.
+	retryFirst = time.Second
+	retryMost  = 10 * time.Second
+	// retrySameKey is the wait if another runner with the same key is connected, as after a VM was cloned.
+	retrySameKey = time.Minute
+	dialTimeout  = 10 * time.Second
+)
+
+// savedServer is what the runner keeps about its server, in server.json.
+type savedServer struct {
+	Address string `json:"address"`
+	Key     string `json:"key"`
+}
+
+func (r *Runner) serverPath() string { return filepath.Join(r.StateDir, "server.json") }
+
+// Join has the running runner of the state folder join the server, with the token in the first line of in.
+// It returns the machine's name on the server.
+func Join(stateDir, address string, in io.Reader) (machine string, err error) {
+	token, err := bufio.NewReader(io.LimitReader(in, 4096)).ReadString('\n')
+	if err != nil && err != io.EOF {
+		return "", err
+	}
+	// The answer comes after the records that every program gets.
+	request := record(map[string]any{"t": "req", "id": "join", "op": "join", "server": address, "token": strings.TrimSpace(token)})
+	var out bytes.Buffer
+	if err := Connect(stateDir, bytes.NewReader(request), &out); err != nil {
+		return "", err
+	}
+	for line := range bytes.Lines(out.Bytes()) {
+		var answer struct {
+			Rec struct {
+				T     string
+				OK    bool
+				Error string
+				Data  struct{ Machine string }
+			}
+		}
+		if json.Unmarshal(line, &answer) != nil || answer.Rec.T != "res" {
+			continue
+		}
+		if !answer.Rec.OK {
+			return "", errors.New(answer.Rec.Error)
+		}
+		return answer.Rec.Data.Machine, nil
+	}
+	return "", errors.New("the runner did not answer")
+}
+
+// join exchanges the token for a key, and goes over to the server that gave it.
+func (r *Runner) join(address, token string) (machine string, err error) {
+	r.joining.Lock()
+	defer r.joining.Unlock()
+	u, err := wire.ParseAddress(address)
+	if err == nil && strings.Trim(u.Path, "/") != "" {
+		err = errors.New("it cannot have a path")
+	}
+	if err != nil {
+		return "", fmt.Errorf("the server's address does not work: %w", err)
+	}
+	if token == "" {
+		return "", errors.New("the token is missing")
+	}
+	s := savedServer{Address: u.Scheme + "://" + u.Host}
+	s.Key, machine, err = exchange(s.Address, token)
+	if err != nil {
+		return "", fmt.Errorf("could not join the server: %w", err)
+	}
+	b, err := json.Marshal(s)
+	if err != nil {
+		return "", err
+	}
+	if err := writeFile(r.serverPath(), append(b, '\n')); err != nil { // with mode 0600
+		return "", fmt.Errorf("could not save the key, so the token is used up: %w", err)
+	}
+	log.Printf("joined the server %s as %q", s.Address, machine)
+	r.reach(s)
+	return machine, nil
+}
+
+func exchange(address, token string) (key, machine string, err error) {
+	body, err := json.Marshal(map[string]string{"token": token})
+	if err != nil {
+		return "", "", err
+	}
+	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: wire.NoRedirect}
+	res, err := client.Post(address+"/api/runner/join", "application/json", bytes.NewReader(body))
+	if err != nil {
+		return "", "", err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return "", "", wire.ReadRefusal(res)
+	}
+	var got struct {
+		Key     string
+		Machine struct{ Name string }
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&got); err != nil || got.Key == "" {
+		return "", "", errors.New("the address does not answer like a server of Hyperspanner")
+	}
+	return got.Key, got.Machine.Name, nil
+}
+
+// reachSaved connects to the server that the runner has joined before, if there is one.
+func (r *Runner) reachSaved() error {
+	b, err := os.ReadFile(r.serverPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var s savedServer
+	if err := json.Unmarshal(b, &s); err != nil || s.Key == "" {
+		return fmt.Errorf("%s is damaged", r.serverPath()) // without the error, which could quote the key
+	}
+	if _, err := wire.ParseAddress(s.Address); err != nil {
+		return fmt.Errorf("the address in %s: %w", r.serverPath(), err)
+	}
+	r.joining.Lock()
+	defer r.joining.Unlock()
+	r.reach(s)
+	return nil
+}
+
+// reach connects to a server, and ends all connections to the last one.
+// The caller holds r.joining.
+func (r *Runner) reach(s savedServer) {
+	if r.leave != nil {
+		r.leave()
+	}
+	ctx, leave := context.WithCancel(context.Background())
+	r.leave = leave
+	go r.stayConnected(ctx, s)
+}
+
+// stayConnected keeps the control connection open, until ctx ends or the server says that the machine was removed.
+func (r *Runner) stayConnected(ctx context.Context, s savedServer) {
+	wait := retryFirst
+	var last string
+	for {
+		connected, err := r.control(ctx, s)
+		if ctx.Err() != nil {
+			return
+		}
+		if connected {
+			wait, last = retryFirst, ""
+		}
+		pause := wait
+		wait = min(2*wait, retryMost)
+		switch refusedWith(err) {
+		case "removed":
+			log.Printf("the machine was removed on the server %s: the runner does not connect again until the next join", s.Address)
+			return
+		case "same_key":
+			pause = retrySameKey
+		}
+		if text := err.Error(); text != last {
+			log.Printf("not connected to the server %s, and tries again: %s", s.Address, text)
+			last = text
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(pause):
+		}
+	}
+}
+
+// refusedWith returns the code with which the server refused or ended a connection, or the empty text.
+func refusedWith(err error) string {
+	var refusal *wire.Refusal
+	if errors.As(err, &refusal) {
+		return refusal.Code
+	}
+	var closed websocket.CloseError
+	if errors.As(err, &closed) && closed.Code == wire.CloseRefused {
+		return closed.Reason
+	}
+	return ""
+}
+
+func dial(ctx context.Context, s savedServer, path string) (*wire.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	defer cancel()
+	return wire.Dial(ctx, s.Address+path, s.Key)
+}
+
+// control opens the control connection, and serves the apps that the server names there until it ends.
+// The error says why it ended.
+func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, err error) {
+	conn, err := dial(ctx, s, "/api/runner/control")
+	if err != nil {
+		return false, err
+	}
+	defer keep(ctx, conn)()
+	if err := conn.WriteRecord(map[string]any{"t": "hello", "v": controlVersion, "version": r.Version}); err != nil {
+		return false, err
+	}
+	for {
+		var q struct{ T, ID, App string }
+		if err := conn.ReadRecord(context.Background(), &q); err != nil {
+			return connected, err
+		}
+		switch q.T {
+		case "welcome":
+			connected = true
+			log.Printf("connected to the server %s", s.Address)
+		case "connect":
+			go r.serveApp(ctx, s, q.ID, q.App)
+		}
+	}
+}
+
+// keep sends pings, and ends the connection with ctx or once the caller calls done.
+func keep(ctx context.Context, conn *wire.Conn) (done func()) {
+	ctx, done = context.WithCancel(ctx)
+	context.AfterFunc(ctx, func() { conn.Close() })
+	go func() {
+		conn.KeepPinging(ctx)
+		done()
+	}()
+	return done
+}
+
+// serveApp opens the connection with this ID, which the server joins to an app's.
+func (r *Runner) serveApp(ctx context.Context, s savedServer, id, app string) {
+	conn, err := dial(ctx, s, "/api/runner/connect/"+url.PathEscape(id))
+	if err != nil {
+		log.Printf("could not open a connection for the app %q: %v", app, err)
+		return
+	}
+	defer keep(ctx, conn)()
+	log.Printf("the app %q connects", app)
+	r.serveClient(conn, false, app)
+	log.Printf("the app %q has left", app)
+}
