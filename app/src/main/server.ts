@@ -3,7 +3,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { writePrivate } from "./files.ts";
 import { type Link, type LinkEvents, RETRY_MS, recordFramer } from "./link.ts";
 import { INSTALL_APP } from "./settings.ts";
-import { SignIn } from "./signin.ts";
+import { codeIn, SignIn } from "./signin.ts";
 import { ask, bearer, explain, holdOpen, Refused } from "./socket.ts";
 
 /** `ProtocolVersion` in server/internal/server/control.go. */
@@ -68,23 +68,36 @@ export class ServerLink implements Link {
 
   // ---------------------------------------------------------------- the sign-in
 
-  /** Opens the server's login page in the browser, and waits for the code that comes back from there. */
+  /** Opens the server's login page in the browser. The code comes back from there through `opened`. */
   async signIn(): Promise<void> {
     if (this.connections) return;
     this.stop();
     const { server, name, openBrowser } = this.options;
-    const signIn = new SignIn(server, {
-      done: (answer) => this.signedIn((answer as { token?: unknown } | null)?.token),
-      problem: (text) => this.signedOut(text),
-    });
+    const signIn = new SignIn(server);
     this.signingIn = signIn;
     this.signedOut(null);
     try {
-      const address = await signIn.listen(name);
-      if (this.signingIn === signIn) await openBrowser(address);
-      else signIn.stop();
+      await openBrowser(signIn.address(name));
     } catch (e) {
       if (this.signingIn === signIn) this.endSignIn(`The sign-in could not start: ${(e as Error).message}`);
+    }
+  }
+
+  /**
+   * The browser has opened the app with this address. Any page can do that, and the code can belong to a sign-in that
+   * somebody else has started. So the app goes on waiting after a code that does not work. An app that does not wait
+   * sends the code too, with a verifier that cannot fit: the code is then used up, and no mod can talk the person into
+   * handing it over.
+   */
+  async opened(address: string): Promise<void> {
+    const code = codeIn(address);
+    if (!code) return;
+    const signIn = this.signingIn ?? new SignIn(this.options.server);
+    try {
+      const answer = await signIn.exchange(code);
+      if (this.signingIn === signIn) this.signedIn((answer as { token?: unknown } | null)?.token);
+    } catch (e) {
+      if (this.signingIn === signIn) this.signedOut((e as Error).message);
     }
   }
 

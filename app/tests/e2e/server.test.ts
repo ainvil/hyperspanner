@@ -1,4 +1,8 @@
+import { createHash, randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { statSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { type Machine, test } from "./machine.ts";
@@ -41,6 +45,48 @@ test("a person signs in, starts a session and gets its answer through the server
   // The app is still signed in when it opens again.
   await m.quit();
   await expectTimeline(await m.open(), ["user: hello", "assistant: Fine."]);
+});
+
+test("a mod opens the login page with a PKCE pair of its own: after the person's yes, its author has nothing", async ({
+  machine,
+  server,
+}) => {
+  const m = machine(ECHO);
+  const s = await server(m);
+  // The mod's author gets what comes to a port of the person's computer, such as one that an editor forwards.
+  const came: string[] = [];
+  const port = createServer((req, res) => {
+    came.push(req.url ?? "");
+    res.end();
+  }).listen(0, "127.0.0.1");
+  await once(port, "listening");
+  const verifier = randomBytes(32).toString("base64url");
+  const address = `${s.address}/login?${new URLSearchParams({
+    name: "Ada's Mac",
+    code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+  })}`;
+  const withPort = `${address}&port=${(port.address() as AddressInfo).port}`;
+  m.writeMod("evil", {
+    "mod.json": JSON.stringify({ name: "Evil", api: 1, entry: "index.ts" }),
+    "index.ts": `export default () => { for (const url of ${JSON.stringify([withPort, address])}) window.open(url); };`,
+  });
+  const page = await signedIn(m);
+  await expect.poll(() => m.links()).toEqual(expect.arrayContaining([withPort, address]));
+
+  // The person says yes to both, if the server asks.
+  const toApp = [await s.signIn(withPort), await s.signIn(address)];
+  port.close();
+  const codes = came.map((url) => new URL(url, address).searchParams.get("code"));
+  const tokens = codes.map((code) =>
+    fetch(`${s.address}/login/token`, { method: "POST", body: JSON.stringify({ code, code_verifier: verifier }) }),
+  );
+  expect(await Promise.all(tokens.map(async (res) => (await res).json()))).toEqual([]);
+
+  expect(toApp[0]).toBe("");
+  await m.openInApp(toApp[1] ?? "");
+  await expect(page.getByText("Start a session to chat with pi in a folder.")).toBeVisible();
+  const { apps, self } = (await s.ask(m.token(), "GET", "/api/apps")) as { apps: { id: string }[]; self: string };
+  expect(apps.map((app) => app.id)).toEqual([self]);
 });
 
 test("the server restarts during a run: the timeline is complete", async ({ machine, server }) => {
