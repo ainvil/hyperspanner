@@ -321,8 +321,12 @@ func (r *Runner) keepForReports(id string) error {
 	if err != nil {
 		return err
 	}
+	h, _ := r.readHost(id)
 	ended := map[string]message{}
 	for message, m := range messages {
+		if m.End == "" && m.taken && len(h.Questions) > 0 {
+			m.End = "stopped" // it waited for an answer that will not come
+		}
 		ended[message] = m.finish()
 	}
 	title := r.title(id)

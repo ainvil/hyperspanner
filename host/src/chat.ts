@@ -16,7 +16,7 @@ import { FileIndex } from "./files.ts";
 import type { GitState } from "./git.ts";
 import { GitWatch } from "./git.ts";
 import { PIECE_BYTES } from "./imagelimits.ts";
-import { type Messages, UNKNOWN } from "./messages.ts";
+import { type End, type Messages, UNKNOWN } from "./messages.ts";
 import type { PiAdapter } from "./providers/pi/adapter.ts";
 import type {
   AdapterHost,
@@ -28,6 +28,7 @@ import type {
   NormalizedEvent,
 } from "./providers/types.ts";
 import { AgentError } from "./providers/types.ts";
+import { answerMessage, OTHER, type Question, withoutTimeout } from "./questions.ts";
 import type { LockInfo } from "./registry.ts";
 import { releaseLock, takeLock } from "./registry.ts";
 import { hcEnvelope, MAX_RUNS_WITHOUT_PERSON, parseHcEnvelope, type Sender, sessionRef } from "./sender.ts";
@@ -165,17 +166,22 @@ export type ChatOptions = {
   /** How many runs there were in a row without a message of the person, by the chat's last host. */
   runsWithoutPerson?: number;
   onRunsWithoutPerson?: (n: number) => void;
+  /** The questions that the chat's last host left, for the same session. */
+  questions?: Question[];
+  /** The questions for the chat's next host, after each change, with the answers that Pi hasn't got yet. */
+  onQuestions?: (questions: Question[]) => void;
   onShutdown?: () => void;
 };
 
 /**
  * Where a message came from. It stays with the message until the agent echoes it, also if the message waits, moves to
  * the other lane or goes back. `own`: it is the person's. `view`: the chat view that sent it, which gets the text back.
- * `message`: the ID that its client gave it.
+ * `message`: the ID that its client gave it. `answers`: it has the answers to the questions in `asked`.
  */
-type Origin = Sender & { own?: boolean; view?: string; message?: string };
-const originOf = ({ own, from, fromSession, view, message }: Origin): Origin => ({
+type Origin = Sender & { own?: boolean; view?: string; message?: string; answers?: boolean };
+const originOf = ({ own, from, fromSession, view, message, answers }: Origin): Origin => ({
   ...(own ? { own } : {}),
+  ...(answers ? { answers } : {}),
   ...(from ? { from } : {}),
   ...(fromSession ? { fromSession } : {}),
   view,
@@ -190,7 +196,13 @@ type Sent = Origin & { source: UserSource; item?: string; text: string; images: 
 /** A follow-up the host holds until the run settles. */
 type Held = Origin & { id: string; text: string; images: string[] };
 /** A message that the agent didn't take. `view`: null if it is no view's. */
-type Unsent = Sender & { text: string; images?: string[]; view?: string | null; message?: string };
+type Unsent = Sender & {
+  text: string;
+  images?: string[];
+  view?: string | null;
+  message?: string;
+  answers?: boolean;
+};
 type SendArgs = Origin & { text?: string; images?: string[]; mode?: string; source?: UserSource };
 type SendOptions = { onRejected?: (unheard: boolean) => void };
 const NO_QUEUE: EventOf<"queue_changed"> = {
@@ -240,6 +252,14 @@ export class Chat {
   private dialogOptions = new Map<string, string[]>(); // dialog id -> a select's options as the extension gave them, with their ANSI
   private dialogRun = new Map<string, number>(); // dialog id -> the run it opened in
   private dialogTimers = new Map<string, NodeJS.Timeout>();
+  /**
+   * The questions of a run whose program has ended, with Pi or with the last host. They stay until Pi takes their answers
+   * or another message of the person, or until a stop or another session. Until then, the messages of that run have not
+   * ended, and those of other sessions wait.
+   */
+  private asked: Question[];
+  /** The answers are on their way, and not in `unconfirmed` yet: Pi may have to start first. */
+  private sendingAnswers = false;
 
   private runActive = false;
   private runAborted = false;
@@ -284,6 +304,7 @@ export class Chat {
     this.opts = opts;
     this.adapter = opts.adapter;
     this.runsWithoutPerson = opts.runsWithoutPerson ?? 0;
+    this.asked = (opts.questions ?? []).map(withoutTimeout);
     this.timeline = this.newTimeline();
     this.files = new FileIndex(opts.cwd);
     this.catalog = new SessionCatalog(opts.adapter.sessions, opts.cwd, () => this.state.sessionFile);
@@ -312,6 +333,8 @@ export class Chat {
       refusesSessions: this.runsWithoutPerson >= MAX_RUNS_WITHOUT_PERSON,
     };
     this.state.commands = this.menu();
+    this.reopen(); // the last host may have ended before Pi took the answers
+    this.syncDialogs();
     this.git = new GitWatch(
       opts.cwd,
       (git) => {
@@ -626,6 +649,7 @@ export class Chat {
     if (info.streaming) this.adoptRun();
     if (this.state.phase === "starting") this.set({ phase: this.runActive || info.streaming ? "working" : "idle" });
     this.readyResolve?.();
+    this.drainHeld();
   }
 
   /** History's user messages with their skills split off, as live ones are. */
@@ -697,6 +721,7 @@ export class Chat {
 
   private onExit(ev: EventOf<"exited">): void {
     for (const t of this.startupTimers) clearTimeout(t);
+    this.keepQuestions();
     this.clearDialogs(false);
     this.clearExtensionUi();
     const wasStarting = this.state.phase === "starting";
@@ -714,7 +739,7 @@ export class Chat {
     this.opts.log(msg);
     this.set({ phase: wasStarting || ev.spawnError ? "error" : "exited", error: msg, historyPending: false });
     const left = this.dropSent();
-    this.opts.messages.endRun("failed");
+    this.endRun("failed");
     for (const m of left.values()) this.opts.messages.end(m.message, "lost");
     // The notice gives only the reason: Pi's lines can be many, and a new chat shows its notices in a block
     // that doesn't scroll. The banner shows them from `error`, and the log keeps them.
@@ -724,18 +749,21 @@ export class Chat {
   /**
    * Waits until the agent is gone, then lets go of the session's lock. False if another request has
    * started or stopped the agent meanwhile: the agent and the lock are then up to that request.
+   * `ending`: the host ends too, so its open questions are for the chat's next host.
    */
-  async stopAgent(): Promise<boolean> {
+  async stopAgent(ending = false): Promise<boolean> {
     const gen = ++this.generation;
+    if (ending) this.keepQuestions();
     this.runActive = false;
     this.expectRun = 0;
     this.clearDialogs(false);
     this.clearExtensionUi();
     this.timeline.closeOpen("aborted");
     const left = this.dropSent();
-    this.opts.messages.endRun("stopped");
+    this.endRun("stopped");
     const taken = await this.adapter.dispose();
-    for (const [id, { message }] of left) {
+    for (const [id, { message, own }] of left) {
+      if (own && taken.includes(id)) this.dropAsked();
       if (taken.includes(id)) this.opts.messages.take(message);
       this.opts.messages.end(message, taken.includes(id) ? "stopped" : "lost");
     }
@@ -846,6 +874,7 @@ export class Chat {
       case "session": {
         if (ev.name !== undefined) this.set({ sessionName: ev.name });
         if (ev.file === undefined) return;
+        if (this.state.sessionFile && ev.file !== this.state.sessionFile) this.dropAsked(); // the other session's
         const refusal = this.setLock(ev.file);
         if (!refusal) {
           this.set({ sessionFile: ev.file });
@@ -961,6 +990,7 @@ export class Chat {
     const sent = new Map(this.unconfirmed);
     this.dropQueue();
     this.unconfirmed.clear();
+    this.reopen();
     return sent;
   }
 
@@ -989,6 +1019,7 @@ export class Chat {
   private forgetSent(id: string | null): Sent | undefined {
     const sent = this.unconfirmed.get(id ?? "");
     if (sent) this.unconfirmed.delete(id!);
+    if (sent?.answers) this.reopen();
     return sent;
   }
 
@@ -997,7 +1028,12 @@ export class Chat {
     const sent = this.unconfirmed.get(id);
     if (!sent) return undefined;
     this.unconfirmed.delete(id);
-    if (sent.own) this.countRuns(0);
+    if (sent.own) {
+      this.countRuns(0);
+      // Their answers, or what the person wrote instead. The messages that waited for them end with this run.
+      this.asked = [];
+      this.syncDialogs();
+    }
     if (!sent.message) return sent;
     this.opts.messages.take(sent.message);
     // A question that was answered before the message came is no news to its sender.
@@ -1020,10 +1056,12 @@ export class Chat {
     this.publishQueue();
   }
 
+  /** Those that wait for an answer stay. */
   private takeHeld(): Held[] {
-    const held = this.held;
-    this.held = [];
+    const held = this.held.filter((h) => !this.waitsForAnswer(h));
+    this.held = this.held.filter((h) => this.waitsForAnswer(h));
     for (const h of held) this.opts.messages.end(h.message, "lost");
+    if (held.some((h) => h.answers)) this.reopen();
     return held;
   }
 
@@ -1033,17 +1071,19 @@ export class Chat {
    */
   private returnToComposer(messages: Unsent[]): void {
     const texts = messages
-      .filter((m) => !m.fromSession)
+      .filter((m) => !m.fromSession && !m.answers)
       .map(({ text, images, view }) => ({ text, images, view: view ?? null }));
     if (texts.length) this.changeEditorTexts((t) => t.add(texts));
   }
 
   /** Idle with follow-ups held: send the next one as a prompt. One per run; the next waits for this one's run to settle. */
   private drainHeld(): void {
-    if (this.busy || this.heldSending || !this.held.length || !this.adapter.alive) return;
+    if (this.busy || this.heldSending || !this.adapter.alive) return;
+    const next = this.held.findIndex((h) => !this.waitsForAnswer(h));
+    if (next < 0) return;
     // Until `send` answers (it may wait for images before the phase says working), no second one goes.
     this.heldSending = true;
-    const h = this.held.shift()!;
+    const h = this.held.splice(next, 1)[0]!;
     this.publishQueue();
     let returned = false;
     const giveBack = () => {
@@ -1200,7 +1240,7 @@ export class Chat {
     this.autonomousNotice = null;
     const stopped = aborted || this.runAborted;
     this.timeline.closeOpen(stopped ? "aborted" : "settled");
-    this.opts.messages.endRun(stopped ? "stopped" : this.lastRunError ? "failed" : "done");
+    this.endRun(stopped ? "stopped" : this.lastRunError ? "failed" : "done");
     if (this.state.phase === "working" || this.state.phase === "starting") this.set({ phase: "idle" });
     this.clearCommandHint();
     this.refreshStats();
@@ -1234,29 +1274,36 @@ export class Chat {
       );
     }
     this.dialogs.push(d);
-    if (this.runActive) {
-      this.dialogRun.set(id, this.runSeq);
-      this.opts.messages.askRun(title);
-    }
+    if (this.runActive) this.dialogRun.set(id, this.runSeq);
     this.clearCommandHint();
     this.syncDialogs();
+    if (this.runActive) this.opts.messages.askRun(title);
   }
 
   private syncDialogs(): void {
-    this.set({ dialog: this.dialogs[0] ?? null, dialogsPending: this.dialogs.length });
+    const open = [...this.asked.filter((q) => q.answer === undefined), ...this.dialogs];
+    this.set({ dialog: open[0] ?? null, dialogsPending: open.length });
+    this.opts.onQuestions?.([...this.asked, ...this.runDialogs()]);
   }
 
-  private removeDialog(id: string): boolean {
-    const i = this.dialogs.findIndex((d) => d.id === id);
-    const t = this.dialogTimers.get(id);
-    if (t) clearTimeout(t);
-    this.dialogTimers.delete(id);
-    this.dialogRun.delete(id);
-    this.dialogOptions.delete(id);
-    if (i < 0) return false;
-    this.dialogs.splice(i, 1);
+  /** Those of the run. Pi asks the others again when it starts, or a command asked them, of which the agent knows nothing. */
+  private runDialogs(): Dialog[] {
+    return this.runActive ? this.dialogs.filter((d) => this.dialogRun.get(d.id) === this.runSeq) : [];
+  }
+
+  private removeDialog(id: string): void {
+    this.forgetDialogs([id]);
     this.syncDialogs();
-    return true;
+  }
+
+  private forgetDialogs(ids: string[]): void {
+    for (const id of ids) {
+      clearTimeout(this.dialogTimers.get(id));
+      this.dialogTimers.delete(id);
+      this.dialogRun.delete(id);
+      this.dialogOptions.delete(id);
+    }
+    this.dialogs = this.dialogs.filter((d) => !ids.includes(d.id));
   }
 
   private clearDialogs(answer: boolean): void {
@@ -1264,6 +1311,60 @@ export class Chat {
       if (answer) this.adapter.answer(d.id, { cancelled: true });
       this.removeDialog(d.id);
     }
+  }
+
+  // ---------------------------------------------------------------- questions whose program has ended
+
+  /** Pi ends, and the questions of its run stay. */
+  private keepQuestions(): void {
+    const kept = this.runDialogs();
+    if (!kept.length) return;
+    this.asked.push(...kept.map(withoutTimeout));
+    this.forgetDialogs(kept.map((d) => d.id));
+    this.syncDialogs();
+  }
+
+  /** Pi didn't take the answers, so the person gets the questions again. Does nothing while one still has no answer. */
+  private reopen(): void {
+    if (this.sendingAnswers || !this.asked.length || this.asked.some((q) => q.answer === undefined)) return;
+    this.asked = this.asked.map(({ answer, ...q }) => q);
+    this.syncDialogs();
+  }
+
+  /** The questions go without an answer, and the run that asked them has ended. */
+  private dropAsked(): void {
+    if (!this.asked.length) return;
+    this.asked = [];
+    this.syncDialogs();
+    if (!this.runActive) this.endRun("stopped");
+  }
+
+  /** The run's messages end with it, unless they wait for an answer: another run, as an extension's, then doesn't end them. */
+  private endRun(end: End): void {
+    if (!this.asked.length) this.opts.messages.endRun(end);
+  }
+
+  /** As in Pi's queue while the program still ran: only the person's message goes before the answer. */
+  private waitsForAnswer(m: Origin): boolean {
+    return this.asked.length > 0 && !m.own;
+  }
+
+  /** Once the last question has its answer, all go to Pi in one message. */
+  private async answerAsked(q: Question, answer: string | null): Promise<Record<string, never>> {
+    if (q.method === "select" && answer === OTHER) {
+      const { options, ...rest } = q;
+      const typed: Question = { ...rest, id: `${q.id}-other`, method: "input" };
+      this.asked = this.asked.map((x) => (x === q ? typed : x));
+      this.syncDialogs();
+      return {};
+    }
+    q.answer = answer;
+    this.syncDialogs();
+    if (this.asked.some((x) => x.answer === undefined)) return {};
+    this.opts.onOwnMessage?.();
+    this.sendingAnswers = true;
+    await this.send({ text: answerMessage(this.asked), own: true, answers: true });
+    return {};
   }
 
   /** The chat's title: session name, else the extension title, else the first prompt, else "Pi". On one line, without control characters. */
@@ -1348,6 +1449,10 @@ export class Chat {
       return answer;
     } catch (e) {
       this.opts.messages.end(args.message, "lost");
+      if (args.answers) {
+        this.sendingAnswers = false;
+        this.reopen();
+      }
       throw e;
     }
   }
@@ -1360,8 +1465,9 @@ export class Chat {
     const builtin = imagePaths.length ? null : parseBuiltin(text, builtins);
     // Here and not only once it runs: a held follow-up's sender has its answer already.
     if (builtin && args.fromSession) throw new Error(`Only the person can run /${builtin.name}, not another session.`);
+    const waits = this.waitsForAnswer(args) && this.state.phase !== "conflict"; // which refuses the message below
     // A follow-up while working: the host holds it (a command too: it runs after the run) and sends it when the run settles.
-    if (args.mode === "followUp" && this.busy && this.adapter.alive) {
+    if (waits || (args.mode === "followUp" && this.busy && this.adapter.alive)) {
       this.held.push({ id: randomUUID(), text, images: imagePaths, ...originOf(args) });
       this.publishQueue();
       return { disposition: "queued" };
@@ -1413,6 +1519,7 @@ export class Chat {
       this.urgent();
     }
     this.unconfirmed.set(id, sent);
+    if (args.answers) this.sendingAnswers = false;
     const counted = !working;
     if (counted) {
       this.expectRun++;
@@ -1436,6 +1543,7 @@ export class Chat {
       if (undone) return;
       undone = true;
       this.unconfirmed.delete(id);
+      if (sent.answers) this.reopen();
       if (sent.item && this.timeline.remove(sent.item)) this.schedule();
       if (counted && this.expectRun > 0 && !this.runActive) {
         this.expectRun--;
@@ -1526,9 +1634,14 @@ export class Chat {
    * gets lost if the connection ends, and the messages would be lost with it.
    */
   async abort(): Promise<Record<string, never>> {
-    if (!this.adapter.alive) return {};
+    this.dropAsked();
     // The held follow-ups first: none of them may start a run when this one settles.
     const held = this.takeHeld();
+    if (!this.adapter.alive) {
+      this.returnToComposer(held);
+      this.publishQueue();
+      return {};
+    }
     // Its ids before `clear_queue`: the agent may report the emptied queue before it answers.
     const queue = this.agentQueue;
     const gone = this.forgetQueue(queue, await this.adapter.clearQueue());
@@ -1572,13 +1685,15 @@ export class Chat {
   async queueRemove(id: string): Promise<Record<string, never>> {
     const m = await this.takeQueued(id);
     this.opts.messages.end(m.message, "lost");
+    if (m.answers) this.reopen();
     return {};
   }
 
   /** queue_edit: the message leaves the queue and goes to the composer of `view`, which asked. Sending it again queues it again. */
   async queueEdit(id: string, view?: string): Promise<Record<string, never>> {
-    if ((this.held.find((h) => h.id === id) ?? this.unconfirmed.get(id))?.fromSession)
-      throw new Error("Another session sent this message, so you can only move or remove it.");
+    const queued = this.held.find((h) => h.id === id) ?? this.unconfirmed.get(id);
+    if (queued?.fromSession) throw new Error("Another session sent this message, so you can only move or remove it.");
+    if (queued?.answers) throw new Error("Remove this message to answer the question again.");
     const m = await this.takeQueued(id);
     this.opts.messages.end(m.message, "lost");
     this.returnToComposer([{ ...m, view: view ?? m.view }]);
@@ -1608,11 +1723,12 @@ export class Chat {
     value?: unknown;
     confirmed?: unknown;
     cancelled?: unknown;
-  }): Record<string, never> {
+  }): Record<string, never> | Promise<Record<string, never>> {
     const id = String(args.dialog ?? "");
-    const d = this.dialogs.find((x) => x.id === id);
+    const q = this.asked.find((x) => x.id === id && x.answer === undefined);
+    const d = q ?? this.dialogs.find((x) => x.id === id);
     if (!d) throw new Error("That dialog is no longer open");
-    const agent = this.requireAgent();
+    const agent = q ? null : this.requireAgent();
     let resp: AskAnswer;
     if (args.cancelled === true) resp = { cancelled: true };
     else if (d.method === "confirm") {
@@ -1621,12 +1737,16 @@ export class Chat {
     } else if (d.method === "select") {
       const i = (d.options ?? []).findIndex((o) => o.id === args.option);
       if (i < 0) throw new Error("select needs `option`: an id from the dialog's `options`");
-      resp = { value: this.dialogOptions.get(id)![i]! };
+      resp = { value: this.dialogOptions.get(id)?.[i] ?? d.options![i]!.text };
     } else {
       if (typeof args.value !== "string") throw new Error(`${d.method} needs a string \`value\``);
       resp = { value: args.value };
     }
-    agent.answer(id, resp);
+    if (q) {
+      const text = "value" in resp ? resp.value : "confirmed" in resp ? (resp.confirmed ? "Yes" : "No") : "";
+      return this.answerAsked(q, text.trim() || null);
+    }
+    agent!.answer(id, resp);
     this.removeDialog(id);
     return {};
   }
@@ -1761,7 +1881,7 @@ export class Chat {
 
   async shutdown(): Promise<void> {
     for (const s of this.sinks) s.bye("shutdown");
-    await this.stopAgent();
+    await this.stopAgent(true);
     this.opts.onShutdown?.();
   }
 
