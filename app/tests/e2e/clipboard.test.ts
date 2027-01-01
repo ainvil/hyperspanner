@@ -72,10 +72,9 @@ test("the person can copy and paste, and a mod cannot read the clipboard", async
   m.answer("Get a new command");
   await page.getByRole("button", { name: "New command…" }).click();
   const shown = page.locator(".machines .code pre");
-  await expect(shown).toHaveCount(2);
-  const [command = "", token = ""] = (await shown.allTextContents()).map((text) => text.trim());
+  await expect(shown).toHaveText(/HYPERSPANNER_TOKEN=\S+ sh/);
+  const command = ((await shown.textContent()) ?? "").trim();
   expect((await copied(m, page, command)).trim()).toBe(command);
-  expect((await copied(m, page, token)).trim()).toBe(token);
 
   m.writeMod("nosy", { "mod.json": '{ "name": "Nosy", "api": 1, "entry": "index.tsx" }', "index.tsx": NOSY });
   await page.getByRole("tab", { name: "Nosy" }).click();
