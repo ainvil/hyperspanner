@@ -484,7 +484,8 @@ func TestReportAtTheLimitOfRuns(t *testing.T) {
 	if _, err := a.request(sending("b", "a", "x", "hello")); !strings.Contains(err, "100 runs") {
 		t.Errorf("a message at the limit: %q", err)
 	}
-	a.must("close", "b")
+	a.attach("b")
+	a.toHost("b", map[string]any{"t": "req", "id": "x", "op": "abort"}) // ends m1, which is the second report
 	time.Sleep(6 * watchInterval)
 	if n := len(s.reports("a", "m1")); n != 1 {
 		t.Errorf("%d reports at the limit", n)
