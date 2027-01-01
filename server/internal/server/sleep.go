@@ -247,11 +247,17 @@ func (b *backend) beginStop(id string) (bool, error) {
 	return true, nil
 }
 
-// endStop is for after the backend's stop, whether it worked or not.
-func (b *backend) endStop(id string) {
+// endStop is for after the backend's stop. If that failed and something has woken the machine meanwhile, its runner goes on.
+func (b *backend) endStop(id string, failed bool) {
 	b.sleepers.mu.Lock()
 	defer b.sleepers.mu.Unlock()
-	b.sleepers.of(id).stopping = false
+	s := b.sleepers.of(id)
+	s.stopping = false
+	if failed && s.asleep {
+		if wanted, err := b.isWanted(b.ctx, id); err == nil && wanted {
+			s.rouse()
+		}
+	}
 }
 
 // watchUse puts the machines to sleep that nothing has needed for long enough.

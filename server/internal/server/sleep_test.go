@@ -420,6 +420,22 @@ func TestStepsToSleep(t *testing.T) {
 	r.joined(app)
 }
 
+// Something wakes the machine during a stop that then fails, so the machine goes on.
+func TestWakeDuringAStopThatFails(t *testing.T) {
+	_, app, f := newBackendServer(t)
+	r := app.created(f, "box").connect()
+	app.sleepsAfter(r.id, "1")
+	check(t, r.conn.WriteRecord(map[string]any{"t": "needs", "needs": []need{}}))
+	q := <-r.apps
+	f.write("fault", "stop begun late")
+	check(t, r.conn.WriteRecord(map[string]any{"t": "sleep", "id": q.ID, "needs": []need{}}))
+	eventually(t, 5*time.Second, "the backend begins to stop the machine", func() bool { return f.count("calls", "stop "+r.id) == 1 })
+	_, err := app.wake(r.id)
+	equal(t, refusedWith(err), "waking")
+	equal(t, within(t, 5*time.Second, "the runner goes on", func() string { return (<-r.apps).T }), "wake")
+	r.joined(app)
+}
+
 // The server wakes a machine for news about a session that one of its sessions waits for.
 func TestListWakesAMachine(t *testing.T) {
 	s, app, f := newBackendServer(t)

@@ -227,7 +227,7 @@ func (b *backend) settle(id string, l *loop) bool {
 			}
 			if err == nil {
 				err = b.act(m, l, "stop", stateStopped)
-				b.endStop(id)
+				b.endStop(id, err != nil)
 			}
 		default:
 			return true
