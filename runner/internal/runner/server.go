@@ -240,7 +240,7 @@ func dial(ctx context.Context, limit time.Duration, s savedServer, path string) 
 	return wire.Dial(ctx, s.Address+path, s.Key)
 }
 
-// control opens the control connection, and serves the apps and builds the mods that the server names there, until it ends.
+// control opens the control connection, serves the apps and builds the mods that the server names there, and sends the list of sessions, until it ends.
 // The error says why it ended.
 func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, err error) {
 	conn, err := dial(ctx, dialTimeout, s, "/api/runner/control")
@@ -269,6 +269,7 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 			log.Printf("connected to the server %s", s.Address)
 			r.noteServer(func(s *serverState) { *s = serverState{Reached: true, Machine: q.Machine.ID} })
 			defer r.setOnServer(&onServer{ctx, s})()
+			go r.keepListOnServer(whileOpen, s)
 			r.offered(&offer{ctx: whileOpen, conn: conn, server: s.Address, version: q.Version, sha256: q.SHA256})
 		case "update":
 			r.updateAgain()

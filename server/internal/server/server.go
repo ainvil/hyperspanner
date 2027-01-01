@@ -114,6 +114,7 @@ func (s *server) routes() []route {
 		{pattern: "POST /api/machines/{id}/start", app: s.want(stateRunning)},
 		{pattern: "POST /api/machines/{id}/stop", app: s.want(stateStopped)},
 		{pattern: "GET /api/machines/{id}/connect", app: s.connectMachine},
+		{pattern: "GET /api/machines/{id}/sessions", app: s.machineSessions},
 		{pattern: "POST /api/mods", app: s.linkMod},
 		{pattern: "PATCH /api/mods/{id}", app: s.moveMod},
 		{pattern: "DELETE /api/mods/{id}", app: s.removeMod},
@@ -125,6 +126,7 @@ func (s *server) routes() []route {
 		{pattern: "GET /api/runner/connect/{id}", runner: s.connectRunner},
 		{pattern: "GET /api/runner/machines", runner: s.runnerMachines},
 		{pattern: "GET /api/runner/machines/{id}/connect", runner: s.connectOther},
+		{pattern: "PUT /api/runner/sessions", runner: s.saveSessions},
 		{pattern: "GET /api/runner/mods", runner: s.runnerMods},
 		{pattern: "PUT /api/runner/mods/{id}/build", runner: s.saveBuild},
 		{pattern: "PUT /api/runner/mods/{id}/error", runner: s.saveError},
@@ -240,6 +242,8 @@ var (
 	refusedCreating  = &refusal{http.StatusConflict, "creating", "The server is still creating this machine, which then joins by itself."}
 	refusedGone      = &refusal{http.StatusConflict, "gone", "This machine does not exist any more. You can only remove it from the list."}
 	refusedExists    = &refusal{http.StatusConflict, "exists", "The server has made this machine, and cannot delete it yet. Once the machine is gone, you can remove it from the list."}
+
+	refusedNoSessions = &refusal{http.StatusNotFound, "no_sessions", "The machine has not sent its list of sessions yet."}
 
 	refusedNoMod       = &refusal{http.StatusNotFound, "no_mod", "There is no such mod, or its folder is not linked, or it has another build."}
 	refusedFolder      = &refusal{http.StatusBadRequest, "bad_folder", "The path of the folder has to have 1 to 1000 characters, and no invisible ones."}

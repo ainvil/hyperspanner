@@ -160,10 +160,12 @@ func (s *service) kill(what string) {
 	}
 	pid := h.Pid
 	if kind == "pi" {
-		out, _ := exec.Command("pgrep", "-P", strconv.Itoa(h.Pid), "-x", "pi").Output()
-		if pid, _ = strconv.Atoi(strings.TrimSpace(string(out))); pid == 0 {
-			s.t.Fatalf("found no pi of %s: %q", session, out)
-		}
+		// As the host starts, it also runs `pi --version`.
+		s.eventually("the host of "+session+" has one pi", func() bool {
+			out, _ := exec.Command("pgrep", "-P", strconv.Itoa(h.Pid), "-x", "pi").Output()
+			pid, _ = strconv.Atoi(strings.TrimSpace(string(out)))
+			return pid != 0
+		})
 	}
 	syscall.Kill(pid, syscall.SIGKILL)
 	s.eventually(what+" has ended", func() bool { return !s.inScope(pid, session) })

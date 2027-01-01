@@ -71,7 +71,7 @@ type signin struct {
 //go:embed schema/*.sql
 var schema embed.FS
 
-const schemaVersion = 6
+const schemaVersion = 7
 
 func openStore(ctx context.Context, url, issuer string) (*store, error) {
 	db, err := pgxpool.New(ctx, url)
@@ -376,7 +376,7 @@ func (s *store) changeMachine(ctx context.Context, owner, id string, name *strin
 func (s *store) removeMachine(ctx context.Context, owner, id string) (Machine, error) {
 	m, err := s.oneMachine(ctx, `
 		WITH ended AS (
-			UPDATE machines SET removed = coalesce(removed, now()), token_hash = NULL, token_expires = NULL
+			UPDATE machines SET removed = coalesce(removed, now()), token_hash = NULL, token_expires = NULL, sessions = NULL
 			WHERE owner = $1 AND id::text = $2 AND (backend IS NULL OR state = 'gone' OR removed IS NOT NULL) RETURNING *
 		), unlinked AS (
 			UPDATE mods SET linked = false, error = NULL FROM ended WHERE mods.machine = ended.id)
@@ -428,6 +428,45 @@ func (s *store) useKey(ctx context.Context, key string, allowed []string) (Machi
 		return Machine{}, refusedPerson
 	}
 	return m, nil
+}
+
+// saveSessions replaces the machine's list of sessions.
+// It looks at the key again: since the request began, another runner can have joined, or the person can have removed the machine.
+func (s *store) saveSessions(ctx context.Context, machine, key string, list []byte) error {
+	changed, err := s.db.Exec(ctx, `
+		UPDATE machines SET sessions = $3, sessions_version = sessions_version + 1
+		WHERE id = $1 AND key_hash = $2 AND removed IS NULL`, machine, hash(key), list)
+	if err == nil && changed.RowsAffected() == 0 {
+		err = refusedUnknownKey
+	}
+	return err
+}
+
+// sessions returns the last list that the machine's runner sent, as it came.
+func (s *store) sessions(ctx context.Context, owner, id string) (list []byte, err error) {
+	err = s.db.QueryRow(ctx, `
+		SELECT sessions FROM machines WHERE owner = $1 AND id::text = $2 AND removed IS NULL`, owner, id).Scan(&list)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = refusedNoMachine
+	}
+	if err == nil && list == nil {
+		err = refusedNoSessions
+	}
+	return list, err
+}
+
+// sessionsVersion grows with each list of a machine.
+type sessionsVersion struct {
+	Machine string
+	Version int64
+}
+
+// sessionsVersions returns those of the person's machines that have a list.
+func (s *store) sessionsVersions(ctx context.Context, owner string) ([]sessionsVersion, error) {
+	rows, _ := s.db.Query(ctx, `
+		SELECT id, sessions_version FROM machines
+		WHERE owner = $1 AND removed IS NULL AND sessions IS NOT NULL ORDER BY created, id`, owner)
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[sessionsVersion])
 }
 
 // Mod is an installed mod of a person, as the apps see it.
