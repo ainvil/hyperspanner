@@ -60,6 +60,7 @@ An action can fail or be cut off at any point, and the server then sends the sam
 
 - A `create` goes on with the machine of that ID if there is one, and never makes a second one.
   It gives the new token to the machine, also if that runs already.
+  If the machine runs with other processors, other memory or a smaller disk than the request names, the program shuts it down, sets the size and starts it again.
 - These succeed: a `start` of a machine that runs, a `stop` of one that does not, and a `delete` of one that is gone.
 - A `start` or a `stop` of a machine that does not exist fails.
 
