@@ -41,7 +41,7 @@ type wait struct {
 	// The sender itself has stopped the run or closed the session, so it needs no report that its message has ended by that.
 	Stopped bool `json:"stopped,omitempty"`
 	// What became of the message, if its session was removed.
-	Removed *removedMessage `json:"removed,omitempty"`
+	Removed *toldMessage `json:"removed,omitempty"`
 	// What the other machine has said about the message, or nil before its first answer and for a session here.
 	Heard *heard `json:"heard,omitempty"`
 
@@ -62,14 +62,15 @@ func (w wait) heardQuestions() int {
 	return len(w.Heard.Questions)
 }
 
-type removedMessage struct {
+// toldMessage is what became of a message whose session the runner cannot read itself.
+type toldMessage struct {
 	Title string `json:"title"`
 	message
 }
 
 // heard is what became of a message on another machine. The end can also be endUnknown, and State says why.
 type heard struct {
-	removedMessage
+	toldMessage
 	State string `json:"state"`
 }
 
@@ -301,6 +302,7 @@ func (r *Runner) keepWait(by string, w wait) error {
 		r.outboxes[by] = o
 	} else if at := r.findWait(by, w); at != nil {
 		at.flights += w.flights
+		at.Heard = nil // it said at most that the message had not arrived
 		return nil
 	}
 	o.Waits = append(o.Waits, w)
@@ -414,7 +416,7 @@ func (r *Runner) keepForReports(id string) error {
 	for _, o := range r.outboxes {
 		for i, w := range o.Waits {
 			if m, ok := ended[w.Message]; ok && w.Machine == "" && w.Session == id && w.Removed == nil {
-				o.Waits[i].Removed = &removedMessage{title, m}
+				o.Waits[i].Removed = &toldMessage{title, m}
 				changed = true
 			}
 		}
@@ -529,6 +531,9 @@ func (r *Runner) reported(o *outbox, taken bool) {
 			i := slices.IndexFunc(o.Waits, wait{Machine: n.Machine, Session: n.Session, Message: n.Message}.isFor)
 			if i < 0 {
 				continue
+			}
+			if w := o.Waits[i]; w.Machine != "" && !w.ended() && n.Ended {
+				continue // the message did not arrive, and its sender has repeated it since
 			}
 			if n.Ended {
 				o.Waits = slices.Delete(o.Waits, i, i+1)

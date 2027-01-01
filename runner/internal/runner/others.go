@@ -239,7 +239,7 @@ const (
 // After the connection has ended, it asks again on a new one. What it has heard is in reports.json.
 func (r *Runner) hear(machine string) {
 	pause := retryFirst
-	for ; r.stillWaits(machine); time.Sleep(pause) {
+	for ; r.keepsHearing(machine); time.Sleep(pause) {
 		if r.place() == nil {
 			pause = retryFirst // stayConnected tries
 			continue
@@ -290,7 +290,7 @@ func (r *Runner) listen(c *toolConn, machine string) {
 		return false
 	}
 	for {
-		waits := r.unheard(machine)
+		waits := r.waitsFor(machine)
 		if len(waits) == 0 {
 			return
 		}
@@ -330,14 +330,14 @@ func (r *Runner) heard(w wait, o outcome) {
 		m.End = endUnknown
 	}
 	r.changeWaits(func(other *wait) bool {
-		if !other.isFor(w) {
+		if !other.isFor(w) || other.flights > 0 { // a repeat of the message may change the answer
 			return false
 		}
 		m := m
 		if other.Heard != nil {
 			m.Questions = append(append([]string{}, other.Heard.Questions...), m.Questions...)
 		}
-		other.Heard = &heard{removedMessage{o.Title, m}, o.Session}
+		other.Heard = &heard{toldMessage{o.Title, m}, o.Session}
 		return true
 	})
 }
@@ -350,7 +350,7 @@ func (r *Runner) cannotHear(machine, why string) {
 		}
 		h := heard{State: why}
 		if w.Heard != nil {
-			h.removedMessage = w.Heard.removedMessage
+			h.toldMessage = w.Heard.toldMessage
 		}
 		h.End = endUnknown
 		w.Heard = &h
@@ -381,8 +381,8 @@ func (r *Runner) startHearing(machine string) {
 	}
 }
 
-// stillWaits says whether hear has to go on. If not, the next message starts it again.
-func (r *Runner) stillWaits(machine string) bool {
+// keepsHearing says whether hear has to go on. If not, it gives the machine up, and the next message starts hear again.
+func (r *Runner) keepsHearing(machine string) bool {
 	r.reporting.Lock()
 	defer r.reporting.Unlock()
 	if len(r.openWaits(machine)) > 0 {
@@ -392,7 +392,7 @@ func (r *Runner) stillWaits(machine string) bool {
 	return false
 }
 
-func (r *Runner) unheard(machine string) []wait {
+func (r *Runner) waitsFor(machine string) []wait {
 	r.reporting.Lock()
 	defer r.reporting.Unlock()
 	return r.openWaits(machine)

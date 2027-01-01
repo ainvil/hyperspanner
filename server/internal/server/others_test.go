@@ -453,7 +453,13 @@ func TestToolsOnAnotherMachine(t *testing.T) {
 		}
 	}
 
+	// The runner of the sender ended before the message went out, and the agent did not repeat it.
+	a.stop()
+	check(t, os.WriteFile(filepath.Join(a.state, "reports.json"), []byte(`{"me":{"waits":[{"machine":"`+b.id+`","session":"me","message":"never"}]}}`), 0o600))
 	ada.allow(a.id, true)
+	a.start()
+	eventually(t, 10*time.Second, "a is connected again", func() bool { return ada.connected(a.id) })
+
 	if text := me.must("list_machines", nil); strings.Contains(text, `"allowed":false`) {
 		t.Errorf("with the permission, list_machines answered %s", text)
 	}
@@ -497,8 +503,9 @@ func TestToolsOnAnotherMachine(t *testing.T) {
 	me.refused("not in the list", "send_message", on(b.id, args{"session": "none", "message": "hi"}))
 	me.refused("there is no model", "start_session", on(b.id, args{"folder": "~", "message": "x", "model": "no/model"}))
 	equal(t, strings.Count(me.must("list_sessions", on(b.id, args{})), "\n"), 1)
+	a.reported("me", "me", "did not reach the agent")
 	a.settled()
-	equal(t, a.has("me", aboutMessages), 3)
+	equal(t, a.has("me", aboutMessages), 4)
 
 	// The other one can only answer with a permission of its own.
 	theirs := b.agent("me")

@@ -230,7 +230,8 @@ The request `{"op":"await_message","session":"…","message":"…","questions":1
 - It works without a running host, and also after the connection or the runner has ended.
   If the session was removed more than a minute ago, or the runner started since then, the `end` is null and the `session` is `removed`: the runner does not know the message any more.
 - With `"now":true`, the answer comes at once, whatever has become of the message.
-- As long as the session is open, the runner also waits for a message that the host has not got yet.
+- If the session is open and its host has not got the message within 30 seconds, the `end` is `lost`.
+  The sender can still repeat the message after that.
 
 ## Sessions on other machines
 
