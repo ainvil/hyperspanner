@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-// watchInterval is how often the runner reads the hosts' files while an app is connected.
+// watchInterval is how often the runner reads the hosts' files while an app or the server is connected.
 // That also finds a host that crashed, which writes nothing.
 const watchInterval = 500 * time.Millisecond
 
@@ -107,8 +107,9 @@ type Runner struct {
 	removed  map[string]removedSession    // the sessions that were removed a moment ago
 	creating map[string]*worktreeCreation // the create_worktree that runs, for each session with one
 	clients  map[*client]bool
-	list     []byte // the record `sessions`
-	version  int    // counts the changes of list
+	entries  []entry // the list of sessions
+	list     []byte  // the record `sessions` with it
+	version  int     // counts the changes of list
 	server   serverState
 	onServer *onServer // nil while there is no connection to the server
 }
@@ -199,11 +200,11 @@ func (r *Runner) load() error {
 	return nil
 }
 
-// watch looks for changes while an app is connected.
+// watch looks for changes while an app or the server is connected.
 func (r *Runner) watch() {
 	for range time.Tick(watchInterval) {
 		r.mu.Lock()
-		watched := len(r.clients) > 0
+		watched := len(r.clients) > 0 || r.onServer != nil
 		r.mu.Unlock()
 		if watched {
 			r.refresh()
@@ -239,6 +240,8 @@ func (r *Runner) refresh() {
 		if running {
 			entries[i].Phase = h.Phase
 			entries[i].Asks = h.Asks
+		} else {
+			entries[i].Asks = len(h.Questions) > 0
 		}
 	}
 	list := record(map[string]any{"t": "sessions", "sessions": entries})
@@ -248,7 +251,7 @@ func (r *Runner) refresh() {
 	if string(list) == string(r.list) {
 		return
 	}
-	r.list = list
+	r.entries, r.list = entries, list
 	r.version++
 	for c := range r.clients {
 		select {

@@ -281,8 +281,11 @@ const (
 	MaxModBytes   = 16 << 20 // of a built mod
 	MaxErrorBytes = 8 << 10  // of the text that says why a mod has no build
 
-	UploadTimeout = 5 * time.Minute // for a build on its way from the runner to the server
+	UploadTimeout = 5 * time.Minute // for a build or a list of sessions on its way from the runner to the server
 )
+
+// MaxListBytes is for the list of a machine's sessions. An archived session has about half a KiB.
+const MaxListBytes = 8 << 20
 
 // LinkedMod is a mod whose folder is linked on a machine, as the server tells the machine's runner.
 type LinkedMod struct {
