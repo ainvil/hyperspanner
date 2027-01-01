@@ -90,6 +90,8 @@ Archiving deletes them without a question, so copy those that you need before.
 “Restore” brings back the chat and the worktrees with what was committed, and opens the session.
 If a worktree could not be made again, the app says why.
 If the reason has passed, such as a missing network, close the session and open it to try again.
+“Delete” deletes an archived session with its chat for good, after a dialog of the system has asked you.
+Copies that your script `archive` has made stay, and so do the branches of the worktrees.
 
 You can add four scripts of your own, for example to install the packages for each worktree, or to keep the archived chats in a bucket.
 All four are optional:

@@ -2,10 +2,10 @@ import { Dialog } from "@base-ui/react/dialog";
 import { useEffect, useRef, useState } from "react";
 import type { ArchivedSession, MachineStatus } from "../../shared/api.ts";
 import { machineProblem } from "../ConnectionBar.tsx";
-import { restoreSession, useApp } from "../store.ts";
+import { deleteArchivedSession, restoreSession, useApp } from "../store.ts";
 import { folderName, savedTime, sessionTitle, useMachineLabel, worktreeName } from "./names.ts";
 
-/** The list of the archived sessions of all machines. The person can restore each. */
+/** The list of the archived sessions of all machines. The person can restore each, or delete it. */
 export function Archived() {
   const [open, setOpen] = useState(false);
   return (
@@ -24,7 +24,7 @@ export function Archived() {
 
 function ArchivedList({ onRestored }: { onRestored: () => void }) {
   const machines = useApp((s) => s.machines) ?? [];
-  const answers = useArchivedSessions(machines);
+  const [answers, readAgain] = useArchivedSessions(machines);
   const sessions = machines
     .flatMap((m) => answers[m.id]?.sessions ?? [])
     .sort((a, b) => Date.parse(b.archived) - Date.parse(a.archived));
@@ -52,7 +52,12 @@ function ArchivedList({ onRestored }: { onRestored: () => void }) {
     <>
       <ul className="archived-sessions" aria-label="Archived sessions">
         {sessions.map((session) => (
-          <ArchivedRow key={session.id} session={session} onRestore={() => void restore(session)} />
+          <ArchivedRow
+            key={session.id}
+            session={session}
+            onRestore={() => void restore(session)}
+            onDelete={() => void deleteArchivedSession(session).then(readAgain)}
+          />
         ))}
       </ul>
       {problems.map((problem) => (
@@ -67,7 +72,9 @@ function ArchivedList({ onRestored }: { onRestored: () => void }) {
   );
 }
 
-function ArchivedRow({ session, onRestore }: { session: ArchivedSession; onRestore: () => void }) {
+type RowProps = { session: ArchivedSession; onRestore: () => void; onDelete: () => void };
+
+function ArchivedRow({ session, onRestore, onDelete }: RowProps) {
   const machineLabel = useMachineLabel(session);
   const busy = useApp((s) => s.busy[session.id]);
   const connected = useApp((s) => s.machines?.find((m) => m.id === session.machine)?.connection.state === "connected");
@@ -75,9 +82,14 @@ function ArchivedRow({ session, onRestore }: { session: ArchivedSession; onResto
   return (
     <li className="archived-session">
       <span className="saved-title">{sessionTitle(session)}</span>
-      <button type="button" className="button small" disabled={!!busy || !connected} onClick={onRestore}>
-        {busy ? "Restoring…" : "Restore"}
-      </button>
+      <span className="archived-buttons">
+        <button type="button" className="button small" disabled={!!busy || !connected} onClick={onRestore}>
+          {busy === "restoring" ? "Restoring…" : "Restore"}
+        </button>
+        <button type="button" className="button small danger" disabled={!!busy || !connected} onClick={onDelete}>
+          {busy === "deleting" ? "Deleting…" : "Delete"}
+        </button>
+      </span>
       <span className="saved-folder" title={session.folder}>
         {folderName(session.folder)}
         {machineLabel}
@@ -95,16 +107,18 @@ function ArchivedRow({ session, onRestore }: { session: ArchivedSession; onResto
 
 type Answer = { sessions: ArchivedSession[]; error?: string };
 
-/** What each connected machine answers, by its ID. A machine that is cut off keeps its last answer. */
-function useArchivedSessions(machines: MachineStatus[]): Record<string, Answer> {
+/** What each connected machine answers, by its ID, and how to ask again. A machine that is cut off keeps its last answer. */
+function useArchivedSessions(machines: MachineStatus[]): [Record<string, Answer>, () => void] {
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
   const connected = machines
     .filter((m) => m.connection.state === "connected")
     .map((m) => m.id)
     .join(" ");
-  // Archiving and restoring, here or in another app, change which sessions are in the list.
+  // Archiving and restoring, here or in another app, change which sessions are in the list. Deleting an archived one does not.
   const listed = useApp((s) => s.sessions?.map((x) => x.id).join(" "));
+  const [asked, setAsked] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies(listed): see above
+  // biome-ignore lint/correctness/useExhaustiveDependencies(asked): it only makes this ask again
   useEffect(() => {
     let current = true;
     const answer = (machine: string, answer: Answer) => {
@@ -118,6 +132,6 @@ function useArchivedSessions(machines: MachineStatus[]): Record<string, Answer> 
     return () => {
       current = false;
     };
-  }, [connected, listed]);
-  return answers;
+  }, [connected, listed, asked]);
+  return [answers, () => setAsked((n) => n + 1)];
 }

@@ -1,7 +1,7 @@
 // The person's machines, signed-in apps and mods on the server, and archiving a session. Mods can call all of this, so the person has to say yes
 // in a dialog of the system before one is added or removed, before a machine gets a new command, which can replace its
 // runner, before the agents of a machine may reach the other machines, and before a folder is linked, whose code then
-// runs in all of the person's apps. The same holds before archiving a session loses work. A dialog names what the ID stands for on the server. A mod can have renamed a machine
+// runs in all of the person's apps. The same holds before archiving a session loses work, and before an archived one is deleted. A dialog names what the ID stands for on the server. A mod can have renamed a machine
 // before, so the dialog also says when it was added.
 
 import type { Api, JoinCommand, LostWork, Machine, Mod, SignedInApp } from "../shared/api.ts";
@@ -28,6 +28,7 @@ type Management = Pick<
   | "unlinkMod"
   | "removeMod"
   | "archiveSession"
+  | "deleteArchivedSession"
 >;
 
 /** What `ValidName` in internal/wire/wire.go takes, so that a name cannot add lines to the dialog. */
@@ -72,7 +73,10 @@ function lostWork({ path, changes, commits, problem }: LostWork, max: number): s
 export function management(
   server: Pick<ServerLink, "server" | "request" | "mods"> | null,
   confirm: (question: Question) => Promise<boolean>,
-  sessions: Pick<Machines, "session" | "archive" | "sessionOp"> | null,
+  sessions: Pick<
+    Machines,
+    "session" | "archive" | "sessionOp" | "archivedSession" | "deleteArchived" | "machineName"
+  > | null,
 ): Management {
   const need = () => {
     if (!server) throw new Error("The app needs a server to manage machines, apps and mods.");
@@ -164,8 +168,25 @@ export function management(
     return answer.warnings;
   };
 
+  const deleteArchivedSession = async (id: string): Promise<boolean> => {
+    const session = await sessions?.archivedSession(id);
+    if (!sessions || !session) throw new Error("This session is not among the archived ones any more.");
+    const archived = new Date(session.archived).toLocaleString("en", { dateStyle: "long", timeStyle: "medium" });
+    const yes = await ask({
+      yes: "Delete",
+      message: `Delete “${oneLine(session.title ?? "New session")}” for good?`,
+      detail: [
+        `It ran in ${oneLine(session.folder, 300)} on “${oneLine(sessions.machineName(session.machine))}”, and was archived on ${archived}. The whole chat with its attachments is lost, unless your script “archive” has put a copy elsewhere.`,
+        "The app does not know of such copies, and they stay. So do the branches of the session's worktrees.",
+      ].join("\n\n"),
+    });
+    if (yes) await sessions.deleteArchived(session);
+    return yes;
+  };
+
   return {
     archiveSession,
+    deleteArchivedSession,
     listMachines,
     addMachine: async (name) => {
       need();

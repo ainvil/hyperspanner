@@ -204,11 +204,14 @@ func (r *Runner) removeSessionFiles(id string) error {
 		filepath.Join("setup", id+".env"),
 		filepath.Join("archive", id),
 		filepath.Join("chats", id+".lock"),
-		filepath.Join("chats", id+".json"),
 	} {
 		errs = append(errs, os.RemoveAll(filepath.Join(r.StateDir, path)))
 	}
-	return errors.Join(errs...)
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	// It has the title, which the person needs to try again.
+	return os.RemoveAll(filepath.Join(r.StateDir, "chats", id+".json"))
 }
 
 func checkFolder(folder string) error {

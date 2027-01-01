@@ -32,8 +32,9 @@
   padding: 7px 0;
 }
 
-.archived-session .button {
-  justify-self: end;
+.archived-buttons {
+  display: flex;
+  gap: 6px;
 }
 
 .archived-note {

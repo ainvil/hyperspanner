@@ -202,6 +202,12 @@ export class Client {
     }
   }
 
+  /** Deletes an archived session for good. The runner refuses if the session was restored since `archived`. */
+  async deleteArchived({ id, archived }: ArchivedSession): Promise<void> {
+    await this.ask({ op: "remove", session: id, archived }, true);
+    this.shared.outbox.remove((m) => m.session === id);
+  }
+
   async archivedSessions(): Promise<ArchivedSession[]> {
     const { sessions } = (await this.ask({ op: "archived_sessions" }, true)) as { sessions: ArchivedSession[] };
     return sessions.map(({ id, folder, title, archived, worktrees }) => ({
