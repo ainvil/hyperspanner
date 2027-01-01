@@ -40,6 +40,8 @@ type Rec = Record<string, any>;
 
 /** The status by which extension/pi-chat-session-change.ts says that Pi has opened another session. */
 const SESSION_CHANGE = "pi-chat-session-change";
+/** The status in which extension/pi-chat-subagents-processes.ts says how many subagents and processes run. */
+const RUNNING = "pi-chat-running";
 
 function str(v: unknown): string | undefined {
   return typeof v === "string" ? v : undefined;
@@ -790,6 +792,11 @@ export class PiAdapter {
       case "setStatus":
         if (ev.statusKey === SESSION_CHANGE) {
           this.emit({ type: "extension_ui_cleared" });
+          return;
+        }
+        if (ev.statusKey === RUNNING) {
+          const { subagents, processes } = JSON.parse(String(ev.statusText));
+          this.emit({ type: "running", subagents, processes });
           return;
         }
         this.emit({

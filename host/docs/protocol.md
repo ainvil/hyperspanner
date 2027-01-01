@@ -283,6 +283,7 @@ A request fails with an `error` text for the person.
 | `detach_image`    | `path`                                                                                                                                                                                                                                               | `{}`                                                                    | Removes an attachment, unless a queued message has it                                                                                                                                                                               |
 | `history`         | `before` (an item's id), `limit?` (100, at most 500)                                                                                                                                                                                                 | `{items, hasOlder}`                                                     | The items just before that one, oldest first. There are fewer than `limit` if they would not fit in a record                                                                                                                        |
 | `tool_output`     | `item`                                                                                                                                                                                                                                               | `{text}`                                                                | The end of a tool's output, up to 1 MiB, with colours as in `output`                                                                                                                                                                |
+| `needs`           |                                                                                                                                                                                                                                                      | `{works, subagents, processes}`                                         | See [What the host still does](#what-the-host-still-does)                                                                                                                                                                           |
 | `resume`          |                                                                                                                                                                                                                                                      | `{}`                                                                    | Starts Pi again on the same session. In a conflict, it checks again whether the session is free                                                                                                                                     |
 | `shutdown`        |                                                                                                                                                                                                                                                      | `{}`                                                                    | Ends Pi and the host                                                                                                                                                                                                                |
 
@@ -393,6 +394,22 @@ The host refuses a `fromSession` without a name or a session.
   The registry has the count as `runsWithoutPerson`, and `state.refusesSessions` is true meanwhile.
   The host does not write down the ID of a message that it refuses for this, so the sender can send it again later with the same ID.
   Messages that wait in the queue already still run.
+
+### What the host still does
+
+The op `needs` says what an end of the host would cut off now.
+The runner asks it before its machine goes to sleep.
+The [registry](#registry) has the same three fields, which a host writes after each change.
+A host without them is older than this section.
+
+- The `works` says whether Pi works, starts or compacts, whether the host holds a message, and whether it has not answered another request yet.
+  It is false while a run only waits for answers to its [questions](#questions-after-a-restart), since the next host asks them again.
+  It is true if such a question has a timeout, if another tool runs beside it, or if a message waits behind it.
+  It is also true for a question of a command, which the next host does not ask again.
+- The `subagents` is the number of subagents that run or wait for a free slot, with those that another subagent has started, and of the workflows that run.
+- The `processes` is the number of background processes that run.
+
+The extension `pi-chat-subagents-processes.ts` counts the subagents and processes, and tells the host in the status `pi-chat-running`, which no client gets.
 
 ### Worktrees
 
@@ -516,6 +533,9 @@ Clients find a host through `<state folder>/chats/<chat>.json`, which only the h
   "title": "…", // for a list of chats; null until the host knows it
   "phase": "idle", // as in ChatState
   "asks": false, // whether a dialog of an extension is open
+  "works": false, // this and the next two: see "What the host still does"
+  "subagents": 0,
+  "processes": 0,
   "lastMessageAt": 1766400000000, // the person's last `send` to this host, or 0
   "runsWithoutPerson": 3, // the runs in a row without a message of the person
   "questions": [] // the open questions of a run: each a Dialog, and its `answer` while the others have none

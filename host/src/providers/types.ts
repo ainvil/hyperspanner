@@ -178,6 +178,8 @@ export type NormalizedEvent = Common &
         lines: string[] | null;
       }
     | { type: "title"; text: string | null }
+    /** How many subagents and background processes of the session run now. */
+    | { type: "running"; subagents: number; processes: number }
     /** The old session's extensions have ended: every status, every widget, the title and every open ask go. What the new session's have set and asked comes after it. */
     | { type: "extension_ui_cleared" }
     | { type: "editor_text"; text: string | null }

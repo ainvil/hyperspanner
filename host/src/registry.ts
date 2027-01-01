@@ -26,6 +26,11 @@ export type RegistryEntry = {
   phase: Phase | null;
   /** An extension's question waits for an answer. */
   asks: boolean;
+  /** Whether the host does something that its end would cut off (chat.ts). An older host doesn't write this and the next two. */
+  works?: boolean;
+  /** How many subagents and background processes the session's extensions run. */
+  subagents?: number;
+  processes?: number;
   /** When the person last sent a message from this chat, in ms, or 0 if they haven't since the host started. For extension/pi-chat-subagents-processes.ts. */
   lastMessageAt: number;
   /** How many runs there were in a row without a message of the person (chat.ts). An older host doesn't write it. */
