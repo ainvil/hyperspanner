@@ -10,6 +10,8 @@ export class Network {
   isDown = false;
   /** Lets 1 MB per second through from the server, as over a bad line. */
   isSlow = false;
+  /** How many ms later what the server sends arrives. */
+  delay = 0;
 
   /** `target`: the server's port. */
   constructor(target: number) {
@@ -22,9 +24,10 @@ export class Network {
         let last = "";
         let arrival = Promise.resolve();
         const pass = (data: Buffer) => {
-          if (from !== far || !this.isSlow) return void to.write(data);
+          if (from !== far || (!this.isSlow && !this.delay)) return void to.write(data);
           // Each piece waits for the ones before it.
-          arrival = arrival.then(() => wait(data.length / 1000)).then(() => void to.write(data));
+          const turn = arrival.then(() => wait(this.isSlow ? data.length / 1000 : 0));
+          arrival = Promise.all([turn, wait(this.delay)]).then(() => void to.write(data));
         };
         from.on("data", (data) => {
           // The server does not mask what it sends, so its records can be read here. One may come in two pieces.
