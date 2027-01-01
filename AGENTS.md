@@ -8,9 +8,10 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It makes the Git worktrees of a session (`worktree.go`), and runs the person's scripts for them (`script.go`), as [`runner/docs/scripts.md`](runner/docs/scripts.md) says.
   Tests run the examples of these scripts in `runner/docs/examples/`.
   It also builds the mods whose folders are linked on its machine, and sends the builds to the server (`mods.go`).
-  Its command `mcp` is the MCP server that gives an agent the tools to manage other sessions (`mcp.go`).
+  Its command `mcp` is the MCP server that gives an agent the tools to manage other sessions and to get a worktree (`mcp.go`).
 - [`host/`](host/) holds the chat host, in TypeScript, which Node runs without a build.
   A chat host runs one agent (`pi --mode rpc`) for one chat, and its clients talk to it over a Unix socket, as [`host/docs/protocol.md`](host/docs/protocol.md) says.
+  It loads extensions of our own into Pi, from `host/extension/`. One of them keeps the agent from editing files in a main checkout (`hyperspanner-worktrees.ts`).
 - [`app/`](app/) holds the app, in TypeScript with Electron and React.
   Its main process (`src/main/`) holds the sign-in and the connections to the server (`server.ts`), and the messages that no host has answered yet.
   For each machine, it has a `Client` (`client.ts`), which speaks with that machine's runner through the server, and `machines.ts` brings them together.
