@@ -20,7 +20,7 @@ set -eu
 export HOME=/root DEBIAN_FRONTEND=noninteractive
 apt() { apt-get -o DPkg::Lock::Timeout=600 -y "$@"; }
 
-# First, so that the Proxmox host can look into the machine if something below fails.
+# The guest agent comes first, so that the Proxmox host can look into the machine if something below fails.
 apt update
 apt install qemu-guest-agent
 
@@ -38,14 +38,14 @@ loginctl enable-linger ubuntu
 mkdir --mode=700 /var/lib/hyperspanner
 cat >/usr/local/sbin/hyperspanner-join <<'END'
 #!/bin/sh
-# Installs Hyperspanner's runner from the server and joins it, with the address and the token from the file.
+# Installs Hyperspanner's runner from the server and joins the server, with the address and the token from the file.
 set -u
 file=/var/lib/hyperspanner/join
 
 join() {
   # A line without its end is still being written.
   { read -r server && read -r token; } <"$file" || return 1
-  # The token is not an argument, since other users of the machine can see those.
+  # The token is not an argument, since other users of the machine can see arguments.
   printf '%s\n' "$token" | runuser --login ubuntu --command "
     read -r HYPERSPANNER_TOKEN && export HYPERSPANNER_TOKEN &&
     installer=\$(curl -fsSL '$server/install-runner.sh') && sh -c \"\$installer\""

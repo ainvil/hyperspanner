@@ -197,7 +197,8 @@ func (f *fakeProxmox) handle(method, path string, form url.Values) (status int, 
 	vmid, _ := strconv.Atoi(part[3])
 	m := f.machines[vmid]
 	if m == nil || m.locked {
-		return 500, fmt.Sprintf("Configuration file 'nodes/node1/qemu-server/%d.conf' does not exist", vmid), nil
+		// The token may see a machine only through the pool.
+		return 403, fmt.Sprintf("Permission check failed (/vms/%d, VM.Audit)", vmid), nil
 	}
 	call := method + " " + strings.Join(part[4:], "/")
 	if method != "GET" && call != "POST clone" {
@@ -210,7 +211,8 @@ func (f *fakeProxmox) handle(method, path string, form url.Values) (status int, 
 	}
 	switch call {
 	case "GET config":
-		config := map[string]any{"name": m.name, "description": m.description}
+		config := map[string]any{"name": m.name, "description": m.description,
+			"cores": m.cores, "memory": strconv.Itoa(m.memory), "scsi0": fmt.Sprintf("disks:vm-%d-disk-0,discard=on,size=%dG", vmid, m.disk)}
 		if m.template {
 			config["template"] = 1
 		}

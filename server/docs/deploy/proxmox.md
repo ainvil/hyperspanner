@@ -4,8 +4,10 @@ The server's image has a program, `/hyperspanner-proxmox`, that creates, starts,
 It is the [backend](../backend.md) for Proxmox.
 The server does not call it yet.
 
+The program, the script and the permissions below have been tried on a fresh Proxmox VE 9.3.1 in a container, but not yet on a Proxmox that someone uses.
+
 A new machine is a full copy of a template.
-It runs Ubuntu with Docker, Node, Git, `gh`, pi and the guest agent, and its user `ubuntu` can use `sudo` without a password.
+The new machine runs Ubuntu with Docker, Node, Git, `gh`, pi and the guest agent, and its user `ubuntu` can use `sudo` without a password.
 It gets its network address by DHCP, and it has to reach the server.
 Its disk has at least 16 GiB, as the template's has.
 
@@ -16,7 +18,8 @@ The values are examples: the template's number `9000`, the storage `local-lvm`, 
 
 1. Build the template.
    Take the script from the commit that your server runs, in place of `main`.
-   It downloads Ubuntu and installs the programs on a machine that it then turns into the template, which takes some minutes.
+   The script downloads Ubuntu, installs the programs on a new machine, and turns that machine into the template.
+   This takes some minutes.
 
    ```sh
    curl -fsSLO https://raw.githubusercontent.com/ainvil/hyperspanner/main/install/proxmox-template.sh
@@ -50,7 +53,11 @@ The values are examples: the template's number `9000`, the storage `local-lvm`, 
    ```
 
 A new template changes only new machines.
-To replace the template, build one with another number, give the user the role `HyperspannerTemplate` on it, and change the setting below.
+To replace the template:
+
+1. Build a template with another number.
+2. Give the user the role `HyperspannerTemplate` on the new template.
+3. Set `HYPERSPANNER_PROXMOX_TEMPLATE` to the new number.
 
 ## What each permission is for
 
@@ -67,7 +74,7 @@ To replace the template, build one with another number, give the user the role `
 
 ## Settings
 
-The program reads them from its environment:
+The program reads its settings from its environment:
 
 | Variable                        | What it holds                                                                      |
 | ------------------------------- | ---------------------------------------------------------------------------------- |
@@ -91,8 +98,9 @@ Other machines in the pool stay as they are.
 If you copy a machine, remove the line from the copy's description: with two machines of the same ID, each action fails.
 
 Through the guest agent, the program writes the server's address and a token into the file `/var/lib/hyperspanner/join`, which only root can read.
-The service `hyperspanner-join` on the machine waits for that file, installs the runner from the server and joins it, and deletes the file.
-If that fails, it tries again every ten seconds for an hour.
+The service `hyperspanner-join` on the machine waits for that file.
+It then installs the runner from the server, joins the server, and deletes the file.
+If the installer fails, the service tries again every ten seconds for an hour.
 On the machine, `journalctl --identifier hyperspanner-join` shows why.
 
 If the Proxmox host itself goes down while it copies the template, an unfinished machine with a lock can stay behind outside the pool.

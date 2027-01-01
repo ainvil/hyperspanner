@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -16,7 +17,7 @@ import (
 const (
 	// label stands before the machine's ID, on a line of its own in the description.
 	// The description is the only label that a clone can get in the call that makes it: a tag would need a second call,
-	// and a cut between the two would leave a machine without a label.
+	// and a program that is cut off between the two would leave a machine without a label.
 	label = "hyperspanner-machine: "
 	// joinFile is where the template waits for the server's address and the token.
 	// The guest agent makes files that everybody can read, so the template lets only root into the folder.
@@ -39,25 +40,33 @@ type machine struct {
 	path  string // in the API
 	node  string
 	vmid  int
+	size  size
+}
+
+// has returns whether the machine has the size, or a larger disk.
+func (m *machine) has(want size) bool {
+	return m.size.CPUs == want.CPUs && m.size.MemoryMiB == want.MemoryMiB && m.size.DiskGiB >= want.DiskGiB
 }
 
 // list returns the machines in the pool that have the label.
 func (b *backend) list(ctx context.Context) ([]machine, error) {
 	machines, err := b.look(ctx)
-	// Another run can delete a machine between two of the calls, and Proxmox then answers the second one with an error.
-	var no *apiError
-	if errors.As(err, &no) && no.status >= 500 {
+	// Another run can delete a machine between two of the calls. Proxmox then answers the second one with an error,
+	// which can also be that the token may not see the machine, since that is no longer in the pool.
+	no := (*apiError)(nil)
+	for try := 0; try < 5 && errors.As(err, &no); try++ {
 		if err := b.pause(ctx); err != nil {
 			return nil, err
 		}
-		return b.look(ctx)
+		machines, err = b.look(ctx)
 	}
 	return machines, err
 }
 
 // look fails if it cannot read one of the machines, since one that is left out would count as gone.
 func (b *backend) look(ctx context.Context) ([]machine, error) {
-	// Without a permission, this call or the next one fails. The one for all machines of Proxmox would leave them out.
+	// Without a permission, this call or the next one fails. The call that lists all machines of Proxmox
+	// would leave out those that the token may not see.
 	var pools []struct {
 		Members []struct {
 			Node string
@@ -76,8 +85,11 @@ func (b *backend) look(ctx context.Context) ([]machine, error) {
 		var config struct {
 			Description string
 			Template    int
+			Cores       int
+			Memory      json.Number
+			SCSI0       string // the disk
 		}
-		if err := b.call(ctx, http.MethodGet, m.path+"/config", nil, &config); err != nil {
+		if err := b.call(ctx, http.MethodGet, m.path+"/config", url.Values{"current": {"1"}}, &config); err != nil {
 			return nil, err
 		}
 		for line := range strings.Lines(config.Description) {
@@ -88,6 +100,8 @@ func (b *backend) look(ctx context.Context) ([]machine, error) {
 		if m.ID == "" || config.Template == 1 {
 			continue
 		}
+		memory, _ := strconv.Atoi(config.Memory.String())
+		m.size = size{CPUs: config.Cores, MemoryMiB: memory, DiskGiB: diskGiB(config.SCSI0)}
 		// The state in the list above can be some seconds old.
 		var now struct{ Status string }
 		if err := b.call(ctx, http.MethodGet, m.path+"/status/current", nil, &now); err != nil {
@@ -97,6 +111,21 @@ func (b *backend) look(ctx context.Context) ([]machine, error) {
 		machines = append(machines, m)
 	}
 	return machines, nil
+}
+
+var diskSize = regexp.MustCompile(`(?:^|,)size=(\d+)([GT])(?:,|$)`)
+
+// diskGiB reads the size from a disk's configuration, and returns 0 for one that is not in whole GiB.
+func diskGiB(disk string) int {
+	match := diskSize.FindStringSubmatch(disk)
+	if match == nil {
+		return 0
+	}
+	gib, _ := strconv.Atoi(match[1])
+	if match[2] == "T" {
+		gib *= 1024
+	}
+	return gib
 }
 
 // named returns the machine with this ID, or nil if there is none.
@@ -119,7 +148,7 @@ func (b *backend) named(ctx context.Context, id string) (*machine, error) {
 	return found, nil
 }
 
-// find is named, once nothing changes the machine any more that an earlier run has begun.
+// find is named, but first waits for the tasks that an earlier run has begun on the machine.
 func (b *backend) find(ctx context.Context, id string) (*machine, error) {
 	m, err := b.named(ctx, id)
 	if m == nil || err != nil {
@@ -145,35 +174,23 @@ func (b *backend) findOrClone(ctx context.Context, id string) (*machine, error) 
 }
 
 func (b *backend) create(ctx context.Context, r request) error {
-	// Before the search. If a call of an earlier run is still on its way, the search may not find its clone,
-	// but then it takes this same number, and Proxmox refuses the second clone.
-	var next json.Number
-	if err := b.call(ctx, http.MethodGet, "/cluster/nextid", nil, &next); err != nil {
-		return err
+	m, err := b.findOrMake(ctx, r.ID)
+	// A create of another machine has taken the number in the meantime.
+	for try := 0; try < 10 && numberTaken(err); try++ {
+		if err := b.pause(ctx); err != nil {
+			return err
+		}
+		m, err = b.findOrMake(ctx, r.ID)
 	}
-	m, err := b.findOrClone(ctx, r.ID)
 	if err != nil {
 		return err
 	}
-	if m == nil {
-		b.log.Info("clones the template", "vmid", next)
-		err := b.do(ctx, http.MethodPost, fmt.Sprintf("/nodes/%s/qemu/%d/clone", b.node, b.template), url.Values{
-			"newid":       {next.String()},
-			"full":        {"1"}, // Proxmox does not delete a template that has linked clones
-			"pool":        {b.pool},
-			"storage":     {b.storage},
-			"name":        {"hyperspanner-" + r.ID},
-			"description": {"Hyperspanner made this machine, and finds it by the next line.\n\n" + label + r.ID},
-		})
-		if err != nil {
-			return fmt.Errorf("could not clone the template: %w", err)
-		}
-		if m, err = b.find(ctx, r.ID); err != nil {
+	if m.State == "running" && !m.has(r.Size) {
+		// Somebody has started the machine after a create that did not get as far as the size.
+		if err := b.shutDown(ctx, m); err != nil {
 			return err
 		}
-		if m == nil {
-			return errors.New("Proxmox has cloned the template, but the pool does not show the new machine")
-		}
+		m.State = "stopped"
 	}
 	if m.State != "running" {
 		b.log.Info("sets the size", "vmid", m.vmid, "cpus", r.Size.CPUs, "memoryMiB", r.Size.MemoryMiB, "diskGiB", r.Size.DiskGiB)
@@ -195,6 +212,45 @@ func (b *backend) create(ctx context.Context, r request) error {
 		}
 	}
 	return b.writeJoinFile(ctx, m, r.Server+"\n"+r.Token+"\n")
+}
+
+func numberTaken(err error) bool {
+	var no *apiError
+	return errors.As(err, &no) && strings.Contains(no.text, "already exists")
+}
+
+// findOrMake returns the machine with this ID, and clones the template if there is none.
+func (b *backend) findOrMake(ctx context.Context, id string) (*machine, error) {
+	// This comes before the search. If the clone call of an earlier run is still on its way, the search may not find
+	// that clone. But then that clone takes this same number, and Proxmox refuses the second one.
+	// That fails only if a lower number has become free since the earlier run asked for one.
+	var next json.Number
+	if err := b.call(ctx, http.MethodGet, "/cluster/nextid", nil, &next); err != nil {
+		return nil, err
+	}
+	m, err := b.findOrClone(ctx, id)
+	if m != nil || err != nil {
+		return m, err
+	}
+	b.log.Info("clones the template", "vmid", next)
+	err = b.do(ctx, http.MethodPost, fmt.Sprintf("/nodes/%s/qemu/%d/clone", b.node, b.template), url.Values{
+		"newid":       {next.String()},
+		"full":        {"1"}, // Proxmox does not delete a template that has linked clones
+		"pool":        {b.pool},
+		"storage":     {b.storage},
+		"name":        {"hyperspanner-" + id},
+		"description": {"Hyperspanner made this machine, and finds it by the next line.\n\n" + label + id},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("could not clone the template: %w", err)
+	}
+	if m, err = b.find(ctx, id); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		return nil, errors.New("Proxmox has cloned the template, but the pool does not show the new machine")
+	}
+	return m, nil
 }
 
 // writeJoinFile waits for the guest agent, since Proxmox answers with an error until that runs.
@@ -250,8 +306,12 @@ func (b *backend) stop(ctx context.Context, id string) error {
 	if m.State != "running" {
 		return nil
 	}
+	return b.shutDown(ctx, m)
+}
+
+func (b *backend) shutDown(ctx context.Context, m *machine) error {
 	b.log.Info("shuts the machine down", "vmid", m.vmid)
-	err = b.do(ctx, http.MethodPost, m.path+"/status/shutdown", url.Values{"timeout": {stopLimit}, "forceStop": {"1"}})
+	err := b.do(ctx, http.MethodPost, m.path+"/status/shutdown", url.Values{"timeout": {stopLimit}, "forceStop": {"1"}})
 	if err != nil {
 		return fmt.Errorf("could not stop the machine: %w", err)
 	}
@@ -270,7 +330,7 @@ func (b *backend) delete(ctx context.Context, id string) error {
 		}
 	}
 	b.log.Info("deletes the machine with its disk", "vmid", m.vmid)
-	// With purge, also from the lists of what to back up.
+	// With purge, Proxmox also removes the machine from the lists of what to back up.
 	if err := b.do(ctx, http.MethodDelete, m.path, url.Values{"purge": {"1"}}); err != nil {
 		return fmt.Errorf("could not delete the machine: %w", err)
 	}
@@ -310,7 +370,7 @@ func (b *backend) wait(ctx context.Context, node, task string) (string, error) {
 	}
 }
 
-// settle waits for the tasks of a machine that an earlier run of this program has left behind, however they end.
+// An earlier run of this program can leave tasks of a machine behind. settle waits for them, however they end.
 // Without the permission Sys.Audit, Proxmox shows only the tasks that the same token has started.
 func (b *backend) settle(ctx context.Context, node string, vmid int, kind string) error {
 	filter := url.Values{"source": {"active"}, "vmid": {strconv.Itoa(vmid)}} // active are also some that have ended

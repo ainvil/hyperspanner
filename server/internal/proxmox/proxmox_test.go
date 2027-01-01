@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -187,6 +188,7 @@ func TestRepeatAfterAFault(t *testing.T) {
 	for _, c := range []struct{ action, state string }{
 		{"create", ""}, {"create", "stopped"}, {"create", "running"}, {"start", "stopped"}, {"start", "running"},
 		{"stop", "running"}, {"stop", "stopped"}, {"delete", "running"}, {"delete", "stopped"}, {"delete", ""},
+		{"list", "running"}, {"list", ""},
 	} {
 		for f := refused; f < faults; f++ {
 			t.Run(fmt.Sprintf("%s-%s/%d", c.action, c.state, f), func(t *testing.T) {
@@ -204,11 +206,18 @@ func TestRepeatAfterAFault(t *testing.T) {
 						return none
 					}
 					request := requestFor(c.action, "one", joinToken)
-					w.run(request)
+					a := w.run(request)
+					if c.action == "list" && a.Error == "" && (len(a.Machines) == 1) != (c.state != "") {
+						t.Errorf("a faulted list leaves out a machine: %v", a.Machines)
+					}
 					w.fake.fault = nil
 					w.must(request)
 					want := map[string]string{}
-					if state := after[c.action]; state != "" {
+					state := after[c.action]
+					if c.action == "list" {
+						state = c.state
+					}
+					if state != "" {
 						want["one"] = state
 					}
 					w.check(want)
@@ -235,7 +244,7 @@ func TestRandomActionsAndFaults(t *testing.T) {
 				return fault(1 + random.IntN(int(faults)-1))
 			}
 			want := map[string]string{}
-			created := map[string]bool{} // has worked since the last delete, before which nothing may start or stop it
+			created := map[string]bool{} // whether a create has worked since the last delete. If not, a start or a stop can fail
 			for range 12 {
 				id := []string{"one", "two", "three"}[random.IntN(3)]
 				run := func() (string, answer) {
@@ -249,7 +258,7 @@ func TestRandomActionsAndFaults(t *testing.T) {
 					}
 					return action, a
 				}
-				// Runs that nobody repeats, whatever they did, and then one that is repeated until it works.
+				// First come runs that nobody repeats, whatever they did. Then comes one that is repeated until it works.
 				for range random.IntN(3) {
 					run()
 				}
@@ -285,6 +294,54 @@ func TestDeleteAfterACutCreate(t *testing.T) {
 		w.fake.fault = nil
 		w.must(requestFor("delete", "one", ""))
 		w.check(map[string]string{})
+	}
+}
+
+// A start does not finish a create that was cut off, but the next create does.
+func TestStartAfterACutCreate(t *testing.T) {
+	for at := range 60 {
+		w := newWorld(t)
+		w.fake.fault = func(call int) fault {
+			if call == at {
+				return killed
+			}
+			return none
+		}
+		w.run(requestFor("create", "one", joinToken))
+		w.fake.fault = nil
+		w.run(requestFor("start", "one", ""))
+		w.must(requestFor("create", "one", joinToken))
+		w.check(map[string]string{"one": "running"})
+	}
+}
+
+func TestCreatesAndDeletesAtOnce(t *testing.T) {
+	for range 20 {
+		w := newWorld(t)
+		want := map[string]string{}
+		for _, id := range []string{"old-1", "old-2"} {
+			w.must(requestFor("create", id, joinToken))
+		}
+		var all sync.WaitGroup
+		for _, id := range []string{"old-1", "old-2"} {
+			all.Go(func() { w.must(requestFor("delete", id, "")) })
+		}
+		for _, id := range []string{"one", "two", "three", "four"} {
+			want[id] = "running"
+			all.Go(func() { w.must(requestFor("create", id, joinToken)) })
+		}
+		all.Wait()
+		w.check(want)
+	}
+}
+
+func TestDiskSize(t *testing.T) {
+	for disk, want := range map[string]int{
+		"local:100/vm-100-disk-0.qcow2,discard=on,size=40G": 40, "pool:vm-100-disk-0,size=2T,ssd=1": 2048, "pool:x,size=3584M": 0, "": 0,
+	} {
+		if got := diskGiB(disk); got != want {
+			t.Errorf("%q has %d GiB, and not %d", disk, got, want)
+		}
 	}
 }
 
@@ -345,7 +402,7 @@ func TestConfiguration(t *testing.T) {
 		{"HYPERSPANNER_PROXMOX_TOKEN", apiToken + "0", "no such token"},
 		{"HYPERSPANNER_PROXMOX_URL", "http://proxmox.example.com", "has to look like https://"},
 		{"HYPERSPANNER_PROXMOX_TEMPLATE", "ubuntu", "has to be the template's number"},
-		{"HYPERSPANNER_PROXMOX_POOL", "another", "/pool/another, Pool.Audit"}, // and not an empty list
+		{"HYPERSPANNER_PROXMOX_POOL", "another", "/pool/another, Pool.Audit"}, // an empty list would be wrong here
 		{"HYPERSPANNER_PROXMOX_CA_FILE", "", "certificate"},
 		{"HYPERSPANNER_PROXMOX_CA_FILE", "/dev/null", "does not hold a certificate"},
 		{"", "", ""},
