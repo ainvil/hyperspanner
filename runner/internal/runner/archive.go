@@ -406,27 +406,21 @@ func (r *Runner) describe(s session) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	type described struct {
-		Checkout string `json:"checkout"`
-		Remote   string `json:"remote"`
-		Branch   string `json:"branch"`
-		Commit   string `json:"commit"`
-	}
-	worktrees := []described{}
+	worktrees := []worktreeRef{}
 	for _, w := range s.Archive.Worktrees {
 		if w.Commit != "" {
-			worktrees = append(worktrees, described{w.Checkout, w.Remote, w.Branch, w.Commit})
+			worktrees = append(worktrees, worktreeRef{w.Checkout, w.Remote, w.Branch, w.Commit})
 		}
 	}
 	h, _ := r.readHost(s.ID)
 	b, err := json.MarshalIndent(struct {
-		ID        string      `json:"id"`
-		Title     *string     `json:"title"`
-		Folder    string      `json:"folder"`
-		Machine   string      `json:"machine"`
-		Created   time.Time   `json:"created"`
-		Archived  time.Time   `json:"archived"`
-		Worktrees []described `json:"worktrees"`
+		ID        string        `json:"id"`
+		Title     *string       `json:"title"`
+		Folder    string        `json:"folder"`
+		Machine   string        `json:"machine"`
+		Created   time.Time     `json:"created"`
+		Archived  time.Time     `json:"archived"`
+		Worktrees []worktreeRef `json:"worktrees"`
 	}{s.ID, h.Title, s.Folder, machine, s.Created, s.Archive.Time, worktrees}, "", "  ")
 	return append(b, '\n'), err
 }

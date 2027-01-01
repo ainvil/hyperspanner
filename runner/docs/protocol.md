@@ -274,7 +274,7 @@ While the runner is connected to its server, it sends the server the [list of it
 It has the same sessions as the record `sessions`, and the archived ones as in the `data` of `archived_sessions`.
 
 - The runner sends the whole list after it has connected and after each change, also if no program is connected to it.
-- It looks for changes once a second, so those that follow each other quickly go in one request.
+- It sends at most one list in a second, so changes that follow each other quickly go in one request.
 - If a request fails, the runner sends the newest list a little later, at most ten seconds.
 - A list can have 8 MiB. From a longer one, the runner leaves out the sessions that were archived first.
 
@@ -474,7 +474,7 @@ If the session is archived, or archiving or restoring it has begun and is not co
 The session's files are in `archive/<id>/` then, unless the script `archive` has moved them.
 The host's own file `chats/<id>.json` stays, with the title and the path of pi's file.
 The output of each script's last run is in `logs/<id>.<script>.out`, and the variables that `setup` writes are in `setup/<id>.env` while it runs.
-The chat host writes the [files of its own](../../host/docs/protocol.md#files-in-the-state-folder), which the runner reads twice a second while a program is connected, and once a second while it is connected to its server.
+The chat host writes the [files of its own](../../host/docs/protocol.md#files-in-the-state-folder), which the runner reads twice a second while a program or its server is connected.
 The file `reports.json` has the messages that each session waits for, and the report that is on its way to it.
 For a message on another machine, it also has what that machine has said so far.
 A message is in it from before the runner sends it until pi has taken the report about its end.

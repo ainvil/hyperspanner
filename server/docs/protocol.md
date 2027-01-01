@@ -252,7 +252,7 @@ type Mod = {
 5. Each app gets the code from `GET /api/mods/<id>/<hash>`.
 
 A build is the body of `PUT /api/runner/mods/<id>/build?folder=…&name=…&api=…&hash=…`, with at most 16 MiB.
-It can take five minutes to arrive, while every other request has 30 seconds.
+It can take five minutes to arrive, as a list of sessions can, while every other request has 30 seconds.
 The hash has 16 hexadecimal digits, and changes with the code, the name and the API's version.
 
 An error goes to `PUT /api/runner/mods/<id>/error`, as `{"folder":"…","name":"…","error":"…"}` with at most 8 KiB of text.
@@ -374,7 +374,7 @@ Then it sends the lists of the person's [machines](#machines) and [mods](#mods),
 After the first lists, it names each machine that has a [list of sessions](#lists-of-sessions), and later each machine whose list is new:
 
 ```jsonc
-{ "t": "sessions", "machine": "…" } // the ID of the machine: fetch its list
+{ "t": "sessions_changed", "machine": "…" } // the ID of the machine: fetch its list
 ```
 
 An app that connects again fetches these lists again, since they can have changed meanwhile.

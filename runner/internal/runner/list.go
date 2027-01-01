@@ -17,9 +17,9 @@ const listInterval = time.Second
 
 // keepListOnServer sends the list to the server now and after each change, until ctx ends.
 func (r *Runner) keepListOnServer(ctx context.Context, s savedServer) {
+	r.refresh()                                // nothing did if neither a client nor the server was connected
 	sent, wait, problem := 0, listInterval, "" // the first list has the version 1
 	for {
-		r.refresh()
 		r.mu.Lock()
 		version, entries := r.version, r.entries
 		r.mu.Unlock()
@@ -63,7 +63,7 @@ func listBody(entries []entry, archived []archivedEntry, limit int) []byte {
 
 func putList(ctx context.Context, s savedServer, body []byte) error {
 	// Longer than the server takes for it, so that this request never ends after the next one.
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, wire.UploadTimeout+30*time.Second)
 	defer cancel()
 	res, err := ask(ctx, s, http.MethodPut, "/api/runner/sessions", "application/json", body)
 	if err != nil {

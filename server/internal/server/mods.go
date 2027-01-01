@@ -18,10 +18,10 @@ import (
 )
 
 // changes tells the open control connections that the mods of their person or machine have changed, or the list of the person's machines.
-// Under listOf(person), it tells them that a list of sessions has changed.
+// Under sessionsKey(person), it tells them that a list of sessions has changed.
 type changes struct {
 	mu        sync.Mutex
-	followers map[string]map[chan struct{}]struct{} // by the ID of the person or machine, or by listOf
+	followers map[string]map[chan struct{}]struct{} // by the ID of the person or machine, or by sessionsKey
 }
 
 // follow returns a channel that has a value after one or more changes, and the function that ends this.

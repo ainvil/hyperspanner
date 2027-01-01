@@ -16,11 +16,16 @@ import (
 // The server keeps the last list of each machine's sessions, so that an app can show it while the machine is not connected.
 // Titles are the person's text: no log and no error here may have one.
 
-// listOf is the key in changes of the lists of sessions of a person's machines.
-func listOf(owner string) string { return owner + " sessions" }
+// sessionsKey is the key in changes of the lists of sessions of a person's machines.
+func sessionsKey(owner string) string { return owner + " sessions" }
 
 // saveSessions replaces the list of a machine with the one that its runner sends.
 func (s *server) saveSessions(w http.ResponseWriter, r *http.Request, m Machine) {
+	// The server has a shorter limit for other requests.
+	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(wire.UploadTimeout)); err != nil {
+		fail(w, err)
+		return
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, wire.MaxListBytes))
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
@@ -46,7 +51,7 @@ func (s *server) saveSessions(w http.ResponseWriter, r *http.Request, m Machine)
 		fail(w, err)
 		return
 	}
-	s.changes.tell(listOf(m.owner))
+	s.changes.tell(sessionsKey(m.owner))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -64,7 +69,7 @@ func (s *server) machineSessions(w http.ResponseWriter, r *http.Request, app App
 // tellSessions tells the app which machines have a list, and later which of the lists are new, until the link ends.
 func (s *server) tellSessions(l *link, owner string) {
 	told := map[string]int64{}
-	s.afterChanges(l, listOf(owner), func() error {
+	s.afterChanges(l, sessionsKey(owner), func() error {
 		ctx, cancel := context.WithTimeout(l.ctx, 5*time.Second)
 		defer cancel()
 		versions, err := s.store.sessionsVersions(ctx, owner)
@@ -78,7 +83,7 @@ func (s *server) tellSessions(l *link, owner string) {
 			if told[v.Machine] == v.Version {
 				continue
 			}
-			if err := l.conn.WriteRecord(map[string]any{"t": "sessions", "machine": v.Machine}); err != nil {
+			if err := l.conn.WriteRecord(map[string]any{"t": "sessions_changed", "machine": v.Machine}); err != nil {
 				return err
 			}
 			told[v.Machine] = v.Version

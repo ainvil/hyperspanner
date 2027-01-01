@@ -85,7 +85,7 @@ func TestListsOfSessions(t *testing.T) {
 		defer cancel()
 		_, record, err := conn.Read(ctx)
 		check(t, err)
-		equal(t, strings.TrimSpace(string(record)), `{"machine":"`+machine+`","t":"sessions"}`)
+		equal(t, strings.TrimSpace(string(record)), `{"machine":"`+machine+`","t":"sessions_changed"}`)
 	}
 
 	equal(t, ada.sessions(box.id).refusedWith(), "no_sessions")

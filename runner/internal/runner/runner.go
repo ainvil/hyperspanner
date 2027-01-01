@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-// watchInterval is how often the runner reads the hosts' files while an app is connected.
+// watchInterval is how often the runner reads the hosts' files while an app or the server is connected.
 // That also finds a host that crashed, which writes nothing.
 const watchInterval = 500 * time.Millisecond
 
@@ -194,11 +194,11 @@ func (r *Runner) load() error {
 	return nil
 }
 
-// watch looks for changes while an app is connected.
+// watch looks for changes while an app or the server is connected.
 func (r *Runner) watch() {
 	for range time.Tick(watchInterval) {
 		r.mu.Lock()
-		watched := len(r.clients) > 0
+		watched := len(r.clients) > 0 || r.onServer != nil
 		r.mu.Unlock()
 		if watched {
 			r.refresh()
