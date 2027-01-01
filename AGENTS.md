@@ -5,6 +5,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
 
 - [`runner/`](runner/) holds the runner, in Go.
   It runs once on each machine, starts and stops the chat hosts, and passes records between them and the apps, as [`runner/docs/protocol.md`](runner/docs/protocol.md) says.
+  It also builds the mods whose folders are linked on its machine, and sends the builds to the server (`mods.go`).
 - [`host/`](host/) holds the chat host, in TypeScript, which Node runs without a build.
   A chat host runs one agent (`pi --mode rpc`) for one chat, and its clients talk to it over a Unix socket, as [`host/docs/protocol.md`](host/docs/protocol.md) says.
 - [`app/`](app/) holds the app, in TypeScript with Electron and React.
@@ -12,20 +13,21 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   The window (`src/renderer/`) runs in Electron's sandbox, and can only call the functions of `src/shared/api.ts`.
   The mod API is in `src/renderer/mods/`: its types are in `api.ts`, and `hyperspanner.ts` is the module that mods import from.
   [`docs/mods.md`](app/docs/mods.md) is the guide for the author of a mod, and tests run its example and its samples in `docs/samples/`.
-  The app's own tool cards (`src/renderer/cards/`), its commands (`src/renderer/commands/`) and its panel with the machines and apps (`src/renderer/machines/`) are mods too, and import from that module only.
+  The app's own tool cards (`src/renderer/cards/`), its commands (`src/renderer/commands/`) and its panels with the machines, apps and mods (`src/renderer/machines/`) are mods too, and import from that module only.
 - [`install/`](install/) holds what builds, installs and updates the other three.
   Its `install.sh` installs the app on a Mac, and its `install-runner.sh` installs the runner and the chat host on a machine and joins it.
   People get both from their server, which fills in its own address, and the two download from that server.
   The file `github/install.sh` is the last installer at the old address on GitHub, and only says where the installer is now.
 - [`server/`](server/) holds the server, in Go, with its data in PostgreSQL.
   It signs in people and their apps, and joins the apps to the runners of their machines, as [`server/docs/protocol.md`](server/docs/protocol.md) says.
+  It holds one build of each mod for all apps of a person (`mods.go`).
   It also gives out the installers and what they download, from the folder `release` beside its program (`release.go`).
   Its addresses are in `routes` in `internal/server/server.go`, and a test calls each of them without a token or key.
   A change to the tables is a new file in `internal/server/schema/`: never change one that is on `main`.
   Each push to `main` that passes CI publishes it as a container image, which `build-image.sh` builds.
   The image holds the whole release: the server, the app, the runner and the chat host of one commit.
   The folder [`server/docs/deploy/`](server/docs/deploy/README.md) has the examples of how to deploy it.
-- [`internal/wire/`](internal/wire/) holds what the server and the runner share: the WebSockets between them, with their pings, and the rule for a safe address.
+- [`internal/wire/`](internal/wire/) holds what the server and the runner share: the WebSockets between them, with their pings, the rules for a safe address, a name and a path, and the limits of a mod.
 
 ## Checks
 
@@ -95,7 +97,7 @@ Never point one at `~/.local/state` or `~/.pi`: chats that the user has open liv
   The server may listen elsewhere, since it asks for a token or a key. Without one, it gives out nothing but the login, a health check and the installers.
 - **Logs and the database do not hold a token, a code or a key.** The database holds only the SHA-256 of each.
 - **The app's token stays in its main process.** It opens all machines of the person, so neither the window nor a mod may get it, also not in the text of an error.
-- **The main process asks before a change that a mod must not make alone,** such as adding or removing a machine (`management.ts`).
+- **The main process asks before a change that a mod must not make alone,** such as removing a machine or linking the folder of a mod (`management.ts`).
   It asks in a dialog of the system: mods can draw in the window, and call all that the window can.
 - **Our own features use the plugin interfaces.** Do not give the app, an adapter or a backend that ships with Hyperspanner a way in that a plugin lacks.
 - **Borrowed code keeps its notice.** Name the project, the file and the commit it comes from in `THIRD_PARTY.md`, and check the licence first.

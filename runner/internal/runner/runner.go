@@ -57,8 +57,6 @@ type Runner struct {
 
 	locks sync.Map // a *sync.Mutex per session ID: one operation at a time
 
-	mods *mods
-
 	joining sync.Mutex // guards leave
 	leave   func()     // ends the connections to the server, or nil if there is none
 
@@ -78,11 +76,7 @@ func socketPath(stateDir string) string {
 // Serve runs the runner of a state folder.
 // It returns only if it fails.
 func Serve(c Config) error {
-	mods, err := newMods(c.StateDir)
-	if err != nil {
-		return err
-	}
-	r := &Runner{Config: c, mods: mods, sessions: map[string]session{}, clients: map[*client]bool{}}
+	r := &Runner{Config: c, sessions: map[string]session{}, clients: map[*client]bool{}}
 	sockets := filepath.Dir(socketPath(c.StateDir))
 	if err := os.MkdirAll(sockets, 0o700); err != nil {
 		return err
@@ -119,8 +113,7 @@ func Serve(c Config) error {
 	if err := r.reachSaved(); err != nil {
 		log.Printf("does not connect to the server: %v", err) // the Unix socket still works, also for a new join
 	}
-	go r.watch(watchInterval, r.refresh)
-	go r.watch(modsInterval, r.refreshMods)
+	go r.watch()
 	for {
 		conn, err := l.Accept()
 		if err != nil {
@@ -158,13 +151,13 @@ func (r *Runner) load() error {
 }
 
 // watch looks for changes while an app is connected.
-func (r *Runner) watch(interval time.Duration, refresh func()) {
-	for range time.Tick(interval) {
+func (r *Runner) watch() {
+	for range time.Tick(watchInterval) {
 		r.mu.Lock()
 		watched := len(r.clients) > 0
 		r.mu.Unlock()
 		if watched {
-			refresh()
+			r.refresh()
 		}
 	}
 }
@@ -206,20 +199,6 @@ func (r *Runner) refresh() {
 	}
 	r.list = list
 	r.version++
-	r.tellClients()
-}
-
-func (r *Runner) refreshMods() {
-	if r.mods.refresh() {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		r.tellClients()
-	}
-}
-
-// tellClients has every client send what has changed.
-// The caller holds r.mu.
-func (r *Runner) tellClients() {
 	for c := range r.clients {
 		select {
 		case c.changed <- struct{}{}:

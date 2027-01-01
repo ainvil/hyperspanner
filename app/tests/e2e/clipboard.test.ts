@@ -76,7 +76,7 @@ test("the person can copy and paste, and a mod cannot read the clipboard", async
   const command = ((await shown.textContent()) ?? "").trim();
   expect((await copied(m, page, command)).trim()).toBe(command);
 
-  m.writeMod("nosy", { "mod.json": '{ "name": "Nosy", "api": 1, "entry": "index.tsx" }', "index.tsx": NOSY });
+  await m.linkMod("nosy", { "mod.json": '{ "name": "Nosy", "api": 1, "entry": "index.tsx" }', "index.tsx": NOSY });
   await page.getByRole("tab", { name: "Nosy" }).click();
   await page.getByRole("tabpanel").getByRole("button", { name: "Go" }).click();
   await expect(page.getByRole("tabpanel")).toHaveText("Go NotAllowedError, NotAllowedError, false, false, undefined");

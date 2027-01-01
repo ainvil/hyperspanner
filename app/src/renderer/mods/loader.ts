@@ -1,4 +1,4 @@
-// Loads the mods in the runner's list, and loads one again when it has another build.
+// Loads the mods in the server's list, and loads one again when it has another build.
 
 import type { Mod } from "../../shared/api.ts";
 import { modUrl } from "../../shared/modules.ts";
@@ -24,7 +24,7 @@ export class ModLoader {
     this.importModule = importModule;
   }
 
-  /** Takes the runner's list. */
+  /** Takes the server's list. */
   update(mods: Mod[]): void {
     for (const { id } of this.list)
       if (!mods.some((mod) => mod.id === id)) {
@@ -36,10 +36,9 @@ export class ModLoader {
     this.list = mods;
     for (const mod of mods) {
       if (mod.error !== null) {
-        const stays = mod.hash || this.running.has(mod.id) ? " Its last working version stays." : "";
+        const stays = mod.hash ? " Its last working version stays." : "";
         setProblem(mod.id, "build", `The mod “${mod.name}” could not be built.${stays}`, mod.error);
       } else clearProblem(mod.id, "build");
-      // Without a build, a version that the app has from an earlier runner stays.
       if (mod.hash && mod.hash !== this.wanted.get(mod.id)) {
         this.wanted.set(mod.id, mod.hash);
         void this.load(mod, mod.hash);
@@ -63,7 +62,11 @@ export class ModLoader {
     clearProblem(mod.id, "run");
     this.remove(mod.id);
     try {
-      this.running.set(mod.id, { name: mod.name, hash, remove: loadMod(mod, entry, mod.id) });
+      this.running.set(mod.id, {
+        name: mod.name,
+        hash,
+        remove: loadMod(mod, entry, { id: mod.id, installed: Date.parse(mod.created) }),
+      });
     } catch (e) {
       setProblem(mod.id, "run", messageOf(e), modFrames(causeOf(e)));
     }

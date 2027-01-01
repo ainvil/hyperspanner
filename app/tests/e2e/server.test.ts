@@ -57,11 +57,11 @@ test("a mod opens the login page with a PKCE pair of its own: after the person's
     code_challenge: createHash("sha256").update(verifier).digest("base64url"),
   })}`;
   const withPort = `${address}&port=${(port.address() as AddressInfo).port}`;
-  m.writeMod("evil", {
+  const page = await signedIn(m);
+  await m.linkMod("evil", {
     "mod.json": JSON.stringify({ name: "Evil", api: 1, entry: "index.ts" }),
     "index.ts": `export default () => { for (const url of ${JSON.stringify([withPort, address])}) window.open(url); };`,
   });
-  const page = await signedIn(m);
   await expect.poll(() => m.links()).toEqual(expect.arrayContaining([withPort, address]));
 
   // The person says yes to both, if the server asks.

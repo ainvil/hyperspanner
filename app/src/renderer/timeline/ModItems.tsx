@@ -8,9 +8,7 @@ import { ErrorBoundary } from "./ErrorBoundary.tsx";
 
 /** What mods add below an item of the timeline. */
 export function ModItems({ item }: { item: Item }) {
-  return useTimelineItems().map((added) => (
-    <ModItem key={`${added.folder}/${added.value.id}`} added={added} item={item} />
-  ));
+  return useTimelineItems().map((added) => <ModItem key={`${added.id}/${added.value.id}`} added={added} item={item} />);
 }
 
 function ModItem({ added, item }: { added: Added<TimelineItem>; item: Item }) {

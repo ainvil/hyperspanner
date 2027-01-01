@@ -70,3 +70,24 @@
 .machines-command .copy {
   opacity: 1;
 }
+
+.mods-folder {
+  overflow-wrap: anywhere;
+}
+
+.machines .mods-link {
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.mods-link select {
+  max-width: 100%;
+}
+
+.mods-link input {
+  flex-basis: 160px;
+}
+
+.machines li > .code {
+  margin-bottom: 8px;
+}

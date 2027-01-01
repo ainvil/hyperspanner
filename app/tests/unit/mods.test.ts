@@ -87,15 +87,15 @@ test("a mod's command wins its name and its key, and both go back once the mod i
   const now = () => activeCommands().map(({ added, key }) => [added.mod, added.value.name, key]);
   const removes = [loadMod({ name: "app", api: 1 }, add("panel", "Mod+J"))];
   const ctrlJ = parseKey("Mod+J");
-  removes.push(loadMod({ name: "b", api: 1 }, add("mine", "mod+j"), "b"));
+  removes.push(loadMod({ name: "b", api: 1 }, add("mine", "mod+j"), { id: "b", installed: 1 }));
   expect(now()).toEqual([
     ["app", "panel", null],
     ["b", "mine", ctrlJ],
   ]);
-  removes.push(loadMod({ name: "a", api: 1 }, add("panel"), "a"));
+  removes.push(loadMod({ name: "a", api: 1 }, add("panel"), { id: "a", installed: 2 }));
   expect(now()).toEqual([
-    ["a", "panel", null],
     ["b", "mine", ctrlJ],
+    ["a", "panel", null],
   ]);
   removes.pop()?.();
   removes.pop()?.();
@@ -136,8 +136,9 @@ test("the guide shows the samples as they are", () => {
     expect(guide).toContain(`\`\`\`tsx\n${readFileSync(join(docs, "samples", sample, "index.tsx"), "utf8")}\`\`\``);
 });
 
-test("a mod that loads again keeps its place", () => {
-  const load = (folder: string) => loadMod({ name: folder, api: 1 }, cards("bash"), folder);
+test("the mod that was installed last wins, also after another one has loaded again", () => {
+  const installed = { a: 1, b: 2 };
+  const load = (id: "a" | "b") => loadMod({ name: id, api: 1 }, cards("bash"), { id, installed: installed[id] });
   const removes = [load("b"), load("a")];
   expect(modOf("bash")).toBe("b");
   removes[1]?.();

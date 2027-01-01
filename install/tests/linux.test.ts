@@ -118,6 +118,7 @@ class Machine {
   async command(): Promise<string> {
     const app = {
       server: this.server.address,
+      mods: null,
       request: (method: string, path: string, body?: object) => this.server.ask(this.token, method, path, body),
     };
     const added = await management(app, async () => true).addMachine("box");
@@ -155,7 +156,7 @@ class App {
 
   constructor(server: string, tokenFile: string) {
     this.link = new ServerLink(
-      { server, tokenFile, name: "", openBrowser: async () => {} },
+      { server, tokenFile, name: "", openBrowser: async () => {}, modsChanged: () => {} },
       { record: (record) => this.records.push(record as { session?: string; rec: Rec }), down: () => {} },
     );
     this.link.start();

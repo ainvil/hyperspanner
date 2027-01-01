@@ -8,10 +8,10 @@ import { type ActiveCommand, type Added, activeCommands, isLoaded } from "./regi
 
 /** Shows an error of what a mod has added. */
 export function failed(added: Added<unknown>, error: unknown): void {
-  if (!added.folder) report(error);
+  if (!added.id) report(error);
   // The person cannot do more about a version that is gone.
   else if (isLoaded(added))
-    setProblem(added.folder, "run", `The mod “${added.mod}” had an error: ${messageOf(error)}`, modFrames(error));
+    setProblem(added.id, "run", `The mod “${added.mod}” had an error: ${messageOf(error)}`, modFrames(error));
 }
 
 export async function runOf(added: Added<unknown>, run: () => void | Promise<void>): Promise<void> {

@@ -21,6 +21,7 @@ type server struct {
 	conns    conns
 	runners  runners
 	calls    calls
+	changes  changes
 }
 
 // Serve runs the server until ctx ends.
@@ -90,9 +91,16 @@ func (s *server) routes() []route {
 		{pattern: "DELETE /api/machines/{id}", app: s.removeMachine},
 		{pattern: "POST /api/machines/{id}/token", app: s.renewToken},
 		{pattern: "GET /api/machines/{id}/connect", app: s.connectMachine},
+		{pattern: "POST /api/mods", app: s.linkMod},
+		{pattern: "PATCH /api/mods/{id}", app: s.moveMod},
+		{pattern: "DELETE /api/mods/{id}", app: s.removeMod},
+		{pattern: "DELETE /api/mods/{id}/link", app: s.unlinkMod},
+		{pattern: "GET /api/mods/{id}/{hash}", app: s.modCode},
 		{pattern: "POST /api/runner/join", open: s.joinRunner},
 		{pattern: "GET /api/runner/control", runner: s.runnerControl},
 		{pattern: "GET /api/runner/connect/{id}", runner: s.connectRunner},
+		{pattern: "PUT /api/runner/mods/{id}/build", runner: s.saveBuild},
+		{pattern: "PUT /api/runner/mods/{id}/error", runner: s.saveError},
 	}
 }
 
@@ -195,6 +203,10 @@ var (
 	refusedNoAnswer       = &refusal{http.StatusGatewayTimeout, "no_answer", "The machine did not answer."}
 	refusedSameKey        = &refusal{http.StatusConflict, "same_key", "Another runner with the same key is connected."}
 	refusedNoCall         = &refusal{http.StatusNotFound, "no_call", "No app waits for this connection."}
+
+	refusedNoMod       = &refusal{http.StatusNotFound, "no_mod", "There is no such mod, or its folder is not linked, or it has another build."}
+	refusedFolder      = &refusal{http.StatusBadRequest, "bad_folder", "The path of the folder has to have 1 to 1000 characters, and no invisible ones."}
+	refusedFolderTaken = &refusal{http.StatusConflict, "folder_taken", "This folder is the one of another mod. Remove that one first."}
 
 	refusedNoRelease = &refusal{http.StatusNotFound, "no_release", "This server does not have a release, as one from the source."}
 

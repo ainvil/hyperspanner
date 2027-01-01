@@ -57,7 +57,7 @@ The server's image holds the app, the runner and the chat host of the same commi
 1. [Update the server](server/docs/deploy/README.md).
 2. Run the command from [Install the app](#install-the-app) again.
    It restarts the app, which loses text that you have typed and not sent.
-3. Run this on each machine. Without a token, the machine stays joined as it is:
+3. Run this on each machine. Until then, the app may say that the runner has another version. Without a token, the machine stays joined as it is:
 
    ```sh
    curl -fsSL https://hyperspanner.example/install-runner.sh | sh
@@ -175,8 +175,11 @@ The [protocol of the server](server/docs/protocol.md) has its addresses and the 
 
 ## Change the app with a mod
 
-A mod is a folder in `~/.config/hyperspanner/mods/` on the machine that runs pi.
+A mod is a folder on one of your machines.
 It can add a panel to the right of the chat, and draw the calls of a tool in its own way.
+In the app's panel “Mods”, you link the folder once.
+The machine then builds the mod after each saved change, and your server gives the build to all your apps.
+Before, the app took the mods from `~/.config/hyperspanner/mods/` by itself: link each folder there once.
 [Write a mod](app/docs/mods.md) has an example.
 
 ## Run a chat without the runner

@@ -1,12 +1,16 @@
 # Write a mod
 
+**If your mods are in `~/.config/hyperspanner/mods/`:** the app does not look there by itself any more.
+Link the folder of each mod once, as [below](#link-the-folder). The folders can stay where they are.
+
 A mod adds things to the app's window, such as a panel to the right of the chat or a card for one of pi's tools.
-It is a folder on the machine that runs pi, so pi can write one for you: point it at this page.
-The app loads a new mod by itself, and shows each saved change about a second later, without a restart.
+It is a folder on one of your machines, so pi can write one for you: point it at this page.
+You link the folder once.
+From then on, all your apps have the mod, and show each saved change about a second later, without a restart.
 
 ## A first mod
 
-Make a folder in `~/.config/hyperspanner/mods/`, such as `changed-files`, with these two files.
+Make a folder on a machine, such as `~/mods/changed-files`, with these two files.
 
 The file `mod.json` gives the mod's name, the version of the API that it is for, and the file to start with:
 
@@ -57,8 +61,23 @@ export default function changedFiles(app: Hyperspanner) {
 }
 ```
 
-The panel opens once the app has built the mod, before the app's own panel “Machines and apps”.
-⌘J hides it and shows it again, or Ctrl+J on Linux, and so does `/panel`.
+### Link the folder
+
+1. Open the app's panel “Mods”. ⌘J shows the panels, or Ctrl+J on Linux, and so does `/panel`.
+2. Under “Link a mod’s folder”, choose the machine, and enter the folder, such as `~/mods/changed-files`.
+   The machine has to be connected.
+3. Choose “Link…”. A dialog of the system asks whether to link the folder, since its code then runs in all your apps.
+
+The mod's own panel opens once the machine has built the mod, and its tab comes before those of the app's own panels.
+
+Your server keeps the last build.
+So the mod also works while its machine is off, and in an app that you start meanwhile.
+The panel “Mods” shows the folder of each mod, when its last change came, and why it could not be built.
+There you can also do this:
+
+- **Change the folder** if the mod has moved, also to another machine.
+- **End the link** to keep the mod as it was last built.
+- **Remove the mod** from all your apps. Its folder stays.
 
 ## What a mod can use
 
@@ -80,8 +99,8 @@ The app also refuses all else for which a browser asks the person, such as the l
 
 The entry function gets an object with one function for each place.
 The [types of the API](../src/renderer/mods/api.ts) describe each field.
-The [app's own cards](../src/renderer/cards/), its [own commands](../src/renderer/commands/) and its [panel for machines and apps](../src/renderer/machines/index.tsx) are built with the same API.
-The four samples below are whole mods in [`samples/`](samples/): to try one, copy its folder to `~/.config/hyperspanner/mods/`.
+The [app's own cards](../src/renderer/cards/), its [own commands](../src/renderer/commands/) and its [panels for machines, apps and mods](../src/renderer/machines/) are built with the same API.
+The four samples below are whole mods in [`samples/`](samples/): to try one, copy its folder to a machine and link it.
 
 | Function            | What it adds                                        | If several want one place                                                      |
 | ------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -92,7 +111,7 @@ The four samples below are whole mods in [`samples/`](samples/): to try one, cop
 | `addTimelineItem`   | Something below items of the timeline               | All show                                                                       |
 | `addComposerButton` | A button next to the text box                       | All show                                                                       |
 
-Where one of two mods wins, it is the one whose folder's name comes last.
+Where one of two mods wins, it is the one that you installed last.
 The [first mod](#a-first-mod) above has a panel and a tool card.
 
 ### A theme
@@ -205,27 +224,32 @@ The hooks work in components only, and the other functions anywhere.
 
 A `session` is the `id` of a session.
 
-These are for the person's machines and signed-in apps on the server.
-Before four of them change something, the app asks the person in a dialog of the system.
+These are for the person's machines, signed-in apps and mods on the server.
+Before most of them change something, the app asks the person in a dialog of the system.
 After a no, they return null or false.
 
-| Function                  | What it does                                                                  | Asks |
-| ------------------------- | ----------------------------------------------------------------------------- | ---- |
-| `listMachines()`          | The machines, and whether each is connected                                   | no   |
-| `addMachine(name)`        | Adds a machine, and returns the command that installs its runner and joins it | yes  |
-| `renameMachine(id, name)` | Renames a machine                                                             | no   |
-| `newJoinCommand(id)`      | Returns a new command for a machine, such as one that was set up anew         | yes  |
-| `removeMachine(id)`       | Removes a machine, which loses its connection                                 | yes  |
-| `listApps()`              | The signed-in apps. The field `self` marks this one                           | no   |
-| `removeApp(id)`           | Removes an app, which loses its connection and has to sign in again           | yes  |
+| Function                       | What it does                                                                  | Asks |
+| ------------------------------ | ----------------------------------------------------------------------------- | ---- |
+| `listMachines()`               | The machines, and whether each is connected                                   | no   |
+| `addMachine(name)`             | Adds a machine, and returns the command that installs its runner and joins it | yes  |
+| `renameMachine(id, name)`      | Renames a machine                                                             | no   |
+| `newJoinCommand(id)`           | Returns a new command for a machine, such as one that was set up anew         | yes  |
+| `removeMachine(id)`            | Removes a machine, which loses its connection                                 | yes  |
+| `listApps()`                   | The signed-in apps. The field `self` marks this one                           | no   |
+| `removeApp(id)`                | Removes an app, which loses its connection and has to sign in again           | yes  |
+| `useMods()`                    | The installed mods, in a component. Null until the server has sent the list   | no   |
+| `linkMod(machine, folder)`     | Installs the mod in this folder, or links it again                            | yes  |
+| `moveMod(id, machine, folder)` | Links a mod to another folder                                                 | yes  |
+| `unlinkMod(id)`                | Ends the link, and keeps the mod as it was last built                         | yes  |
+| `removeMod(id)`                | Removes a mod from all apps                                                   | yes  |
 
 The components are `Card`, `Code`, `Diff`, `DiffCounts`, `Markdown` and `Output`, and the hook `useFullOutput` loads the whole output of a tool call.
 
 ## What happens on each save
 
-1. The runner builds the mod, which bundles all of its code into one file.
-   If that fails, the app shows the error, and the last version that worked stays.
-2. The app removes all that the old version added, and calls the cleanup function that the old entry function returned.
+1. The runner on the mod's machine builds the mod, which bundles all of its code into one file, and sends it to your server.
+   If the build fails, the app shows the error, and the last version that worked stays.
+2. Each app removes all that the old version added, and calls the cleanup function that the old entry function returned.
    Stop there what the app does not know of, such as a timer:
 
    ```ts
@@ -238,10 +262,10 @@ The components are `Card`, `Code`, `Diff`, `DiffCounts`, `Markdown` and `Output`
 3. The app calls the entry function of the new version.
    The state of the old version is gone, so keep what has to last in `localStorage`, under a key with the mod's name.
 
-The runner watches the files in the mod's folder.
+The runner watches the files in the mod's folder, also while no app is open.
 It leaves out names that begin with a dot, and what a link in the folder leads to.
 It does not look at the types, so use an editor or `tsc` for these.
-To remove a mod, remove its folder.
+If you remove the folder, the mod stays as it was last built, until you remove it in the panel “Mods”.
 
 ## When a mod fails
 

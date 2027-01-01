@@ -1,27 +1,28 @@
-// What goes wrong with the mods from the machine, for the person. A thing that a mod cannot draw shows in its place.
+// What goes wrong with the mods from the server, for the person. A thing that a mod cannot draw shows in its place.
 
 import { parseModUrl } from "../../shared/modules.ts";
 import { createState } from "../state.ts";
 
 /** `build`: the saved files give no new version. `run`: the version that the app has loaded, or tried to, failed. */
 type Kind = "build" | "run";
-export type Problem = { folder: string; kind: Kind; text: string; detail: string; dismissed: boolean };
+/** `mod`: its ID. */
+export type Problem = { mod: string; kind: Kind; text: string; detail: string; dismissed: boolean };
 
 const problems = createState<Problem[]>([]);
 
 export const useProblems = (): Problem[] => problems.use((all) => all);
 
 /** A dismissed problem stays so while it repeats. */
-export function setProblem(folder: string, kind: Kind, text: string, detail: string): void {
-  const same = (p: Problem) => p.folder === folder && p.kind === kind;
+export function setProblem(mod: string, kind: Kind, text: string, detail: string): void {
+  const same = (p: Problem) => p.mod === mod && p.kind === kind;
   const before = problems.get().find(same);
   if (before?.text === text && before.detail === detail) return;
   const dismissed = before?.text === text && before.dismissed;
-  problems.set([...problems.get().filter((p) => !same(p)), { folder, kind, text, detail, dismissed }]);
+  problems.set([...problems.get().filter((p) => !same(p)), { mod, kind, text, detail, dismissed }]);
 }
 
-export function clearProblem(folder: string, kind: Kind): void {
-  problems.set(problems.get().filter((p) => p.folder !== folder || p.kind !== kind));
+export function clearProblem(mod: string, kind: Kind): void {
+  problems.set(problems.get().filter((p) => p.mod !== mod || p.kind !== kind));
 }
 
 export function dismissProblem(problem: Problem): void {

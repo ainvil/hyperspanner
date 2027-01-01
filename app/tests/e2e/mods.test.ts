@@ -34,7 +34,7 @@ test("the guide's example adds a panel and a card while the app is open", async 
   const page = await m.open();
   await startSession(page);
   await expect(page.getByRole("button", { name: "Hide the panel" })).toHaveCount(0);
-  m.writeMod("changed-files", guide());
+  await m.linkMod("changed-files", guide());
   await expect(page.getByRole("tab", { name: "Changed files" })).toBeVisible();
   await expect(panel(page)).toHaveText("Pi has not changed a file yet.");
 
@@ -67,8 +67,8 @@ export default (app: Hyperspanner) => {
 
 test("a saved change shows within two seconds, and a broken one leaves the last version", async ({ machine }) => {
   const m = machine(ECHO);
-  m.writeMod("clock", { "mod.json": manifest("Clock"), "index.tsx": clock("one"), "label.css": "ok" });
   let page = await m.open();
+  await m.linkMod("clock", { "mod.json": manifest("Clock"), "index.tsx": clock("one"), "label.css": "ok" });
   await startSession(page);
   const button = panel(page).getByRole("button");
   await button.click();
@@ -114,7 +114,7 @@ test("a saved change shows within two seconds, and a broken one leaves the last 
   m.writeMod("clock", { "mod.json": manifest("Clock") });
   await expect(panel(page).getByRole("button")).toHaveText("four 0 1 ok");
   await expect(page.getByRole("alert")).toHaveCount(0);
-  m.removeMod("clock");
+  await m.removeMod("clock");
   await expect(page.getByRole("complementary", { name: "Panel" })).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => localStorage.getItem("cleanups of four"))).toBe("1");
 });
@@ -138,7 +138,7 @@ export default (app: Hyperspanner) => {
     await expect(status(page)).toHaveText("Ready");
   };
 
-  m.writeMod("trouble", entry(`add(() => null); throw new Error("no entry");`));
+  await m.linkMod("trouble", entry(`add(() => null); throw new Error("no entry");`));
   await expect(problem).toHaveText("The mod “Trouble” could not start: no entry");
   await works("one");
 
@@ -181,21 +181,21 @@ test("the keyboard and the mouse reach the panels, and the app keeps how they ar
   const m = machine(ECHO);
   const add = (...titles: string[]) =>
     `export default (app) => {${titles.map((t) => `app.addPanel({ id: "${t}", title: "${t}", Panel: () => "This is ${t}" });`).join("")}}`;
-  m.writeMod("b", { "mod.json": manifest("B"), "index.tsx": add("Two", "Three") });
   let page = await m.open();
+  await m.linkMod("b", { "mod.json": manifest("B"), "index.tsx": add("One", "Two") });
   await startSession(page);
-  await expect(panel(page)).toHaveText("This is Two");
-  // A new panel shows at once, in the order of the folders.
-  m.writeMod("a", { "mod.json": manifest("A"), "index.tsx": add("One") });
   await expect(panel(page)).toHaveText("This is One");
-  await expect(page.getByRole("tab")).toHaveText(["One", "Two", "Three", "Machines and apps"]);
+  // A new panel shows at once, in the order in which the mods were installed.
+  await m.linkMod("a", { "mod.json": manifest("A"), "index.tsx": add("Three") });
+  await expect(panel(page)).toHaveText("This is Three");
+  await expect(page.getByRole("tab")).toHaveText(["One", "Two", "Three", "Machines and apps", "Mods"]);
 
   await textBox(page).focus();
   await page.keyboard.press("Control+j");
   await expect(panel(page)).toHaveCount(0);
   await page.keyboard.press("Control+j");
-  await expect(page.getByRole("tab", { name: "One" })).toBeFocused();
-  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "Three" })).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
   await expect(panel(page)).toHaveText("This is Two");
   await page.keyboard.press("Control+j");
   await expect(textBox(page)).toBeFocused();
@@ -217,13 +217,13 @@ test("the keyboard and the mouse reach the panels, and the app keeps how they ar
   const wide = await width();
 
   // A saved change does not move the tab or choose another one.
-  m.writeMod("a", { "index.tsx": add("Uno") });
-  await expect(page.getByRole("tab")).toHaveText(["Uno", "Two", "Three", "Machines and apps"]);
-  await page.getByRole("tab", { name: "Three" }).click();
-  m.writeMod("a", { "index.tsx": add("Uno").replace("This is", "This was") });
+  m.writeMod("a", { "index.tsx": add("Tres") });
+  await expect(page.getByRole("tab")).toHaveText(["One", "Two", "Tres", "Machines and apps", "Mods"]);
+  await page.getByRole("tab", { name: "One" }).click();
+  m.writeMod("a", { "index.tsx": add("Tres").replace("This is", "This was") });
   await m.quit();
   page = await m.open();
-  await expect(panel(page)).toHaveText("This is Three");
+  await expect(panel(page)).toHaveText("This is One");
   expect(await page.getByRole("complementary", { name: "Panel" }).boundingBox()).toMatchObject({ width: wide });
   await page.getByRole("button", { name: "Hide the panel" }).first().click();
   await m.quit();
@@ -248,7 +248,7 @@ test("the sample theme colours the window, and leaves nothing behind", async ({ 
   const color = () => accent.evaluate((el) => getComputedStyle(el).backgroundColor);
   const ownAccent = await color();
 
-  m.writeMod("dusk", sample("dusk"));
+  await m.linkMod("dusk", sample("dusk"));
   await expect.poll(() => canvas(page)).toBe("light-dark(#fdf8f1, #221c26)");
   expect(await color()).not.toBe(ownAccent);
   await send(page, "Hello");
@@ -266,7 +266,7 @@ test("the sample theme colours the window, and leaves nothing behind", async ({ 
     'The mod “Dusk” could not start: the colour "canvas" of the theme "Dusk" is not a CSS colour: sunset',
   );
   expect(await canvas(page)).toBe(own);
-  m.removeMod("dusk");
+  await m.removeMod("dusk");
   await expect(page.getByRole("alert")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.getAttribute("style") ?? "")).toBe("");
 });
@@ -276,7 +276,7 @@ test("the sample command runs from the menu and with its key, which goes with th
   const page = await m.open();
   const COMMIT = "Commit your changes, with a message that says why you made them.";
   const problem = page.getByRole("alert");
-  m.writeMod("commit", sample("commit"));
+  await m.linkMod("commit", sample("commit"));
   await expect(async () => {
     await page.keyboard.press("Control+Shift+K");
     await expect(problem).toHaveText("The mod “Commit” had an error: There is no session on screen.", { timeout: 500 });
@@ -316,7 +316,7 @@ test("the sample command runs from the menu and with its key, which goes with th
   m.writeMod("commit", { "index.tsx": run('return new Promise((_, no) => setTimeout(() => no("late"), 3000));') });
   await expect(problem).toHaveCount(0);
   await page.keyboard.press("Control+Shift+L");
-  m.removeMod("commit");
+  await m.removeMod("commit");
   await textBox(page).fill("/fail");
   await expect(page.getByRole("option", { name: "/fail" })).toHaveCount(0);
   await page.waitForTimeout(3500);
@@ -327,7 +327,7 @@ test("the sample timeline item shows below the last answer, and goes with the mo
   const m = machine(ECHO);
   const page = await m.open();
   await startSession(page);
-  m.writeMod("answer-length", sample("answer-length"));
+  await m.linkMod("answer-length", sample("answer-length"));
   const added = page.locator(".mod-item");
   await send(page, "One");
   await expect(added).toHaveText(["Words: 1"]);
@@ -352,7 +352,7 @@ test("the sample timeline item shows below the last answer, and goes with the mo
   await expect(page.getByRole("alert")).toHaveText("The mod “Answer length” had an error: no answer");
   await send(page, "Three");
   await expect(page.locator('[data-kind="assistant"]')).toHaveCount(3);
-  m.removeMod("answer-length");
+  await m.removeMod("answer-length");
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(added).toHaveCount(0);
 });
@@ -361,7 +361,7 @@ test("the sample button changes the text box, and goes with the mod", async ({ m
   const m = machine(ECHO);
   const page = await m.open();
   await startSession(page);
-  m.writeMod("plan-first", sample("plan-first"));
+  await m.linkMod("plan-first", sample("plan-first"));
   const button = page.getByRole("button", { name: "Ask for a plan first" });
   await textBox(page).fill("Add a search.");
   await button.click();
@@ -411,6 +411,6 @@ test("the sample button changes the text box, and goes with the mod", async ({ m
   await twoFrames();
   await expect(page.getByRole("tab", { name: "Plans" })).toBeFocused();
   await expect(textBox(page)).toHaveText("xx");
-  m.removeMod("plan-first");
+  await m.removeMod("plan-first");
   await expect(problem).toHaveCount(0);
 });

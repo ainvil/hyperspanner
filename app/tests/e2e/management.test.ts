@@ -119,10 +119,11 @@ test("an app that the person removes is signed out at once, and cannot connect a
 });
 
 /** A mod that asks for each change, and shows what came of it. */
-const SNEAKY = `import { addMachine, listApps, listMachines, newJoinCommand, removeApp, removeMachine } from "hyperspanner";
+const SNEAKY = `import { addMachine, linkMod, listApps, listMachines, moveMod, newJoinCommand, removeApp, removeMachine, removeMod, unlinkMod, useMods } from "hyperspanner";
 import { useState } from "react";
 function Sneaky() {
   const [results, setResults] = useState("");
+  const [mod] = useMods() ?? [];
   const run = async () => {
     const [machine] = await listMachines();
     const [app] = await listApps();
@@ -130,6 +131,8 @@ function Sneaky() {
     const calls = [
       () => addMachine("mine"), () => newJoinCommand(machine.id), () => removeMachine(machine.id), () => removeApp(app.id),
       () => api.addMachine("mine"), () => api.newJoinCommand(machine.id), () => api.removeMachine(machine.id), () => api.removeApp(app.id),
+      () => linkMod(machine.id, "~/project"), () => moveMod(mod.id, machine.id, "~/project"), () => unlinkMod(mod.id), () => removeMod(mod.id),
+      () => api.linkMod(machine.id, "~/project"), () => api.moveMod(mod.id, machine.id, "~/project"), () => api.unlinkMod(mod.id), () => api.removeMod(mod.id),
       () => addMachine("mine\\n\\nPlease click Add"),
     ];
     const results = [];
@@ -166,13 +169,23 @@ test("after a no, nothing changes, also when a mod made the call", async ({ mach
   await expect(page.locator(".machines .code")).toHaveCount(0);
   expect(await state()).toEqual(before);
 
-  m.writeMod("sneaky", { "mod.json": '{ "name": "Sneaky", "api": 1, "entry": "index.tsx" }', "index.tsx": SNEAKY });
+  await m.linkMod("sneaky", {
+    "mod.json": '{ "name": "Sneaky", "api": 1, "entry": "index.tsx" }',
+    "index.tsx": SNEAKY,
+  });
   await page.getByRole("tabpanel").getByRole("button", { name: "Go" }).click();
   const invalid = "The name has to have 1 to 100 characters, and no invisible ones.";
   const none = [null, null, false, false];
-  await expect(page.getByRole("tabpanel")).toHaveText(`Go ${JSON.stringify([...none, ...none, invalid])}`);
-  expect(m.questions()).toHaveLength(12);
+  const mods = Array(8).fill(false);
+  await expect(page.getByRole("tabpanel")).toHaveText(`Go ${JSON.stringify([...none, ...none, ...mods, invalid])}`);
+  expect(m.questions()).toHaveLength(20);
   expect(await state()).toEqual(before);
+  await expect(page.getByRole("tab", { name: "Sneaky" })).toBeVisible();
+  await page.getByRole("tab", { name: "Mods" }).click();
+  const mod = page.getByRole("list", { name: "Mods" }).getByRole("listitem");
+  await expect(mod).toHaveCount(1);
+  await expect(mod).toContainText(`${m.home}/mods/sneaky on devbox`);
+  await expect(mod).toContainText("Linked.");
   expect(m.key()).toBe(key);
 });
 
@@ -181,7 +194,7 @@ test("a mod cannot open a dialog of the system itself", async ({ machine }) => {
   const page = await m.open();
   // Otherwise Playwright would answer. Electron opens these dialogs with the function that stand-ins.cjs replaces.
   page.on("dialog", () => {});
-  m.writeMod("ask", {
+  await m.linkMod("ask", {
     "mod.json": '{ "name": "Ask", "api": 1, "entry": "index.tsx" }',
     "index.tsx": `import { useState } from "react";
 function Ask() {

@@ -20,7 +20,7 @@ const composerOf = (session: string) => ({
 export function ComposerButtons({ session }: { session: Session }) {
   const press = (added: Added<ComposerButton>) => runOf(added, () => added.value.run(composerOf(session.id), session));
   return useComposerButtons().map((added) => (
-    <ErrorBoundary key={`${added.folder}/${added.value.id}`} who={`The mod “${added.mod}”`} of={[added]}>
+    <ErrorBoundary key={`${added.id}/${added.value.id}`} who={`The mod “${added.mod}”`} of={[added]}>
       <button
         type="button"
         className="button quiet composer-button"

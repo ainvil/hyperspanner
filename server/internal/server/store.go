@@ -11,7 +11,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
 // store is the database. Times come from its clock only.
@@ -55,7 +58,7 @@ type signin struct {
 //go:embed schema/*.sql
 var schema embed.FS
 
-const schemaVersion = 3
+const schemaVersion = 4
 
 func openStore(ctx context.Context, url, issuer string) (*store, error) {
 	db, err := pgxpool.New(ctx, url)
@@ -273,8 +276,11 @@ func (s *store) renameMachine(ctx context.Context, owner, id, name string) (Mach
 }
 
 // removeMachine also finds a machine that is removed already, as removeApp does.
+// The mods that were linked there stay, as after unlinkMod.
 func (s *store) removeMachine(ctx context.Context, owner, id string) (Machine, error) {
 	return s.oneMachine(ctx, `
+		WITH unlinked AS (
+			UPDATE mods SET linked = false, error = NULL WHERE owner = $1 AND machine::text = $2)
 		UPDATE machines SET removed = coalesce(removed, now()), token_hash = NULL, token_expires = NULL
 		WHERE owner = $1 AND id::text = $2 RETURNING `+machineColumns, owner, id)
 }
@@ -311,4 +317,129 @@ func (s *store) useKey(ctx context.Context, key string, allowed []string) (Machi
 		return Machine{}, refusedPerson
 	}
 	return m, nil
+}
+
+// Mod is an installed mod of a person, as the apps see it.
+type Mod struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// API, Hash and Changed are of the last build that worked. Without one, the last two are nil.
+	API     int        `json:"api"`
+	Hash    *string    `json:"hash"`
+	Changed *time.Time `json:"changed"`
+	Error   *string    `json:"error"`
+	Created time.Time  `json:"created"`
+	// Machine and Folder are those of the last link, which has ended unless Linked.
+	Machine string `json:"machine"`
+	Folder  string `json:"folder"`
+	Linked  bool   `json:"linked"`
+}
+
+const modColumns = `mods.id, mods.name, mods.api, mods.hash, mods.changed, mods.error, mods.created, mods.machine, mods.folder, mods.linked`
+
+func scanMod(row pgx.CollectableRow) (Mod, error) {
+	var m Mod
+	err := row.Scan(&m.ID, &m.Name, &m.API, &m.Hash, &m.Changed, &m.Error, &m.Created, &m.Machine, &m.Folder, &m.Linked)
+	return m, err
+}
+
+// mods returns them in the order in which they were installed.
+func (s *store) mods(ctx context.Context, owner string) ([]Mod, error) {
+	rows, _ := s.db.Query(ctx, `SELECT `+modColumns+` FROM mods WHERE owner = $1 ORDER BY created, id`, owner)
+	return pgx.CollectRows(rows, scanMod)
+}
+
+// linkedMods returns what the machine's runner builds.
+func (s *store) linkedMods(ctx context.Context, machine string) ([]wire.LinkedMod, error) {
+	rows, _ := s.db.Query(ctx, `
+		SELECT id, folder, coalesce(hash, ''), coalesce(error, '') FROM mods
+		WHERE machine = $1 AND linked ORDER BY created, id`, machine)
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[wire.LinkedMod])
+}
+
+// linkMod installs the mod of a folder, or links it again if it is installed already.
+func (s *store) linkMod(ctx context.Context, owner, machine, folder, name string) (Mod, error) {
+	rows, _ := s.db.Query(ctx, `
+		INSERT INTO mods (owner, name, machine, folder)
+		SELECT owner, $4, id, $3 FROM machines WHERE owner = $1 AND id = $2 AND removed IS NULL
+		ON CONFLICT (machine, folder) DO UPDATE SET linked = true
+		RETURNING `+modColumns, owner, machine, folder, name)
+	mod, err := pgx.CollectExactlyOneRow(rows, scanMod)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = refusedNoMachine
+	}
+	return mod, err
+}
+
+// moveMod also returns the machine of the link before.
+func (s *store) moveMod(ctx context.Context, owner, id, machine, folder string) (mod Mod, before string, err error) {
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT machine FROM mods WHERE owner = $1 AND id::text = $2 FOR UPDATE`, owner, id).Scan(&before)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return refusedNoMod
+		}
+		if err != nil {
+			return err
+		}
+		rows, _ := tx.Query(ctx, `
+			UPDATE mods SET machine = machines.id, folder = $4, linked = true, error = NULL FROM machines
+			WHERE mods.owner = $1 AND mods.id::text = $2 AND machines.owner = $1 AND machines.id = $3 AND removed IS NULL
+			RETURNING `+modColumns, owner, id, machine, folder)
+		mod, err = pgx.CollectExactlyOneRow(rows, scanMod)
+		var problem *pgconn.PgError
+		if errors.Is(err, pgx.ErrNoRows) {
+			return refusedNoMachine
+		}
+		if errors.As(err, &problem) && problem.Code == uniqueViolation {
+			return refusedFolderTaken
+		}
+		return err
+	})
+	return mod, before, err
+}
+
+const uniqueViolation = "23505"
+
+// unlinkMod also forgets why the folder has no build, since nobody mends that there any more.
+func (s *store) unlinkMod(ctx context.Context, owner, id string) (machine string, err error) {
+	return s.ofMod(ctx, `
+		UPDATE mods SET linked = false, error = NULL WHERE owner = $1 AND id::text = $2 RETURNING machine`, owner, id)
+}
+
+func (s *store) removeMod(ctx context.Context, owner, id string) (machine string, err error) {
+	return s.ofMod(ctx, `DELETE FROM mods WHERE owner = $1 AND id::text = $2 RETURNING machine`, owner, id)
+}
+
+// saveBuild keeps a build, if the mod's folder is still linked on this machine.
+func (s *store) saveBuild(ctx context.Context, machine, id, folder, name string, api int, hash string, code []byte) (owner string, err error) {
+	return s.ofMod(ctx, `
+		UPDATE mods SET name = $4, api = $5, hash = $6, code = $7, error = NULL,
+			changed = CASE WHEN hash IS DISTINCT FROM $6 THEN now() ELSE changed END
+		WHERE machine = $1 AND id::text = $2 AND folder = $3 AND linked RETURNING owner`,
+		machine, id, folder, name, api, hash, code)
+}
+
+// saveError keeps the error of a mod under the same condition. The mod gets the name only if it has no build.
+func (s *store) saveError(ctx context.Context, machine, id, folder, name, problem string) (owner string, err error) {
+	return s.ofMod(ctx, `
+		UPDATE mods SET error = $5, name = CASE WHEN hash IS NULL AND $4 <> '' THEN $4 ELSE name END
+		WHERE machine = $1 AND id::text = $2 AND folder = $3 AND linked RETURNING owner`,
+		machine, id, folder, name, problem)
+}
+
+// ofMod runs a query about one mod, and returns the one text that it gives.
+func (s *store) ofMod(ctx context.Context, sql string, args ...any) (text string, err error) {
+	err = s.db.QueryRow(ctx, sql, args...).Scan(&text)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = refusedNoMod
+	}
+	return text, err
+}
+
+func (s *store) modCode(ctx context.Context, owner, id, hash string) (code []byte, err error) {
+	err = s.db.QueryRow(ctx, `SELECT code FROM mods WHERE owner = $1 AND id::text = $2 AND hash = $3`, owner, id, hash).Scan(&code)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = refusedNoMod
+	}
+	return code, err
 }

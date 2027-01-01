@@ -35,6 +35,10 @@ const api = {
   removeMachine: call("removeMachine"),
   listApps: call("listApps"),
   removeApp: call("removeApp"),
+  linkMod: call("linkMod"),
+  moveMod: call("moveMod"),
+  unlinkMod: call("unlinkMod"),
+  removeMod: call("removeMod"),
 } as Api;
 
 contextBridge.exposeInMainWorld("hyperspanner", api);

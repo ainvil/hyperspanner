@@ -211,7 +211,8 @@ test("a mod whose cards throw is named in their place, and the rest of the timel
   machine,
 }) => {
   const m = machine(work(1000));
-  m.writeMod("broken", {
+  const page = await m.open();
+  await m.linkMod("broken", {
     "mod.json": '{"name": "broken", "api": 1, "entry": "index.tsx"}',
     "index.tsx": `
 import type { Hyperspanner, ToolItem } from "hyperspanner";
@@ -228,7 +229,6 @@ export default (app: Hyperspanner) => {
   app.addToolCard({ tool: "read", Card: BrokenAtFirst });
 };`,
   });
-  const page = await m.open();
   await startSession(page);
   await send(page, "Make the greeting polite");
   const errors = page.locator('[data-kind="tool"]').getByText("The mod “broken” could not draw this: no such colour");

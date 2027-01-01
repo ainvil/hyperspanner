@@ -16,7 +16,7 @@ The server reads those files from the image each time, and does not need more me
 Three things hold for every deployment:
 
 - **One server for each database.** Stop the old one before the new one starts.
-- **Something in front of the server adds TLS.** It lets WebSockets and requests of 16 MiB through, and limits the rate of requests to `/login`.
+- **Something in front of the server adds TLS.** It lets WebSockets and requests of 16 MiB through, gives a request five minutes to arrive, and limits the rate of requests to `/login`.
 - **The server ends if it cannot reach the database when it starts.** So something has to start it again.
 
 ## With Docker Compose
@@ -42,6 +42,9 @@ It does not contain a database, so you need a PostgreSQL, version 13 or newer, t
 4. Create the secret from it: `kubectl create secret generic hyperspanner-server --namespace hyperspanner --from-env-file secret.env`.
 5. Put the certificate in the secret `hyperspanner-tls`, or let [cert-manager](https://cert-manager.io) do it.
 6. Run `kubectl apply --filename kubernetes.yaml`.
+
+Traefik gives a request 60 seconds to arrive.
+A machine with a slow connection can need longer to send a large mod, so raise the limit in the configuration of Traefik itself: `--entrypoints.websecure.transport.respondingtimeouts.readtimeout=5m`.
 
 With another ingress than Traefik, replace the `Middleware` and the annotations.
 Some ingresses refuse a request of 16 MiB unless a setting allows it, such as `nginx.ingress.kubernetes.io/proxy-body-size: 16m` for ingress-nginx.

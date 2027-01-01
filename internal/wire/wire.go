@@ -16,12 +16,19 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
 
 const pingEvery = 5 * time.Second
+
+const (
+	pieceBytes = 32 << 10
+	// maxRecord is the largest record that an end takes. A list with many mods has more than the library's 32 KiB.
+	maxRecord = 4 << 20
+)
 
 // CloseRefused is the close code for a token or a key that does not work any more. The reason is the refusal's code.
 const CloseRefused = 4001
@@ -41,7 +48,7 @@ func Accept(w http.ResponseWriter, r *http.Request) (*Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Conn{ws: ws, net: h.conn}, nil
+	return newConn(ws, h.conn), nil
 }
 
 // hijacker gives the WebSocket library a netConn in place of the request's connection.
@@ -96,7 +103,12 @@ func Dial(ctx context.Context, address, secret string) (*Conn, error) {
 		}
 		return nil, err
 	}
-	return &Conn{ws: ws, net: conn}, nil
+	return newConn(ws, conn), nil
+}
+
+func newConn(ws *websocket.Conn, net *netConn) *Conn {
+	ws.SetReadLimit(maxRecord)
+	return &Conn{ws: ws, net: net}
 }
 
 // NoRedirect keeps a secret from following a redirect to another address.
@@ -122,6 +134,30 @@ func ReadRefusal(res *http.Response) error {
 // WriteRecord does not wait for the other end.
 func (c *Conn) WriteRecord(record any) error {
 	return wsjson.Write(context.Background(), c.ws, record)
+}
+
+// WriteLongRecord writes a record of any length, as fast as the other end reads.
+// Until then, other records wait, but pings and pongs do not.
+func (c *Conn) WriteLongRecord(record any) error {
+	rest, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	w, err := c.ws.Writer(context.Background(), websocket.MessageText)
+	if err != nil {
+		return err
+	}
+	for len(rest) > 0 {
+		if err := c.net.waitForRoom(); err != nil {
+			return err
+		}
+		n, err := w.Write(rest[:min(len(rest), pieceBytes)])
+		if err != nil {
+			return err
+		}
+		rest = rest[n:]
+	}
+	return w.Close()
 }
 
 func (c *Conn) ReadRecord(ctx context.Context, record any) error {
@@ -155,7 +191,7 @@ func (c *Conn) Read(p []byte) (int, error) {
 // Write writes to the stream, as fast as the other end reads.
 func (c *Conn) Write(p []byte) (written int, err error) {
 	for len(p) > 0 {
-		piece := p[:min(len(p), 32<<10)]
+		piece := p[:min(len(p), pieceBytes)]
 		if err := c.net.waitForRoom(); err != nil {
 			return written, err
 		}
@@ -213,6 +249,21 @@ func (c *Conn) Close() error {
 	return nil
 }
 
+// ValidName refuses what could make a name look like another one, such as marks that turn the direction of text.
+func ValidName(name string) bool {
+	return validText(name, 100)
+}
+
+// ValidFolder is the same for the path of a folder, which the app shows in its questions.
+func ValidFolder(folder string) bool {
+	return validText(folder, 1000)
+}
+
+func validText(text string, most int) bool {
+	return text != "" && utf8.ValidString(text) && utf8.RuneCountInString(text) <= most &&
+		!strings.ContainsFunc(text, func(r rune) bool { return !unicode.IsPrint(r) })
+}
+
 var plainHost = regexp.MustCompile(`^[A-Za-z0-9._:\[\]-]+$`)
 
 // ParseAddress takes only an address to which a secret can go: https://, or http:// on this computer.
@@ -232,4 +283,18 @@ func ParseAddress(value string) (*url.URL, error) {
 func isLoopback(host string) bool {
 	ip, err := netip.ParseAddr(host)
 	return host == "localhost" || err == nil && ip.IsLoopback()
+}
+
+// Mods: what the server, the runner and the app agree on.
+const (
+	MaxModBytes   = 16 << 20 // of a built mod
+	MaxErrorBytes = 8 << 10  // of the text that says why a mod has no build
+)
+
+// LinkedMod is a mod whose folder is linked on a machine, as the server tells the machine's runner.
+type LinkedMod struct {
+	ID     string `json:"id"`
+	Folder string `json:"folder"`
+	Hash   string `json:"hash"`  // of the build that the server has, or empty
+	Error  string `json:"error"` // what the runner said last about files that it could not build, or empty
 }

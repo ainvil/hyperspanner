@@ -1,0 +1,296 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ainvil/hyperspanner/internal/wire"
+)
+
+// uploadTimeout is how long a build can take to arrive, in place of the server's limit for other requests.
+const uploadTimeout = 5 * time.Minute
+
+// changes tells the open control connections that the mods of their person or machine have changed.
+type changes struct {
+	mu        sync.Mutex
+	followers map[string]map[chan struct{}]struct{} // by the ID of the person or machine
+}
+
+// follow returns a channel that has a value after one or more changes, and the function that ends this.
+func (c *changes) follow(id string) (changed <-chan struct{}, leave func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.followers == nil {
+		c.followers = map[string]map[chan struct{}]struct{}{}
+	}
+	if c.followers[id] == nil {
+		c.followers[id] = map[chan struct{}]struct{}{}
+	}
+	ch := make(chan struct{}, 1)
+	c.followers[id][ch] = struct{}{}
+	return ch, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		delete(c.followers[id], ch)
+		if len(c.followers[id]) == 0 {
+			delete(c.followers, id)
+		}
+	}
+}
+
+func (c *changes) tell(ids ...string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, id := range ids {
+		for ch := range c.followers[id] {
+			select {
+			case ch <- struct{}{}:
+			default: // it has yet to take the last change, and then reads this one too
+			}
+		}
+	}
+}
+
+// sendMods sends the list that read returns, now and after each change, until the link ends.
+func sendMods[T any](s *server, l *link, id string, read func(context.Context, string) ([]T, error)) {
+	changed, leave := s.changes.follow(id)
+	defer leave()
+	for {
+		ctx, cancel := context.WithTimeout(l.ctx, 5*time.Second)
+		list, err := read(ctx, id)
+		cancel()
+		if err == nil {
+			err = l.conn.WriteLongRecord(map[string]any{"t": "mods", "mods": list})
+		} else if l.ctx.Err() == nil {
+			slog.Error("could not read the mods", "error", err)
+		}
+		if err != nil {
+			l.end(err) // the other end connects again, and then gets the list
+			return
+		}
+		select {
+		case <-changed:
+		case <-l.ctx.Done():
+			return
+		}
+	}
+}
+
+// place is a folder on a machine, as an app names it.
+type place struct{ Machine, Folder string }
+
+// readPlace has the machine's runner look for the folder, and returns its full path.
+func (s *server) readPlace(w http.ResponseWriter, r *http.Request, app App) (Machine, string, error) {
+	var q place
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&q); err != nil {
+		return Machine{}, "", refusedRequest
+	}
+	if !wire.ValidFolder(q.Folder) {
+		return Machine{}, "", refusedFolder
+	}
+	m, err := s.store.machine(r.Context(), app.owner, q.Machine)
+	if err != nil {
+		return Machine{}, "", err
+	}
+	c := s.runners.get(m.ID)
+	if c == nil {
+		return Machine{}, "", refusedNotConnected
+	}
+	folder, err := c.findFolder(r.Context(), q.Folder)
+	return m, folder, err
+}
+
+// found is a runner's answer about a folder.
+type found struct{ Folder, Error string }
+
+// findFolder asks the runner for the full path of a folder.
+func (c *runnerLink) findFolder(ctx context.Context, folder string) (string, error) {
+	id, answer := newSecret(), make(chan found, 1)
+	c.asked.Store(id, answer)
+	defer c.asked.Delete(id)
+	if err := c.conn.WriteRecord(map[string]any{"t": "folder", "id": id, "folder": folder}); err != nil {
+		return "", refusedNotConnected
+	}
+	select {
+	case f := <-answer:
+		if f.Error != "" {
+			return "", &refusal{http.StatusBadRequest, refusedFolder.Code, f.Error}
+		}
+		if !wire.ValidFolder(f.Folder) {
+			return "", refusedFolder
+		}
+		return f.Folder, nil
+	case <-time.After(answerTimeout):
+		return "", refusedNoAnswer
+	case <-c.ctx.Done():
+		return "", refusedNotConnected
+	case <-ctx.Done():
+		return "", refusedRequest // nobody is there to read it
+	}
+}
+
+// readAnswers takes in the runner's answers until the link ends.
+func (c *runnerLink) readAnswers() {
+	for {
+		var q struct {
+			T, ID string
+			found
+		}
+		if err := c.conn.ReadRecord(context.Background(), &q); err != nil {
+			c.end(err)
+			return
+		}
+		if q.T != "folder" {
+			continue
+		}
+		if answer, ok := c.asked.LoadAndDelete(q.ID); ok {
+			answer.(chan found) <- q.found
+		}
+	}
+}
+
+func (s *server) linkMod(w http.ResponseWriter, r *http.Request, app App) {
+	m, folder, err := s.readPlace(w, r, app)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	ctx, cancel := changing(r)
+	defer cancel()
+	name := []rune(path.Base(folder))
+	mod, err := s.store.linkMod(ctx, app.owner, m.ID, folder, string(name[:min(len(name), 100)]))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	s.changes.tell(app.owner, m.ID)
+	slog.Info("mod linked", "mod", mod.ID, "machine", m.ID, "folder", folder, "by", app.ID)
+	answer(w, http.StatusOK, map[string]any{"mod": mod})
+}
+
+// moveMod links a mod to another folder. Its last build stays until that folder has one.
+func (s *server) moveMod(w http.ResponseWriter, r *http.Request, app App) {
+	m, folder, err := s.readPlace(w, r, app)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	ctx, cancel := changing(r)
+	defer cancel()
+	mod, before, err := s.store.moveMod(ctx, app.owner, r.PathValue("id"), m.ID, folder)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	s.changes.tell(app.owner, before, m.ID)
+	slog.Info("mod moved", "mod", mod.ID, "machine", m.ID, "folder", folder, "by", app.ID)
+	answer(w, http.StatusOK, map[string]any{"mod": mod})
+}
+
+// unlinkMod ends the link. The mod stays as it was last built.
+func (s *server) unlinkMod(w http.ResponseWriter, r *http.Request, app App) {
+	s.endMod(w, r, app, "mod unlinked", s.store.unlinkMod)
+}
+
+func (s *server) removeMod(w http.ResponseWriter, r *http.Request, app App) {
+	s.endMod(w, r, app, "mod removed", s.store.removeMod)
+}
+
+func (s *server) endMod(w http.ResponseWriter, r *http.Request, app App, what string, end func(ctx context.Context, owner, id string) (machine string, err error)) {
+	ctx, cancel := changing(r)
+	defer cancel()
+	id := r.PathValue("id")
+	machine, err := end(ctx, app.owner, id)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	s.changes.tell(app.owner, machine)
+	slog.Info(what, "mod", id, "by", app.ID)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// changing is the time for a change that goes on if the caller goes away, so that the apps and runners hear of it.
+func changing(r *http.Request) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+}
+
+// modCode gives out the last build, if it is still the one with this hash.
+func (s *server) modCode(w http.ResponseWriter, r *http.Request, app App) {
+	code, err := s.store.modCode(r.Context(), app.owner, r.PathValue("id"), r.PathValue("hash"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(code)))
+	w.Write(code)
+}
+
+var modHash = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+// saveBuild takes a build from the runner of the machine on which the mod's folder is linked.
+func (s *server) saveBuild(w http.ResponseWriter, r *http.Request, m Machine) {
+	q := r.URL.Query()
+	name, hash := q.Get("name"), q.Get("hash")
+	api, err := strconv.ParseInt(q.Get("api"), 10, 32)
+	if err != nil || !wire.ValidName(name) || !modHash.MatchString(hash) {
+		fail(w, refusedRequest)
+		return
+	}
+	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(uploadTimeout)); err != nil {
+		fail(w, err)
+		return
+	}
+	code, err := io.ReadAll(http.MaxBytesReader(w, r.Body, wire.MaxModBytes))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		err = refusedRequest
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	ctx, cancel := changing(r)
+	defer cancel()
+	id := r.PathValue("id")
+	owner, err := s.store.saveBuild(ctx, m.ID, id, q.Get("folder"), name, int(api), hash, code)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	s.changes.tell(owner, m.ID)
+	slog.Info("mod built", "mod", id, "machine", m.ID, "hash", hash, "bytes", len(code))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// saveError takes the reason for which the runner could not build the files as they are now. The last build stays.
+func (s *server) saveError(w http.ResponseWriter, r *http.Request, m Machine) {
+	var q struct{ Folder, Name, Error string }
+	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(&q)
+	if err != nil || q.Error == "" || len(q.Error) > wire.MaxErrorBytes || strings.Contains(q.Error, "\x00") || q.Name != "" && !wire.ValidName(q.Name) {
+		fail(w, refusedRequest)
+		return
+	}
+	ctx, cancel := changing(r)
+	defer cancel()
+	id := r.PathValue("id")
+	owner, err := s.store.saveError(ctx, m.ID, id, q.Folder, q.Name, q.Error)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	s.changes.tell(owner, m.ID)
+	slog.Info("mod not built", "mod", id, "machine", m.ID)
+	w.WriteHeader(http.StatusNoContent)
+}

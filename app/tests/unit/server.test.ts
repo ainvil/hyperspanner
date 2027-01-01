@@ -19,6 +19,8 @@ let link: ServerLink;
 let events: unknown[];
 /** The address that the app opened in the browser. */
 let opened: URL | null;
+/** The hash in each list of mods that came. */
+let hashes: (string | null | undefined)[];
 
 /** Speaks as server/docs/protocol.md says, and sends the app what the test wants. */
 class FakeServer {
@@ -30,6 +32,9 @@ class FakeServer {
   /** The app's open connections to a machine. */
   toApp: WebSocket[] = [];
   fromApp = "";
+  control: WebSocket | undefined;
+  /** The hash of the one mod, whose code is `code of <hash>`. */
+  hash = "aa";
   challenge = "";
   private http: Server;
 
@@ -40,6 +45,8 @@ class FakeServer {
       const refusal = this.refusalOf(req);
       if (refusal) res.writeHead(refusal.status, refusal.headers).end(refusal.body);
       else if (req.url === "/api/machines") answer(200, { machines: this.machines });
+      else if (req.url === `/api/mods/c1/${this.hash}`) res.end(`code of ${this.hash}`);
+      else if (req.url?.startsWith("/api/mods/")) answer(404, { code: "no_mod", error: "There is no such mod." });
       else if (req.url === "/login/token") {
         const { code, code_verifier } = JSON.parse(await text(req));
         const challenge = createHash("sha256").update(code_verifier).digest("base64url");
@@ -61,13 +68,21 @@ class FakeServer {
         return;
       }
       sockets.handleUpgrade(req, socket, head, (ws) => {
-        if (req.url === "/api/app/control") return ws.send(JSON.stringify({ t: "welcome", v: this.version }));
+        if (req.url === "/api/app/control") {
+          ws.send(JSON.stringify({ t: "welcome", v: this.version }));
+          this.control = ws;
+          return this.sendMods();
+        }
         this.toApp.push(ws);
         ws.on("message", (data) => {
           this.fromApp += data;
         });
       });
     });
+  }
+
+  sendMods(): void {
+    this.control?.send(JSON.stringify({ t: "mods", mods: [{ id: "c1", hash: this.hash }] }));
   }
 
   private refusalOf = (req: IncomingMessage) => (this.refusal?.only ?? req.url) === req.url && this.refusal;
@@ -83,6 +98,7 @@ class FakeServer {
 
   close(): void {
     for (const ws of this.toApp) ws.terminate();
+    this.control?.terminate();
     this.http.closeAllConnections();
     this.http.close();
   }
@@ -103,6 +119,7 @@ function open(server: string): void {
         opened = new URL(address);
         fake.challenge = opened.searchParams.get("code_challenge") ?? "";
       },
+      modsChanged: (mods) => hashes.push(mods[0]?.hash),
     },
     { record: (record) => events.push({ record }), down: (connection) => events.push({ down: connection }) },
   );
@@ -117,6 +134,7 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "hs-server-"));
   fake = new FakeServer();
   events = [];
+  hashes = [];
   opened = null;
   address = await fake.listen();
 });
@@ -274,4 +292,28 @@ test("records arrive whole, wherever the messages split them", async () => {
   expect(events.slice(-sent.length)).toEqual(sent.map((record) => ({ record })));
   link.send({ t: "grün" });
   await vi.waitFor(() => expect(fake.fromApp).toBe('{"t":"grün"}\n'));
+});
+
+test("the code of a mod comes after a failure too, unless the mod has another build by then", async () => {
+  save(address);
+  open(address);
+  await vi.waitFor(() => expect(hashes).toEqual(["aa"]));
+  expect(String(await link.modCode("c1", "aa"))).toBe("code of aa");
+  expect(fake.requests.at(-1)?.token).toBe(`Bearer ${TOKEN}`);
+
+  // As while the server starts again: the connection ends, and requests fail.
+  fake.refusal = { status: 502, body: "no" };
+  fake.control?.terminate();
+  const late = link.modCode("c1", "aa");
+  await new Promise((r) => setTimeout(r, 700));
+  fake.refusal = null;
+  expect(String(await late)).toBe("code of aa");
+
+  fake.refusal = { status: 502, body: "no", only: "/api/mods/c1/aa" };
+  const old = link.modCode("c1", "aa");
+  fake.hash = "bb";
+  fake.sendMods();
+  await expect(old).rejects.toThrow("has changed");
+  expect(hashes.at(-1)).toBe("bb");
+  expect(String(await link.modCode("c1", "bb"))).toBe("code of bb");
 });

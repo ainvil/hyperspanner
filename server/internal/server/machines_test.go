@@ -104,9 +104,18 @@ type testRunner struct {
 	conn *wire.Conn
 	apps chan connectRecord
 	lost chan error
+	mods atomic.Pointer[[]wire.LinkedMod] // the newest list
 }
 
 type connectRecord struct{ T, ID, App string }
+
+// findFolder answers as a runner on a machine with every folder but /none.
+func findFolder(folder string) map[string]any {
+	if folder == "/none" {
+		return map[string]any{"error": "the folder /none does not exist"}
+	}
+	return map[string]any{"folder": strings.Replace(folder, "~", "/home/ada", 1)}
+}
 
 func (m testMachine) join() *testRunner {
 	m.s.t.Helper()
@@ -137,12 +146,25 @@ func (r *testRunner) tryConnect() error {
 	r.conn, r.apps, r.lost = conn, apps, lost
 	go func() {
 		for {
-			var q connectRecord
+			var q struct {
+				connectRecord
+				Folder string
+				Mods   []wire.LinkedMod
+			}
 			if err := conn.ReadRecord(context.Background(), &q); err != nil {
 				lost <- err
 				return
 			}
-			apps <- q
+			switch q.T {
+			case "mods":
+				r.mods.Store(&q.Mods)
+			case "folder":
+				answer := findFolder(q.Folder)
+				answer["t"], answer["id"] = "folder", q.ID
+				conn.WriteRecord(answer)
+			default:
+				apps <- q.connectRecord
+			}
 		}
 	}()
 	return nil
@@ -473,7 +495,7 @@ func TestTwoRunnersWithOneKey(t *testing.T) {
 	s := newServer(t, "ada")
 	app := s.signIn("ada", "Mac")
 	first := app.addMachine("box").join().connect()
-	clone := *first
+	clone := &testRunner{s: s, id: first.id, key: first.key}
 	equal(t, app.machines()[0].SameKey, false)
 	equal(t, refusedWith(clone.tryConnect()), "same_key")
 	equal(t, app.machines()[0].SameKey, true)

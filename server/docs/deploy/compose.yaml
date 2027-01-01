@@ -33,7 +33,7 @@ services:
       retries: 30
 
   # Traefik adds TLS, with a certificate from Let's Encrypt.
-  # It lets WebSockets and requests of any size through, without a setting.
+  # It lets WebSockets and requests of any size through.
   proxy:
     image: traefik:v3.8
     restart: unless-stopped
@@ -41,6 +41,7 @@ services:
       - --entrypoints.http.address=:80
       - --entrypoints.http.http.redirections.entrypoint.to=https
       - --entrypoints.https.address=:443
+      - --entrypoints.https.transport.respondingtimeouts.readtimeout=5m # else a large mod has one minute to arrive
       - --certificatesresolvers.letsencrypt.acme.tlschallenge=true
       - --certificatesresolvers.letsencrypt.acme.storage=/certificates/acme.json
       - --providers.file.filename=/routes.yaml

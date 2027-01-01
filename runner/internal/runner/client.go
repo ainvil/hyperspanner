@@ -15,7 +15,7 @@ import (
 )
 
 // ProtocolVersion is the `v` of the runner's welcome (runner/docs/protocol.md).
-const ProtocolVersion = 1
+const ProtocolVersion = 2
 
 // hostWriteTimeout ends the connection to a host that has stopped reading.
 // Until then, that host holds up the client's other sessions.
@@ -26,12 +26,11 @@ type client struct {
 	r       *Runner
 	local   bool          // it came over the Unix socket, and not through the server
 	app     string        // its name on the server, if it came through that
-	changed chan struct{} // the list of sessions or of mods has changed
+	changed chan struct{} // the list of sessions has changed
 
-	writing  sync.Mutex // guards conn's output, sent and sentMods
-	conn     io.ReadWriteCloser
-	sent     int // the version of the list of sessions that the client has
-	sentMods int // the same for the mods
+	writing sync.Mutex // guards conn's output and sent
+	conn    io.ReadWriteCloser
+	sent    int // the version of the list of sessions that the client has
 
 	attaching sync.Mutex // held by attach and detach
 
@@ -56,9 +55,6 @@ type request struct {
 	File    string          `json:"file"`
 	Query   string          `json:"query"`
 	Refresh bool            `json:"refresh"`
-	Mod     string          `json:"mod"`
-	Hash    string          `json:"hash"`
-	Offset  int             `json:"offset"`
 	Server  string          `json:"server"`
 	Token   string          `json:"token"`
 
@@ -89,13 +85,13 @@ func (r *Runner) serveClient(conn io.ReadWriteCloser, local bool, app string) {
 	r.clients[c] = true
 	r.mu.Unlock()
 	r.refresh() // nothing did while no client was connected
-	c.sendLists()
+	c.sendList()
 	done := make(chan struct{})
 	go func() {
 		for {
 			select {
 			case <-c.changed:
-				c.sendLists()
+				c.sendList()
 			case <-done:
 				return
 			}
@@ -163,7 +159,7 @@ func (c *client) request(q request) {
 	}
 	// As with a host, the client has an operation's effects before its answer.
 	c.r.refresh()
-	c.sendLists()
+	c.sendList()
 	c.send(record(res))
 }
 
@@ -185,9 +181,6 @@ func (c *client) do(q request) (any, error) {
 		defer close(q.turn.done)
 		c.closeSaved()
 		return struct{}{}, nil
-	case "mod_code":
-		code, bytes, err := c.r.mods.piece(q.Mod, q.Hash, q.Offset)
-		return map[string]any{"code": code, "bytes": bytes}, err
 	case "join":
 		// An app on one server must not lead the runner to another one.
 		if !c.local {
@@ -231,8 +224,8 @@ func (c *client) send(line []byte) {
 	c.conn.Write(line)
 }
 
-// sendLists sends the newest lists of sessions and mods, unless the client has them.
-func (c *client) sendLists() {
+// sendList sends the newest list of sessions, unless the client has them.
+func (c *client) sendList() {
 	c.writing.Lock()
 	defer c.writing.Unlock()
 	c.r.mu.Lock()
@@ -240,13 +233,6 @@ func (c *client) sendLists() {
 	c.r.mu.Unlock()
 	if version != c.sent {
 		c.sent = version
-		c.conn.Write(list)
-	}
-	c.r.mods.mu.Lock()
-	list, version = c.r.mods.list, c.r.mods.version
-	c.r.mods.mu.Unlock()
-	if version != c.sentMods {
-		c.sentMods = version
 		c.conn.Write(list)
 	}
 }

@@ -1,9 +1,9 @@
-// The person's machines and signed-in apps on the server. Mods can call all of this, so the person has to say yes in a
-// dialog of the system before one is added or removed, and before a machine gets a new command, which can replace its
-// runner. A dialog names what the ID stands for on the server. A mod can have renamed a machine before, so the dialog
+// The person's machines, signed-in apps and mods on the server. Mods can call all of this, so the person has to say yes
+// in a dialog of the system before one is added or removed, before a machine gets a new command, which can replace its
+// runner, and before a folder is linked, whose code then runs in all of the person's apps. A dialog names what the ID stands for on the server. A mod can have renamed a machine before, so the dialog
 // also says when it was added.
 
-import type { Api, JoinCommand, Machine, SignedInApp } from "../shared/api.ts";
+import type { Api, JoinCommand, Machine, Mod, SignedInApp } from "../shared/api.ts";
 import type { ServerLink } from "./server.ts";
 import { runnerInstallCommand } from "./settings.ts";
 
@@ -12,22 +12,36 @@ export type Question = { yes: string; message: string; detail: string };
 
 type Management = Pick<
   Api,
-  "listMachines" | "addMachine" | "renameMachine" | "newJoinCommand" | "removeMachine" | "listApps" | "removeApp"
+  | "listMachines"
+  | "addMachine"
+  | "renameMachine"
+  | "newJoinCommand"
+  | "removeMachine"
+  | "listApps"
+  | "removeApp"
+  | "linkMod"
+  | "moveMod"
+  | "unlinkMod"
+  | "removeMod"
 >;
 
-/** What `validName` in server/internal/server/signin.go takes, so that a name cannot add lines to the dialog. */
+/** What `ValidName` in internal/wire/wire.go takes, so that a name cannot add lines to the dialog. */
 const isName = (name: unknown): name is string =>
   typeof name === "string" && /^[\p{L}\p{M}\p{N}\p{P}\p{S} ]{1,100}$/u.test(name);
+
+/** The same for `ValidFolder`. */
+const isFolder = (folder: unknown): folder is string =>
+  typeof folder === "string" && /^[\p{L}\p{M}\p{N}\p{P}\p{S} ]{1,1000}$/u.test(folder);
 
 const day = (time: string) => new Date(time).toLocaleDateString("en", { dateStyle: "long" });
 
 /** `confirm`: asks the person. */
 export function management(
-  server: Pick<ServerLink, "server" | "request"> | null,
+  server: Pick<ServerLink, "server" | "request" | "mods"> | null,
   confirm: (question: Question) => Promise<boolean>,
 ): Management {
   const need = () => {
-    if (!server) throw new Error("The app needs a server to manage machines and apps.");
+    if (!server) throw new Error("The app needs a server to manage machines, apps and mods.");
     return server;
   };
 
@@ -65,6 +79,22 @@ export function management(
     return { machine: machine.id, command: runnerInstallCommand(need().server, token) };
   };
 
+  const modWith = (id: string): Mod => one(need().mods ?? [], id, "mod");
+  const pathOfMod = (mod: string) => `/api/mods/${encodeURIComponent(mod)}`;
+  /** Asks whether to link a folder, and sends what the server needs for it. */
+  const link = async (method: string, path: string, machine: string, folder: string, mod?: Mod): Promise<boolean> => {
+    if (!isFolder(folder))
+      throw new Error("The path of the folder has to have 1 to 1000 characters, and no invisible ones.");
+    const { id, name, created } = one(await listMachines(), machine, "machine");
+    const yes = await ask({
+      yes: "Link",
+      message: `Link ${mod ? `the mod “${mod.name}” to ` : ""}the folder “${folder}” on “${name}”?`,
+      detail: `You added this machine on ${day(created)}. All your apps then run the code in this folder, now and after each saved change. It can do there what you can do in the app, such as send messages to pi.`,
+    });
+    if (yes) await need().request(method, path, { machine: id, folder });
+    return yes;
+  };
+
   return {
     listMachines,
     addMachine: async (name) => {
@@ -94,7 +124,7 @@ export function management(
       const yes = await ask({
         yes: "Remove",
         message: `Remove the machine “${name}”?`,
-        detail: `You added it on ${day(created)}. It loses its connection at once. Its sessions go on there, but the app cannot reach them any more.`,
+        detail: `You added it on ${day(created)}. It loses its connection at once. Its sessions go on there, but the app cannot reach them any more. Mods from there stay as they were last built.`,
       });
       if (yes) await need().request("DELETE", pathOf(id));
       return yes;
@@ -108,6 +138,28 @@ export function management(
         detail: `It signed in on ${day(created)}. It loses its connection at once, and has to sign in again.`,
       });
       if (yes) await need().request("DELETE", `/api/apps/${encodeURIComponent(id)}`);
+      return yes;
+    },
+    linkMod: (machine, folder) => link("POST", "/api/mods", machine, folder),
+    moveMod: async (id, machine, folder) => link("PATCH", pathOfMod(id), machine, folder, modWith(id)),
+    unlinkMod: async (id) => {
+      const { name, folder } = modWith(id);
+      const yes = await ask({
+        yes: "End the link",
+        message: `End the link of the mod “${name}”?`,
+        detail: `Your apps keep the mod as it was last built. They do not get later changes in the folder “${folder}”.`,
+      });
+      if (yes) await need().request("DELETE", `${pathOfMod(id)}/link`);
+      return yes;
+    },
+    removeMod: async (id) => {
+      const { name, folder } = modWith(id);
+      const yes = await ask({
+        yes: "Remove",
+        message: `Remove the mod “${name}”?`,
+        detail: `It goes from all your apps. The folder “${folder}” stays on its machine.`,
+      });
+      if (yes) await need().request("DELETE", pathOfMod(id));
       return yes;
     },
   };

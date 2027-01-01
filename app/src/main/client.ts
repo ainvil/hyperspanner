@@ -8,7 +8,6 @@ import type {
   Connection,
   HostRecord,
   Message,
-  Mod,
   Picture,
   SavedList,
   Session,
@@ -20,7 +19,7 @@ import { Outbox, type PictureData } from "./outbox.ts";
 import { appInstallCommand, runnerInstallCommand } from "./settings.ts";
 
 /** `ProtocolVersion` in runner/internal/runner/client.go. */
-export const RUNNER_VERSION = 1;
+export const RUNNER_VERSION = 2;
 
 /** The wait before the app attaches again to a host that let it go. */
 const ATTACH_AGAIN_MS = 1000;
@@ -38,7 +37,6 @@ type Answer = { ok: boolean; data?: unknown; error?: string };
 type RunnerRecord =
   | { t: "welcome"; v: number }
   | { t: "sessions"; sessions: Session[] }
-  | { t: "mods"; mods: Mod[] }
   | ({ t: "res"; id: string } & Answer)
   | { t: "detached"; session: string };
 type Request = { rec: object; repeat: boolean; answer: (a: Answer) => void };
@@ -64,8 +62,6 @@ export class Client {
   private connection: Connection = { state: "connecting", error: null };
   /** Null until the runner has sent its list. */
   private sessions: Session[] | null = null;
-  /** The same for the mods. */
-  private mods: Mod[] | null = null;
   private selected: string | null = null;
   private attachments = new Map<string, Attachment>();
   private attachAgain = new Map<string, NodeJS.Timeout>();
@@ -104,7 +100,6 @@ export class Client {
   windowReady(): void {
     this.emit({ type: "connection", connection: this.connection });
     if (this.sessions) this.emit({ type: "sessions", sessions: this.sessions });
-    if (this.mods) this.emit({ type: "mods", mods: this.mods });
     this.emitMessages();
     this.selected = null;
     for (const [session, attachment] of this.attachments)
@@ -163,19 +158,6 @@ export class Client {
     this.settle();
   }
 
-  /** The code of a mod's build. It fails if the runner has another build by now. */
-  async modCode(mod: string, hash: string): Promise<Buffer> {
-    const pieces: Buffer[] = [];
-    for (let offset = 0; ; ) {
-      const data = await this.ask({ op: "mod_code", mod, hash, offset }, true);
-      const { code, bytes } = data as { code: string; bytes: number };
-      const piece = Buffer.from(code, "base64");
-      pieces.push(piece);
-      offset += piece.length;
-      if (offset >= bytes || !piece.length) return Buffer.concat(pieces);
-    }
-  }
-
   stop(): void {
     this.link.stop();
   }
@@ -213,10 +195,6 @@ export class Client {
         for (const [session, attachment] of this.attachments)
           if (attachment === "refused" && !this.running(session)) this.attachments.delete(session);
         this.settle();
-        return;
-      case "mods":
-        this.mods = rec.mods;
-        this.emit({ type: "mods", mods: rec.mods });
         return;
       case "res": {
         const request = this.requests.get(rec.id);
