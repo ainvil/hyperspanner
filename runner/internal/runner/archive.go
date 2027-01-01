@@ -668,7 +668,7 @@ func (r *Runner) bringBackWorktrees(id string) (warnings []string, err error) {
 			}
 		}
 		if !w.SetUp {
-			if err := r.setUp(context.Background(), env, id, w); err != nil {
+			if _, err := r.setUp(context.Background(), env, id, w); err != nil {
 				warnings = append(warnings, fmt.Sprintf("The worktree %s is there, but it is not set up: %v", w.Path, err))
 			}
 		}

@@ -71,6 +71,8 @@ type entry struct {
 	StartedBy *ref      `json:"startedBy"`
 	// Guard says whether the host keeps the agent from editing files in a main checkout.
 	Guard bool `json:"guard"`
+	// Worktrees are those that are there, oldest first.
+	Worktrees []listedWorktree `json:"worktrees"`
 }
 
 type Runner struct {
@@ -226,7 +228,7 @@ func (r *Runner) refresh() {
 	entries := make([]entry, len(sessions))
 	for i, s := range sessions {
 		h, running := r.readHost(s.ID)
-		entries[i] = entry{ID: s.ID, Folder: s.Folder, Open: s.Open, Running: running, Title: h.Title, File: h.SessionFile, Created: s.Created, StartedBy: s.StartedBy, Guard: !s.GuardOff}
+		entries[i] = entry{ID: s.ID, Folder: s.Folder, Open: s.Open, Running: running, Title: h.Title, File: h.SessionFile, Created: s.Created, StartedBy: s.StartedBy, Guard: !s.GuardOff, Worktrees: s.listedWorktrees()}
 		if h.SessionFile == nil && s.File != "" {
 			entries[i].File = &s.File
 		}

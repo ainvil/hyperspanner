@@ -28,6 +28,10 @@ class Machine {
   created: Record<string, string> = {};
   /** What a host says about another program that has its session open. */
   conflict: { chat: string; terminal: null; pid: number } | null = null;
+  /** What the runner says would be lost by archiving a session. */
+  lost: object[] = [];
+  /** The `lose` of each request to archive that it got. */
+  archived: unknown[] = [];
   linked = false;
   up = false;
   private events: LinkEvents | undefined;
@@ -122,6 +126,12 @@ class Machine {
   }
 
   private runner(rec: Rec): void {
+    if (rec.op === "archive") {
+      this.archived.push(rec.lose);
+      const refused = this.lost.length > 0 && !rec.lose;
+      const data = { warnings: ["w"], ...(refused && { lost: this.lost }) };
+      return void this.toApp.push({ rec: { t: "res", id: rec.id, ok: !refused, error: "lost work", data } });
+    }
     const ok = rec.op !== "attach" || this.running[rec.session];
     if (rec.op === "detach" || rec.op === "attach") this.greeted.delete(rec.session);
     if (rec.op === "detach") this.attached.delete(rec.session);
@@ -595,4 +605,30 @@ test("a session that a machine names has its ID in the app, in the list and in e
   expect(last()).toMatchObject({ t: "patch", upsert: named });
   const [page] = await Promise.all([client.hostOp("m2/one", "history", { before: "u" }), settle()]);
   expect(page).toEqual({ items: named, hasOlder: false });
+});
+
+test("a yes to losing work holds only on the connection on which the person gave it", async () => {
+  const { machine, client, settle } = setUp();
+  machine.connect();
+  await settle();
+  expect(client.session("m1/one")).toMatchObject({ id: "m1/one", running: true });
+  machine.lost = [{ path: "/w", changes: ["?? a"], commits: [], problem: "" }];
+  const refused = { lost: machine.lost, warnings: ["w"] };
+  const archive = async (lose: boolean, meanwhile = () => {}) => {
+    machine.archived = [];
+    const answer = client.archive("m1/one", lose);
+    meanwhile();
+    await settle();
+    return [await answer, machine.archived];
+  };
+  expect(await archive(false)).toEqual([refused, [undefined]]);
+  expect(await archive(true)).toEqual([{ warnings: ["w"] }, [true]]);
+  const again = () => {
+    machine.cut();
+    machine.connect();
+  };
+  expect(await archive(true, again)).toEqual([refused, [undefined]]);
+  // Given while there is no connection, it goes out later.
+  machine.cut();
+  expect(await archive(true, () => machine.connect())).toEqual([refused, [undefined]]);
 });

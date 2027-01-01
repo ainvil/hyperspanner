@@ -1,10 +1,11 @@
-// The person's machines, signed-in apps and mods on the server. Mods can call all of this, so the person has to say yes
+// The person's machines, signed-in apps and mods on the server, and archiving a session. Mods can call all of this, so the person has to say yes
 // in a dialog of the system before one is added or removed, before a machine gets a new command, which can replace its
 // runner, before the agents of a machine may reach the other machines, and before a folder is linked, whose code then
-// runs in all of the person's apps. A dialog names what the ID stands for on the server. A mod can have renamed a machine
+// runs in all of the person's apps. The same holds before archiving a session loses work. A dialog names what the ID stands for on the server. A mod can have renamed a machine
 // before, so the dialog also says when it was added.
 
-import type { Api, JoinCommand, Machine, Mod, SignedInApp } from "../shared/api.ts";
+import type { Api, JoinCommand, LostWork, Machine, Mod, SignedInApp } from "../shared/api.ts";
+import type { Machines } from "./machines.ts";
 import type { ServerLink } from "./server.ts";
 import { runnerInstallCommand } from "./settings.ts";
 
@@ -26,6 +27,7 @@ type Management = Pick<
   | "moveMod"
   | "unlinkMod"
   | "removeMod"
+  | "archiveSession"
 >;
 
 /** What `ValidName` in internal/wire/wire.go takes, so that a name cannot add lines to the dialog. */
@@ -40,10 +42,36 @@ const isFolder = (folder: unknown): folder is string =>
 
 const day = (time: string) => new Date(time).toLocaleDateString("en", { dateStyle: "long" });
 
+/** A text that an agent can have written, as one line that cannot pass for another part of the dialog. */
+const oneLine = (text: string, length = 100) => {
+  const line = text.replace(/[^\p{L}\p{M}\p{N}\p{P}\p{S} ]+/gu, " ").trim();
+  return line.length > length ? `${line.slice(0, length)}…` : line;
+};
+
+/** How many worktrees, and how many changes and commits of each, a dialog names, so that its buttons stay on the screen. */
+const MAX_NAMED = 5;
+
+/** The first ones, and how many more there are. The runner ends a long list with a text such as "and 7 more" itself. */
+function firstOnes(all: string[]): string[] {
+  const uncounted = Number(/^and (\d+) more$/.exec(all.at(-1) ?? "")?.[1] ?? 0);
+  const count = uncounted ? all.length - 1 + uncounted : all.length;
+  const named = all.slice(0, Math.min(MAX_NAMED, count)).map((text) => `  ${oneLine(text)}`);
+  return count > named.length ? [...named, `  and ${count - named.length} more`] : named;
+}
+
+function lostWork({ path, changes, commits, problem }: LostWork): string {
+  const lines = [oneLine(path, 300)];
+  if (problem) lines.push(`It could not be checked: ${oneLine(problem, 300)}`);
+  if (changes.length) lines.push("Not committed:", ...firstOnes(changes));
+  if (commits.length) lines.push("Commits that no remote has:", ...firstOnes(commits));
+  return lines.join("\n");
+}
+
 /** `confirm`: asks the person. */
 export function management(
   server: Pick<ServerLink, "server" | "request" | "mods"> | null,
   confirm: (question: Question) => Promise<boolean>,
+  sessions: Pick<Machines, "session" | "archive" | "sessionOp"> | null,
 ): Management {
   const need = () => {
     if (!server) throw new Error("The app needs a server to manage machines, apps and mods.");
@@ -102,7 +130,37 @@ export function management(
     return yes;
   };
 
+  const archiveSession = async (id: string): Promise<string[] | null> => {
+    const session = sessions?.session(id);
+    if (!sessions || !session) throw new Error("This session is not in the list any more.");
+    let answer = await sessions.archive(id, false);
+    // It can be refused again, if the connection was cut before the person's yes arrived.
+    while (answer.lost) {
+      const { lost, warnings } = answer;
+      const more = lost.length > MAX_NAMED ? [`There is such work in ${lost.length - MAX_NAMED} more worktrees.`] : [];
+      const yes = await ask({
+        yes: "Archive and lose it",
+        message: `Archive “${oneLine(session.title ?? "New session")}” and lose work?`,
+        detail: [
+          "Archiving deletes the session's worktrees. This work is nowhere else:",
+          ...lost.slice(0, MAX_NAMED).map(lostWork),
+          ...more,
+          ...warnings.map((w) => oneLine(w, 300)),
+          "What the agent does until then is lost too. So are the files that Git ignores, and those in the session's folder “scratch”.",
+        ].join("\n\n"),
+      });
+      if (!yes) {
+        // The runner looks again after it has ended the host, and has then closed the session.
+        if (session.running) await sessions.sessionOp("open", id);
+        return null;
+      }
+      answer = await sessions.archive(id, true);
+    }
+    return answer.warnings;
+  };
+
   return {
+    archiveSession,
     listMachines,
     addMachine: async (name) => {
       need();

@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
+import type { Archiving } from "../../src/main/client.ts";
 import { management, type Question } from "../../src/main/management.ts";
-import type { Mod } from "../../src/shared/api.ts";
+import type { Mod, Session } from "../../src/shared/api.ts";
 
 const created = "2027-01-01T12:00:00Z";
 const questions: Question[] = [];
@@ -40,7 +41,7 @@ const confirm = (question: Question) => {
 };
 
 test("the person answers one question at a time, and only a yes sends the request", async () => {
-  const all = management(server, confirm);
+  const all = management(server, confirm, null);
   const first = all.newJoinCommand("m1");
   await expect.poll(() => questions).toHaveLength(1);
   await expect(all.addMachine("other")).rejects.toThrow("already asking");
@@ -63,7 +64,7 @@ test("the person answers one question at a time, and only a yes sends the reques
 
 test("a caller cannot write lines into the question, nor ask about what is not there", async () => {
   questions.length = 0;
-  const all = management(server, confirm);
+  const all = management(server, confirm, null);
   for (const name of ["", "a\nb", "a\u202eb", "x".repeat(101), {} as string])
     await expect(all.addMachine(name)).rejects.toThrow("1 to 100 characters");
   await expect(all.removeMachine("m2")).rejects.toThrow("no such machine");
@@ -74,7 +75,7 @@ test("a caller cannot write lines into the question, nor ask about what is not t
 test("only a yes lets a machine reach the others, and taking that back needs no question", async () => {
   questions.length = 0;
   requests = [];
-  const all = management(server, confirm);
+  const all = management(server, confirm, null);
   const changes = () => requests.filter((r) => !r.startsWith("GET"));
   for (const yes of [false, true]) {
     const done = all.letReachOthers("m1", true);
@@ -100,7 +101,7 @@ test("only a yes lets a machine reach the others, and taking that back needs no 
 
 test("without a server, nothing asks the person", async () => {
   questions.length = 0;
-  const all = management(null, confirm);
+  const all = management(null, confirm, null);
   await expect(all.addMachine("box")).rejects.toThrow("needs a server");
   await expect(all.listMachines()).rejects.toThrow("needs a server");
   expect(questions).toEqual([]);
@@ -109,7 +110,7 @@ test("without a server, nothing asks the person", async () => {
 test("each change of the mods asks the person first, and names the folder and the machine", async () => {
   questions.length = 0;
   requests = [];
-  const all = management(server, confirm);
+  const all = management(server, confirm, null);
   const changes = [
     {
       call: () => all.linkMod("m1", "~/clock"),
@@ -157,4 +158,66 @@ test("each change of the mods asks the person first, and names the folder and th
   for (const call of [all.unlinkMod, all.removeMod]) await expect(call("c2")).rejects.toThrow("no such mod");
   await expect(all.moveMod("c2", "m1", "/a")).rejects.toThrow("no such mod");
   expect(questions).toEqual([]);
+});
+
+/** A machine with one session, whose runner gives these answers in turn. */
+function oneSession(...answers: (Archiving | Error)[]) {
+  const asked: string[] = [];
+  const sessions = {
+    session: (id: string) =>
+      id === "m1/s" ? ({ id, title: "Fix\nit\u202e", running: true } as unknown as Session) : undefined,
+    archive: async (id: string, lose: boolean) => {
+      asked.push(`archive ${id} ${lose}`);
+      const next = answers.shift();
+      if (!next || next instanceof Error) throw next ?? new Error("no answer is left");
+      return next;
+    },
+    sessionOp: async (op: string, id: string) => {
+      asked.push(`${op} ${id}`);
+      return [];
+    },
+  };
+  questions.length = 0;
+  return { asked, all: management(null, confirm, sessions) };
+}
+
+const changes = ["?? a.ts", "?? b.ts", " M c.ts", " M d.ts", " M e.ts", " M f\u202e.ts", "and 7 more"];
+const refused: Archiving = {
+  lost: [{ path: "/w/x", changes, commits: ["1a2b3c4 Fix y"], problem: "" }],
+  warnings: ["The remote did not answer."],
+};
+
+test("archiving asks nothing if no work would be lost", async () => {
+  const { asked, all } = oneSession({ warnings: ["w"] }, new Error("the script failed"));
+  expect(await all.archiveSession("m1/s")).toEqual(["w"]);
+  await expect(all.archiveSession("m1/s")).rejects.toThrow("the script failed");
+  await expect(all.archiveSession("m1/t")).rejects.toThrow("not in the list");
+  expect(asked).toEqual(["archive m1/s false", "archive m1/s false"]);
+  expect(questions).toEqual([]);
+});
+
+test("before archiving loses work, the person sees it and says yes", async () => {
+  const no = oneSession(refused);
+  const first = no.all.archiveSession("m1/s");
+  await expect.poll(() => questions).toHaveLength(1);
+  const [question] = questions;
+  expect(question?.message).toBe("Archive “Fix it” and lose work?");
+  expect(question?.detail).toContain(
+    "/w/x\nNot committed:\n  ?? a.ts\n  ?? b.ts\n  M c.ts\n  M d.ts\n  M e.ts\n  and 8 more\nCommits that no remote has:\n  1a2b3c4 Fix y\n",
+  );
+  expect(question?.detail).toContain("The remote did not answer.");
+  answer(false);
+  expect(await first).toBe(null);
+  // The runner can have closed the session before it refused.
+  expect(no.asked).toEqual(["archive m1/s false", "open m1/s"]);
+
+  // The first yes did not arrive, and the runner refuses once more.
+  const yes = oneSession(refused, refused, { warnings: [] });
+  const second = yes.all.archiveSession("m1/s");
+  for (const count of [1, 2]) {
+    await expect.poll(() => questions).toHaveLength(count);
+    answer(true);
+  }
+  expect(await second).toEqual([]);
+  expect(yes.asked).toEqual(["archive m1/s false", "archive m1/s true", "archive m1/s true"]);
 });
