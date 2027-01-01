@@ -415,6 +415,7 @@ func (r *Runner) markLeaving(id, state string) (done func()) {
 
 var (
 	errNoSession = errors.New("this session is not in the list")
+	errClosed    = errors.New("this session is closed")
 	errNoHost    = errors.New("the chat host of this session does not run")
 )
 

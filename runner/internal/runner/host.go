@@ -97,6 +97,10 @@ func (r *Runner) startHost(s session) error {
 	if err := os.MkdirAll(logs, 0o700); err != nil {
 		return err
 	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
 	// A file, since a pipe would end with the runner.
 	outPath := filepath.Join(logs, id+".out")
 	out, err := os.OpenFile(outPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY|os.O_APPEND, 0o600)
@@ -108,7 +112,7 @@ func (r *Runner) startHost(s session) error {
 	// In a scope of its own, the host goes on when the runner's service stops.
 	args := []string{"--user", "--scope", "--collect", "--quiet",
 		"--unit=" + r.scope(id), "--property=TimeoutStopSec=10", "--",
-		r.Node, r.HostMain, "serve", "--chat", id, "--cwd", folder, "--state-dir", r.StateDir, "--pi", r.Pi}
+		r.Node, r.HostMain, "serve", "--chat", id, "--cwd", folder, "--state-dir", r.StateDir, "--pi", r.Pi, "--runner", self}
 	// A later host goes on in the file that the last one wrote down.
 	if h, _ := r.readHost(id); h.SessionFile == nil && s.File != "" {
 		args = append(args, "--session", s.File)
