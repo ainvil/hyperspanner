@@ -25,7 +25,7 @@ import (
 // The runner connects out to the server, as server/docs/protocol.md says.
 
 // controlVersion is the `v` of the runner's hello.
-const controlVersion = 1
+const controlVersion = 2
 
 const (
 	// After a lost connection, the runner waits from retryFirst up to retryMost.
@@ -44,8 +44,9 @@ type savedServer struct {
 
 // serverState is how the runner stands with its server, for a program on this machine.
 type serverState struct {
-	Reached bool   `json:"reached"`         // at least once since the runner's start
-	Error   string `json:"error,omitempty"` // why the last try failed or the last connection ended
+	Reached bool   `json:"reached"`           // at least once since the runner's start
+	Error   string `json:"error,omitempty"`   // why the last try failed or the last connection ended
+	Machine string `json:"machine,omitempty"` // the ID that this machine had there last
 }
 
 func (r *Runner) noteServer(change func(*serverState)) {
@@ -233,8 +234,8 @@ func refusedWith(err error) string {
 	return ""
 }
 
-func dial(ctx context.Context, s savedServer, path string) (*wire.Conn, error) {
-	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
+func dial(ctx context.Context, limit time.Duration, s savedServer, path string) (*wire.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	return wire.Dial(ctx, s.Address+path, s.Key)
 }
@@ -242,7 +243,7 @@ func dial(ctx context.Context, s savedServer, path string) (*wire.Conn, error) {
 // control opens the control connection, and serves the apps and builds the mods that the server names there, until it ends.
 // The error says why it ended.
 func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, err error) {
-	conn, err := dial(ctx, s, "/api/runner/control")
+	conn, err := dial(ctx, dialTimeout, s, "/api/runner/control")
 	if err != nil {
 		return false, err
 	}
@@ -257,6 +258,7 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 	for {
 		var q struct {
 			T, ID, App, Folder, Version, SHA256 string
+			Machine                             named // in the welcome this one, and in a connect the one that asks
 		}
 		if err := conn.ReadRecord(context.Background(), &q); err != nil {
 			return connected, err
@@ -265,12 +267,13 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 		case "welcome":
 			connected = true
 			log.Printf("connected to the server %s", s.Address)
-			r.noteServer(func(s *serverState) { *s = serverState{Reached: true} })
+			r.noteServer(func(s *serverState) { *s = serverState{Reached: true, Machine: q.Machine.ID} })
+			defer r.setOnServer(&onServer{ctx, s})()
 			r.offered(&offer{ctx: whileOpen, conn: conn, server: s.Address, version: q.Version, sha256: q.SHA256})
 		case "update":
 			r.updateAgain()
 		case "connect":
-			go r.serveApp(ctx, s, q.ID, q.App)
+			go r.serveOther(ctx, s, q.ID, origin{app: q.App, machine: q.Machine})
 		case "mods":
 			select {
 			case changed <- struct{}{}:
@@ -306,15 +309,15 @@ func keep(ctx context.Context, conn *wire.Conn) (done func()) {
 	return done
 }
 
-// serveApp opens the connection with this ID, which the server joins to an app's.
-func (r *Runner) serveApp(ctx context.Context, s savedServer, id, app string) {
-	conn, err := dial(ctx, s, "/api/runner/connect/"+url.PathEscape(id))
+// serveOther opens the connection with this ID, which the server joins to that of an app or of another machine.
+func (r *Runner) serveOther(ctx context.Context, s savedServer, id string, from origin) {
+	conn, err := dial(ctx, dialTimeout, s, "/api/runner/connect/"+url.PathEscape(id))
 	if err != nil {
-		log.Printf("could not open a connection for the app %q: %v", app, err)
+		log.Printf("could not open a connection for %s: %v", from.who(), err)
 		return
 	}
 	defer keep(ctx, conn)()
-	log.Printf("the app %q connects", app)
-	r.serveClient(conn, false, app)
-	log.Printf("the app %q has left", app)
+	log.Printf("%s connects", from.who())
+	r.serveClient(conn, from)
+	log.Printf("%s has left", from.who())
 }

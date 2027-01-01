@@ -100,6 +100,7 @@ export type MessageState = { state: "waiting" } | { state: "unknown" } | { state
  * A machine on the server. `created`: when the person added it, as an ISO time.
  * `sameKey`: the server has just refused a second runner with the key of this one, as after a VM was cloned.
  * `unusedToken`: a runner can still join with the token that the person got last.
+ * `reachesOthers`: its agents may manage the sessions on the person's other machines.
  * `update`: its runner updates itself to this version of the server, or could not, for the reason in `error`.
  */
 export type Machine = {
@@ -109,6 +110,7 @@ export type Machine = {
   connected: boolean;
   sameKey: boolean;
   unusedToken: boolean;
+  reachesOthers: boolean;
   update: { version: string; error?: string } | null;
 };
 /** One of the person's signed-in apps. `used`: when it was connected last. `self`: it is this app. */
@@ -185,6 +187,8 @@ export type Api = {
   /** Asks the person. */
   addMachine(name: string): Promise<JoinCommand | null>;
   renameMachine(machine: string, name: string): Promise<void>;
+  /** Lets the agents of a machine manage the sessions on the person's other machines, or no longer. Asks the person before it lets them. */
+  letReachOthers(machine: string, allowed: boolean): Promise<boolean>;
   /** Asks the person. The machine's runner stays connected until another one joins with the new token. */
   newJoinCommand(machine: string): Promise<JoinCommand | null>;
   /** Has the machine's runner try an update again that has failed. */

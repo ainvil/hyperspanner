@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -103,13 +104,20 @@ type testRunner struct {
 	key  string
 	conn *wire.Conn
 	// welcome is the server's answer to the hello.
-	welcome struct{ T, Version, SHA256 string }
-	apps    chan connectRecord
-	lost    chan error
-	mods    atomic.Pointer[[]wire.LinkedMod] // the newest list
+	welcome struct {
+		T, Version, SHA256 string
+		Machine            namedMachine
+	}
+	v    int // the version in its hello, or 0 for the newest
+	apps chan connectRecord
+	lost chan error
+	mods atomic.Pointer[[]wire.LinkedMod] // the newest list
 }
 
-type connectRecord struct{ T, ID, App string }
+type connectRecord struct {
+	T, ID, App string
+	Machine    namedMachine
+}
 
 func (r *testRunner) readMods() {
 	req, _ := http.NewRequest("GET", r.s.url+"/api/runner/mods", nil)
@@ -151,7 +159,7 @@ func (r *testRunner) tryConnect() error {
 	if err != nil {
 		return err
 	}
-	if err := conn.WriteRecord(map[string]any{"t": "hello", "v": 1, "version": "test"}); err != nil {
+	if err := conn.WriteRecord(map[string]any{"t": "hello", "v": cmp.Or(r.v, 2), "version": "test"}); err != nil {
 		return err
 	}
 	if err := conn.ReadRecord(context.Background(), &r.welcome); err != nil {
@@ -591,6 +599,7 @@ func TestUpdateOfARunner(t *testing.T) {
 	app := s.signIn("ada", "Mac")
 	r := app.addMachine("box").join().connect()
 	equal(t, r.welcome.Version, "dev")
+	equal(t, r.welcome.Machine, namedMachine{r.id, "box"})
 	equal(t, r.welcome.SHA256, fmt.Sprintf("%x", sha256.Sum256([]byte(releaseFiles[linuxArchive]))))
 	equal(t, app.machines()[0].Update, nil)
 	shows := func(what string, want Update) {

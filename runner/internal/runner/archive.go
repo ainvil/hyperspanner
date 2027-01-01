@@ -112,7 +112,7 @@ func (r *Runner) doWithWarnings(q request) (any, error) {
 		if q.Lose {
 			return nil, errors.New("only the person can say that work may be lost")
 		}
-		err = r.stoppedBy(q.By, q.Session, func() error {
+		err = r.stoppedBy(q.By, "", q.Session, r.becameHere, func() error {
 			warnings, err = r.archive(q.Session, false)
 			return err
 		})

@@ -6,37 +6,39 @@ An app and a runner accept only an `https://` address, except for one of their o
 
 ## Addresses
 
-| Address                           | Needs                   | What it does                                                                      |
-| --------------------------------- | ----------------------- | --------------------------------------------------------------------------------- |
-| `GET /health`                     | nothing                 | Answers 200 if the server reaches its database, and else 503                      |
-| `GET /install.sh`                 | nothing                 | Gives out the app's installer                                                     |
-| `GET /install-runner.sh`          | nothing                 | Gives out the runner's installer                                                  |
-| `GET /release/<archive>`          | nothing                 | Gives out an [archive of the release](#the-release)                               |
-| `GET /login`                      | nothing                 | Starts the [sign-in](#sign-in) in the browser                                     |
-| `GET /login/callback`             | the browser's cookie    | Takes the person back from the login provider                                     |
-| `POST /login/confirm`             | the cookie and a secret | Takes the person's yes                                                            |
-| `POST /login/token`               | a code                  | Gives the app its token                                                           |
-| `GET /api/apps`                   | an app's token          | Lists the person's signed-in apps                                                 |
-| `DELETE /api/apps/<id>`           | an app's token          | Removes one of them, and ends its connections. It answers 204                     |
-| `GET /api/app/control`            | an app's token          | Opens the app's [control connection](#control-connection-of-an-app)               |
-| `GET /api/machines`               | an app's token          | Lists the person's [machines](#machines)                                          |
-| `POST /api/machines`              | an app's token          | Adds a machine, and answers with a token for its runner                           |
-| `PATCH /api/machines/<id>`        | an app's token          | Renames a machine                                                                 |
-| `DELETE /api/machines/<id>`       | an app's token          | Removes a machine, and ends its connections. It answers 204                       |
-| `POST /api/machines/<id>/token`   | an app's token          | Answers with a new token for the machine's runner                                 |
-| `POST /api/machines/<id>/update`  | an app's token          | Has the runner try a failed [update](#updates-of-a-runner) again. It answers 204  |
-| `GET /api/machines/<id>/connect`  | an app's token          | Opens a [connection to the machine's runner](#connection-from-an-app-to-a-runner) |
-| `POST /api/mods`                  | an app's token          | Links a folder, which installs its [mod](#mods)                                   |
-| `PATCH /api/mods/<id>`            | an app's token          | Links a mod to another folder                                                     |
-| `DELETE /api/mods/<id>/link`      | an app's token          | Ends the link of a mod, which stays as it was last built. It answers 204          |
-| `DELETE /api/mods/<id>`           | an app's token          | Removes a mod. It answers 204                                                     |
-| `GET /api/mods/<id>/<hash>`       | an app's token          | Gives out the code of a mod's build                                               |
-| `POST /api/runner/join`           | a machine's token       | Gives the runner its key                                                          |
-| `GET /api/runner/control`         | a runner's key          | Opens the runner's [control connection](#control-connection-of-a-runner)          |
-| `GET /api/runner/connect/<id>`    | a runner's key          | Opens the runner's side of a connection that an app waits for                     |
-| `GET /api/runner/mods`            | a runner's key          | Lists the folders that are [linked](#builds) on the machine                       |
-| `PUT /api/runner/mods/<id>/build` | a runner's key          | Takes a [build of a mod](#builds). It answers 204                                 |
-| `PUT /api/runner/mods/<id>/error` | a runner's key          | Takes the reason for which a mod could not be built. It answers 204               |
+| Address                                 | Needs                   | What it does                                                                                             |
+| --------------------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------- |
+| `GET /health`                           | nothing                 | Answers 200 if the server reaches its database, and else 503                                             |
+| `GET /install.sh`                       | nothing                 | Gives out the app's installer                                                                            |
+| `GET /install-runner.sh`                | nothing                 | Gives out the runner's installer                                                                         |
+| `GET /release/<archive>`                | nothing                 | Gives out an [archive of the release](#the-release)                                                      |
+| `GET /login`                            | nothing                 | Starts the [sign-in](#sign-in) in the browser                                                            |
+| `GET /login/callback`                   | the browser's cookie    | Takes the person back from the login provider                                                            |
+| `POST /login/confirm`                   | the cookie and a secret | Takes the person's yes                                                                                   |
+| `POST /login/token`                     | a code                  | Gives the app its token                                                                                  |
+| `GET /api/apps`                         | an app's token          | Lists the person's signed-in apps                                                                        |
+| `DELETE /api/apps/<id>`                 | an app's token          | Removes one of them, and ends its connections. It answers 204                                            |
+| `GET /api/app/control`                  | an app's token          | Opens the app's [control connection](#control-connection-of-an-app)                                      |
+| `GET /api/machines`                     | an app's token          | Lists the person's [machines](#machines)                                                                 |
+| `POST /api/machines`                    | an app's token          | Adds a machine, and answers with a token for its runner                                                  |
+| `PATCH /api/machines/<id>`              | an app's token          | Renames a machine, or changes whether it [reaches the others](#connection-from-a-machine-to-another-one) |
+| `DELETE /api/machines/<id>`             | an app's token          | Removes a machine, and ends its connections. It answers 204                                              |
+| `POST /api/machines/<id>/token`         | an app's token          | Answers with a new token for the machine's runner                                                        |
+| `POST /api/machines/<id>/update`        | an app's token          | Has the runner try a failed [update](#updates-of-a-runner) again. It answers 204                         |
+| `GET /api/machines/<id>/connect`        | an app's token          | Opens a [connection to the machine's runner](#connection-from-an-app-to-a-runner)                        |
+| `POST /api/mods`                        | an app's token          | Links a folder, which installs its [mod](#mods)                                                          |
+| `PATCH /api/mods/<id>`                  | an app's token          | Links a mod to another folder                                                                            |
+| `DELETE /api/mods/<id>/link`            | an app's token          | Ends the link of a mod, which stays as it was last built. It answers 204                                 |
+| `DELETE /api/mods/<id>`                 | an app's token          | Removes a mod. It answers 204                                                                            |
+| `GET /api/mods/<id>/<hash>`             | an app's token          | Gives out the code of a mod's build                                                                      |
+| `POST /api/runner/join`                 | a machine's token       | Gives the runner its key                                                                                 |
+| `GET /api/runner/control`               | a runner's key          | Opens the runner's [control connection](#control-connection-of-a-runner)                                 |
+| `GET /api/runner/connect/<id>`          | a runner's key          | Opens the runner's side of a connection that an app or another machine waits for                         |
+| `GET /api/runner/machines`              | a runner's key          | Lists the [person's machines](#connection-from-a-machine-to-another-one) for the runner                  |
+| `GET /api/runner/machines/<id>/connect` | a runner's key          | Opens a [connection to another machine](#connection-from-a-machine-to-another-one) of the person         |
+| `GET /api/runner/mods`                  | a runner's key          | Lists the folders that are [linked](#builds) on the machine                                              |
+| `PUT /api/runner/mods/<id>/build`       | a runner's key          | Takes a [build of a mod](#builds). It answers 204                                                        |
+| `PUT /api/runner/mods/<id>/error`       | a runner's key          | Takes the reason for which a mod could not be built. It answers 204                                      |
 
 An app sends its token in a header, as in `Authorization: Bearer <token>`, and a runner its key in the same way.
 The server does not look for them in an address, since logs often contain addresses.
@@ -79,7 +81,10 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 503    | `updating`      | The machine's runner restarts, since it [updates itself](#updates-of-a-runner)                                     |
 | 504    | `no_answer`     | The machine's runner did not answer within ten seconds                                                             |
 | 409    | `same_key`      | Another runner with the same key is connected                                                                      |
-| 404    | `no_call`       | No app waits for a connection with this ID to this machine                                                         |
+| 404    | `no_call`       | Nobody waits for a connection with this ID to this machine                                                         |
+| 403    | `no_permission` | The person does not allow this machine to reach their others                                                       |
+| 400    | `own_machine`   | A machine asked for a connection to itself                                                                         |
+| 503    | `old_runner`    | The machine's runner is too old for a connection from another machine                                              |
 | 400    | `bad_name`      | The name of a machine is empty, too long or has invisible characters                                               |
 | 404    | `no_mod`        | The person has no mod with this ID, or it has another build. For a runner: the folder is not linked on its machine |
 | 400    | `bad_folder`    | The folder does not exist on the machine, or its path is not valid. The text says why                              |
@@ -133,6 +138,7 @@ The address `GET /api/machines` answers with `{"machines":[Machine, …]}`, in t
   "connected": true,
   "sameKey": false,
   "unusedToken": false,
+  "reachesOthers": false,
   "update": null // or { "version": "…", "error": "…" }
 }
 ```
@@ -140,17 +146,21 @@ The address `GET /api/machines` answers with `{"machines":[Machine, …]}`, in t
 - The `sameKey` is true if the server has refused a second runner with the machine's key in the last 90 seconds.
   It ends at once if a runner joins with a new token.
 - The `unusedToken` is true while a runner can still join with the machine's last token.
+- The `reachesOthers` is true if the machine can open [connections to the person's other machines](#connection-from-a-machine-to-another-one).
 - The `update` is there while the runner updates itself to this version of the server, and if that failed.
   Only a failed one has an `error`, which is a text for the person.
 
 - Adding and renaming take `{"name":"<name>"}`, with the same rules as for the name of an app.
-- Both, and the request for a new token, answer with `{"machine":{…}}`.
-  The first and the last have a `token` beside it, which works once and for ten minutes.
+- The address for renaming also takes `{"reachesOthers":true}` or `false`, alone or beside the name.
+  The app asks the person before it sends true.
+- All three, and the request for a new token, answer with `{"machine":{…}}`.
+  Adding and the request for a token have a `token` beside it, which works once and for ten minutes.
 - A new token replaces one that was not used yet.
 - Removing an app does not end the tokens and keys that it got for machines.
   If somebody else had the app, also renew or remove the machines.
 - The machine keeps its ID and its name if a runner joins with a new token.
   The last key then stops working, and its connections end.
+  Its `reachesOthers` becomes false, since the runner can be on another computer now.
 
 A runner joins in these steps:
 
@@ -285,17 +295,18 @@ So a side that reads slowly stays connected.
 
 **The end:** if the server ends a connection by itself, the close has one of these codes.
 
-| Code | Why                                                                                               |
-| ---- | ------------------------------------------------------------------------------------------------- |
-| 4001 | The token or key does not work any more. The reason is the code of the refusal, such as `removed` |
-| 4004 | The person removed the machine that the app was connected to                                      |
-| 1001 | The other side of the connection between an app and a runner has ended                            |
-| 1008 | The runner did not say hello within ten seconds                                                   |
-| 1012 | The server is stopping, such as for an update                                                     |
+| Code | Why                                                                                                                                              |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 4001 | The token or key does not work any more, or not for this connection. The reason is the code of the refusal, such as `removed` or `no_permission` |
+| 4004 | The person removed the machine at the other end                                                                                                  |
+| 1001 | The other side of a connection to a runner has ended                                                                                             |
+| 1008 | The runner did not say hello within ten seconds                                                                                                  |
+| 1012 | The server is stopping, such as for an update                                                                                                    |
 
 With 1001, the reason is `updating` if the runner restarts since it [updates itself](#updates-of-a-runner).
 
 After any end but 4001 and 4004, the app and the runner connect again.
+The runner does so to another machine only if it [needs to](../../runner/docs/protocol.md#sessions-on-other-machines).
 After 4001, the app asks the server once more, since the refusal has the text for the person.
 After 4004, the app tries again until the list of machines comes without this one.
 The server ends a connection within half a second.
@@ -335,9 +346,10 @@ An app does not send any records yet.
 The runner sends the first record, its hello, and the server answers with its `welcome`:
 
 ```jsonc
-{ "t": "hello", "v": 1, "version": "…" }   // from the runner: the version of this protocol and its build
-{ "t": "welcome", "v": 1, "version": "…", "sha256": "…" } // from the server: its build, and the archive with its runner
+{ "t": "hello", "v": 2, "version": "…" }   // from the runner: its version of these records, and its build
+{ "t": "welcome", "v": 1, "version": "…", "sha256": "…", "machine": { "id": "…", "name": "devbox" } } // from the server: its build, the archive with its runner, and which machine this is
 { "t": "connect", "id": "…", "app": "Ada's Mac" } // from the server: this app wants to reach the runner
+{ "t": "connect", "id": "…", "machine": { "id": "…", "name": "laptop" } } // the same for another machine of the person
 { "t": "mods" } // from the server, after the welcome and after each change: read the list of linked folders
 { "t": "folder", "id": "…", "folder": "~/mods/clock" } // from the server: does this folder exist?
 { "t": "folder", "id": "…", "folder": "/home/ada/mods/clock" } // the runner's answer, with the same ID
@@ -346,6 +358,9 @@ The runner sends the first record, its hello, and the server answers with its `w
 { "t": "update", "version": "…", "error": "…" } // from the runner: it could not, and does not try again by itself
 { "t": "update" } // from the server: the person wants the runner to try again
 ```
+
+A runner whose `v` is 1 does not know the `machine` of a `connect`, and would take the other machine for an app.
+So the server does not ask it, and refuses the other machine with `old_runner`.
 
 The path in the runner's answer does not contain a symbolic link, so that two ways to one folder give the same mod.
 
@@ -368,6 +383,33 @@ The server sends binary messages of at most 32 KiB, and takes text and binary on
 If one side reads slowly, the server stops reading from the other one.
 If one side ends, the server ends the other one at once.
 Before that, it passes on what had come from the side that ended.
+
+### Connection from a machine to another one
+
+The person can allow a machine to reach their other machines, which nobody else can change.
+The permission goes one way: the others do not reach this machine by it.
+It gives every program of the user on that machine the full use of all the others, since such a program can read the runner's key.
+
+1. The runner opens `GET /api/runner/machines/<id>/connect` with its key.
+   Without the permission, the server refuses it with `no_permission`, whatever the ID is.
+   A machine of another person is `no_machine`, as one that does not exist.
+2. The server and the other runner go on as for an [app](#connection-from-an-app-to-a-runner).
+   The record `connect` names the machine that asks, and not an app.
+   So the other runner knows it from the server, and does not need to believe what the connection says.
+
+If the person takes the permission back, the server ends the connections that the machine has opened to others, with 4001 and the reason `no_permission`.
+Its control connection, those of the apps to it and those of other machines to it go on.
+The server also looks at the permission each time it repeats the check of the key.
+
+The address `GET /api/runner/machines` works without the permission:
+
+```jsonc
+{
+  "machines": [{ "id": "…", "name": "devbox", "connected": true }], // all of the person's, in the order in which they were added
+  "self": "…", // the ID of the machine that asks
+  "allowed": false // it can connect to the others
+}
+```
 
 ## What the server keeps
 

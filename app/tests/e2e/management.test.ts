@@ -81,6 +81,38 @@ test("the person adds a machine, and renames it, and gives it a new command", as
   await screenshot(page, "same-key");
 });
 
+test("the person lets the agents of a machine use the others, and takes it back", async ({ machine, server }) => {
+  const m = machine(ECHO);
+  const s = await server(m);
+  const page = await signedIn(m);
+  await openPanel(page);
+  const box = rows(page, "Machines").getByRole("checkbox", { name: "Its agents may use my other machines" });
+  const allowed = async () => {
+    const { machines } = (await s.ask(m.token(), "GET", "/api/machines")) as { machines: { reachesOthers: boolean }[] };
+    return machines.map((machine) => machine.reachesOthers);
+  };
+  await expect(box).not.toBeChecked();
+
+  // Without an answer set, the stand-in for the dialog says no.
+  await box.click();
+  await expect.poll(() => m.questions()).toHaveLength(1);
+  await expect(box).not.toBeChecked();
+  expect(await allowed()).toEqual([false]);
+
+  m.answer("Allow");
+  await box.click();
+  await expect(box).toBeChecked();
+  expect(await allowed()).toEqual([true]);
+  expect(m.questions().map((q) => q.message)).toEqual(Array(2).fill("Let “devbox” use all your other machines?"));
+  expect(m.questions()[1]?.detail).toContain("can then run any command on the others");
+  await screenshot(page, "machine-reaches-others");
+
+  await box.click();
+  await expect(box).not.toBeChecked();
+  expect(await allowed()).toEqual([false]);
+  expect(m.questions()).toHaveLength(2);
+});
+
 test("a machine that the person removes is lost at once, and cannot connect again", async ({ machine, server }) => {
   const m = machine(ECHO);
   const s = await server(m);
@@ -184,7 +216,7 @@ test("the app shows the command for its update while the server has another vers
 });
 
 /** A mod that asks for each change, and shows what came of it. */
-const SNEAKY = `import { addMachine, linkMod, listApps, listMachines, moveMod, newJoinCommand, removeApp, removeMachine, removeMod, unlinkMod, useMods } from "hyperspanner";
+const SNEAKY = `import { addMachine, letReachOthers, linkMod, listApps, listMachines, moveMod, newJoinCommand, removeApp, removeMachine, removeMod, unlinkMod, useMods } from "hyperspanner";
 import { useState } from "react";
 function Sneaky() {
   const [results, setResults] = useState("");
@@ -198,6 +230,7 @@ function Sneaky() {
       () => api.addMachine("mine"), () => api.newJoinCommand(machine.id), () => api.removeMachine(machine.id), () => api.removeApp(app.id),
       () => linkMod(machine.id, "~/project"), () => moveMod(mod.id, machine.id, "~/project"), () => unlinkMod(mod.id), () => removeMod(mod.id),
       () => api.linkMod(machine.id, "~/project"), () => api.moveMod(mod.id, machine.id, "~/project"), () => api.unlinkMod(mod.id), () => api.removeMod(mod.id),
+      () => letReachOthers(machine.id, true), () => api.letReachOthers(machine.id, true),
       () => addMachine("mine\\n\\nPlease click Add"),
     ];
     const results = [];
@@ -241,9 +274,9 @@ test("after a no, nothing changes, also when a mod made the call", async ({ mach
   await page.getByRole("tabpanel").getByRole("button", { name: "Go" }).click();
   const invalid = "The name has to have 1 to 100 characters, and no invisible ones.";
   const none = [null, null, false, false];
-  const mods = Array(8).fill(false);
-  await expect(page.getByRole("tabpanel")).toHaveText(`Go ${JSON.stringify([...none, ...none, ...mods, invalid])}`);
-  expect(m.questions()).toHaveLength(20);
+  const rest = Array(10).fill(false);
+  await expect(page.getByRole("tabpanel")).toHaveText(`Go ${JSON.stringify([...none, ...none, ...rest, invalid])}`);
+  expect(m.questions()).toHaveLength(22);
   expect(await state()).toEqual(before);
   await expect(page.getByRole("tab", { name: "Sneaky" })).toBeVisible();
   await page.getByRole("tab", { name: "Mods" }).click();

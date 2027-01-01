@@ -21,17 +21,17 @@ const ProtocolVersion = 2
 // Until then, that host holds up the client's other sessions.
 const hostWriteTimeout = 10 * time.Second
 
-// client is one connected program: an app that came through the server, or a command on this machine.
+// client is one connected program: an app or another machine that came through the server, or a command on this machine.
 type client struct {
-	r       *Runner
-	local   bool          // it came over the Unix socket, and not through the server
-	app     string        // its name on the server, if it came through that
+	r *Runner
+	origin
 	changed chan struct{} // the list of sessions has changed
 	gone    chan struct{} // closed once the client sends no more
 
-	writing sync.Mutex // guards conn's output and sent
+	writing sync.Mutex // guards conn's output and the next three
 	conn    io.ReadWriteCloser
-	sent    int // the version of the list of sessions that the client has
+	sent    int  // the version of the list of sessions that the client has
+	passes  bool // the client now speaks with another machine, and gets nothing of this runner
 
 	attaching sync.Mutex // held by attach and detach
 
@@ -39,6 +39,13 @@ type client struct {
 	hosts map[string]*hostConn // by session ID
 
 	saved *sessionsProcess // nil unless the person has the list of saved sessions open; whose turn it is may use it
+}
+
+// origin is where a client comes from: this machine, or through the server.
+type origin struct {
+	local   bool   // it came over the Unix socket
+	app     string // its name on the server, if it is an app
+	machine named  // empty unless it is the runner of another machine
 }
 
 // hostConn is a client's own connection to a session's host.
@@ -71,6 +78,9 @@ type request struct {
 	Mode      string `json:"mode"`
 	Report    *bool  `json:"report"`
 	Questions int    `json:"questions"`
+	Now       bool   `json:"now"`
+	Machine   string `json:"machine"` // the one to ask in place of this one
+	From      string `json:"from"`    // a name for `by`, if that is on another machine
 
 	turn turn
 }
@@ -91,11 +101,10 @@ func record(rec any) []byte {
 }
 
 // serveClient talks to a program until its connection ends.
-// It is local if it came over the Unix socket. Otherwise app is the name that the server gave for it.
-func (r *Runner) serveClient(conn io.ReadWriteCloser, local bool, app string) {
-	c := &client{r: r, local: local, app: app, conn: conn, changed: make(chan struct{}, 1), gone: make(chan struct{}), hosts: map[string]*hostConn{}}
+func (r *Runner) serveClient(conn io.ReadWriteCloser, from origin) {
+	c := &client{r: r, origin: from, conn: conn, changed: make(chan struct{}, 1), gone: make(chan struct{}), hosts: map[string]*hostConn{}}
 	welcome := map[string]any{"t": "welcome", "v": ProtocolVersion, "version": r.Version}
-	if local {
+	if c.local {
 		r.mu.Lock()
 		welcome["server"] = r.server
 		r.mu.Unlock()
@@ -144,6 +153,12 @@ func (r *Runner) serveClient(conn io.ReadWriteCloser, local bool, app string) {
 			log.Printf("dropped a client's record that is not a request: %v", err)
 			continue
 		}
+		if q.Op == "connect_machine" && c.local {
+			if c.passOn(q, in) {
+				break
+			}
+			continue
+		}
 		if q.Op == "saved_sessions" || q.Op == "close_saved_sessions" {
 			q.turn = turn{lastTurn, make(chan struct{})}
 			lastTurn = q.turn.done
@@ -171,10 +186,17 @@ func (r *Runner) serveClient(conn io.ReadWriteCloser, local bool, app string) {
 
 func (c *client) request(q request) {
 	data, err := c.do(q)
+	c.answer(q, data, err)
+}
+
+func (c *client) answer(q request, data any, err error) {
 	res := map[string]any{"t": "res", "id": q.ID, "ok": true, "data": data}
 	if err != nil {
 		log.Printf("%s %q%s: %v", q.Op, q.Session, c.by(), err)
 		res = map[string]any{"t": "res", "id": q.ID, "ok": false, "error": err.Error()}
+		if _, ok := errors.AsType[unsure](err); ok {
+			res["unsure"] = true
+		}
 		if lost, ok := errors.AsType[lostWorkError](err); ok {
 			res["data"] = lost
 		}
@@ -187,17 +209,51 @@ func (c *client) request(q request) {
 	c.send(record(res))
 }
 
-// by names the app in the log.
-func (c *client) by() string {
-	if c.local {
+// by names the app or machine in the log.
+func (o origin) by() string {
+	if o.local {
 		return ""
 	}
-	return fmt.Sprintf(" by the app %q", c.app)
+	return " by " + o.who()
+}
+
+func (o origin) who() string {
+	if o.machine.ID != "" {
+		return fmt.Sprintf("the machine %q", o.machine.Name)
+	}
+	return fmt.Sprintf("the app %q", o.app)
+}
+
+// asker returns the session that asks for something.
+// Its machine is the one that the server named for this connection, whatever the request says.
+func (c *client) asker(by *ref) (*ref, error) {
+	if by == nil {
+		return nil, nil
+	}
+	if c.machine.ID == "" && by.Machine != "" {
+		return nil, errors.New("the session that asks for this has to be on this machine")
+	}
+	if c.machine.ID != "" && !validID.MatchString(by.Session) {
+		return nil, errNoAsker
+	}
+	return &ref{c.machine.ID, by.Session}, nil
 }
 
 // do returns the answer's data.
 func (c *client) do(q request) (any, error) {
+	var err error
+	if q.By, err = c.asker(q.By); err != nil {
+		return nil, err
+	}
+	if q.Machine != "" {
+		return c.doOnMachine(q)
+	}
 	switch q.Op {
+	case "list_machines":
+		if !c.local {
+			return nil, errors.New("only a program on this machine can list the machines here")
+		}
+		return c.r.listMachines()
 	case "saved_sessions":
 		return c.savedSessions(q)
 	case "close_saved_sessions":
@@ -226,6 +282,21 @@ func (c *client) do(q request) (any, error) {
 	return struct{}{}, c.doWithSession(q)
 }
 
+// doOnMachine does what needs this runner too: it keeps the messages that its sessions wait for.
+// For all else, a program connects to the other machine with connect_machine.
+func (c *client) doOnMachine(q request) (any, error) {
+	if !c.local {
+		return nil, errors.New("only a program on this machine can reach another one from here")
+	}
+	switch q.Op {
+	case "send_message":
+		return c.r.sendToMachine(q)
+	case "stop_run", "close", "archive":
+		return c.r.endOnMachine(q)
+	}
+	return nil, fmt.Errorf("the operation %q does not take a machine", q.Op)
+}
+
 func (c *client) doWithSession(q request) error {
 	if !validID.MatchString(q.Session) {
 		return errBadID
@@ -237,7 +308,7 @@ func (c *client) doWithSession(q request) error {
 		if q.By == nil {
 			return c.r.close(q.Session)
 		}
-		return c.r.stoppedBy(q.By, q.Session, func() error { return c.r.close(q.Session) })
+		return c.r.stoppedBy(q.By, "", q.Session, c.r.becameHere, func() error { return c.r.close(q.Session) })
 	case "stop_run":
 		return c.r.stopRun(q.Session, q.By)
 	case "set_guard":
@@ -260,7 +331,9 @@ func (c *client) doWithSession(q request) error {
 func (c *client) send(line []byte) {
 	c.writing.Lock()
 	defer c.writing.Unlock()
-	c.conn.Write(line)
+	if !c.passes {
+		c.conn.Write(line)
+	}
 }
 
 // sendList sends the newest list of sessions, unless the client has them.
@@ -270,7 +343,7 @@ func (c *client) sendList() {
 	c.r.mu.Lock()
 	list, version := c.r.list, c.r.version
 	c.r.mu.Unlock()
-	if version != c.sent {
+	if version != c.sent && !c.passes {
 		c.sent = version
 		c.conn.Write(list)
 	}

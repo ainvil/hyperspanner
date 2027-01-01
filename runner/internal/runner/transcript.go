@@ -39,6 +39,9 @@ func (i item) block() string {
 		who := "The person"
 		if i.FromSession != nil {
 			who = fmt.Sprintf("Session %s (%s)", i.FromSession.Session, i.From)
+			if m := i.FromSession.Machine; m != "" {
+				who = fmt.Sprintf("Session %s on the machine %s (%s)", i.FromSession.Session, m, i.From)
+			}
 		} else if i.From != "" {
 			who = i.From
 		}
@@ -133,7 +136,7 @@ func (t *tools) readSession(ctx context.Context, in readArgs) (string, error) {
 		}
 		before = &p
 	}
-	c, err := t.reach(ctx)
+	c, err := t.reachMachine(ctx, in.Machine)
 	if err != nil {
 		return "", err
 	}

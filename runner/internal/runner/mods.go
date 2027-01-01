@@ -125,7 +125,7 @@ func readLists(ctx context.Context, s savedServer, changed <-chan struct{}, list
 func readList(ctx context.Context, s savedServer) ([]wire.LinkedMod, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	res, err := ask(ctx, s, http.MethodGet, "", "", nil)
+	res, err := ask(ctx, s, http.MethodGet, "/api/runner/mods", "", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +246,7 @@ func (m *mod) end(files string, b *build, problem string, err error) {
 
 // put sends a build, or the problem if there is none.
 func put(ctx context.Context, s savedServer, id, folder, name string, b *build, problem string) error {
-	path := "/" + url.PathEscape(id)
+	path := "/api/runner/mods/" + url.PathEscape(id)
 	var kind string
 	var body []byte
 	if b != nil {
@@ -274,9 +274,9 @@ func put(ctx context.Context, s savedServer, id, folder, name string, b *build, 
 	return nil
 }
 
-// ask sends a request about the machine's mods, with its key.
+// ask sends a request to the server, with the machine's key.
 func ask(ctx context.Context, s savedServer, method, path, kind string, body []byte) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, method, s.Address+"/api/runner/mods"+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, s.Address+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
