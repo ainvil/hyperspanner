@@ -294,7 +294,7 @@ func TestRealRunnerSendsItsList(t *testing.T) {
 
 	// The sessions beside the archived one do not change.
 	time.Sleep(2 * listWait)
-	b.local(`"op":"remove","session":"two","lose":true`)
+	b.local(`"op":"remove","session":"two","archived":"` + archived.Archived.Format(time.RFC3339Nano) + `"`)
 	has("that the archived session is deleted", func(l sessionList) bool { return l.find("three") != nil && len(l.Archived) == 0 })
 
 	// Many changes go in few requests.

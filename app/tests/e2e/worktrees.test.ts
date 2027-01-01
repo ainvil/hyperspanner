@@ -178,7 +178,7 @@ test("an archived session is deleted for good only after a yes in a dialog of th
     const session = localStorage.getItem("selected session") ?? "";
     return window.hyperspanner.sessionOp("remove", session).catch(String);
   });
-  expect(refusal).toContain("only deleted after a new yes");
+  expect(refusal).toContain("this session is archived");
   expect(m.questions()).toEqual([]);
 
   await openArchived(page);

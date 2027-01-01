@@ -114,7 +114,7 @@ function useArchivedSessions(machines: MachineStatus[]): [Record<string, Answer>
     .filter((m) => m.connection.state === "connected")
     .map((m) => m.id)
     .join(" ");
-  // Archiving and restoring, here or in another app, change which sessions are in the list.
+  // Archiving and restoring, here or in another app, change which sessions are in the list. Deleting an archived one does not.
   const listed = useApp((s) => s.sessions?.map((x) => x.id).join(" "));
   const [asked, setAsked] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies(listed): see above

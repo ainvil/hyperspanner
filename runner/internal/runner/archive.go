@@ -611,6 +611,20 @@ func (r *Runner) fromArchive(id string) error {
 	return r.changeArchive(id, func(a *archive) { a.Step = stepSetup })
 }
 
+// removeRestored deletes the transcript of an archived session that a restore has put back before it was cut off.
+// Another file can be at that path by now.
+func (r *Runner) removeRestored(s session) error {
+	files := slices.DeleteFunc(r.archivedFiles(s), func(f archivedFile) bool { return f.name != "transcript.jsonl" })
+	found, err := sums(files)
+	if err != nil || len(found) == 0 || found["transcript.jsonl"] != s.Archive.Files["transcript.jsonl"] {
+		return err
+	}
+	if err := r.checkOthers(s); err != nil {
+		return err
+	}
+	return os.Remove(files[0].path)
+}
+
 // bringBackWorktrees makes the worktrees again that archiving has removed, and runs setup where teardown has run.
 // A worktree that can not come back does not keep the session from going on: it is a warning.
 func (r *Runner) bringBackWorktrees(id string) (warnings []string, err error) {

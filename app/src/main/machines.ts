@@ -116,8 +116,12 @@ export class Machines {
     return (await this.need(id).archivedSessions()).find((s) => s.id === id);
   }
 
-  async deleteArchived(session: string): Promise<void> {
-    await this.need(session).deleteArchived(session);
+  async deleteArchived(session: ArchivedSession): Promise<void> {
+    await this.need(session.id).deleteArchived(session);
+  }
+
+  machineName(machine: string): string {
+    return this.machines.get(machine)?.name ?? "";
   }
 
   async setGuard(session: string, on: boolean): Promise<void> {

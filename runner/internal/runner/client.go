@@ -72,6 +72,8 @@ type request struct {
 	On     *bool  `json:"on"`
 	Lose   bool   `json:"lose"`
 
+	Archived *time.Time `json:"archived"` // for remove: which archive of the session the person wants to delete
+
 	By        *ref   `json:"by"` // the session that asks, or nil if the person does
 	Message   string `json:"message"`
 	Text      string `json:"text"`
@@ -314,10 +316,10 @@ func (c *client) doWithSession(q request) error {
 	case "set_guard":
 		return c.r.setGuard(q.Session, q.On)
 	case "remove":
-		if q.Lose && q.By != nil {
+		if q.Archived != nil && q.By != nil {
 			return errOnlyPerson
 		}
-		return c.r.remove(q.Session, q.Lose)
+		return c.r.remove(q.Session, q.Archived)
 	case "attach":
 		return c.attach(q.Session)
 	case "detach":

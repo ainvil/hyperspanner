@@ -454,18 +454,20 @@ func (r *Runner) close(id string) error {
 
 // remove takes the session off the list.
 // Pi's own session file stays, and so do the session's worktrees, which can hold work.
-// With lose, it deletes an archived session instead, whose files can be the only ones.
-func (r *Runner) remove(id string, lose bool) error {
+// An archived session's files can be the only ones, so the request has to name the time at which it was archived.
+func (r *Runner) remove(id string, archived *time.Time) error {
 	defer r.lock(id)()
 	s, ok := r.get(id)
 	if !ok {
 		return nil // a repeat
 	}
-	if s.archived() && !lose {
-		return errors.New("this session is archived, and is only deleted after a new yes of the person")
-	}
-	if lose && !s.archived() {
-		return errNotArchived // such as after another app has restored it
+	switch {
+	case s.archived() && archived == nil:
+		return errArchived
+	case archived != nil && !s.archived():
+		return errors.New("this session is not archived any more") // such as after another app has restored it
+	case archived != nil && !s.Archive.Time.Equal(*archived):
+		return errors.New("this session was restored and archived again, and can have gone on in between")
 	}
 	defer r.markLeaving(id, stateRemoved)()
 	if err := r.stopHost(id); err != nil {
@@ -475,7 +477,7 @@ func (r *Runner) remove(id string, lose bool) error {
 		return err
 	}
 	if s.archived() {
-		if err := r.finishArchive(id); err != nil {
+		if err := errors.Join(r.finishArchive(id), r.removeRestored(s)); err != nil {
 			return err
 		}
 	}
@@ -502,8 +504,7 @@ var (
 	errNoHost    = errors.New("the chat host of this session does not run")
 	errArchived  = errors.New("this session is archived: restore it first")
 
-	errNotArchived = errors.New("this session is not archived any more")
-	errOnlyPerson  = errors.New("only the person can say that work may be lost")
+	errOnlyPerson = errors.New("only the person can say that work may be lost")
 )
 
 // absFolder resolves the folder that a person typed.
