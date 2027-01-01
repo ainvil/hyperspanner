@@ -4,10 +4,10 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"maps"
 	"math/rand/v2"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -118,7 +118,11 @@ func (s *service) start() {
 		s.t.Fatalf("systemd-run: %v\n%s", err, out)
 	}
 	s.eventually("the runner listens", func() bool {
-		return Connect(s.StateDir, strings.NewReader(""), io.Discard) == nil
+		conn, err := net.Dial("unix", socketPath(s.StateDir))
+		if err == nil {
+			conn.Close()
+		}
+		return err == nil
 	})
 }
 
@@ -157,11 +161,11 @@ func (s *service) eventually(what string, ok func() bool) {
 	}
 }
 
-// app is a program connected through `hyperspanner-runner connect`.
+// app is a program connected over the Unix socket.
 type app struct {
-	s   *service
-	in  io.WriteCloser
-	ids int
+	s    *service
+	conn *net.UnixConn
+	ids  int
 
 	mu      sync.Mutex
 	own     []map[string]any            // the runner's records
@@ -171,23 +175,16 @@ type app struct {
 
 func (s *service) connect() *app {
 	s.t.Helper()
-	cmd := exec.Command(program, "connect", "--state-dir", s.StateDir)
-	in, err := cmd.StdinPipe()
+	dialed, err := net.Dial("unix", socketPath(s.StateDir))
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		s.t.Fatal(err)
-	}
-	a := &app{s: s, in: in, hosts: map[string][]map[string]any{}}
+	conn := dialed.(*net.UnixConn)
+	a := &app{s: s, conn: conn, hosts: map[string][]map[string]any{}}
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		for r := bufio.NewReader(out); ; {
+		for r := bufio.NewReader(conn); ; {
 			line, err := r.ReadBytes('\n')
 			if err != nil {
 				return
@@ -209,9 +206,9 @@ func (s *service) connect() *app {
 		}
 	}()
 	s.t.Cleanup(func() {
-		in.Close()
+		conn.CloseWrite()
 		<-ended
-		cmd.Wait()
+		conn.Close()
 		if a.badLine != "" {
 			s.t.Errorf("a line that is not a record: %s", a.badLine)
 		}
@@ -222,7 +219,7 @@ func (s *service) connect() *app {
 func (a *app) send(v map[string]any) {
 	a.s.t.Helper()
 	b, _ := json.Marshal(v)
-	if _, err := a.in.Write(append(b, '\n')); err != nil {
+	if _, err := a.conn.Write(append(b, '\n')); err != nil {
 		a.s.t.Fatal(err)
 	}
 }
@@ -692,7 +689,7 @@ func TestResumeSavedSession(t *testing.T) {
 	}
 	b := s.connect()
 	find(b, "")
-	b.in.Close()
+	b.conn.CloseWrite()
 	s.eventually("the process ends with the connection", func() bool { return len(s.listing()) == 0 })
 
 	start := func(id, folder, file string) string {

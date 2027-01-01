@@ -9,6 +9,10 @@ Name a commit in a deployment, so that you decide when the server is updated.
 The program runs as the user 65532, listens on port 8080, and writes its log to the standard output.
 The [README](../../../README.md#run-the-server-from-the-source) lists the variables that configure it, and says how to set up the login provider and how to learn your `sub`.
 
+The image holds the whole release, so it also gives out the app, the runner and the chat host of its commit, as the [README](../../../README.md#install-and-update) says.
+It takes about 200 MB on the disk.
+The server reads those files from the image each time, and does not need more memory for them.
+
 Three things hold for every deployment:
 
 - **One server for each database.** Stop the old one before the new one starts.

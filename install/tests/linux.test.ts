@@ -1,82 +1,168 @@
-// Installs the runner and the chat host with install.sh over a real SSH connection, on a machine that is a container.
-// So the test never touches the services and sessions of whoever runs it. It needs Docker, Go and an SSH client.
+// Installs the runner and the chat host on machines that are containers, with the command that the app shows, from a
+// real server. So the test never touches the services and sessions of whoever runs it. It needs Docker and Go.
+//
+// A container has no network at all, and so no open port. It reaches the server only through a Unix socket.
 
 import assert from "node:assert/strict";
-import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { type ChildProcess, execFile, execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { isDeepStrictEqual, promisify } from "node:util";
-import { ProcessLink } from "../../app/src/main/link.ts";
-import { sshCommand } from "../../app/src/main/settings.ts";
+import { management } from "../../app/src/main/management.ts";
+import { ServerLink } from "../../app/src/main/server.ts";
+import { runnerInstallCommand } from "../../app/src/main/settings.ts";
+import { TestServer } from "../../app/tests/e2e/server.ts";
+import setUpServers from "../../app/tests/e2e/setup.ts";
 import { PROTOCOL_VERSION } from "../../host/src/version.ts";
-import { localInstaller, stubSsh } from "./stand-ins.ts";
 
 const REPO = join(import.meta.dirname, "../..");
+const FORWARD = join(import.meta.dirname, "forward.mjs");
 const IMAGE = "hyperspanner-install-test";
 /** The fake pi's answer, which takes it about 25 seconds: longer than two updates. */
 const WORDS = Array.from({ length: 500 }, (_, i) => `word${String(i).padStart(3, "0")}`).join(" ");
 const VERSIONS = "/home/tester/.local/share/hyperspanner";
 
 const dir = mkdtempSync(join(tmpdir(), "hs-install-"));
-let container = "";
+/** What ends all that the tests started, also if one failed halfway: anything left would keep this process running. */
+const ends: (() => unknown)[] = [];
 
 const run = promisify(execFile);
 const docker = (...args: string[]) => execFileSync("docker", args, { encoding: "utf8" }).trim();
-/** Runs a command on the machine as root. */
-const onMachine = (command: string) => docker("exec", container, "sh", "-c", command);
-const versions = () => onMachine(`ls ${VERSIONS}`).split("\n").filter(Boolean);
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function writeSshConfig(): void {
-  const port = docker("port", container, "22").split(":").at(-1);
-  const config = `Host devbox
-  HostName 127.0.0.1
-  Port ${port}
-  User tester
-  IdentityFile ${dir}/key
-  IdentitiesOnly yes
-  UserKnownHostsFile ${dir}/known_hosts
-  StrictHostKeyChecking accept-new
-  LogLevel ERROR
-`;
-  writeFileSync(join(dir, "ssh_config"), config);
+/** The server gives out this version from now on. */
+function release(version: string): void {
+  const folder = join(process.env.PROGRAMS ?? "", "release");
+  rmSync(folder, { force: true });
+  symlinkSync(join(dir, version), folder);
 }
 
-async function sshAnswers(): Promise<void> {
-  for (let tries = 0; spawnSync("ssh", ["-o", "BatchMode=yes", "devbox", "true"]).status !== 0; tries++) {
-    assert.ok(tries < 60, "sshd does not answer");
-    await new Promise((r) => setTimeout(r, 500));
+/** A container with a server of its own, and the app of its person. */
+class Machine {
+  readonly server: TestServer;
+  readonly container: string;
+  private socket: ChildProcess | null = null;
+  private folder: string;
+  private token = "";
+  private apps: App[] = [];
+
+  private constructor(server: TestServer, name: string) {
+    this.server = server;
+    this.folder = join(dir, name);
+    mkdirSync(this.folder);
+    const volume = `${this.folder}:/srv/server`;
+    // Systemd needs --privileged.
+    this.container = docker("run", "--detach", "--privileged", "--network", "none", "--volume", volume, IMAGE);
   }
-}
 
-function install(version: string): { ok: boolean; output: string } {
-  const r = spawnSync("sh", [join(dir, `${version}.sh`), "devbox"], { encoding: "utf8" });
-  return { ok: r.status === 0, output: r.stdout + r.stderr };
-}
+  static async create(name: string): Promise<Machine> {
+    const server = await TestServer.create();
+    ends.push(() => server.end());
+    const machine = new Machine(server, name);
+    ends.push(() => machine.end());
+    machine.token = await machine.server.signInApp();
+    writeFileSync(
+      join(machine.folder, "token.json"),
+      JSON.stringify({ server: machine.server.address, token: machine.token }),
+    );
+    // Not to the server's address, which is a port of this process: that cannot answer while it waits for a command.
+    const forward = [FORWARD, join(machine.folder, "socket"), String(machine.server.port)];
+    machine.socket = spawn(process.execPath, forward, { stdio: "pipe" });
+    await once(machine.socket.stdout ?? assert.fail(), "data");
+    docker("cp", join(dir, "scenario.json"), `${machine.container}:/opt/scenario.json`);
+    machine.asRoot(
+      "chmod 644 /opt/scenario.json; echo 'export FAKE_PI_SCENARIO=/opt/scenario.json' >/etc/profile.d/fake-pi.sh",
+    );
+    await machine.booted();
+    return machine;
+  }
 
-function mustInstall(version: string): void {
-  const { ok, output } = install(version);
-  assert.ok(ok, output);
+  /** Waits for systemd, and then gives the machine its way to the server. */
+  async booted(): Promise<void> {
+    const state = () =>
+      spawnSync("docker", ["exec", this.container, "systemctl", "is-system-running"], { encoding: "utf8" }).stdout;
+    for (const end = Date.now() + 60_000; !/^(running|degraded)/.test(state()); await wait(200))
+      assert.ok(Date.now() < end, `the machine does not boot: ${state()}`);
+    const forward = ["node", "/opt/forward.mjs", new URL(this.server.address).port, "/srv/server/socket"];
+    docker("exec", "--detach", this.container, ...forward);
+    const reaches = ["exec", this.container, "curl", "-fsS", `${this.server.address}/health`];
+    for (const end = Date.now() + 10_000; spawnSync("docker", reaches).status !== 0; await wait(100))
+      assert.ok(Date.now() < end, "the machine does not reach the server");
+  }
+
+  asRoot(command: string): string {
+    return docker("exec", this.container, "sh", "-c", command);
+  }
+
+  /** What the person types in a terminal on the machine. */
+  type(command: string, input?: string): { ok: boolean; output: string } {
+    const args = ["exec", "--interactive", this.container, "su", "--login", "tester", "--command", command];
+    const r = spawnSync("docker", args, { encoding: "utf8", input });
+    return { ok: r.status === 0, output: r.stdout + r.stderr };
+  }
+
+  must(command: string, input?: string): string {
+    const { ok, output } = this.type(command, input);
+    assert.ok(ok, output);
+    return output;
+  }
+
+  versions(): string[] {
+    return this.asRoot(`ls ${VERSIONS}`).split("\n").filter(Boolean);
+  }
+
+  /** The command that the app shows for a new machine. */
+  async command(): Promise<string> {
+    const app = {
+      server: this.server.address,
+      request: (method: string, path: string, body?: object) => this.server.ask(this.token, method, path, body),
+    };
+    const added = await management(app, async () => true).addMachine("box");
+    return added?.command ?? assert.fail();
+  }
+
+  /** What the app shows about its machines. */
+  async connected(): Promise<boolean[]> {
+    const { machines } = (await this.server.ask(this.token, "GET", "/api/machines")) as {
+      machines: { connected: boolean }[];
+    };
+    return machines.map((m) => m.connected);
+  }
+
+  app(): App {
+    const app = new App(this.server.address, join(this.folder, "token.json"));
+    this.apps.push(app);
+    return app;
+  }
+
+  end(): void {
+    for (const app of this.apps) app.end();
+    this.socket?.kill();
+    docker("rm", "--force", "--volumes", this.container);
+  }
 }
 
 type Rec = Record<string, unknown> & { t: string };
 
 /** Connects as the app does. */
 class App {
-  private link = new ProcessLink(sshCommand("devbox"), {
-    record: (record) => this.records.push(record as { session?: string; rec: Rec }),
-    down: (error) => console.error(error),
-  });
+  private link: ServerLink;
   private records: { session?: string; rec: Rec }[] = [];
   private ids = 0;
 
-  constructor() {
+  constructor(server: string, tokenFile: string) {
+    this.link = new ServerLink(
+      { server, tokenFile, name: "", openBrowser: async () => {} },
+      { record: (record) => this.records.push(record as { session?: string; rec: Rec }), down: () => {} },
+    );
     this.link.start();
   }
 
   async find(what: string, ok: (rec: Rec, session?: string) => boolean): Promise<Rec> {
-    for (const end = Date.now() + 30_000; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) {
+    for (const end = Date.now() + 30_000; Date.now() < end; await wait(50)) {
       const found = this.records.findLast((r) => ok(r.rec, r.session));
       if (found) return found.rec;
     }
@@ -84,8 +170,9 @@ class App {
   }
 
   async ask(op: string, session: string, folder?: string): Promise<void> {
+    await this.version(); // before that, nothing takes the request
     const id = String(++this.ids);
-    this.send({ rec: { t: "req", id, op, session, folder } });
+    this.link.send({ rec: { t: "req", id, op, session, folder } });
     const res = await this.find(op, (r) => r.t === "res" && r.id === id);
     assert.ok(res.ok, `${op}: ${res.error}`);
   }
@@ -94,7 +181,7 @@ class App {
   async attach(session: string): Promise<{ pid: number; phase: string; texts: string[] }> {
     this.records = this.records.filter((r) => r.session !== session);
     await this.ask("attach", session);
-    this.send({ session, rec: { t: "hello", v: PROTOCOL_VERSION } });
+    this.link.send({ session, rec: { t: "hello", v: PROTOCOL_VERSION } });
     const welcome = await this.find("the host's welcome", (r, s) => s === session && r.t === "welcome");
     const snapshot = await this.find("the host's snapshot", (r, s) => s === session && r.t === "snapshot");
     const items = snapshot.items as { kind: string; text: string }[];
@@ -107,16 +194,12 @@ class App {
 
   /** Attaches until the session is idle with these messages. */
   async idleWith(session: string, texts: string[]): Promise<{ pid: number }> {
-    for (const end = Date.now() + 60_000; ; await new Promise((r) => setTimeout(r, 500))) {
+    for (const end = Date.now() + 60_000; ; await wait(500)) {
       const now = await this.attach(session);
       if (now.phase === "idle" && isDeepStrictEqual(now.texts, texts)) return now;
       const lengths = now.texts.map((text) => text.length);
       assert.ok(Date.now() < end, `the session is ${now.phase}, with messages of ${lengths} characters`);
     }
-  }
-
-  send(record: object): void {
-    this.link.send(record);
   }
 
   async version(): Promise<unknown> {
@@ -130,90 +213,103 @@ class App {
 
 before(async () => {
   const build = (version: string) => run("sh", [join(REPO, "install/build-linux.sh"), version, join(dir, version)]);
-  await Promise.all(["v1", "v2", "v3"].map(build));
-  for (const version of ["v1", "v2", "v3"]) localInstaller(join(dir, version), join(dir, `${version}.sh`));
-
-  docker("build", "--quiet", "--tag", IMAGE, "--file", join(import.meta.dirname, "machine.Dockerfile"), REPO);
-  // Systemd needs --privileged.
-  container = docker("run", "--detach", "--privileged", "--publish", "127.0.0.1::22", IMAGE);
-
-  execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", join(dir, "key")]);
-  docker("cp", join(dir, "key.pub"), `${container}:/tmp/key.pub`);
-  onMachine("install -D -o tester -g tester -m 600 /tmp/key.pub /home/tester/.ssh/authorized_keys");
+  const image = ["--tag", IMAGE, "--file", join(import.meta.dirname, "machine.Dockerfile"), REPO];
+  const servers = setUpServers();
+  ends.push(async () => (await servers)());
+  await Promise.all([servers, ...["v1", "v2", "v3"].map(build), run("docker", ["build", "--quiet", ...image])]);
   const scenario = { default: [{ assistant: { text: WORDS, chunk: 8, every: 50 } }] };
   writeFileSync(join(dir, "scenario.json"), JSON.stringify(scenario));
-  docker("cp", join(dir, "scenario.json"), `${container}:/opt/scenario.json`);
-  onMachine(
-    "chmod 644 /opt/scenario.json; echo 'export FAKE_PI_SCENARIO=/opt/scenario.json' >/etc/profile.d/fake-pi.sh",
-  );
-
-  writeSshConfig();
-  stubSsh(dir, `exec /usr/bin/ssh -F '${dir}/ssh_config' "$@"`);
-  await sshAnswers();
 });
 
-after(() => {
-  if (container) docker("rm", "--force", "--volumes", container);
+after(async () => {
+  for (const end of ends.reverse()) await end();
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("a machine that lacks something says what, and keeps what it has", () => {
+test("the command that the app shows installs the runner on a new machine, which then appears on the server", async () => {
+  const machine = await Machine.create("new");
+  release("v1");
+  const command = await machine.command();
+
+  // A machine that lacks something says what, keeps what it has, and can use the same command again.
   const without = (path: string, missing: RegExp) => {
-    onMachine(`mv ${path} ${path}.away`);
-    const { ok, output } = install("v1");
-    onMachine(`mv ${path}.away ${path}`);
-    assert.ok(!ok);
+    machine.asRoot(`mv ${path} ${path}.away`);
+    const { ok, output } = machine.type(command);
+    machine.asRoot(`mv ${path}.away ${path}`);
+    assert.ok(!ok, output);
     assert.match(output, missing);
   };
   without("/usr/local/bin/pi", /pi does not run in your login shell/);
-  onMachine("printf '#!/bin/sh\\necho v22.1.0\\n' >/usr/bin/node && chmod +x /usr/bin/node");
+  machine.asRoot("printf '#!/bin/sh\\necho v22.1.0\\n' >/usr/bin/node && chmod +x /usr/bin/node");
   without("/usr/local/bin/node", /node in your login shell on this machine is v22\.1\.0/);
-  onMachine("rm /usr/bin/node");
+  machine.asRoot("rm /usr/bin/node");
   without("/usr/bin/loginctl", /could not turn on lingering.*sudo loginctl enable-linger/s);
-  const elsewhere = spawnSync("sh", [join(dir, "v1.sh"), "no-such-host.invalid"], { encoding: "utf8" });
-  assert.match(elsewhere.stderr, /"ssh no-such-host\.invalid" has to work without a question/);
-  assert.deepEqual(versions(), []);
-  assert.equal(onMachine("ls /home/tester/.config 2>/dev/null || true"), "");
+  assert.deepEqual(machine.versions(), []);
+  assert.equal(machine.asRoot("ls /home/tester/.config 2>/dev/null || true"), "");
+  const tokenless = machine.type(runnerInstallCommand(machine.server.address));
+  assert.ok(!tokenless.ok);
+  assert.match(tokenless.output, /this machine has not joined a server yet/);
+  assert.deepEqual(await machine.connected(), [false]);
+
+  assert.match(machine.must(command), /joined the server as "box"/);
+  assert.equal(machine.asRoot("loginctl show-user tester --property=Linger --value"), "yes");
+  let app = machine.app();
+  assert.equal(await app.version(), "v1");
+  assert.deepEqual(await machine.connected(), [true]);
+  app.end();
+
+  docker("restart", machine.container);
+  await machine.booted();
+  app = machine.app();
+  assert.equal(await app.version(), "v1");
+  app.end();
 });
 
-test("installs into an empty home folder, and updates without stopping a run", async () => {
-  mustInstall("v1");
-  assert.equal(onMachine("loginctl show-user tester --property=Linger --value"), "yes");
-  let app = new App();
-  assert.equal(await app.version(), "v1");
-  await app.ask("start", "one", "~");
-  const { pid } = await app.attach("one");
-  app.send({ session: "one", rec: { t: "req", id: "p", op: "send", text: "hello" } });
-  await app.find("the host takes the message", (r, s) => s === "one" && r.t === "res" && r.id === "p");
+/** Sends its input to the runner over the Unix socket, and prints the answers. */
+const ASK_RUNNER = `
+const socket = require("net").connect(process.env.HOME + "/.local/state/hyperspanner/sockets/runner.sock");
+socket.end(require("fs").readFileSync(0));
+socket.pipe(process.stdout);`;
 
-  for (const version of ["v2", "v3"]) {
-    mustInstall(version);
+test("a machine from phase 1 keeps its sessions, also while one works, and so does each update", async () => {
+  const machine = await Machine.create("old");
+  // What the installer of phase 1 did over SSH.
+  docker("cp", join(dir, "v1/hyperspanner-linux-x64.tar.gz"), `${machine.container}:/opt/v1.tar.gz`);
+  machine.must(`mkdir -p ${VERSIONS}/.new && tar -xzf /opt/v1.tar.gz -C ${VERSIONS}/.new`);
+  machine.must(`${VERSIONS}/.new/hyperspanner-runner install`);
+  const start = { rec: { t: "req", id: "1", op: "start", session: "one", folder: "~" } };
+  const answers = machine.must(`node -e '${ASK_RUNNER}'`, `${JSON.stringify(start)}\n`);
+  assert.match(answers, /"id":"1","ok":true/);
+  machine.must(`node ${VERSIONS}/v1/host/src/main.ts send --chat one hello`);
+
+  release("v2");
+  machine.must(await machine.command());
+  let app = machine.app();
+  assert.equal(await app.version(), "v2");
+  const { pid, phase } = await app.attach("one");
+  assert.equal(phase, "working", "the run was over before the machine joined");
+  assert.deepEqual(machine.versions(), ["v1", "v2"]); // the host runs from the first
+
+  for (const version of ["v3", "v2"]) {
+    release(version);
+    machine.must(runnerInstallCommand(machine.server.address));
     app.end();
-    app = new App();
+    app = machine.app();
     assert.equal(await app.version(), version);
     const now = await app.attach("one");
     assert.equal(now.pid, pid);
     assert.equal(now.phase, "working", "the run was over before the update");
-    assert.deepEqual(versions(), ["v1", version]); // the host runs from the first
+    assert.deepEqual(machine.versions(), ["v1", version]);
   }
 
   assert.equal((await app.idleWith("one", ["hello", WORDS])).pid, pid);
 
   await app.ask("close", "one");
-  mustInstall("v3"); // the same version once more
-  assert.deepEqual(versions(), ["v3"]);
+  machine.must(runnerInstallCommand(machine.server.address)); // the same version once more
+  assert.deepEqual(machine.versions(), ["v2"]);
   app.end();
-  app = new App();
+  app = machine.app();
   await app.ask("open", "one");
   await app.idleWith("one", ["hello", WORDS]);
-  app.end();
-});
-
-test("the runner comes back after a restart of the machine", async () => {
-  docker("restart", container);
-  writeSshConfig(); // Docker gave it another port
-  await sshAnswers();
-  const app = new App();
-  assert.equal(await app.version(), "v3");
   app.end();
 });

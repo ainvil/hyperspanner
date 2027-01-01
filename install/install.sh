@@ -1,14 +1,8 @@
 #!/bin/sh
-# Installs or updates Hyperspanner: the app on this Mac, and the runner and the chat host on another machine.
-#
-#   sh install.sh <machine>
-#
-# <machine> is what you would give to ssh.
-# On another system than a Mac, this installs only the runner and the chat host.
+# Installs or updates the app on this Mac, from the server that gave out this script.
 set -eu
 
-VERSION=@VERSION@ # the build fills it in
-RELEASE=https://github.com/ainvil/hyperspanner/releases/download/rolling
+SERVER='@SERVER@' # the server fills in its own address
 APP=/Applications/Hyperspanner.app
 
 fail() {
@@ -16,41 +10,22 @@ fail() {
   exit 1
 }
 
-download() {
-  curl -fsSL -o "$tmp/$1" "$RELEASE/$1" || fail "could not download $RELEASE/$1.
-If a newer version came out just now, run the whole command again."
-}
-
-# Runs in the login shell of the other machine, whichever that is, and reads the archive from its input.
-# It must not contain a single quote.
-unpack='set -eu
-[ "$(uname -sm)" = "Linux x86_64" ] || { echo "The runner needs Linux on x86-64, and this machine has $(uname -sm)." >&2; exit 1; }
-root=$HOME/.local/share/hyperspanner
-mkdir -p "$root"
-dir=$(mktemp -d "$root/.new-XXXXXX")
-trap "rm -rf \"$dir\"" EXIT
-tar -xzf - -C "$dir"
-"$dir/hyperspanner-runner" install'
-
-install_runner() {
-  echo "Installing the runner and the chat host on $machine"
-  # The app connects without a terminal too, so that ssh cannot ask it anything.
-  status=0
-  ssh -T -o BatchMode=yes -o ConnectTimeout=15 -- "$machine" "sh -c '$unpack'" <"$tmp/$linux" || status=$?
-  case $status in
-  0) ;;
-  255) fail "ssh failed. \"ssh $machine\" has to work without a question." ;;
-  *) fail "the installation on $machine failed, for the reason above" ;;
-  esac
-}
-
 app_runs() {
   pgrep -f "^$APP/Contents/MacOS/Hyperspanner" >/dev/null
 }
 
-install_app() {
+# A function, so that sh runs nothing of a script that was cut off on its way.
+main() {
+  [ "$(uname -s)" = Darwin ] || fail "the app is only built for Macs. To add this machine, take the command from the app."
+  [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || fail "the app needs a Mac with Apple silicon"
+
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  echo "Downloading the app from $SERVER"
+  curl -f --progress-bar -o "$tmp/app.tar.gz" "$SERVER/release/hyperspanner-mac-arm64.tar.gz" || fail "the download failed"
+  tar -xzf "$tmp/app.tar.gz" -C "$tmp"
+
   echo "Installing the app in $APP"
-  tar -xzf "$tmp/$mac" -C "$tmp"
   if app_runs; then
     pkill -f "^$APP/Contents/MacOS/Hyperspanner" || true
     tries=0
@@ -68,38 +43,8 @@ If macOS says that it kept your terminal from changing apps, allow that in Syste
 
   settings="$HOME/Library/Application Support/Hyperspanner"
   mkdir -p "$settings"
-  # An app that uses a server goes on with it.
-  if ! grep -qs '"server"[[:space:]]*:' "$settings/settings.json"; then
-    printf '{"machine": "%s"}\n' "$machine" >"$settings/settings.json"
-  fi
+  printf '{"server": "%s"}\n' "$SERVER" >"$settings/settings.json"
   open "$APP"
-}
-
-# A function, so that sh runs nothing of a script that was cut off on its way.
-main() {
-  [ $# -eq 1 ] || fail "name the machine that runs pi, as you would for ssh"
-  machine=$1
-  case $machine in
-  -* | '' | *[!A-Za-z0-9@._:/%-]*) fail "\"$machine\" is not the name of a machine" ;;
-  esac
-  system=$(uname -s)
-  if [ "$system" = Darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" != 1 ]; then
-    fail "the app needs a Mac with Apple silicon"
-  fi
-
-  tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"' EXIT
-  linux=hyperspanner-$VERSION-linux-x64.tar.gz
-  mac=hyperspanner-$VERSION-mac-arm64.tar.gz
-  echo "Downloading version $VERSION"
-  download "$linux"
-  if [ "$system" = Darwin ]; then download "$mac"; fi
-  install_runner
-  if [ "$system" = Darwin ]; then
-    install_app
-  else
-    echo "The app is only built for Macs, so it is not installed here."
-  fi
   echo "Done"
 }
 

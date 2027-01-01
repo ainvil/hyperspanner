@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test as base, type ElectronApplication, _electron as electron, expect, type Page } from "@playwright/test";
 import { piSession, text } from "../../../host/tests/pi-session.ts";
+import type { Network } from "./proxy.ts";
 import { TestServer } from "./server.ts";
 
 const APP = join(import.meta.dirname, "../..");
@@ -26,7 +27,7 @@ export class Machine {
   readonly state = join(this.home, "state");
   private unit = `hyperspanner-test-${basename(this.home)}`;
   private apps: ElectronApplication[] = [];
-  /** If the test sets one, the app reaches the machine through it, and not with the command in network.ts. */
+  /** The fixture `server` sets one, and then the test signs in and joins. Otherwise `open` does all of that. */
   server: TestServer | null = null;
 
   /** `scenario`: what the fake pi does (host/tests/fake-pi/README.md). */
@@ -73,15 +74,19 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
 
   /** Opens the app, on the same settings each time. */
   async open(): Promise<Page> {
-    const connect = [process.execPath, join(import.meta.dirname, "network.ts"), this.home, runnerProgram()];
+    if (!this.server) {
+      this.server = await TestServer.create();
+      const token = await this.server.signInApp();
+      mkdirSync(join(this.home, "app"));
+      writeFileSync(join(this.home, "app/token.json"), JSON.stringify({ server: this.server.address, token }));
+      await this.join();
+    }
     const app = await electron.launch({
       args: ["-r", join(import.meta.dirname, "stand-ins.cjs"), ...this.appArgs],
       env: {
         ...(process.env as Record<string, string>),
         HOME: this.home,
-        ...(this.server
-          ? { HYPERSPANNER_SERVER: this.server.address }
-          : { HYPERSPANNER_CONNECT: `${connect.join(" ")} connect --state-dir ${this.state}` }),
+        HYPERSPANNER_SERVER: this.server.address,
       },
     });
     this.apps.push(app);
@@ -148,46 +153,31 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
   async join(): Promise<void> {
     if (!this.server) throw new Error("The machine has no server");
     const added = await this.server.ask(this.token(), "POST", "/api/machines", { name: "devbox" });
-    await this.run(`hyperspanner-runner join ${this.server.runnerAddress}`, (added as { token: string }).token);
+    await this.joinWith((added as { token: string }).token);
   }
 
-  /** Runs a command that joins the machine, as the person would in a shell, and gives it the token. */
-  async run(command: string, token: string): Promise<void> {
+  /** Joins the machine that this token is for. An installer would do so too, but it would replace the user's own runner. */
+  async joinWith(token: string): Promise<void> {
     // Not with execFileSync, since the network between the runner and the server is in this process.
-    const shell = spawn("/bin/sh", ["-c", `exec ${command} --state-dir ${this.state}`], {
-      env: { ...process.env, PATH: `${process.env.PROGRAMS}:${process.env.PATH}` },
-      stdio: ["pipe", "ignore", "inherit"],
-    });
-    shell.stdin.end(token);
-    expect(await once(shell, "exit")).toEqual([0, null]);
+    const args = ["join", this.server?.runnerAddress ?? "", "--state-dir", this.state];
+    const command = spawn(runnerProgram(), args, { stdio: ["pipe", "ignore", "inherit"] });
+    command.stdin.end(token);
+    expect(await once(command, "exit")).toEqual([0, null]);
   }
 
   async quit(): Promise<void> {
     await this.apps.pop()?.close();
   }
 
-  cutNetwork(): void {
-    writeFileSync(join(this.home, "down"), "");
-  }
-  cutNetworkAtAnswer(): void {
-    writeFileSync(join(this.home, "cut-at-answer"), "");
-  }
-  get networkIsDown(): boolean {
-    return existsSync(join(this.home, "down"));
-  }
-  restoreNetwork(): void {
-    rmSync(join(this.home, "down"));
-  }
-
-  slowNetwork(): void {
-    writeFileSync(join(this.home, "slow"), "");
+  /** The network between the app and the server. */
+  get network(): Network {
+    if (!this.server) throw new Error("The machine has no server");
+    return this.server.toApp;
   }
 
   /** Makes the app and the hosts speak different versions, or the same again. */
   otherVersion(other: boolean): void {
-    const file = join(this.home, "other-version");
-    if (other) writeFileSync(file, "");
-    else rmSync(file);
+    this.server?.toRunner.replace(other ? [/("t":"hello","v":)\d/, "$10"] : null);
   }
 
   /** The messages that pi got. */
@@ -206,7 +196,7 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
 
   /** The ID of the only message in the app's outbox. */
   waitingMessage(): string {
-    const file = join(this.home, "app", this.server ? "server" : "", "outbox.json");
+    const file = join(this.home, "app/server/outbox.json");
     return JSON.parse(readFileSync(file, "utf8"))[0].id;
   }
 

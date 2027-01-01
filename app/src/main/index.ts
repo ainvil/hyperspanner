@@ -3,12 +3,12 @@ import { join } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import type { Api, AppEvent, Connection } from "../shared/api.ts";
 import { Client } from "./client.ts";
-import { type LinkEvents, ProcessLink } from "./link.ts";
+import type { LinkEvents } from "./link.ts";
 import { management, type Question } from "./management.ts";
 import { setAside } from "./outbox.ts";
 import { PAGE, registerPageScheme, servePage } from "./page.ts";
 import { ServerLink } from "./server.ts";
-import { INSTALL_APP, readSettings } from "./settings.ts";
+import { readSettings } from "./settings.ts";
 
 let window: BrowserWindow | null = null;
 let server: ServerLink | null = null;
@@ -64,7 +64,7 @@ function appName(): string {
 /** What the preload script offers the page, except for the events. */
 function serve(client: Client | null, notConnected: Connection): void {
   const need = () => {
-    if (!client) throw new Error("No machine is set up");
+    if (!client) throw new Error("No server is set up");
     return client;
   };
   const functions: { [K in Exclude<keyof Api, "onEvent">]: (...args: Parameters<Api[K]>) => unknown } = {
@@ -105,39 +105,33 @@ else {
     let problem = "";
     let notSent: string | null = null;
     try {
-      const settings = readSettings(file);
-      const outbox = join(folder, "outbox.json");
-      if ("server" in settings) {
-        const options = {
-          server: settings.server,
-          tokenFile: join(folder, "token.json"),
-          name: appName(),
-          openBrowser: (address: string) => shell.openExternal(address),
-        };
-        // The machine on the server can be another one, which does not have the sessions of these messages.
-        notSent = setAside(outbox);
-        const link = (events: LinkEvents) => {
-          server = new ServerLink(options, events);
-          return server;
-        };
-        // In a folder of its own, so that the pictures of the messages before stay.
-        client = new Client(join(folder, "server", "outbox.json"), link, emit, INSTALL_APP);
-      } else {
-        const { command } = settings;
-        client = new Client(outbox, (events) => new ProcessLink(command, events), emit, command.install);
-      }
+      const address = readSettings(file);
+      const options = {
+        server: address,
+        tokenFile: join(folder, "token.json"),
+        name: appName(),
+        openBrowser: (address: string) => shell.openExternal(address),
+      };
+      // From the time with SSH. The machine on the server can be another one, which does not have these sessions.
+      notSent = setAside(join(folder, "outbox.json"));
+      const link = (events: LinkEvents) => {
+        server = new ServerLink(options, events);
+        return server;
+      };
+      // In a folder of its own, so that the pictures of the messages before stay.
+      client = new Client(join(folder, "server", "outbox.json"), link, emit, address);
     } catch (e) {
       problem = (e as Error).message;
     }
     const machine = () => {
-      if (!client) throw new Error("No machine is set up");
+      if (!client) throw new Error("No server is set up");
       return client;
     };
     servePage({
       picture: async (ref) => machine().picture(ref),
       modCode: async (mod, hash) => machine().modCode(mod, hash),
     });
-    serve(client, { state: "no-machine", file, problem });
+    serve(client, { state: "no-server", file, problem });
     if (client?.outbox.unreadable)
       dialog.showErrorBox(
         "Some messages may not have been sent",

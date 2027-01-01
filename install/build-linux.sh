@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds install.sh and the archive with the runner and the chat host: build-linux.sh <version> <folder for the results>
+# Builds install-runner.sh and the archive with the runner and the chat host: build-linux.sh <version> <folder for the results>
 set -eu
 version=$1
 mkdir -p "$2"
@@ -23,5 +23,5 @@ rm -r "$stage/app" "$stage/install" "$stage/package.json" "$stage/package-lock.j
 cp THIRD_PARTY.md "$stage"
 cp "$(go env GOROOT)/LICENSE" "$stage/LICENSE-go.txt"
 
-tar -czf "$out/hyperspanner-$version-linux-x64.tar.gz" -C "$stage" .
-sed "s/@VERSION@/$version/" install/install.sh >"$out/install.sh"
+tar -czf "$out/hyperspanner-linux-x64.tar.gz" -C "$stage" .
+cp install/install-runner.sh "$out"

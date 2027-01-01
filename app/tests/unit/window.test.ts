@@ -1,9 +1,8 @@
-import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { readSettings, sshCommand } from "../../src/main/settings.ts";
+import { readSettings } from "../../src/main/settings.ts";
 import commands from "../../src/renderer/commands/index.ts";
 import { activeCommands, loadMod } from "../../src/renderer/mods/registry.ts";
 import { calledCommand, commandsOf, matching, typedCommand } from "../../src/renderer/session/commands.ts";
@@ -73,7 +72,7 @@ test("a message with more pictures than pi takes is not sent", () => {
   expect(tooMuch(pictures(5, 4.5 * 1024 * 1024))).toContain("20 MiB in total");
 });
 
-test("the settings file names the server or the machine, and the environment can replace it", () => {
+test("the settings file names the server, and the environment can replace it", () => {
   const dir = mkdtempSync(join(tmpdir(), "hs-settings-"));
   const file = join(dir, "settings.json");
   const read = (text: string) => {
@@ -82,16 +81,10 @@ test("the settings file names the server or the machine, and the environment can
   };
   expect(() => readSettings(file, {})).toThrow("does not exist yet");
   expect(() => read('{"machine": "devbox",}')).toThrow("not valid JSON");
-  expect(() => read('{"host": "devbox"}')).toThrow('no "machine"');
-  expect(() => read('{"machine": "devbox", "server": "https://hs.example"}')).toThrow("Remove one");
-  expect(read('{"server": "https://hs.example/"}')).toEqual({ server: "https://hs.example" });
-  expect(read('{"machine": "devbox"}')).toMatchObject({
-    command: { install: expect.stringMatching(/install\.sh \| sh -s devbox$/) },
-  });
-  expect(readSettings(file, { HYPERSPANNER_SERVER: "https://hs.example" })).toEqual({ server: "https://hs.example" });
-  expect(readSettings(file, { HYPERSPANNER_CONNECT: "other command" })).toMatchObject({
-    command: { args: ["-c", "exec other command"] },
-  });
+  expect(() => read('{"host": "devbox"}')).toThrow('no "server"');
+  expect(() => read('{"machine": "devbox"}')).toThrow("names a machine for SSH"); // from phase 1
+  expect(read('{"server": "https://hs.example/"}')).toBe("https://hs.example");
+  expect(readSettings(file, { HYPERSPANNER_SERVER: "https://hs.example" })).toBe("https://hs.example");
   rmSync(dir, { recursive: true });
 });
 
@@ -108,16 +101,6 @@ test("the server's address is https://, or one of this computer", () => {
     "https://hs.example#a",
   ])
     expect(read(bad), bad).toThrow("more than a host and a port");
-});
-
-test("the app's SSH connection is its own and has a keep-alive, whatever the person's SSH config says", () => {
-  const dir = mkdtempSync(join(tmpdir(), "hs-ssh-"));
-  const config = join(dir, "config");
-  writeFileSync(config, `Host *\n  ControlMaster auto\n  ControlPath ${dir}/%C\n  ServerAliveInterval 0\n`);
-  // With -G, ssh prints the settings that it would use, and does not connect.
-  const { file, args } = sshCommand("devbox");
-  const used = execFileSync(file, ["-G", "-F", config, ...args], { encoding: "utf8" }).split("\n");
-  expect(used).toEqual(expect.arrayContaining(["serveraliveinterval 5", "serveralivecountmax 2"]));
-  expect(used.filter((line) => line.startsWith("controlpath "))).toEqual([]);
-  rmSync(dir, { recursive: true });
+  for (const bad of ["https://a$(b).example", "https://a'b.example", "https://a;b"])
+    expect(read(bad), bad).toThrow("can only have letters");
 });

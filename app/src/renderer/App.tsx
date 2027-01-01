@@ -13,17 +13,18 @@ export function App() {
   useThemeColors();
   const connection = useApp((s) => s.connection);
   const session = useApp(onScreen);
-  if (connection.state === "no-machine")
+  if (connection.state === "no-server")
     return (
-      <Setup title="No machine is set up">
+      <Setup title="No server is set up">
         <p className="error">{connection.problem}</p>
         <p>
-          Name your server in this file, or the machine that runs pi as you would for <code>ssh</code>. Then open the
-          app again.
+          The app reaches your machines through a server of your own. Run this in a terminal, with its address in place
+          of hyperspanner.example. The command also installs the app that belongs to the server.
         </p>
+        <pre>curl -fsSL https://hyperspanner.example/install.sh | sh</pre>
+        <p>Or name the server in this file, and then open the app again.</p>
         <pre>{connection.file}</pre>
         <pre>{'{"server": "https://hyperspanner.example"}'}</pre>
-        <pre>{'{"machine": "devbox"}'}</pre>
       </Setup>
     );
   if (connection.state === "wrong-version")
@@ -31,13 +32,16 @@ export function App() {
       <Setup title={`The app and the ${connection.part} have different versions`}>
         <p>
           The {connection.part === "runner" ? "runner on the machine" : "server"} speaks version {connection.version} of
-          the protocol, and this app speaks version {connection.app}.{" "}
-          {connection.part === "runner"
-            ? "Run this in a terminal to install the newest version of both."
-            : "If the server's version is the lower one, update the server, then quit the app and open it again. Otherwise, run this in a terminal to install the newest app."}
-          {connection.install.includes("<machine>") && " Put the machine's name for ssh in place of <machine>."}
+          the protocol, and this app speaks version {connection.app}. Run this in a terminal on this Mac to install the
+          app that belongs to the server.
         </p>
-        <pre>{connection.install}</pre>
+        <pre>{connection.appInstallCommand}</pre>
+        {connection.part === "runner" && (
+          <>
+            <p>Run this on the machine to do the same for its runner. Then quit the app and open it again.</p>
+            <pre>{connection.runnerInstallCommand}</pre>
+          </>
+        )}
       </Setup>
     );
   if (connection.state === "signed-out") return <SignIn {...connection} />;

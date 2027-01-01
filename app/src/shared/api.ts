@@ -30,11 +30,19 @@ export type Mod = { id: string; name: string; api: number; hash: string | null; 
 export type Connection =
   | { state: "connecting"; error: string | null } // `error`: why the last try failed
   | { state: "connected" }
-  | { state: "no-machine"; file: string; problem: string } // the settings file that has to name it, and what is wrong
+  | { state: "no-server"; file: string; problem: string } // the settings file that has to name it, and what is wrong
   /** `signingIn`: the app waits for the browser. `problem`: why the last sign-in ended or did not work. */
   | { state: "signed-out"; server: string; signingIn: boolean; problem: string | null }
-  /** `part` speaks another version of its protocol than the app. `install`: the command that updates the app and the runner. */
-  | { state: "wrong-version"; part: "runner" | "server"; version: number; app: number; install: string };
+  /** `part` speaks another version of its protocol than the app. The commands update the app, and the runner on the machine. */
+  | { state: "wrong-version"; part: "server"; version: number; app: number; appInstallCommand: string }
+  | {
+      state: "wrong-version";
+      part: "runner";
+      version: number;
+      app: number;
+      appInstallCommand: string;
+      runnerInstallCommand: string;
+    };
 
 /**
  * A message that has no good answer yet. The app sends a `waiting` one by itself.
@@ -65,10 +73,10 @@ export type Machine = {
 /** One of the person's signed-in apps. `used`: when it was connected last. `self`: it is this app. */
 export type SignedInApp = { id: string; name: string; created: string; used: string; self: boolean };
 /**
- * What the person runs on a machine to join it. The command asks for the token, which works once and for ten minutes.
- * `machine`: its ID.
+ * What the person runs on a machine to install its runner and to join it. The command has a token, which works once and
+ * for ten minutes. `machine`: its ID.
  */
-export type JoinCommand = { machine: string; command: string; token: string };
+export type JoinCommand = { machine: string; command: string };
 
 export type SessionOp = "start" | "open" | "close" | "remove";
 
@@ -117,7 +125,7 @@ export type Api = {
   sendAgain(message: string): Promise<void>;
   discard(message: string): Promise<void>;
 
-  // The person's machines and apps. Without a server, all of these fail. Where the person has to say yes in a dialog of
+  // The person's machines and apps. Without a server in the settings, all of these fail. Where the person has to say yes in a dialog of
   // the system, a no changes nothing, and gives null or false.
   listMachines(): Promise<Machine[]>;
   /** Asks the person. */

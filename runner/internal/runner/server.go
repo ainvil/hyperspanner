@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -52,11 +53,20 @@ func Join(stateDir, address string, in io.Reader) (machine string, err error) {
 	}
 	// The answer comes after the records that every program gets.
 	request := record(map[string]any{"t": "req", "id": "join", "op": "join", "server": address, "token": strings.TrimSpace(token)})
-	var out bytes.Buffer
-	if err := Connect(stateDir, bytes.NewReader(request), &out); err != nil {
+	conn, err := net.Dial("unix", socketPath(stateDir))
+	if err != nil {
+		return "", fmt.Errorf("the runner does not answer: %w", err)
+	}
+	defer conn.Close()
+	if _, err := conn.Write(request); err != nil {
 		return "", err
 	}
-	for line := range bytes.Lines(out.Bytes()) {
+	conn.(*net.UnixConn).CloseWrite() // the runner still answers, and then ends the connection
+	out, err := io.ReadAll(conn)
+	if err != nil {
+		return "", err
+	}
+	for line := range bytes.Lines(out) {
 		var answer struct {
 			Rec struct {
 				T     string

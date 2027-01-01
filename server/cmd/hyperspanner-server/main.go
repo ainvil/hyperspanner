@@ -1,4 +1,5 @@
-// Command hyperspanner-server signs in people and their apps, and holds the control connection of each app.
+// Command hyperspanner-server signs in people and their apps, joins the apps to the runners of their machines, and gives
+// out the release that lies in the folder release beside this program.
 // See server/docs/protocol.md.
 package main
 
@@ -7,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/ainvil/hyperspanner/server/internal/server"
@@ -21,7 +23,11 @@ func main() {
 	c, err := server.ReadConfig(os.LookupEnv)
 	if err == nil {
 		c.Version = version
-		err = server.Serve(ctx, c)
+		var self string
+		if self, err = os.Executable(); err == nil {
+			c.Release = filepath.Join(filepath.Dir(self), "release")
+			err = server.Serve(ctx, c)
+		}
 	}
 	if err != nil {
 		slog.Error("the server stops", "error", err)

@@ -12,11 +12,11 @@ const openPanel = (page: Page) => page.getByRole("button", { name: "Show the pan
 const rows = (page: Page, list: "Machines" | "Signed-in apps") =>
   page.getByRole("list", { name: list, exact: true }).getByRole("listitem");
 
-/** The command and the token that the app shows, as the copy buttons give them. */
-async function shown(row: Locator): Promise<[command: string, token: string]> {
-  await expect(row.locator(".code")).toHaveCount(2);
-  const [command = "", token = ""] = await row.locator(".code pre").allTextContents();
-  return [command.trim(), token.trim()];
+/** The token in the command that the app shows. Never run that command here: it would replace the user's own runner. */
+async function shownToken(s: TestServer, row: Locator): Promise<string> {
+  const [before = "", token = "", after] = ((await row.locator(".code pre").textContent()) ?? "").split(/TOKEN=(\S+)/);
+  expect([before.trim(), after?.trim()]).toEqual([`curl -fsSL '${s.address}/install-runner.sh' | HYPERSPANNER_`, "sh"]);
+  return token;
 }
 
 /** What the server says to a runner that connects with this key. */
@@ -39,11 +39,10 @@ test("the person adds a machine, and renames it, and gives it a new command", as
   await page.getByRole("button", { name: "Add…" }).click();
   const row = rows(page, "Machines");
   await expect(row).toContainText("Not connected");
-  await expect(row).toContainText("The token works once, and for ten minutes");
-  const [command, token] = await shown(row);
-  expect(command).toBe(`hyperspanner-runner join ${s.address}`);
+  await expect(row).toContainText("It works once, and for ten minutes");
+  const token = await shownToken(s, row);
   await screenshot(page, "machine-added");
-  await m.run(command, token);
+  await m.joinWith(token);
   await expect(row.getByText("Connected", { exact: true })).toBeVisible();
   await expect(row.locator(".code")).toHaveCount(0);
 
@@ -60,7 +59,7 @@ test("the person adds a machine, and renames it, and gives it a new command", as
   const key = m.key();
   m.answer("Get a new command");
   await row.getByRole("button", { name: "New command…" }).click();
-  await m.run(...(await shown(row)));
+  await m.joinWith(await shownToken(s, row));
   await expect(row.locator(".code")).toHaveCount(0);
   expect(m.key()).not.toBe(key);
   expect(await refusal(s, key)).toBe("unknown_key");

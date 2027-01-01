@@ -205,10 +205,8 @@ function Command({ offer, onClose }: { offer: Offer; onClose(): void }) {
     <section className="machines-command" aria-label="Command for the machine">
       <p>Run this on the machine:</p>
       <Code code={offer.command} />
-      <p>Paste this token when the command asks for it:</p>
-      <Code code={offer.token} />
       <p className="machines-quiet">
-        The token works once, and for ten minutes, until{" "}
+        It installs the runner, or updates it, and joins the machine. It works once, and for ten minutes, until{" "}
         {new Date(offer.until).toLocaleTimeString(undefined, { timeStyle: "short" })}.
       </p>
       <button type="button" onClick={onClose}>

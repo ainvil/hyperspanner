@@ -1,4 +1,4 @@
-// What a mod can do with the person's machines and signed-in apps on the server. Without a server, all of it fails.
+// What a mod can do with the person's machines and signed-in apps on the server. Without a server in the settings, all of it fails.
 
 import type { JoinCommand, Machine, SignedInApp } from "../../shared/api.ts";
 import { fromHere } from "./session.ts";

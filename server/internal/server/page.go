@@ -15,6 +15,8 @@ type page struct {
 	App   string
 	Sub   string
 
+	Command string // for the person to run
+
 	Secret string       // only on the page that asks the person
 	Open   template.URL // only on the last page: the address that opens the app
 }
@@ -30,6 +32,7 @@ main { max-width: 32rem; margin: 15vh auto 0; padding: 0 1.5rem; }
 h1 { font-size: 1.5rem; }
 dt { color: light-dark(#566472, #95a3b3); }
 dd { margin: 0 0 1rem; overflow-wrap: anywhere; }
+pre { overflow-x: auto; }
 button { font: inherit; padding: .5rem 1.25rem; border: 0; border-radius: 6px; color: light-dark(#ffffff, #0c2125); background: light-dark(#0a6570, #5cc0c9); cursor: pointer; }
 `
 
@@ -42,6 +45,7 @@ var pageTemplate = template.Must(template.New("").Parse(`<!doctype html>
 <main>
 <h1>{{.Title}}</h1>
 <p>{{.Text}}</p>
+{{with .Command}}<pre>{{.}}</pre>{{end}}
 {{if or .App .Sub}}<dl>
 {{with .App}}<dt>App</dt><dd>{{.}}</dd>{{end}}
 {{with .Sub}}<dt>Your ID at the login provider (<code>sub</code>)</dt><dd><code>{{.}}</code></dd>{{end}}

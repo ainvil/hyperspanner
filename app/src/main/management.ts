@@ -5,6 +5,7 @@
 
 import type { Api, JoinCommand, Machine, SignedInApp } from "../shared/api.ts";
 import type { ServerLink } from "./server.ts";
+import { runnerInstallCommand } from "./settings.ts";
 
 /** `yes`: what the button says that the person has to choose. */
 export type Question = { yes: string; message: string; detail: string };
@@ -26,8 +27,7 @@ export function management(
   confirm: (question: Question) => Promise<boolean>,
 ): Management {
   const need = () => {
-    if (!server)
-      throw new Error("The app reaches its machine over SSH. To manage machines and apps, it needs a server.");
+    if (!server) throw new Error("The app needs a server to manage machines and apps.");
     return server;
   };
 
@@ -62,7 +62,7 @@ export function management(
   const pathOf = (machine: string) => `/api/machines/${encodeURIComponent(machine)}`;
   const joinCommand = async (path: string, body?: object): Promise<JoinCommand> => {
     const { machine, token } = (await need().request("POST", path, body)) as { machine: Machine; token: string };
-    return { machine: machine.id, command: `hyperspanner-runner join ${need().server}`, token };
+    return { machine: machine.id, command: runnerInstallCommand(need().server, token) };
   };
 
   return {
