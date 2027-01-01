@@ -5,6 +5,8 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
 
 - [`runner/`](runner/) holds the runner, in Go.
   It runs once on each machine, starts and stops the chat hosts, and passes records between them and the apps, as [`runner/docs/protocol.md`](runner/docs/protocol.md) says.
+  It makes the Git worktrees of a session (`worktree.go`), and runs the person's scripts for them (`script.go`), as [`runner/docs/scripts.md`](runner/docs/scripts.md) says.
+  Tests run the examples of these scripts in `runner/docs/examples/`.
   It also builds the mods whose folders are linked on its machine, and sends the builds to the server (`mods.go`).
 - [`host/`](host/) holds the chat host, in TypeScript, which Node runs without a build.
   A chat host runs one agent (`pi --mode rpc`) for one chat, and its clients talk to it over a Unix socket, as [`host/docs/protocol.md`](host/docs/protocol.md) says.
@@ -52,6 +54,7 @@ xvfb-run -a npm run e2e                # builds the app, and drives it with Play
 ```
 
 The tests of `runner/` start the runner and the chat hosts through the systemd user manager, so they need Linux with one.
+The test of the examples for scripts skips a language that the machine lacks, except in CI.
 So do the Playwright tests in `app/tests/e2e/`, which also build the runner and the server.
 Like the tests of `server/`, they need Docker and use the fake login provider.
 

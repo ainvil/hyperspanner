@@ -27,6 +27,9 @@ jobs:
       - name: Install the chat host's packages
         run: npm ci --ignore-scripts
 
+      - name: Install R for the example of a setup script
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends r-base-core
+
       - name: Format
         run: test -z "$(gofmt -l . | tee /dev/stderr)"
 

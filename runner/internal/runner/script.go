@@ -1,0 +1,142 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+	"unicode/utf8"
+)
+
+// The scripts are the person's own programs, in a folder .hyperspanner/ (runner/docs/scripts.md).
+
+// findScript returns the script's path in the nearest folder .hyperspanner/ that has it, at or above the folder.
+// It is empty if there is none.
+func findScript(folder, name string) (string, error) {
+	for {
+		path := filepath.Join(folder, ".hyperspanner", name)
+		info, err := os.Stat(path)
+		if err == nil {
+			// Anybody can write in a folder such as /tmp, which can be above a repo.
+			if owner := info.Sys().(*syscall.Stat_t).Uid; owner == 0 || int(owner) == os.Getuid() {
+				if !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
+					return "", fmt.Errorf("%s is not a program: make it executable with chmod +x", path)
+				}
+				return path, nil
+			}
+			log.Printf("passed over %s, which belongs to another user", path)
+		} else if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return "", err
+		}
+		parent := filepath.Dir(folder)
+		if parent == folder {
+			return "", nil
+		}
+		folder = parent
+	}
+}
+
+// scriptScope stands for the session's ID in the name of the scope of its script.
+// No ID has a dot.
+func scriptScope(id string) string { return id + ".script" }
+
+// runScript runs a script of the session's in a folder, and waits until it ends.
+// Only one can run at a time for each session.
+// What the script started ends with it.
+// The error has the end of its output, which is in logs/<id>.<name>.out.
+func (r *Runner) runScript(ctx context.Context, id, path, folder string, env []string) error {
+	// A runner that ended can have left the last one behind.
+	if err := r.stopScope(scriptScope(id)); err != nil {
+		return err
+	}
+	outPath := filepath.Join(r.StateDir, "logs", id+"."+filepath.Base(path)+".out")
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o700); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(outPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+
+	ctx, cancel := context.WithTimeoutCause(ctx, r.scriptTimeout, fmt.Errorf("it took longer than %s", r.scriptTimeout))
+	defer cancel()
+	// If the runner ends, systemd still ends the script, a little later than the runner would.
+	limit := int((r.scriptTimeout + 30*time.Second).Seconds())
+	cmd := exec.Command("systemd-run", "--user", "--scope", "--collect", "--quiet",
+		"--unit="+r.scope(scriptScope(id)), "--property=TimeoutStopSec=10", fmt.Sprintf("--property=RuntimeMaxSec=%d", limit), "--", path)
+	cmd.Dir = folder
+	cmd.Env = env
+	cmd.Stdout, cmd.Stderr = out, out
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // no terminal that the script could wait for
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	select {
+	case err = <-ended:
+	case <-ctx.Done():
+		err = errors.Join(context.Cause(ctx), r.stopScope(scriptScope(id)))
+		cmd.Process.Kill() // if it is still systemd-run, outside the scope
+		<-ended
+	}
+	stopErr := r.stopScope(scriptScope(id))
+	if err != nil {
+		err = fmt.Errorf("the script %s failed: %w\n%s", path, err, fileTail(outPath))
+	}
+	return errors.Join(err, stopErr)
+}
+
+// fileTail returns the end of a file with a program's output, for an error text.
+func fileTail(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err == nil {
+		f.Seek(max(0, info.Size()-4000), io.SeekStart)
+	}
+	b, _ := io.ReadAll(f)
+	return tail(b)
+}
+
+var validVariable = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// parseVariables reads what a script wrote for the session: one NAME=value per line.
+func parseVariables(b []byte) (map[string]string, error) {
+	variables := map[string]string{}
+	for line := range strings.Lines(string(b)) {
+		line = strings.TrimSuffix(line, "\n")
+		if line == "" {
+			continue
+		}
+		name, value, ok := strings.Cut(line, "=")
+		// The value can be a secret, so the error does not show it.
+		if !ok {
+			return nil, errors.New("a line in HYPERSPANNER_ENV_FILE is not NAME=value")
+		}
+		if !validVariable.MatchString(name) {
+			return nil, fmt.Errorf("%q in HYPERSPANNER_ENV_FILE is not a valid name of a variable", name)
+		}
+		// The host sets the others for pi (host/src/providers/pi/adapter.ts).
+		if strings.HasPrefix(name, "HYPERSPANNER_") || slices.Contains([]string{"HERDR_CHAT_HOST", "PI_CHAT_ID", "PI_CHAT_STATE_DIR"}, name) {
+			return nil, fmt.Errorf("the variable %s in HYPERSPANNER_ENV_FILE is one that Hyperspanner sets itself", name)
+		}
+		if !utf8.ValidString(value) || strings.Contains(value, "\x00") {
+			return nil, fmt.Errorf("the value of %s in HYPERSPANNER_ENV_FILE is not text in UTF-8", name)
+		}
+		variables[name] = value
+	}
+	return variables, nil
+}
