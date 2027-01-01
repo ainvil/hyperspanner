@@ -275,6 +275,7 @@ func TestNewTokenReplacesTheKey(t *testing.T) {
 	m := app.newToken(old.id)
 	equal(t, m.id, old.id)
 	equal(t, app.machines()[0].Connected, true) // until the token is used
+	equal(t, app.machines()[0].UnusedToken, true)
 
 	replaced := m.join().connect() // at once, although the old runner was there
 	equal(t, websocket.CloseStatus(within(t, time.Second, "the old runner is lost", func() error { return <-old.lost })), 4001)
@@ -282,6 +283,7 @@ func TestNewTokenReplacesTheKey(t *testing.T) {
 	equal(t, ends(t, atApp), nil)
 	equal(t, refusedWith(old.tryConnect()), "unknown_key")
 	equal(t, len(app.machines()), 1)
+	equal(t, app.machines()[0].UnusedToken, false)
 	replaced.joined(app)
 }
 
@@ -472,7 +474,10 @@ func TestTwoRunnersWithOneKey(t *testing.T) {
 	app := s.signIn("ada", "Mac")
 	first := app.addMachine("box").join().connect()
 	clone := *first
+	equal(t, app.machines()[0].SameKey, false)
 	equal(t, refusedWith(clone.tryConnect()), "same_key")
+	equal(t, app.machines()[0].SameKey, true)
+	equal(t, app.machines()[0].Connected, true)
 	equal(t, len(first.lost), 0)
 	first.joined(app)
 
@@ -487,10 +492,24 @@ func TestTwoRunnersWithOneKey(t *testing.T) {
 	defer silent.Close()
 	began := time.Now()
 	cut.connect()
+	equal(t, app.machines()[1].SameKey, false)
 	if took := time.Since(began); took > 5*time.Second {
 		t.Errorf("the new runner waited for %v", took)
 	}
 	cut.joined(app)
+
+	app.newToken(first.id).join()
+	equal(t, app.machines()[0].SameKey, false)
+}
+
+func TestSameKeyEndsWithTheRetries(t *testing.T) {
+	now := time.Now()
+	rs := runners{refused: map[string]time.Time{"still there": now.Add(-time.Minute), "gone": now.Add(-2 * time.Minute)}}
+	for id, want := range map[string]bool{"still there": true, "gone": false, "never": false} {
+		m := Machine{ID: id}
+		rs.describe(&m)
+		equal(t, m.SameKey, want)
+	}
 }
 
 // TestSlowReader has one side of each direction not read for longer than the limit for a ping.

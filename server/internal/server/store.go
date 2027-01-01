@@ -32,10 +32,14 @@ type App struct {
 
 // Machine is one machine of a person, with at most one runner.
 type Machine struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Created   time.Time `json:"created"`
-	Connected bool      `json:"connected"` // the database does not know it
+	ID      string    `json:"id"`
+	Name    string    `json:"name"`
+	Created time.Time `json:"created"`
+	// UnusedToken: a runner can still join with the machine's last token.
+	UnusedToken bool `json:"unusedToken"`
+	// The database does not know these two. SameKey: the server has just refused a second runner with the machine's key.
+	Connected bool `json:"connected"`
+	SameKey   bool `json:"sameKey"`
 }
 
 // signin is an app that waits for its token.
@@ -223,11 +227,11 @@ func (s *store) removeApp(ctx context.Context, owner, id string) (App, error) {
 	return app, err
 }
 
-const machineColumns = `machines.id, machines.name, machines.created`
+const machineColumns = `machines.id, machines.name, machines.created, coalesce(machines.token_expires > now(), false)`
 
 func scanMachine(row pgx.CollectableRow) (Machine, error) {
 	var m Machine
-	err := row.Scan(&m.ID, &m.Name, &m.Created)
+	err := row.Scan(&m.ID, &m.Name, &m.Created, &m.UnusedToken)
 	return m, err
 }
 
@@ -298,7 +302,7 @@ func (s *store) useKey(ctx context.Context, key string, allowed []string) (Machi
 	err := s.db.QueryRow(ctx, `
 		SELECT `+machineColumns+`, removed IS NOT NULL, coalesce(issuer = $2 AND sub = ANY($3), false)
 		FROM machines JOIN people ON people.id = owner WHERE key_hash = $1`, hash(key), s.issuer, allowed).
-		Scan(&m.ID, &m.Name, &m.Created, &removed, &isAllowed)
+		Scan(&m.ID, &m.Name, &m.Created, &m.UnusedToken, &removed, &isAllowed)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Machine{}, refusedUnknownKey
