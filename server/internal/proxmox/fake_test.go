@@ -12,7 +12,7 @@ import (
 	"sync"
 )
 
-// fakeProxmox answers as Proxmox VE does, with machines that only exist here.
+// fakeProxmox answers as Proxmox VE does, with machines that only exist here. TestFakeAnswersAsProxmoxDoes compares the two.
 // Its tasks go on by themselves: each request lets them take a step, whoever asks.
 type fakeProxmox struct {
 	mu       sync.Mutex
@@ -61,6 +61,7 @@ type fakeTask struct {
 	result     string
 	end        func()
 	undo       func() // in place of end, if it fails
+	told       bool   // the active tasks have named it once since it ended
 }
 
 func newFake() *fakeProxmox {
@@ -171,12 +172,12 @@ func (f *fakeProxmox) handle(method, path string, form url.Values) (status int, 
 	case len(part) == 3 && part[2] == "tasks":
 		list := []map[string]any{}
 		for _, t := range f.tasks {
-			if form.Get("vmid") != strconv.Itoa(t.vmid) || form.Get("typefilter") != "" && form.Get("typefilter") != t.kind {
+			if t.told || form.Get("vmid") != strconv.Itoa(t.vmid) || form.Get("typefilter") != "" && form.Get("typefilter") != t.kind {
 				continue
 			}
 			status := "RUNNING"
 			if t.left == 0 {
-				status = t.result
+				status, t.told = t.result, true
 			}
 			list = append(list, map[string]any{"upid": t.id, "status": status})
 		}
@@ -249,9 +250,9 @@ func (f *fakeProxmox) handle(method, path string, form url.Values) (status int, 
 		return f.task("resize", vmid, func() { m.disk = size })
 	case "POST status/start":
 		if m.running {
-			return f.failedTask("qmstart", vmid, "VM already running")
+			return f.failedTask("qmstart", vmid, fmt.Sprintf("VM %d already running", vmid))
 		}
-		return f.task("qmstart", vmid, func() { m.running, m.boots = true, 6; m.starts++ })
+		return f.task("qmstart", vmid, func() { m.running, m.boots = true, 12; m.starts++ })
 	case "POST status/shutdown":
 		if form.Get("timeout") != "120" || form.Get("forceStop") != "1" {
 			f.wrong = append(f.wrong, "a shutdown without a limit")
@@ -261,7 +262,7 @@ func (f *fakeProxmox) handle(method, path string, form url.Values) (status int, 
 		return f.task("qmstop", vmid, func() { m.running = false })
 	case "DELETE ":
 		if m.running {
-			return 500, "VM is running - destroy failed", nil
+			return 500, fmt.Sprintf("VM %d is running - destroy failed", vmid), nil
 		}
 		return f.task("qmdestroy", vmid, func() { delete(f.machines, vmid) })
 	case "POST agent/file-write":
