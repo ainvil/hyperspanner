@@ -1,7 +1,8 @@
 // The person's machines, signed-in apps and mods on the server. Mods can call all of this, so the person has to say yes
 // in a dialog of the system before one is added or removed, before a machine gets a new command, which can replace its
-// runner, and before a folder is linked, whose code then runs in all of the person's apps. A dialog names what the ID
-// stands for on the server. A mod can have renamed a machine before, so the dialog also says when it was added.
+// runner, before the agents of a machine may reach the other machines, and before a folder is linked, whose code then
+// runs in all of the person's apps. A dialog names what the ID stands for on the server. A mod can have renamed a machine
+// before, so the dialog also says when it was added.
 
 import type { Api, JoinCommand, Machine, Mod, SignedInApp } from "../shared/api.ts";
 import type { ServerLink } from "./server.ts";
@@ -15,6 +16,7 @@ type Management = Pick<
   | "listMachines"
   | "addMachine"
   | "renameMachine"
+  | "letReachOthers"
   | "newJoinCommand"
   | "updateMachine"
   | "removeMachine"
@@ -114,6 +116,19 @@ export function management(
     },
     renameMachine: async (id, name) => {
       await need().request("PATCH", pathOf(id), { name });
+    },
+    letReachOthers: async (id, allowed) => {
+      if (allowed) {
+        const { name, created } = one(await listMachines(), id, "machine");
+        const yes = await ask({
+          yes: "Allow",
+          message: `Let “${name}” use all your other machines?`,
+          detail: `You added this machine on ${day(created)}. Its agents can then start, read, message and stop sessions on all your other machines, also on those that you add later. This is not limited to agents: every program that runs as your user on “${name}” can then run any command on the others.`,
+        });
+        if (!yes) return false;
+      }
+      await need().request("PATCH", pathOf(id), { reachesOthers: Boolean(allowed) });
+      return true;
     },
     newJoinCommand: async (id) => {
       const { name, created } = one(await listMachines(), id, "machine");

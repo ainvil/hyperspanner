@@ -34,13 +34,32 @@ type outbox struct {
 
 // wait is a message that the session waits for.
 type wait struct {
-	Session   string `json:"session"` // the one that got the message
+	Machine   string `json:"machine,omitempty"` // the one that has the session, or empty for this one
+	Session   string `json:"session"`           // the one that got the message
 	Message   string `json:"message"`
 	Questions int    `json:"questions"` // how many questions of its run the session knows
 	// The sender itself has stopped the run or closed the session, so it needs no report that its message has ended by that.
 	Stopped bool `json:"stopped,omitempty"`
 	// What became of the message, if its session was removed.
 	Removed *removedMessage `json:"removed,omitempty"`
+	// What the other machine has said about the message, or nil before its first answer and for a session here.
+	Heard *heard `json:"heard,omitempty"`
+
+	flights int // how many requests of the sender give the other machine the message now: it hears from them if that fails
+}
+
+func (w wait) isFor(other wait) bool {
+	return w.Machine == other.Machine && w.Session == other.Session && w.Message == other.Message
+}
+
+// ended says whether another machine has said all that there is to say.
+func (w wait) ended() bool { return w.Heard != nil && w.Heard.End != "" }
+
+func (w wait) heardQuestions() int {
+	if w.Heard == nil {
+		return 0
+	}
+	return len(w.Heard.Questions)
 }
 
 type removedMessage struct {
@@ -48,10 +67,23 @@ type removedMessage struct {
 	message
 }
 
+// heard is what became of a message on another machine. The end can also be endUnknown, and State says why.
+type heard struct {
+	removedMessage
+	State string `json:"state"`
+}
+
+// removedSession is what the runner knows for a while about a session that was removed.
+type removedSession struct {
+	title    string
+	messages map[string]message
+}
+
 // report is a message of the runner to a session.
 type report struct {
 	ID      string `json:"id"`
-	From    string `json:"from"`    // a name for pi and the person
+	From    string `json:"from"` // a name for pi and the person
+	Machine string `json:"machine,omitempty"`
 	Session string `json:"session"` // the one that it is about, or the first of several
 	Text    string `json:"text"`
 	About   []news `json:"about"`
@@ -59,6 +91,7 @@ type report struct {
 
 // news is what a report says about one message.
 type news struct {
+	Machine   string `json:"machine,omitempty"`
 	Session   string `json:"session"`
 	Message   string `json:"message"`
 	Questions int    `json:"questions"` // the session knows this many, once it has the report
@@ -89,6 +122,11 @@ func (r *Runner) loadReports() {
 	defer r.reporting.Unlock()
 	for from, o := range r.outboxes {
 		go r.sendReports(from, o)
+		for _, w := range o.Waits {
+			if w.Machine != "" && !w.ended() {
+				r.startHearing(w.Machine)
+			}
+		}
 	}
 }
 
@@ -112,14 +150,30 @@ func (r *Runner) saveOrLog() {
 // sendMessage gives a session the message of another one, and has the sender get reports about it.
 // The sender can repeat it with the same message ID, and the other session gets it once.
 func (r *Runner) sendMessage(q request) (any, error) {
-	by, err := r.caller(q.By)
-	if err != nil {
-		return nil, err
-	}
 	if q.Message == "" {
-		return nil, errors.New("send_message needs an ID for the message")
+		return nil, errNoMessageID
 	}
-	from := r.title(by)
+	by, from := "", ""
+	wanted := q.Report == nil || *q.Report
+	if q.By != nil && q.By.Machine != "" {
+		// The sender's own runner keeps the wait.
+		by, from, wanted = q.By.Session, q.From, false
+		if strings.TrimSpace(from) == "" {
+			from = by
+		}
+	} else {
+		var err error
+		if by, err = r.caller(q.By); err != nil {
+			return nil, err
+		}
+		from = r.title(by)
+	}
+	w := wait{Session: q.Session, Message: q.Message}
+	forget := func() {
+		if q.By.Machine == "" {
+			r.forgetWait(by, w)
+		}
+	}
 	// The host got the message, and its answer is lost. The sender's report says what became of it.
 	unknown := map[string]any{"disposition": "unknown"}
 	for ; ; time.Sleep(watchInterval) {
@@ -128,7 +182,7 @@ func (r *Runner) sendMessage(q request) (any, error) {
 			if m, _, e := r.whatBecame(q.Session, q.Message); e == nil && m.known {
 				return unknown, nil // a repeat
 			}
-			r.forgetWait(by, q.Session, q.Message)
+			forget()
 			return nil, err
 		}
 		if h.RunsWithoutPerson == nil {
@@ -137,22 +191,22 @@ func (r *Runner) sendMessage(q request) (any, error) {
 		var unwritten error
 		data, err := askHost(h, map[string]any{
 			"op": "send", "text": q.Text, "mode": q.Mode, "message": q.Message,
-			"from": from, "fromSession": ref{Session: by},
+			"from": from, "fromSession": q.By,
 		}, func() error {
-			if q.Report != nil && !*q.Report {
+			if !wanted {
 				return nil
 			}
-			unwritten = r.addWait(by, q.Session, q.Message)
+			unwritten = r.addWait(by, w)
 			return unwritten
 		})
 		if unwritten != nil {
-			return nil, fmt.Errorf("could not write down that the sender waits for the message, so it did not go out: %w", unwritten)
+			return nil, fmt.Errorf(unwrittenWait, unwritten)
 		}
 		if err == nil {
 			return data, nil
 		}
 		if _, refused := errors.AsType[refusal](err); refused {
-			r.forgetWait(by, q.Session, q.Message)
+			forget()
 			return nil, err
 		}
 		if m, _, err := r.whatBecame(q.Session, q.Message); err == nil && m.known {
@@ -168,7 +222,7 @@ func (r *Runner) stopRun(id string, by *ref) error {
 	if err != nil {
 		return err
 	}
-	return r.stoppedBy(by, id, func() error {
+	return r.stoppedBy(by, "", id, r.becameHere, func() error {
 		_, err := askHost(h, map[string]any{"op": "abort"}, nil)
 		return err
 	})
@@ -190,13 +244,17 @@ func (r *Runner) hostFor(id string) (hostFile, error) {
 	return h, nil
 }
 
-// caller returns the ID of the session that asks for something.
+var (
+	errNoAsker     = errors.New("this operation needs `by`, the session that asks for it")
+	errNoMessageID = errors.New("send_message needs an ID for the message")
+)
+
+const unwrittenWait = "could not write down that the sender waits for the message, so it did not go out: %w"
+
+// caller returns the ID of the session on this machine that asks for something.
 func (r *Runner) caller(by *ref) (string, error) {
 	if by == nil || by.Session == "" {
-		return "", errors.New("this operation needs `by`, the session that asks for it")
-	}
-	if by.Machine != "" {
-		return "", errors.New("the session that asks for this has to be on this machine")
+		return "", errNoAsker
 	}
 	if _, ok := r.get(by.Session); !ok {
 		return "", errors.New("the session that asks for this is not in the list")
@@ -209,17 +267,30 @@ func (r *Runner) title(id string) string {
 	if h, _ := r.readHost(id); h.Title != nil && *h.Title != "" {
 		return *h.Title
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if s := r.removed[id]; s.title != "" {
+		return s.title
+	}
 	return id
 }
 
-// addWait writes down that a session waits for a message, before the message goes out.
-func (r *Runner) addWait(by, session, id string) error {
-	m, _, err := r.whatBecame(session, id)
+// addWait writes down that a session waits for a message of a session here, before the message goes out.
+func (r *Runner) addWait(by string, w wait) error {
+	m, err := r.becameHere(w)
 	if err != nil {
 		return err
 	}
 	if m.known {
 		return nil // a repeat: its wait is there, or the sender has had its last report
+	}
+	return r.keepWait(by, w)
+}
+
+// keepWait does it for a message that no host has got yet. For one to another machine, messageLanded has to follow.
+func (r *Runner) keepWait(by string, w wait) error {
+	if w.Machine != "" {
+		w.flights = 1
 	}
 	r.reporting.Lock()
 	defer r.reporting.Unlock()
@@ -228,12 +299,13 @@ func (r *Runner) addWait(by, session, id string) error {
 	if started {
 		o = &outbox{}
 		r.outboxes[by] = o
-	} else if slices.ContainsFunc(o.Waits, isFor(session, id)) {
+	} else if at := r.findWait(by, w); at != nil {
+		at.flights += w.flights
 		return nil
 	}
-	o.Waits = append(o.Waits, wait{Session: session, Message: id})
+	o.Waits = append(o.Waits, w)
 	if err := r.saveReports(); err != nil {
-		o.Waits = slices.DeleteFunc(o.Waits, isFor(session, id))
+		o.Waits = slices.DeleteFunc(o.Waits, w.isFor)
 		if started {
 			delete(r.outboxes, by)
 		}
@@ -242,31 +314,41 @@ func (r *Runner) addWait(by, session, id string) error {
 	if started {
 		go r.sendReports(by, o)
 	}
+	if w.Machine != "" {
+		r.startHearing(w.Machine)
+	}
+	return nil
+}
+
+// findWait needs the lock `reporting`, also while the caller uses the result.
+func (r *Runner) findWait(by string, w wait) *wait {
+	if o := r.outboxes[by]; o != nil {
+		if i := slices.IndexFunc(o.Waits, w.isFor); i >= 0 {
+			return &o.Waits[i]
+		}
+	}
 	return nil
 }
 
 // forgetWait is for a message that did not go out, as its sender hears at once.
-func (r *Runner) forgetWait(by, session, id string) {
+func (r *Runner) forgetWait(by string, w wait) {
 	r.reporting.Lock()
 	defer r.reporting.Unlock()
-	o := r.outboxes[by]
-	if o == nil {
-		return
-	}
 	// One with Removed is for a message that did go out, before its session was removed.
-	if i := slices.IndexFunc(o.Waits, isFor(session, id)); i >= 0 && o.Waits[i].Removed == nil {
-		o.Waits = slices.Delete(o.Waits, i, i+1)
+	if at := r.findWait(by, w); at != nil && at.Removed == nil {
+		o := r.outboxes[by]
+		o.Waits = slices.DeleteFunc(o.Waits, w.isFor)
 		r.saveOrLog()
 	}
 }
 
-func isFor(session, id string) func(wait) bool {
-	return func(w wait) bool { return w.Session == session && w.Message == id }
-}
-
 // stoppedBy runs stop, which ends the run of a session or the session itself.
 // If another session asks for it, that one gets no report on those of its messages that end by it.
-func (r *Runner) stoppedBy(by *ref, id string, stop func() error) error {
+// The session is on this machine if `machine` is empty, and became says what has become of a message there.
+func (r *Runner) stoppedBy(by *ref, machine, id string, became func(wait) (message, error), stop func() error) error {
+	if by != nil && by.Machine != "" {
+		return stop() // the runner of that machine has the waits
+	}
 	from, err := r.caller(by)
 	if err != nil {
 		return err
@@ -279,10 +361,10 @@ func (r *Runner) stoppedBy(by *ref, id string, stop func() error) error {
 	r.reporting.Unlock()
 	var open []string
 	for _, w := range waits {
-		if w.Session != id || w.Stopped {
+		if w.Machine != machine || w.Session != id || w.Stopped {
 			continue
 		}
-		m, _, err := r.whatBecame(id, w.Message)
+		m, err := became(w)
 		if err != nil {
 			return err
 		}
@@ -298,7 +380,7 @@ func (r *Runner) stoppedBy(by *ref, id string, stop func() error) error {
 			return nil
 		}
 		for i, w := range o.Waits {
-			if w.Session == id && slices.Contains(open, w.Message) {
+			if w.Machine == machine && w.Session == id && slices.Contains(open, w.Message) {
 				o.Waits[i].Stopped = stopped
 			}
 		}
@@ -331,7 +413,7 @@ func (r *Runner) keepForReports(id string) error {
 	changed := false
 	for _, o := range r.outboxes {
 		for i, w := range o.Waits {
-			if m, ok := ended[w.Message]; ok && w.Session == id && w.Removed == nil {
+			if m, ok := ended[w.Message]; ok && w.Machine == "" && w.Session == id && w.Removed == nil {
 				o.Waits[i].Removed = &removedMessage{title, m}
 				changed = true
 			}
@@ -343,7 +425,7 @@ func (r *Runner) keepForReports(id string) error {
 		}
 	}
 	r.mu.Lock()
-	r.removed[id] = ended
+	r.removed[id] = removedSession{title, ended}
 	r.mu.Unlock()
 	time.AfterFunc(keepRemoved, func() {
 		r.mu.Lock()
@@ -405,7 +487,7 @@ func (r *Runner) sendReports(from string, o *outbox) {
 		}
 		_, err := askHost(h, map[string]any{
 			"op": "send", "text": sending.Text, "mode": "auto", "message": sending.ID,
-			"from": sending.From, "fromSession": ref{Session: sending.Session},
+			"from": sending.From, "fromSession": ref{sending.Machine, sending.Session},
 		}, nil)
 		if why, refused := errors.AsType[refusal](err); refused {
 			if m, _, err := r.whatBecame(from, sending.ID); err == nil && !m.known {
@@ -444,7 +526,7 @@ func (r *Runner) reported(o *outbox, taken bool) {
 	defer r.reporting.Unlock()
 	if taken {
 		for _, n := range o.Sending.About {
-			i := slices.IndexFunc(o.Waits, isFor(n.Session, n.Message))
+			i := slices.IndexFunc(o.Waits, wait{Machine: n.Machine, Session: n.Session, Message: n.Message}.isFor)
 			if i < 0 {
 				continue
 			}
@@ -467,14 +549,22 @@ func (r *Runner) nextReport(o *outbox) *report {
 	r.reporting.Unlock()
 	rep := &report{ID: "report-" + rand.Text()}
 	var lines []string
-	titles := map[string]string{} // by session
+	titles := map[ref]string{}
 	var unneeded []wait
 	for _, w := range waits {
 		var m message
 		var state string
-		if w.Removed != nil {
-			m, state = w.Removed.message, stateRemoved
-		} else {
+		title, name := "", w.Session
+		switch {
+		case w.Machine != "":
+			if w.Heard == nil || w.flights > 0 {
+				continue
+			}
+			m, state, title = w.Heard.message, w.Heard.State, w.Heard.Title
+			name += " on the machine " + w.Machine
+		case w.Removed != nil:
+			m, state, title = w.Removed.message, stateRemoved, w.Removed.Title
+		default:
 			var err error
 			if m, state, err = r.whatBecame(w.Session, w.Message); err != nil {
 				log.Printf("could not read what became of a message: %v", err)
@@ -492,28 +582,29 @@ func (r *Runner) nextReport(o *outbox) *report {
 		if m.End == "" && len(m.Questions) <= w.Questions {
 			continue
 		}
-		title := r.title(w.Session)
-		if w.Removed != nil {
-			title = w.Removed.Title
+		if w.Machine == "" && w.Removed == nil {
+			title = r.title(w.Session)
+		} else if title == "" {
+			title = w.Session
 		}
-		titles[w.Session] = title
-		lines = append(lines, describe(fmt.Sprintf("the session %q (%s)", title, w.Session), w, m, state)...)
-		rep.About = append(rep.About, news{w.Session, w.Message, len(m.Questions), m.End != ""})
+		titles[ref{w.Machine, w.Session}] = title
+		lines = append(lines, describe(fmt.Sprintf("the session %q (%s)", title, name), w, m, state)...)
+		rep.About = append(rep.About, news{w.Machine, w.Session, w.Message, len(m.Questions), m.End != ""})
 	}
 
 	r.reporting.Lock()
 	defer r.reporting.Unlock()
 	if len(unneeded) > 0 {
 		o.Waits = slices.DeleteFunc(o.Waits, func(w wait) bool {
-			return slices.ContainsFunc(unneeded, func(u wait) bool { return isFor(u.Session, u.Message)(w) })
+			return slices.ContainsFunc(unneeded, w.isFor)
 		})
 		r.saveOrLog()
 	}
 	if len(rep.About) == 0 {
 		return nil
 	}
-	rep.Session = rep.About[0].Session
-	rep.From = titles[rep.Session]
+	rep.Machine, rep.Session = rep.About[0].Machine, rep.About[0].Session
+	rep.From = titles[ref{rep.Machine, rep.Session}]
 	if n := len(titles); n > 1 {
 		rep.From = fmt.Sprintf("%d sessions", n) // the app knows such a report by this (User.tsx)
 	}
@@ -539,10 +630,11 @@ func describe(session string, w wait, m message, state string) (lines []string) 
 		return lines
 	}
 	end := map[string]string{
-		"done":    "The run with your message %s in %s has finished.",
-		"failed":  "The run with your message %s in %s has failed.",
-		"stopped": "The run with your message %s in %s was stopped.",
-		"lost":    "Your message %s did not reach the agent in %s.",
+		"done":     "The run with your message %s in %s has finished.",
+		"failed":   "The run with your message %s in %s has failed.",
+		"stopped":  "The run with your message %s in %s was stopped.",
+		"lost":     "Your message %s did not reach the agent in %s.",
+		endUnknown: "You get no more reports about your message %s in %s, and it is not known what became of it.",
 	}[m.End]
 	if end == "" {
 		end = "The run with your message %s in %s has ended."
@@ -553,6 +645,10 @@ func describe(session string, w wait, m message, state string) (lines []string) 
 		line += " The session is closed."
 	case stateRemoved:
 		line += " The session was removed."
+	case stateNotAllowed:
+		line += " The person does not allow this machine to reach their other machines any more."
+	case stateNoMachine:
+		line += " The server does not know that machine any more."
 	}
 	return append(lines, line)
 }

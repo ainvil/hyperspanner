@@ -299,7 +299,7 @@ func TestReportsGoOnFromTheFile(t *testing.T) {
 	messages, _ := os.ReadFile(filepath.Join(s.StateDir, "messages", "a.jsonl"))
 	_, id, _ := strings.Cut(string(messages), `"id":"`)
 	id, _, _ = strings.Cut(id, `"`)
-	about := []news{{"b", "m1", 0, true}}
+	about := []news{{Session: "b", Message: "m1", Ended: true}}
 	for name, o := range map[string]outbox{
 		"pi has the report, and the file does not say so yet": {
 			Waits: []wait{{Session: "b", Message: "m1"}}, Sending: &report{ID: id, From: "b", Session: "b", Text: "twice", About: about}},

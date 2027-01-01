@@ -33,6 +33,7 @@ const api = {
   addMachine: call("addMachine"),
   renameMachine: call("renameMachine"),
   newJoinCommand: call("newJoinCommand"),
+  letReachOthers: call("letReachOthers"),
   updateMachine: call("updateMachine"),
   removeMachine: call("removeMachine"),
   listApps: call("listApps"),

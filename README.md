@@ -53,6 +53,11 @@ If the app cannot reach a machine, it says so below the list, and the other mach
 A message that you write meanwhile waits in the app until that machine is back.
 After you have opened the app again, it shows the sessions of a machine only once it has reached it.
 
+An agent can start other sessions on its own machine, send them messages and read their results.
+To let it do so on your other machines too, tick “Its agents may use my other machines” at its machine in the panel.
+A dialog of the system asks first, since every program that runs as your user on that machine can then run commands on all the others.
+It is off for each new machine, and again after another “New command…” of this machine was used.
+
 ### Update
 
 The server's image holds the app, the runner and the chat host of the same commit.

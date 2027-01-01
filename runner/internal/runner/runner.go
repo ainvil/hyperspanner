@@ -73,6 +73,7 @@ type Runner struct {
 
 	reporting sync.Mutex         // guards outboxes and what is in them
 	outboxes  map[string]*outbox // by the session that gets the reports
+	hearing   map[string]bool    // the machines for which hear runs
 
 	joining sync.Mutex // guards leave
 	leave   func()     // ends the connections to the server, or nil if there is none
@@ -83,12 +84,13 @@ type Runner struct {
 
 	mu       sync.Mutex // guards what follows
 	sessions map[string]session
-	leaving  map[string]string             // stateClosed or stateRemoved, for each session that is being closed or removed
-	removed  map[string]map[string]message // what became of the messages of each session that was removed a moment ago
+	leaving  map[string]string         // stateClosed or stateRemoved, for each session that is being closed or removed
+	removed  map[string]removedSession // the sessions that were removed a moment ago
 	clients  map[*client]bool
 	list     []byte // the record `sessions`
 	version  int    // counts the changes of list
 	server   serverState
+	onServer *onServer // nil while there is no connection to the server
 }
 
 func socketPath(stateDir string) string {
@@ -98,7 +100,7 @@ func socketPath(stateDir string) string {
 // Serve runs the runner of a state folder.
 // It returns only if it fails.
 func Serve(c Config) error {
-	r := &Runner{Config: c, sessions: map[string]session{}, leaving: map[string]string{}, removed: map[string]map[string]message{}, outboxes: map[string]*outbox{}, clients: map[*client]bool{}}
+	r := &Runner{Config: c, sessions: map[string]session{}, leaving: map[string]string{}, removed: map[string]removedSession{}, outboxes: map[string]*outbox{}, hearing: map[string]bool{}, clients: map[*client]bool{}}
 	sockets := filepath.Dir(socketPath(c.StateDir))
 	if err := os.MkdirAll(sockets, 0o700); err != nil {
 		return err
@@ -142,7 +144,7 @@ func Serve(c Config) error {
 		if err != nil {
 			return err
 		}
-		go r.serveClient(conn, true, "")
+		go r.serveClient(conn, origin{local: true})
 	}
 }
 

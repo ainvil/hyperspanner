@@ -2,8 +2,9 @@
 
 The contract between the runner and a program that connects to it, such as the app.
 The app reaches the runner through the server, as the [protocol of the server](../../server/docs/protocol.md#connection-from-an-app-to-a-runner) describes.
+So does the runner of [another machine](#sessions-on-other-machines), if the person allows it.
 A program on the same machine can also connect to the Unix socket `sockets/runner.sock` in the state folder, as `hyperspanner-runner join` does.
-The records are the same on both ways.
+The records are the same on all of these ways.
 Both sides send JSON records in UTF-8, one per line, split on `\n` only.
 
 A record has one of two forms:
@@ -28,7 +29,8 @@ The [protocol of the chat host](../../host/docs/protocol.md) says what it holds.
 - The `welcome` comes first.
   Its `v` is the version of this protocol, `ProtocolVersion` in `runner/internal/runner/client.go`.
   Raise it with a change that breaks existing clients.
-  A program on the same machine also gets `"server":{"reached":true}`, which says whether the runner has reached its server since it started.
+  A program on the same machine also gets `"server":{"reached":true,"machine":"<id>"}`, which says whether the runner has reached its server since it started.
+  The `machine` is the ID that this machine had there last, and is missing before that.
   The `error` beside it says why the last try failed.
 - The record `sessions` has the whole list, oldest session first.
   It comes after the `welcome` and after each change.
@@ -66,7 +68,7 @@ The runner does not start the host by itself then: the operation `open` does.
 { "rec": { "t": "req", "id": "r1", "op": "start", "session": "<id>", "folder": "~/projects/x" } }
 ```
 
-The first nine operations of the table name a `session`.
+The operations down to `stop_run` name a `session`.
 The `error` of a failed one is a text for the person.
 
 | Op                     | What it does                                                                                                      |
@@ -82,6 +84,8 @@ The `error` of a failed one is a text for the person.
 | `stop_run`             | Stops the run of the session for another one                                                                      |
 | `saved_sessions`       | Lists all saved sessions of the agent, newest first, or searches them for the words of `query`                    |
 | `close_saved_sessions` | Ends the process that `saved_sessions` started                                                                    |
+| `list_machines`        | Lists the person's machines, see [Sessions on other machines](#sessions-on-other-machines)                        |
+| `connect_machine`      | Makes this connection one to another machine                                                                      |
 | `join`                 | Joins a server. The command `hyperspanner-runner join` sends it                                                   |
 
 - **IDs:** the program that sends `start` makes up the session's ID, such as a UUID.
@@ -89,6 +93,8 @@ The `error` of a failed one is a text for the person.
 - **Repeats:** a program that got no answer can send the same request again.
   A `start` with the ID of a session that exists does not make another one, and does not open a closed one.
   If the session is open and its host does not run, it starts the host, as `open` does.
+- **The session that asks:** the `machine` of a `by` is empty.
+  If the request comes from another machine, the runner puts in the ID that the server named for the connection, whatever the request says.
 - **Started by a session:** a `start` with `by`, a `SessionRef`, comes from an agent in that session.
   The runner refuses it while eight sessions that were started this way are open.
   A session that the person opens again counts too.
@@ -115,7 +121,7 @@ The `error` of a failed one is a text for the person.
 
 ## Messages between sessions
 
-An agent in one session can send a message to another session on the same machine:
+An agent in one session can send a message to another session, here one on the same machine:
 
 ```jsonc
 {
@@ -150,6 +156,7 @@ A report is a message of its own, which the agent gets at its next step, or whic
 - In the report's [`fromSession`](../../host/docs/protocol.md#messages-of-other-sessions) is the session that it is about, or the first of several.
   The message's ID starts with `report-`.
 - If a session was closed or removed, the report says so.
+- A report about a session on another machine names that machine too.
 - A run can also end because its host does.
   The report then does not wait for the session's next host.
 - A report never causes a report, and neither does a run that the person starts.
@@ -170,14 +177,45 @@ The request `{"op":"await_message","session":"…","message":"…","questions":1
 {
   "questions": ["Delete the folder?"], // those after the first `questions` ones
   "end": null, // or "done", "failed", "stopped" or "lost"
-  "session": "open" // or "closed" or "removed"
+  "session": "open", // or "closed" or "removed"
+  "title": "Fix the parser", // the session's
+  "known": true // the session's host has got the message
 }
 ```
 
 - A program that wants the end asks again with the new number of questions, until `end` is set or the `session` is `removed`.
 - It works without a running host, and also after the connection or the runner has ended.
   If the session was removed more than a minute ago, or the runner started since then, the `end` is null and the `session` is `removed`: the runner does not know the message any more.
+- With `"now":true`, the answer comes at once, whatever has become of the message.
 - As long as the session is open, the runner also waits for a message that the host has not got yet.
+
+## Sessions on other machines
+
+If the person allows it, this machine can [connect to their other machines](../../server/docs/protocol.md#connection-from-a-machine-to-another-one) through the server.
+Only the runner does this, with its key, and only for a program on its own machine.
+An app, or another machine, cannot get further from here.
+
+- **`list_machines`:** the `data` is the [server's list](../../server/docs/protocol.md#connection-from-a-machine-to-another-one).
+  It is `{}` if the runner has not joined a server.
+- **`connect_machine`** takes the ID of the other `machine`.
+  After its `res`, this connection is one to the runner of that machine, which begins with its `welcome` and its `sessions`.
+  The own runner then only passes on what either side sends.
+  If the `res` has an error, the connection stays one to the own runner.
+- **With a `machine`:** the operations `send_message`, `stop_run` and `close` take the ID of another machine, on which the `session` is.
+  They go to the own runner, since that one keeps the messages that its sessions wait for.
+  It passes them on to the other runner, with the sender's title as `from`, for the note that the other agent sees.
+- **`unsure`:** a `res` with `"ok":false,"unsure":true` says that the other machine may have done what was asked.
+  Send the same request again, with the same IDs.
+
+The sender's runner writes each message into its `reports.json` before it passes it on.
+Then it asks the other runner with `await_message` what became of it, and writes down each answer before it makes a report of it.
+So each report comes once, whatever ends meanwhile: the server, either runner or the network.
+
+The runner keeps one connection to another machine while a session here waits for a message there, and connects again if it ends.
+Without such a message, a connection lasts only as long as the program or the request that needs it.
+
+If the person takes the permission back or removes the other machine, the runner cannot learn any more about the messages there.
+The sender then gets one last report for each, which says that nobody knows what became of the message.
 
 ## The command `mcp`
 
@@ -187,21 +225,25 @@ The server speaks MCP over its input and output, and ends when its input ends.
 The runner gives each chat host the path of the runner's program, and the host's extension `host/extension/hyperspanner-mcp.ts` hands the server to pi, which shows the tools as `mcp__hyperspanner__<tool>`.
 A server with the name `hyperspanner` in the person's `mcp.json` takes its place.
 
-| Tool            | Arguments                                          | What it asks for                                                             |
-| --------------- | -------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `list_machines` |                                                    | Whether the runner answers. It lists only the agent's own machine            |
-| `list_sessions` |                                                    | The record `sessions`, open sessions first                                   |
-| `read_session`  | `session`, `before?`                               | `attach`, and the host's `snapshot` and `history`                            |
-| `start_session` | `folder`, `message`, `title?`, `model?`, `report?` | `start`, the host's `models`, `set_model` and `set_name`, and `send_message` |
-| `send_message`  | `session`, `message`, `after_run?`, `report?`      | `send_message`, with the mode `followUp` for `after_run`                     |
-| `stop_run`      | `session`                                          | `stop_run`                                                                   |
-| `close_session` | `session`                                          | `close`                                                                      |
+| Tool            | Arguments                                                      | What it asks for                                                                             |
+| --------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `list_machines` |                                                                | `list_machines`. It lists only the agent's own machine if the runner has not joined a server |
+| `list_sessions` | `machine?`                                                     | The record `sessions`, open sessions first                                                   |
+| `read_session`  | `session`, `machine?`, `before?`                               | `attach`, and the host's `snapshot` and `history`                                            |
+| `start_session` | `folder`, `message`, `machine?`, `title?`, `model?`, `report?` | `start`, the host's `models`, `set_model` and `set_name`, and `send_message`                 |
+| `send_message`  | `session`, `message`, `machine?`, `after_run?`, `report?`      | `send_message`, with the mode `followUp` for `after_run`                                     |
+| `stop_run`      | `session`, `machine?`                                          | `stop_run`                                                                                   |
+| `close_session` | `session`, `machine?`                                          | `close`                                                                                      |
 
+- **Another machine:** with a `machine`, the tools work on the sessions of that one, as [above](#sessions-on-other-machines).
+  Without it, or with the ID of the agent's own machine, they work on this one.
+  The IDs of sessions on two machines can be the same.
 - **Only what an agent started:** the tools `stop_run` and `close_session` refuse a session whose `startedBy` is null.
   This protects against mistakes, and not against an attack: the runner does the operations for everybody.
 - **The agent's own session:** these two and `send_message` refuse it.
 - **A long list:** if `list_sessions` would have more than 20 KB, it leaves out the oldest closed sessions, and says how many.
-- **The new session's ID:** the answer of `start_session` is a JSON object, `{"session":"<id>","note":"…"}`, so that a card can read the ID from it.
+- **The new session's ID:** the answer of `start_session` is a JSON object, `{"session":"<id>","machine":"<id>","note":"…"}`, so that a card can read the IDs from it.
+  The `machine` is missing if it is the agent's own.
   The `note` is for the agent.
 - **A start that fails:** if the model is unknown or the message is refused, the server removes the new session again.
 - **Repeats:** if the connection to the runner ends before the answer, the tool answers with an error that asks the agent to call it again.
@@ -218,6 +260,7 @@ A server with the name `hyperspanner` in the person's `mcp.json` takes its place
 The runner writes `sessions/<id>.json` with the session's ID, its folder, whether it is open, the saved session that it began with, and the session that started it.
 The chat host writes the [files of its own](../../host/docs/protocol.md#files-in-the-state-folder), which the runner reads twice a second while a program is connected.
 The file `reports.json` has the messages that each session waits for, and the report that is on its way to it.
+For a message on another machine, it also has what that machine has said so far.
 A message is in it from before the runner sends it until pi has taken the report about its end.
 What a host prints goes to `logs/<id>.out`.
 The file `server.json` has the address of the server that the runner has joined, and the key for it.
