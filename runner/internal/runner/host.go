@@ -29,6 +29,8 @@ type hostFile struct {
 	// How many runs there were in a row without a message of the person.
 	// A host without it is too old for messages of other sessions.
 	RunsWithoutPerson *int `json:"runsWithoutPerson"`
+	// The open questions of a run, which the session's next host asks again.
+	Questions []json.RawMessage `json:"questions"`
 	// The agent's own file of the session.
 	// It changes if the agent goes on in another one.
 	SessionFile *string `json:"sessionFile"`

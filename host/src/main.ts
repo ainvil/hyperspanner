@@ -82,8 +82,11 @@ async function serve(a: Args): Promise<void> {
   rmSync(join(stateDir, "images", chatId), { recursive: true, force: true });
   const sessionFile = session ?? previous?.sessionFile ?? null;
   // Not if the chat starts on another session than its last host had.
+  const sameSession = sessionFile === previous?.sessionFile;
+  const questions = (sameSession && previous?.questions) || [];
+  // The notice asks for a message, which an open question makes wrong: it waits for its answer.
   const interrupted =
-    sessionFile === previous?.sessionFile && (previous?.phase === "working" || previous?.phase === "compacting");
+    sameSession && !questions.length && (previous?.phase === "working" || previous?.phase === "compacting");
   // Until Pi has opened a session that the person resumes, or if another program has it, the list shows its title too.
   const saved = session && session !== previous?.sessionFile ? adapter.sessions.describe(session)?.info : undefined;
   let entry: RegistryEntry = {
@@ -101,9 +104,10 @@ async function serve(a: Args): Promise<void> {
           ? titleOf(saved.name, saved.firstMessage)
           : null,
     phase: null,
-    asks: false,
+    asks: questions.length > 0,
     lastMessageAt: 0,
     runsWithoutPerson: previous?.runsWithoutPerson ?? 0,
+    questions,
   };
   // Only the chat's claim holder writes the registry: none after the claim is released.
   let holding = true;
@@ -133,7 +137,7 @@ async function serve(a: Args): Promise<void> {
     log,
     imageDir: join(stateDir, "images", chatId),
     attachments,
-    messages: new Messages(join(stateDir, "messages", `${chatId}.jsonl`), log),
+    messages: new Messages(join(stateDir, "messages", `${chatId}.jsonl`), log, questions.length > 0),
     onSessionFile: (f) => {
       if (f && f !== entry.sessionFile) save({ sessionFile: f });
     },
@@ -141,6 +145,11 @@ async function serve(a: Args): Promise<void> {
     onOwnMessage: () => save({ lastMessageAt: Date.now() }),
     runsWithoutPerson: entry.runsWithoutPerson,
     onRunsWithoutPerson: (runsWithoutPerson) => save({ runsWithoutPerson }),
+    questions,
+    // At once, and not with the next patch: the host can be killed at any moment.
+    onQuestions: (now) => {
+      if (JSON.stringify(now) !== JSON.stringify(entry.questions)) save({ questions: structuredClone(now) });
+    },
     onShutdown: () => void exit(0),
   });
   const server = new ChatServer(chat, socket, log);
@@ -162,7 +171,7 @@ async function serve(a: Args): Promise<void> {
     log("shutting down");
     clearInterval(registryCheck);
     try {
-      await chat.stopAgent();
+      await chat.stopAgent(true);
     } catch {}
     chat.releaseLock();
     // Cleared only while the registry names this host: a second host of the chat may have

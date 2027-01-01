@@ -351,6 +351,16 @@ export const prompts = (h: Host) =>
     .filter((x) => x.type === "prompt")
     .map((x) => x.message);
 
+/** The file of what became of each message. */
+export const messageLines = (h: Host): Record<string, any>[] =>
+  jsonLines(join(h.stateDir, "messages", `${h.chat}.jsonl`));
+/** What the file says became of a message, without the lines for its ID and its answer. */
+export const became = (h: Host, id: string) =>
+  messageLines(h)
+    .filter((l) => l.id === id)
+    .flatMap((l) => (l.taken ? ["taken"] : l.question !== undefined ? [`? ${l.question}`] : l.end ? [l.end] : []));
+export const ended = (h: Host, id: string) => () => messageLines(h).some((l) => l.id === id && l.end);
+
 export { piSession, text } from "./pi-session.ts";
 
 /** The variables that our Pi extensions read. */

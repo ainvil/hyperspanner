@@ -207,6 +207,8 @@ A report is a message of its own, which the agent gets at its next step, or whic
 - A report about a session on another machine names that machine too.
 - A run can also end because its host does.
   The report then does not wait for the session's next host.
+  But if the run has left a [question](../../host/docs/protocol.md#questions-after-a-restart) open, it goes on with the person's answer, and only then comes the report about its end.
+  This holds for a closed session too.
 - A report never causes a report, and neither does a run that the person starts.
 - **Own stops:** if the sender itself stops the run with `stop_run`, or closes the session with `close`, it gets no report about the messages that end by that.
   Both name it in `by`, which `stop_run` always needs.
