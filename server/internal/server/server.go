@@ -224,7 +224,7 @@ var (
 	refusedUnknownKey     = &refusal{http.StatusUnauthorized, "unknown_key", "The server does not know this key. Another runner may have joined as the same machine."}
 	refusedMachineRemoved = &refusal{http.StatusUnauthorized, "removed", "This machine was removed on the server. Add it again in the app."}
 	refusedName           = &refusal{http.StatusBadRequest, "bad_name", "A name has 1 to 100 characters, without line breaks and invisible marks."}
-	refusedToken          = &refusal{http.StatusForbidden, "bad_token", "This token does not work. It works once, and for ten minutes. Get a new one in the app."}
+	refusedToken          = &refusal{http.StatusForbidden, "bad_token", "This token does not work. A token works once, and only for a while. If a command in the app had it, get a new command there."}
 	refusedNoMachine      = &refusal{http.StatusNotFound, "no_machine", "There is no such machine."}
 	refusedNotConnected   = &refusal{http.StatusServiceUnavailable, "not_connected", "The machine is not connected to the server."}
 	refusedUpdating       = &refusal{http.StatusServiceUnavailable, "updating", "The machine is updating its runner."}

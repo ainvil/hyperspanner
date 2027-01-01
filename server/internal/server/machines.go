@@ -145,15 +145,13 @@ func (s *server) removeMachine(w http.ResponseWriter, r *http.Request, app App) 
 	// If the caller goes away meanwhile, the removed machine still loses its connections.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
 	defer cancel()
-	m, err := s.store.machine(ctx, app.owner, r.PathValue("id"))
-	if err == nil && m.Backend != nil && !m.is(stateGone) {
-		fail(w, refusedExists) // without its entry, nobody would find it again
-		return
-	}
-	m, err = s.store.removeMachine(ctx, app.owner, r.PathValue("id"))
+	m, err := s.store.removeMachine(ctx, app.owner, r.PathValue("id"))
 	if err != nil {
 		fail(w, err)
 		return
+	}
+	if s.backend != nil && m.Backend != nil {
+		s.backend.keep(m.ID)
 	}
 	s.conns.end(m.ID, closeRemoved)
 	s.conns.end(toOthers(m.ID), closeRemoved)

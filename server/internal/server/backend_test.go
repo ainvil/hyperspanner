@@ -171,6 +171,7 @@ func TestCreatedMachine(t *testing.T) {
 	s.stop()
 	s.start()
 	app.reaches(id, stateJoining)
+	equal(t, strings.Contains(f.read(id+".json"), `"size":{"cpus":4,"diskGiB":40,"memoryMiB":8192}`), true)
 	var left float64
 	check(t, s.db.QueryRow(context.Background(), `SELECT extract(epoch FROM token_expires - now()) / 60 FROM machines WHERE id = $1`, id).Scan(&left))
 	equal(t, left > 58 && left <= 60, true)
@@ -278,6 +279,19 @@ func TestFaultsOfABackend(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An action that fails only after the next list does not keep the server from taking over the state.
+func TestSlowFailureOfABackend(t *testing.T) {
+	_, app, f := newBackendServer(t)
+	id := app.created(f, "box").id
+	app.must(id, "stop")
+	app.reaches(id, stateStopped)
+	f.write("fault", "start begun late always")
+	app.must(id, "start")
+	eventually(t, 10*time.Second, "the start fails", func() bool { return app.machine(id).Error != nil })
+	f.setPower(id, stateRunning)
+	equal(t, app.reaches(id, stateRunning).Error == nil, true)
 }
 
 // A machine can join before the backend's answer has come.

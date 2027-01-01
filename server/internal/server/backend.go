@@ -29,7 +29,7 @@ type backendFields struct {
 }
 
 // The states of a machine that the server has made.
-// A machine leaves the first two only by joining, so the server never repeats a create after that.
+// A machine that has joined never goes back to one of the first two, so the server never repeats its create.
 const (
 	stateCreating = "creating" // the backend's create has not worked yet
 	stateJoining  = "joining"  // the machine has a token, and has not joined
@@ -155,7 +155,7 @@ func (b *backend) stop() {
 	b.running.Wait()
 }
 
-// keep starts the loop of a machine, or has it look at the machine again.
+// keep starts the loop of a machine, or has it look at the machine again, and end if that is removed.
 func (b *backend) keep(id string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -232,7 +232,7 @@ func (b *backend) act(m Machine, l *loop, action, to string) error {
 		// The server only has the hash of an earlier token, so each try gets a new one.
 		q.Size, q.Server, q.Token = m.Size, b.server, newSecret()
 		limit = createLimit
-		if err := b.store.tokenForCreate(b.ctx, m.ID, q.Token); errors.Is(err, refusedNoMachine) {
+		if err := b.store.tokenForCreate(b.ctx, m.ID, q.Token, createLimit); errors.Is(err, refusedNoMachine) {
 			return nil // it has joined with the last one
 		} else if err != nil {
 			slog.Error("could not give a machine a token", "machine", m.ID, "error", err)
@@ -273,37 +273,31 @@ func (b *backend) look() {
 		return
 	}
 	began := time.Now()
-	listed, err := b.call(backendRequest{Action: "list"}, listLimit)
-	if err == nil {
-		states := map[string]string{}
-		for _, m := range listed {
-			states[m.ID] = m.State
-		}
-		for _, m := range machines {
-			state, ok := states[m.ID]
-			if ok && state != stateRunning && state != stateStopped {
-				slog.Warn("the backend's list has an unknown state", "machine", m.ID, "state", clean(state))
-				continue
-			}
-			b.note(m, state, began)
-		}
+	listed, failed := b.call(backendRequest{Action: "list"}, listLimit)
+	states := map[string]string{}
+	for _, m := range listed {
+		states[m.ID] = m.State
 	}
 	for _, m := range machines {
+		b.mu.Lock()
+		l := b.loops[m.ID]
+		b.mu.Unlock()
+		if l == nil || !l.mu.TryLock() {
+			continue // An action runs. If it fails, it is repeated after the next list, and not at once.
+		}
+		// The list can be older than an action that has run since it began.
+		if failed == nil && l.ended.Before(began) {
+			b.note(m, states[m.ID])
+		}
+		l.mu.Unlock()
 		b.keep(m.ID)
 	}
 }
 
 // note takes over a machine's state from a list, or its absence if the state is empty.
-// It leaves out a machine on which an action has run since the list began, since the list can be older than that.
-func (b *backend) note(m Machine, state string, began time.Time) {
-	b.mu.Lock()
-	l := b.loops[m.ID]
-	b.mu.Unlock()
-	if l == nil || !l.mu.TryLock() {
-		return
-	}
-	defer l.mu.Unlock()
-	if l.ended.After(began) {
+func (b *backend) note(m Machine, state string) {
+	if state != "" && state != stateRunning && state != stateStopped {
+		slog.Warn("the backend's list has an unknown state", "machine", m.ID, "state", clean(state))
 		return
 	}
 	now, err := b.store.noteListed(b.ctx, m.ID, state)

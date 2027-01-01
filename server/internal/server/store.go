@@ -313,10 +313,10 @@ func (s *store) wantMachine(ctx context.Context, owner, id, wanted string) (Mach
 }
 
 // tokenForCreate gives a machine the token for its next create, unless it has joined.
-func (s *store) tokenForCreate(ctx context.Context, id, token string) error {
+func (s *store) tokenForCreate(ctx context.Context, id, token string, works time.Duration) error {
 	_, err := s.oneMachine(ctx, `
-		UPDATE machines SET token_hash = $2, token_expires = now() + interval '1 hour'
-		WHERE id = $1 AND state = 'creating' AND removed IS NULL RETURNING `+machineColumns, id, hash(token))
+		UPDATE machines SET token_hash = $2, token_expires = now() + $3::interval
+		WHERE id = $1 AND state = 'creating' AND removed IS NULL RETURNING `+machineColumns, id, hash(token), works)
 	return err
 }
 
@@ -371,13 +371,23 @@ func (s *store) changeMachine(ctx context.Context, owner, id string, name *strin
 }
 
 // removeMachine also finds a machine that is removed already, as removeApp does.
+// It refuses one that the server has made and that may still exist, since nobody would find that again without its entry.
 // The mods that were linked there stay, as after unlinkMod.
 func (s *store) removeMachine(ctx context.Context, owner, id string) (Machine, error) {
-	return s.oneMachine(ctx, `
-		WITH unlinked AS (
-			UPDATE mods SET linked = false, error = NULL WHERE owner = $1 AND machine::text = $2)
-		UPDATE machines SET removed = coalesce(removed, now()), token_hash = NULL, token_expires = NULL
-		WHERE owner = $1 AND id::text = $2 RETURNING `+machineColumns, owner, id)
+	m, err := s.oneMachine(ctx, `
+		WITH ended AS (
+			UPDATE machines SET removed = coalesce(removed, now()), token_hash = NULL, token_expires = NULL
+			WHERE owner = $1 AND id::text = $2 AND (backend IS NULL OR state = 'gone' OR removed IS NOT NULL) RETURNING *
+		), unlinked AS (
+			UPDATE mods SET linked = false, error = NULL FROM ended WHERE mods.machine = ended.id)
+		SELECT `+machineColumns+` FROM ended AS machines`, owner, id)
+	if errors.Is(err, refusedNoMachine) {
+		if _, err := s.machine(ctx, owner, id); err != nil {
+			return Machine{}, err
+		}
+		err = refusedExists
+	}
+	return m, err
 }
 
 // takeToken uses up the token, and replaces the key of its machine.
