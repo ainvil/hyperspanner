@@ -53,6 +53,8 @@ type entry struct {
 	Phase   *string `json:"phase"`
 	File    *string `json:"file"`
 	Asks    bool    `json:"asks"`
+	// Created orders the sessions of several machines.
+	Created time.Time `json:"created"`
 }
 
 type Runner struct {
@@ -187,7 +189,7 @@ func (r *Runner) refresh() {
 	entries := make([]entry, len(sessions))
 	for i, s := range sessions {
 		h, running := r.readHost(s.ID)
-		entries[i] = entry{ID: s.ID, Folder: s.Folder, Open: s.Open, Running: running, Title: h.Title, File: h.SessionFile}
+		entries[i] = entry{ID: s.ID, Folder: s.Folder, Open: s.Open, Running: running, Title: h.Title, File: h.SessionFile, Created: s.Created}
 		if h.SessionFile == nil && s.File != "" {
 			entries[i].File = &s.File
 		}

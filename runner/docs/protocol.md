@@ -47,6 +47,7 @@ type Session = {
   phase: string | null; // the chat host's phase, or null if it does not run
   file: string | null; // the agent's own file of the session, or null until it is known
   asks: boolean; // a question of one of pi's extensions waits for an answer
+  created: string; // when it was made, as an ISO time. A program can order the sessions of several machines by it
 };
 ```
 
