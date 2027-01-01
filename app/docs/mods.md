@@ -250,6 +250,7 @@ After a no, they return null or false.
 | `listMachines()`               | The machines, whether each is connected, and how the update of its runner goes | no   |
 | `addMachine(name)`             | Adds a machine, and returns the command that installs its runner and joins it  | yes  |
 | `renameMachine(id, name)`      | Renames a machine                                                              | no   |
+| `letReachOthers(id, allowed)`  | Lets the agents of a machine use the others. Asks only if `allowed` is true    | yes  |
 | `newJoinCommand(id)`           | Returns a new command for a machine, such as one that was set up anew          | yes  |
 | `updateMachine(id)`            | Has the runner try an update again that has failed                             | no   |
 | `removeMachine(id)`            | Removes a machine, which loses its connection                                  | yes  |

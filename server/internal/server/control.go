@@ -30,7 +30,7 @@ var (
 type conns struct {
 	mu      sync.Mutex
 	stopped bool
-	open    map[string]map[*context.CancelCauseFunc]struct{} // by the ID of the app or machine
+	open    map[string]map[*context.CancelCauseFunc]struct{} // by the ID of the app or machine, or by toOthers
 	running sync.WaitGroup
 }
 
@@ -92,12 +92,12 @@ type link struct {
 	closed  chan struct{} // closed once conn has ended
 }
 
-// newLink registers a link of the app or machine with this ID, whose token or key check looks at again.
+// newLink registers a link under a key of conns. The check looks again at the token or key behind it, and at what it allows.
 // The caller has to close it.
-func (s *server) newLink(id string, check func() error) (*link, error) {
+func (s *server) newLink(key string, check func() error) (*link, error) {
 	// Not from the request, whose context has no meaning for a WebSocket.
 	ctx, end := context.WithCancelCause(context.Background())
-	release, ok := s.conns.add(id, end)
+	release, ok := s.conns.add(key, end)
 	if !ok {
 		end(nil)
 		return nil, refusedStop

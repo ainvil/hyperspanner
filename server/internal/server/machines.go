@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"sync"
 	"time"
@@ -16,7 +17,7 @@ import (
 )
 
 const (
-	// answerTimeout is how long a runner has to open the connection for an app, and to say hello.
+	// answerTimeout is how long a runner has to open the connection that it is asked for, and to say hello.
 	answerTimeout = 10 * time.Second
 	// probeTimeout is how long a connected runner has to show that it is there, if another one comes with its key.
 	probeTimeout = 2 * time.Second
@@ -26,13 +27,16 @@ const (
 	// updatingFor is how long a machine without a connection counts as updating.
 	// A new runner has a minute to reach the server, and then the old one starts again.
 	updatingFor = 2 * time.Minute
+	// fromMachines is the version of a runner's protocol from which on the runner tells a machine that connects from an app.
+	fromMachines = 2
 )
 
 // The reasons for which the server ends one side of a joined connection after the other.
 var (
-	closeOther     = websocket.CloseError{Code: websocket.StatusGoingAway, Reason: "the other side has ended"}
-	closeUpdating  = websocket.CloseError{Code: websocket.StatusGoingAway, Reason: refusedUpdating.Code}
-	closeNoMachine = websocket.CloseError{Code: 4004, Reason: refusedNoMachine.Code}
+	closeOther        = websocket.CloseError{Code: websocket.StatusGoingAway, Reason: "the other side has ended"}
+	closeUpdating     = websocket.CloseError{Code: websocket.StatusGoingAway, Reason: refusedUpdating.Code}
+	closeNoMachine    = websocket.CloseError{Code: 4004, Reason: refusedNoMachine.Code}
+	closeNoPermission = websocket.CloseError{Code: wire.CloseRefused, Reason: refusedNoPermission.Code}
 )
 
 func (s *server) listMachines(w http.ResponseWriter, r *http.Request, app App) {
@@ -77,22 +81,44 @@ func (s *server) renewToken(w http.ResponseWriter, r *http.Request, app App) {
 	answer(w, http.StatusOK, map[string]any{"machine": m, "token": token})
 }
 
-func (s *server) renameMachine(w http.ResponseWriter, r *http.Request, app App) {
-	name, err := readName(w, r)
+// changeMachine renames a machine, or changes whether its runner can connect to the person's other machines.
+func (s *server) changeMachine(w http.ResponseWriter, r *http.Request, app App) {
+	var q struct {
+		Name          *string
+		ReachesOthers *bool
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q); err != nil {
+		fail(w, refusedRequest)
+		return
+	}
+	if q.Name == nil && q.ReachesOthers == nil || q.Name != nil && !wire.ValidName(*q.Name) {
+		fail(w, refusedName)
+		return
+	}
+	// If the caller goes away meanwhile, a machine without the permission still loses its connections.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+	defer cancel()
+	m, err := s.store.changeMachine(ctx, app.owner, r.PathValue("id"), q.Name, q.ReachesOthers)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	m, err := s.store.renameMachine(r.Context(), app.owner, r.PathValue("id"), name)
-	if err != nil {
-		fail(w, err)
-		return
+	if q.Name != nil {
+		s.changes.tell(app.owner)
+		slog.Info("machine renamed", "machine", m.ID, "name", m.Name, "by", app.ID)
 	}
-	s.changes.tell(app.owner)
+	if q.ReachesOthers != nil {
+		if !m.ReachesOthers {
+			s.conns.end(toOthers(m.ID), closeNoPermission)
+		}
+		slog.Info("machine gets or loses the permission for the others", "machine", m.ID, "name", m.Name, "allowed", m.ReachesOthers, "by", app.ID)
+	}
 	s.runners.describe(&m)
-	slog.Info("machine renamed", "machine", m.ID, "name", m.Name, "by", app.ID)
 	answer(w, http.StatusOK, map[string]any{"machine": m})
 }
+
+// toOthers is the key in conns of the connections that a machine has opened to others.
+func toOthers(machine string) string { return machine + " to others" }
 
 func readName(w http.ResponseWriter, r *http.Request) (string, error) {
 	var q struct{ Name string }
@@ -115,6 +141,7 @@ func (s *server) removeMachine(w http.ResponseWriter, r *http.Request, app App) 
 		return
 	}
 	s.conns.end(m.ID, closeRemoved)
+	s.conns.end(toOthers(m.ID), closeRemoved)
 	s.changes.tell(app.owner) // also of its mods, which stay, and whose links have ended
 	slog.Info("machine removed", "machine", m.ID, "name", m.Name, "by", app.ID)
 	w.WriteHeader(http.StatusNoContent)
@@ -136,6 +163,7 @@ func (s *server) joinRunner(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.conns.end(m.ID, closeReplaced)
+	s.conns.end(toOthers(m.ID), closeReplaced)
 	s.runners.forgetRefusal(m.ID)
 	slog.Info("machine joined", "machine", m.ID, "name", m.Name)
 	answer(w, http.StatusOK, map[string]any{"key": key, "machine": map[string]string{"id": m.ID, "name": m.Name}})
@@ -145,6 +173,7 @@ func (s *server) joinRunner(w http.ResponseWriter, r *http.Request) {
 type runnerLink struct {
 	*link
 	ready chan struct{} // closed once the runner has said hello
+	v     int           // the version of its protocol, once it is ready
 	asked sync.Map      // a chan found for each question about a folder, by its ID
 }
 
@@ -311,6 +340,7 @@ func (s *server) runnerControl(w http.ResponseWriter, r *http.Request, m Machine
 	// Forget what the last connection said. A runner says again if its update runs or has failed.
 	s.runners.noteUpdate(m.ID, c, Update{})
 	welcome := s.welcome()
+	welcome["machine"] = namedMachine{m.ID, m.Name}
 	if s.runnerSHA256 != "" {
 		welcome["sha256"] = s.runnerSHA256
 	}
@@ -318,6 +348,7 @@ func (s *server) runnerControl(w http.ResponseWriter, r *http.Request, m Machine
 		l.end(err)
 		return
 	}
+	c.v = hello.V
 	close(c.ready)
 	slog.Info("machine connected", "machine", m.ID, "name", m.Name, "protocol", hello.V, "version", hello.Version)
 	go s.tellMods(l, m.ID)
@@ -374,11 +405,11 @@ func (s *server) notConnected(m Machine) error {
 	return refusedNotConnected
 }
 
-// call is an app that waits for a machine's runner.
+// call is an app or another machine that waits for a machine's runner.
 type call struct {
 	machine string
 	runner  chan *link
-	gone    chan struct{} // closed once the app does not wait any more
+	gone    chan struct{} // closed once nobody waits any more
 }
 
 type calls struct {
@@ -423,27 +454,85 @@ func (s *server) connectMachine(w http.ResponseWriter, r *http.Request, app App)
 		fail(w, err)
 		return
 	}
-	l, err := s.newLink(app.ID, s.checkApp(r))
+	s.connect(w, r, asker{key: app.ID, check: s.checkApp(r), record: map[string]any{"app": app.Name}}, m)
+}
+
+// connectOther joins the runner of a machine to that of another one of the same person, if the person allows it.
+func (s *server) connectOther(w http.ResponseWriter, r *http.Request, from Machine) {
+	check := func() error {
+		m, err := s.authorizeRunner(r)
+		if err == nil && !m.ReachesOthers {
+			err = refusedNoPermission
+		}
+		return err
+	}
+	if !from.ReachesOthers {
+		fail(w, refusedNoPermission)
+		return
+	}
+	m, err := s.store.machine(r.Context(), from.owner, r.PathValue("id"))
+	if err == nil && m.ID == from.ID {
+		err = refusedOwnMachine
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if c := s.runners.get(m.ID); c != nil && c.v < fromMachines {
+		fail(w, refusedOldRunner)
+		return
+	}
+	s.connect(w, r, asker{key: toOthers(from.ID), check: check, record: map[string]any{"machine": namedMachine{from.ID, from.Name}}}, m)
+}
+
+// runnerMachines lists the machines of the person whose machine asks.
+func (s *server) runnerMachines(w http.ResponseWriter, r *http.Request, m Machine) {
+	machines, err := s.store.machines(r.Context(), m.owner)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	type other struct {
+		namedMachine
+		Connected bool `json:"connected"`
+	}
+	list := make([]other, len(machines))
+	for i, o := range machines {
+		list[i] = other{namedMachine{o.ID, o.Name}, s.runners.get(o.ID) != nil}
+	}
+	answer(w, http.StatusOK, map[string]any{"machines": list, "self": m.ID, "allowed": m.ReachesOthers})
+}
+
+// asker is an app or a machine that wants a connection to a machine's runner.
+type asker struct {
+	key    string         // of its connections in conns
+	check  func() error   // whether it still has the right to one
+	record map[string]any // what the runner gets to know about it
+}
+
+// connect joins the asker to the machine's runner, until one of them ends.
+func (s *server) connect(w http.ResponseWriter, r *http.Request, from asker, m Machine) {
+	l, err := s.newLink(from.key, from.check)
 	if err != nil {
 		fail(w, err)
 		return
 	}
 	defer l.close()
-	runner, err := s.callRunner(r, l, m, app.Name)
+	runner, err := s.callRunner(r, l, m, from)
 	if err != nil {
 		fail(w, err)
 		return
 	}
 	defer runner.end(closeOther)
 	if err := l.accept(w, r); err != nil {
-		slog.Warn("no WebSocket", "app", app.ID, "error", err)
+		slog.Warn("no WebSocket", "from", from.key, "error", err)
 		return
 	}
-	slog.Info("app reaches a machine", "app", app.ID, "machine", m.ID)
+	slog.Info("machine reached", "from", from.key, "machine", m.ID)
 	var passing sync.WaitGroup
-	pass := func(to, from *wire.Conn) {
-		_, err := io.Copy(to, from) // with a buffer of 32 KiB
-		slog.Debug("nothing more to pass on", "app", app.ID, "machine", m.ID, "error", err)
+	pass := func(out, in *wire.Conn) {
+		_, err := io.Copy(out, in) // with a buffer of 32 KiB
+		slog.Debug("nothing more to pass on", "from", from.key, "machine", m.ID, "error", err)
 		s.endBoth(l, runner, m)
 	}
 	passing.Go(func() { pass(l.conn, runner.conn) })
@@ -454,34 +543,36 @@ func (s *server) connectMachine(w http.ResponseWriter, r *http.Request, app App)
 	}
 	s.endBoth(l, runner, m)
 	passing.Wait()
-	slog.Info("app leaves a machine", "app", app.ID, "machine", m.ID)
+	slog.Info("machine left", "from", from.key, "machine", m.ID)
 }
 
-// endBoth ends what has not ended yet of a joined connection, and tells the app why the runner's side ended.
-func (s *server) endBoth(app, runner *link, m Machine) {
+// endBoth ends what has not ended yet of a joined connection, and tells the asker why the runner's side ended.
+func (s *server) endBoth(from, runner *link, m Machine) {
 	why := closeOther
 	if s.runners.updating(m.ID) {
 		why = closeUpdating
 	}
 	switch context.Cause(runner.ctx) {
 	case closeRemoved:
-		why = closeNoMachine // not removed, which the app would take for itself
+		why = closeNoMachine // not removed, which the asker would take for itself
 	case closeStop:
 		why = closeStop
 	}
-	app.end(why)
+	from.end(why)
 	runner.end(closeOther)
 }
 
-// callRunner has the machine's runner open a connection for the app that waits with l.
-func (s *server) callRunner(r *http.Request, l *link, m Machine, app string) (*link, error) {
+// callRunner has the machine's runner open a connection for the asker, which waits with l.
+func (s *server) callRunner(r *http.Request, l *link, m Machine, from asker) (*link, error) {
 	c := s.runners.get(m.ID)
 	if c == nil {
 		return nil, s.notConnected(m)
 	}
 	id, waiting := s.calls.add(m.ID)
 	defer s.calls.end(id, waiting)
-	if err := c.conn.WriteRecord(map[string]any{"t": "connect", "id": id, "app": app}); err != nil {
+	record := map[string]any{"t": "connect", "id": id}
+	maps.Copy(record, from.record)
+	if err := c.conn.WriteRecord(record); err != nil {
 		return nil, s.notConnected(m)
 	}
 	select {
@@ -494,14 +585,14 @@ func (s *server) callRunner(r *http.Request, l *link, m Machine, app string) (*l
 	case <-r.Context().Done():
 		return nil, refusedRequest // nobody is there to read it
 	case <-l.ctx.Done():
-		if err := s.checkApp(r)(); err != nil {
+		if err := from.check(); err != nil {
 			return nil, err
 		}
 		return nil, refusedStop
 	}
 }
 
-// connectRunner is the connection that a runner opens for an app.
+// connectRunner is the connection that a runner opens for an app or another machine.
 func (s *server) connectRunner(w http.ResponseWriter, r *http.Request, m Machine) {
 	l, err := s.newLink(m.ID, s.checkRunner(r))
 	if err != nil {
@@ -520,7 +611,7 @@ func (s *server) connectRunner(w http.ResponseWriter, r *http.Request, m Machine
 	}
 	select {
 	case waiting.runner <- l:
-		<-l.ctx.Done() // connectMachine passes its stream on
+		<-l.ctx.Done() // connect passes its stream on
 	case <-waiting.gone:
 		l.end(closeOther)
 	}

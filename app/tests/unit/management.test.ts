@@ -15,7 +15,9 @@ const server = {
   mods: [mod],
   server: "https://hyperspanner.example",
   request: async (method: string, path: string, body?: object) => {
-    requests.push(`${method} ${path}${path.startsWith("/api/mods") && body ? ` ${JSON.stringify(body)}` : ""}`);
+    requests.push(
+      `${method} ${path}${(method === "PATCH" || path.startsWith("/api/mods")) && body ? ` ${JSON.stringify(body)}` : ""}`,
+    );
     const machine = {
       id: "m1",
       name: "devbox",
@@ -23,6 +25,7 @@ const server = {
       connected: true,
       sameKey: false,
       unusedToken: false,
+      reachesOthers: false,
       update: null,
     };
     if (method === "POST") return { machine, token: "secret" };
@@ -66,6 +69,33 @@ test("a caller cannot write lines into the question, nor ask about what is not t
   await expect(all.removeMachine("m2")).rejects.toThrow("no such machine");
   await expect(all.removeApp("a1")).rejects.toThrow("no such app");
   expect(questions).toEqual([]);
+});
+
+test("only a yes lets a machine reach the others, and taking that back needs no question", async () => {
+  questions.length = 0;
+  requests = [];
+  const all = management(server, confirm);
+  const changes = () => requests.filter((r) => !r.startsWith("GET"));
+  for (const yes of [false, true]) {
+    const done = all.letReachOthers("m1", true);
+    await expect.poll(() => questions).toHaveLength(1);
+    expect(questions).toMatchObject([{ yes: "Allow", message: "Let “devbox” use all your other machines?" }]);
+    expect(questions.pop()?.detail).toContain("every program that runs as your user on “devbox”");
+    expect(changes()).toEqual([]);
+    answer(yes);
+    expect(await done).toBe(yes);
+  }
+  expect(changes()).toEqual(['PATCH /api/machines/m1 {"reachesOthers":true}']);
+
+  requests = [];
+  expect(await all.letReachOthers("m1", false)).toBe(true);
+  expect(requests).toEqual(['PATCH /api/machines/m1 {"reachesOthers":false}']);
+  // A mod can pass anything. What is not false asks too.
+  const odd = all.letReachOthers("m1", "false" as unknown as boolean);
+  await expect.poll(() => questions).toHaveLength(1);
+  answer(false);
+  expect(await odd).toBe(false);
+  await expect(all.letReachOthers("m2", true)).rejects.toThrow("no such machine");
 });
 
 test("without a server, nothing asks the person", async () => {

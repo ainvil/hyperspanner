@@ -104,7 +104,11 @@ type lines struct {
 
 func (a testApp) lines(machine string) *lines {
 	a.s.t.Helper()
-	l := &lines{a.s.t, a.mustReach(machine), make(chan string, 1000)}
+	return newLines(a.s.t, a.mustReach(machine))
+}
+
+func newLines(t *testing.T, conn *wire.Conn) *lines {
+	l := &lines{t, conn, make(chan string, 1000)}
 	go func() {
 		defer close(l.in)
 		for in := bufio.NewReader(l.conn); ; {

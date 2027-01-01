@@ -6,6 +6,7 @@ import {
   Code,
   type Hyperspanner,
   type JoinCommand,
+  letReachOthers,
   listApps,
   listMachines,
   type Machine,
@@ -116,6 +117,7 @@ function MachinesAndApps() {
                 offer={offer?.machine === machine.id ? offer : null}
                 onClose={() => setOffer(null)}
                 onRename={(name) => run(() => renameMachine(machine.id, name))}
+                onReachOthers={(allowed) => run(() => letReachOthers(machine.id, allowed))}
                 onNewCommand={() => run(async () => take(await newJoinCommand(machine.id)))}
                 onUpdate={() => run(() => updateMachine(machine.id))}
                 onRemove={() => run(() => removeMachine(machine.id))}
@@ -150,12 +152,14 @@ type RowProps = {
   offer: Offer | null;
   onClose(): void;
   onRename(name: string): Promise<boolean>;
+  onReachOthers(allowed: boolean): void;
   onNewCommand(): void;
   onUpdate(): void;
   onRemove(): void;
 };
 
-function MachineRow({ machine, offer, onClose, onRename, onNewCommand, onUpdate, onRemove }: RowProps) {
+function MachineRow(props: RowProps) {
+  const { machine, offer, onClose, onRename, onReachOthers, onNewCommand, onUpdate, onRemove } = props;
   const [name, setName] = useState<string | null>(null);
   const rename = async (e: FormEvent) => {
     e.preventDefault();
@@ -204,6 +208,10 @@ function MachineRow({ machine, offer, onClose, onRename, onNewCommand, onUpdate,
           clone as a machine of its own.
         </p>
       )}
+      <label className="machines-others">
+        <input type="checkbox" checked={machine.reachesOthers} onChange={(e) => onReachOthers(e.target.checked)} />
+        Its agents may use my other machines
+      </label>
       <div className="machines-buttons">
         <button type="button" onClick={() => setName(name === null ? machine.name : null)}>
           {name === null ? "Rename" : "Cancel"}

@@ -6,19 +6,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"slices"
 	"strconv"
 	"strings"
 )
 
-// toolConn is the connection of one tool call to the runner.
-// Each call has its own, so a call works again as soon as the runner does.
+// toolConn is a connection to a runner, for the tools and for what this runner asks that of another machine.
+// Each tool call has its own, so a call works again as soon as the runner does.
 type toolConn struct {
-	conn     net.Conn
+	conn     io.ReadWriteCloser
 	in       *bufio.Reader
-	stop     func() bool // ends the watch for the end of the call
+	stop     func() bool // ends the watch for the end of the call, if there is one
 	ids      int
+	own      string  // the ID of the machine of the agent on its server, if its runner knows that
+	machine  string  // the machine at the other end, or empty for the agent's own
 	sessions []entry // the list when the call began, oldest session first
 }
 
@@ -30,11 +33,13 @@ type toolRecord struct {
 		V        int             `json:"v"`
 		ID       string          `json:"id"`
 		OK       bool            `json:"ok"`
+		Unsure   bool            `json:"unsure"`
 		Data     json.RawMessage `json:"data"`
 		Error    string          `json:"error"`
 		Reason   string          `json:"reason"`
 		Session  string          `json:"session"`
 		Sessions []entry         `json:"sessions"`
+		Server   serverState     `json:"server"`
 		Host     struct {
 			StartedAt int64 `json:"startedAt"`
 		} `json:"host"`
@@ -54,32 +59,79 @@ type snapshot struct {
 	HasOlder bool   `json:"hasOlder"`
 }
 
-// reach connects to the runner. Its error is for the agent.
+func newToolConn(conn io.ReadWriteCloser) *toolConn {
+	return &toolConn{conn: conn, in: bufio.NewReader(conn)}
+}
+
+var errOtherVersion = errors.New("the runner of the other machine has another version: one of the two has yet to update itself")
+
+// greet takes in the records with which a runner begins.
+func (c *toolConn) greet() error {
+	welcome, err := c.next("", "welcome")
+	if err != nil {
+		return err
+	}
+	if welcome.Rec.V != ProtocolVersion {
+		return errOtherVersion
+	}
+	list, err := c.next("", "sessions")
+	c.own, c.sessions = welcome.Rec.Server.Machine, list.Rec.Sessions
+	return err
+}
+
+// reach connects to the runner of the agent's machine. Its error is for the agent.
+// The connection also ends with the call.
 func (t *tools) reach(ctx context.Context) (*toolConn, error) {
 	conn, err := net.Dial("unix", socketPath(t.stateDir))
 	if err != nil {
 		return nil, fmt.Errorf("could not reach the runner of this machine, which may be starting again: %w. Try again in a few seconds", err)
 	}
-	c := &toolConn{conn: conn, in: bufio.NewReader(conn)}
+	c := newToolConn(conn)
 	c.stop = context.AfterFunc(ctx, func() { conn.Close() })
-	welcome, err := c.next("", "welcome")
-	if err == nil && welcome.Rec.V != ProtocolVersion {
-		err = refusal("the runner was updated, and does not know these tools any more. The person has to close this session and open it again")
-	}
-	var list toolRecord
-	if err == nil {
-		list, err = c.next("", "sessions")
-	}
-	if err != nil {
+	if err := c.greet(); err != nil {
 		c.close()
+		if err == errOtherVersion {
+			err = refusal("the runner was updated, and does not know these tools any more. The person has to close this session and open it again")
+		}
 		return nil, err
 	}
-	c.sessions = list.Rec.Sessions
 	return c, nil
 }
 
+// reachMachine connects to the runner of a machine, which is the agent's own if it is empty.
+func (t *tools) reachMachine(ctx context.Context, machine string) (*toolConn, error) {
+	c, err := t.reach(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if machine = c.other(machine); machine == "" {
+		return c, nil
+	}
+	_, err = c.ask(map[string]any{"op": "connect_machine", "machine": machine})
+	if err == nil {
+		err = c.greet()
+	}
+	if err != nil {
+		c.close()
+		// Not a refusal of the call itself, which may be a repeat of one that was not refused.
+		return nil, fmt.Errorf("could not reach the machine %s: %s", machine, err)
+	}
+	c.machine = machine
+	return c, nil
+}
+
+// other returns the machine as the runner's requests name it: the agent's own one is empty.
+func (c *toolConn) other(machine string) string {
+	if machine == c.own {
+		return ""
+	}
+	return machine
+}
+
 func (c *toolConn) close() {
-	c.stop()
+	if c.stop != nil {
+		c.stop()
+	}
 	c.conn.Close()
 }
 
@@ -127,14 +179,8 @@ func (c *toolConn) ask(req map[string]any) (json.RawMessage, error) {
 
 // request does the same with the host of a session that the call is attached to, or with the runner if session is empty.
 func (c *toolConn) request(session string, req map[string]any) (json.RawMessage, error) {
-	c.ids++
-	id := strconv.Itoa(c.ids)
-	req["t"], req["id"] = "req", id
-	env := map[string]any{"rec": req}
-	if session != "" {
-		env["session"] = session
-	}
-	if err := c.send(env); err != nil {
+	id, err := c.sendRequest(session, req)
+	if err != nil {
 		return nil, err
 	}
 	for {
@@ -145,11 +191,25 @@ func (c *toolConn) request(session string, req map[string]any) (json.RawMessage,
 		if r.Rec.ID != id {
 			continue
 		}
+		if r.Rec.Unsure {
+			return nil, errors.New(r.Rec.Error)
+		}
 		if !r.Rec.OK {
 			return nil, refusal(r.Rec.Error)
 		}
 		return r.Rec.Data, nil
 	}
+}
+
+func (c *toolConn) sendRequest(session string, req map[string]any) (id string, err error) {
+	c.ids++
+	id = strconv.Itoa(c.ids)
+	req["t"], req["id"] = "req", id
+	env := map[string]any{"rec": req}
+	if session != "" {
+		env["session"] = session
+	}
+	return id, c.send(env)
 }
 
 // session returns a session of the list.
