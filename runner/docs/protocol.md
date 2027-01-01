@@ -222,6 +222,40 @@ The request `{"op":"await_message","session":"…","message":"…","questions":1
   If the session was removed more than a minute ago, or the runner started since then, the `end` is null and the `session` is `removed`: the runner does not know the message any more.
 - As long as the session is open, the runner also waits for a message that the host has not got yet.
 
+## The command `mcp`
+
+An agent gets the operations above as tools, from the MCP server `hyperspanner-runner mcp --session <id> --state-dir <dir>`.
+The session is the agent's own, and is the `by` of all that the server asks the runner for.
+The server speaks MCP over its input and output, and ends when its input ends.
+The runner gives each chat host the path of the runner's program, and the host's extension `host/extension/hyperspanner-mcp.ts` hands the server to pi, which shows the tools as `mcp__hyperspanner__<tool>`.
+A server with the name `hyperspanner` in the person's `mcp.json` takes its place.
+
+| Tool            | Arguments                                          | What it asks for                                                             |
+| --------------- | -------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `list_machines` |                                                    | Whether the runner answers. It lists only the agent's own machine            |
+| `list_sessions` |                                                    | The record `sessions`, open sessions first                                   |
+| `read_session`  | `session`, `before?`                               | `attach`, and the host's `snapshot` and `history`                            |
+| `start_session` | `folder`, `message`, `title?`, `model?`, `report?` | `start`, the host's `models`, `set_model` and `set_name`, and `send_message` |
+| `send_message`  | `session`, `message`, `after_run?`, `report?`      | `send_message`, with the mode `followUp` for `after_run`                     |
+| `stop_run`      | `session`                                          | `stop_run`                                                                   |
+| `close_session` | `session`                                          | `close`                                                                      |
+
+- **Only what an agent started:** the tools `stop_run` and `close_session` refuse a session whose `startedBy` is null.
+  This protects against mistakes, and not against an attack: the runner does the operations for everybody.
+- **The agent's own session:** these two and `send_message` refuse it.
+- **A long list:** if `list_sessions` would have more than 20 KB, it leaves out the oldest closed sessions, and says how many.
+- **The new session's ID:** the answer of `start_session` is a JSON object, `{"session":"<id>","note":"…"}`, so that a card can read the ID from it.
+  The `note` is for the agent.
+- **A start that fails:** if the model is unknown or the message is refused, the server removes the new session again.
+- **Repeats:** if the connection to the runner ends before the answer, the tool answers with an error that asks the agent to call it again.
+  The server makes up the IDs of a new session and of a message, and keeps them after such an error.
+  The next call of the tool with the same arguments uses them again, so nothing is done twice.
+  The IDs are lost if the server itself ends.
+- **No runner:** the tools stay, and answer with an error until the runner is back.
+- **The text of `read_session`** has at most 20 KB, newest last, and leaves out what the agent thinks and the output of tools.
+  If there is earlier text, the answer names the place for `before`, which can be in the middle of a long message.
+  The place is valid until the session's host ends.
+
 ## Files in the state folder
 
 The runner writes `sessions/<id>.json` with the session's ID, its folder, whether it is open, the saved session that it began with, and the session that started it.

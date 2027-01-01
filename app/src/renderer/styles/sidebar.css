@@ -50,8 +50,9 @@
   background: color-mix(in srgb, var(--canvas) 50%, transparent);
 }
 
-.session[aria-current] {
+.sessions li:has(.session[aria-current]) {
   background: var(--canvas);
+  border-radius: 5px;
 }
 
 .session-title {
@@ -76,6 +77,38 @@
 
 .session[data-asks] .session-status {
   color: var(--amber);
+}
+
+/* A session that another one started names it, in the list and in the header of the chat. */
+.started-by {
+  display: block;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--quiet);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sessions .started-by {
+  padding: 0 10px 7px 16px;
+}
+
+.session-link {
+  padding: 0;
+  font: inherit;
+  color: var(--petrol);
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 3px;
+}
+
+.session-link:hover {
+  text-decoration: underline;
+}
+
+.session-link-missing {
+  color: var(--quiet);
 }
 
 /* Each machine that the app is not connected to, below the sessions. */

@@ -23,12 +23,18 @@ jobs:
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            host/tests/real-pi/package-lock.json
 
       - name: Install the chat host's packages
         run: npm ci --ignore-scripts
 
       - name: Install R for the example of a setup script
         run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends r-base-core
+
+      - name: Install the real Pi for the runner's test of its tools
+        run: npm ci --ignore-scripts --prefix host/tests/real-pi
 
       - name: Format
         run: test -z "$(gofmt -l . | tee /dev/stderr)"
@@ -41,6 +47,8 @@ jobs:
 
       - name: Test
         run: go test ./... -count=1
+        env:
+          PI_BIN: ${{ github.workspace }}/host/tests/real-pi/node_modules/.bin/pi
 
   app:
     runs-on: ubuntu-latest

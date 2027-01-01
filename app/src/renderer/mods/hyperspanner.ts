@@ -7,6 +7,7 @@ export { Markdown } from "../components/Markdown.tsx";
 export { Output, useFullOutput } from "../components/Output.tsx";
 export { togglePanel } from "../panel/layout.ts";
 export { openPicker } from "../session/pickers.ts";
+export { SessionLink } from "../sessions/SessionLink.tsx";
 export type * from "./api.ts";
 export {
   addMachine,

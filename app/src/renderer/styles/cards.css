@@ -27,11 +27,26 @@
   background: var(--red);
 }
 
-.card-head {
+.card-top {
   display: flex;
   gap: 0.6em;
   align-items: baseline;
-  width: 100%;
+}
+
+.card-aside {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-head {
+  display: flex;
+  flex: auto;
+  gap: 0.6em;
+  align-items: baseline;
+  min-width: 0;
   padding: 3px 0;
   font: inherit;
   color: var(--quiet);
@@ -39,6 +54,10 @@
   background: none;
   border: 0;
   border-radius: 4px;
+}
+
+.card-head:not(:last-child) {
+  flex: initial; /* the link stands next to the title */
 }
 
 .card-subject {

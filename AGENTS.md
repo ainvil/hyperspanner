@@ -8,6 +8,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It makes the Git worktrees of a session (`worktree.go`), and runs the person's scripts for them (`script.go`), as [`runner/docs/scripts.md`](runner/docs/scripts.md) says.
   Tests run the examples of these scripts in `runner/docs/examples/`.
   It also builds the mods whose folders are linked on its machine, and sends the builds to the server (`mods.go`).
+  Its command `mcp` is the MCP server that gives an agent the tools to manage other sessions (`mcp.go`).
 - [`host/`](host/) holds the chat host, in TypeScript, which Node runs without a build.
   A chat host runs one agent (`pi --mode rpc`) for one chat, and its clients talk to it over a Unix socket, as [`host/docs/protocol.md`](host/docs/protocol.md) says.
 - [`app/`](app/) holds the app, in TypeScript with Electron and React.
@@ -54,9 +55,13 @@ xvfb-run -a npm run e2e                # builds the app, and drives it with Play
 ```
 
 The tests of `runner/` start the runner and the chat hosts through the systemd user manager, so they need Linux with one.
-The test of the examples for scripts skips a language that the machine lacks, except in CI.
 So do the Playwright tests in `app/tests/e2e/`, which also build the runner and the server.
 Like the tests of `server/`, they need Docker and use the fake login provider.
+
+The test of the examples for scripts skips a language that the machine lacks, except in CI.
+
+One test of `runner/` also needs the real Pi, whose program the variable `PI_BIN` names, and skips without it.
+The tests of `host/` below show how to install it.
 
 The tests of `server/` need Docker, in which they start a PostgreSQL.
 They sign in through [`server/tests/fake-login/`](server/tests/fake-login/main.go), a login provider that believes everybody.

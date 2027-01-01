@@ -80,7 +80,7 @@ func (r *Runner) startWorktreeCreation(id string) (ctx context.Context, done fun
 		return nil, nil, errNoSession
 	}
 	if !s.Open {
-		return nil, nil, errors.New("this session is closed")
+		return nil, nil, errClosed
 	}
 	ctx, cancel := context.WithCancelCause(context.Background())
 	m := &worktreeCreation{cancel, make(chan struct{})}

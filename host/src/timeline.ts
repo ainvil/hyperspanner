@@ -27,7 +27,8 @@ export type ToolDetail =
   | { type: "edit"; path: string; diff: string | null }
   | { type: "write"; path: string; bytes?: number; content?: string }
   | { type: "search"; tool: string; query?: string; path?: string }
-  | { type: "generic"; server?: string; tool: string }
+  /** `session`: the one that a call of our own MCP server names, or has started. */
+  | { type: "generic"; server?: string; tool: string; session?: SessionRef }
   | { type: "question"; question: string; answer: string | null };
 
 /**

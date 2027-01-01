@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { MAX_RECORD_BYTES } from "../../../host/src/framing.ts";
 import { PIECE_BYTES } from "../../../host/src/imagelimits.ts";
+import type { SessionRef } from "../../../host/src/sender.ts";
 import { PROTOCOL_VERSION as HOST_VERSION } from "../../../host/src/version.ts";
 import type {
   Api,
@@ -40,13 +41,14 @@ export const namesMachine = (session: string) => session.includes("/");
 class ConnectionLost extends Error {}
 
 type Answer = { ok: boolean; data?: unknown; error?: string };
+type RunnerSession = Omit<Session, "machine" | "startedBy"> & { startedBy?: SessionRef | null };
 type RunnerRecord =
   | { t: "welcome"; v: number }
-  | { t: "sessions"; sessions: Omit<Session, "machine">[] }
+  | { t: "sessions"; sessions: RunnerSession[] }
   | ({ t: "res"; id: string } & Answer)
   | { t: "detached"; session: string };
 type Request = { rec: object; repeat: boolean; answer: (a: Answer) => void };
-type HostRequest = { session: string; rec: object; resolve(data: unknown): void; reject(e: Error): void };
+type HostRequest = { session: string; rec: { op: string }; resolve(data: unknown): void; reject(e: Error): void };
 
 /**
  * Where a session's connection to its host stands. The app waits for each answer before it asks for the next change,
@@ -123,6 +125,21 @@ export class Client {
 
   owns(session: string): boolean {
     return session.startsWith(`${this.machine}/`);
+  }
+
+  /** The ID in the app of a session that this machine names. An empty `machine` is this one. */
+  private idOf({ machine, session }: SessionRef): string {
+    return appSessionId(machine || this.machine, session);
+  }
+
+  /** Gives the sessions that a host's items name their IDs in the app. */
+  private nameSessions(items: Record<string, unknown>[]): void {
+    for (const item of items)
+      for (const [of, key] of [
+        [item, "fromSession"],
+        [item.detail, "session"],
+      ] as [Record<string, unknown> | undefined, string][])
+        if (of?.[key]) of[key] = this.idOf(of[key] as SessionRef);
   }
 
   private runnerSessionId(session: string): string {
@@ -216,6 +233,7 @@ export class Client {
           ...s,
           id: appSessionId(this.machine, s.id),
           machine: this.machine,
+          startedBy: s.startedBy && this.idOf(s.startedBy),
         }));
         this.shared.sessionsChanged();
         // Another host may speak the app's version.
@@ -325,8 +343,10 @@ export class Client {
       if (!request) {
         this.shared.outbox.answered(rec.id, rec);
         void this.deliver(session); // the next message may have waited for this one
-      } else if (rec.ok) request.resolve(rec.data);
-      else request.reject(new Error(rec.error));
+      } else if (rec.ok) {
+        if (request.rec.op === "history") this.nameSessions((rec.data as { items: Record<string, unknown>[] }).items);
+        request.resolve(rec.data);
+      } else request.reject(new Error(rec.error));
       this.settle();
       return;
     }
@@ -337,6 +357,8 @@ export class Client {
     // The other program that has the session open can be another of the machine's sessions.
     const conflict = rec.t === "snapshot" || rec.t === "patch" ? rec.state.conflict : null;
     if (conflict?.chat) conflict.chat = appSessionId(this.machine, conflict.chat);
+    if (rec.t === "snapshot") this.nameSessions(rec.items);
+    if (rec.t === "patch") this.nameSessions(rec.upsert);
     this.shared.emit({ type: "host", session, rec });
     if (rec.t !== "welcome") return;
     this.attachments.set(session, "live");
