@@ -30,6 +30,17 @@
   color: var(--quiet);
 }
 
+.machines-others {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.machines-others input {
+  flex: none;
+}
+
 .machines-warning {
   color: var(--amber);
 }

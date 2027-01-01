@@ -11,6 +11,7 @@ export { SessionLink } from "../sessions/SessionLink.tsx";
 export type * from "./api.ts";
 export {
   addMachine,
+  letReachOthers,
   listApps,
   listMachines,
   newJoinCommand,

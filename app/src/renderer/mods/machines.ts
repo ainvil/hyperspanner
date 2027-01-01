@@ -17,6 +17,14 @@ export function renameMachine(machine: string, name: string): Promise<void> {
 }
 
 /**
+ * Lets the agents of a machine manage the sessions on the person's other machines, or no longer. Before it lets them, it
+ * asks the person in a dialog of the system. Returns false after a no.
+ */
+export function letReachOthers(machine: string, allowed: boolean): Promise<boolean> {
+  return fromHere(() => window.hyperspanner.letReachOthers(machine, allowed));
+}
+
+/**
  * For a machine that was set up anew. Asks the person in a dialog of the system, and returns null after a no.
  * The machine's runner stays connected until another one joins with the new token.
  */
