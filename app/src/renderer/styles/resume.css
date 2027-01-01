@@ -36,8 +36,15 @@
   justify-self: end;
 }
 
-.archived-session .error {
+.archived-note {
   grid-column: 1 / -1;
+  color: var(--amber);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.archived-note[data-level="error"] {
+  color: var(--red);
 }
 
 .archived-problem {

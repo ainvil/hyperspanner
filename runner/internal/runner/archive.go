@@ -649,7 +649,7 @@ func (r *Runner) bringBackWorktrees(id string) (warnings []string, err error) {
 				warnings = append(warnings, warning)
 			}
 			if err != nil && !errors.Is(err, errGone) { // such as without a network
-				warnings = append(warnings, "Restore the session again to get this worktree back.")
+				warnings = append(warnings, "The runner tries again to make this worktree when the session is closed and then opened.")
 				later = true
 				continue
 			}

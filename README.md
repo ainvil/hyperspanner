@@ -63,7 +63,7 @@ It is off for each new machine, and again after another “New command…” of 
 Before an agent first changes a repo, it gets a Git worktree of its own, on a branch of its own.
 So two sessions can change the same repo at the same time, and your main checkout stays as it is.
 The header of a session names its worktrees with their branches.
-They are in the folder `.sessions/` beside the repo.
+They are in a folder `.sessions/` beside the first repo that the session changed.
 
 If the agent tries to edit a file in a main checkout, a guard refuses the edit.
 To turn it off for one session, choose “Guard the main checkouts” in the session's menu (⋯).
@@ -79,7 +79,7 @@ Archiving deletes them without a question, so copy those that you need before.
 “Archived sessions”, below the list of sessions, has the archived ones of all machines.
 “Restore” brings back the chat and the worktrees with what was committed, and opens the session.
 If a worktree could not be made again, the app says why.
-To try again, close the session and open it.
+If the reason has passed, such as a missing network, close the session and open it to try again.
 
 You can add four scripts of your own, for example to install the packages for each worktree, or to keep the archived chats in a bucket.
 All four are optional:

@@ -44,7 +44,7 @@ type listedWorktree struct {
 func (s session) listedWorktrees() []listedWorktree {
 	list := []listedWorktree{}
 	for _, w := range s.Worktrees {
-		if branch, err := branchNow(w.Path); err == nil && w.Made {
+		if branch, err := w.branchNow(); err == nil && w.Made {
 			list = append(list, listedWorktree{w.Checkout, w.Path, branch})
 		}
 	}
@@ -52,14 +52,14 @@ func (s session) listedWorktrees() []listedWorktree {
 }
 
 // branchNow reads Git's own files, since the list is made anew each second, which is too often to run git.
-func branchNow(worktree string) (string, error) {
-	b, err := os.ReadFile(filepath.Join(worktree, ".git"))
+func (w worktree) branchNow() (string, error) {
+	b, err := os.ReadFile(filepath.Join(w.Path, ".git"))
 	if err != nil {
 		return "", err
 	}
 	folder := strings.TrimSpace(strings.TrimPrefix(string(b), "gitdir: "))
 	if !filepath.IsAbs(folder) { // with Git's setting worktree.useRelativePaths
-		folder = filepath.Join(worktree, folder)
+		folder = filepath.Join(w.Path, folder)
 	}
 	head, err := os.ReadFile(filepath.Join(folder, "HEAD"))
 	if err != nil {
@@ -68,6 +68,9 @@ func branchNow(worktree string) (string, error) {
 	branch, ok := strings.CutPrefix(strings.TrimSpace(string(head)), "ref: refs/heads/")
 	if !ok { // a commit
 		return "", nil
+	}
+	if branch == ".invalid" { // the repo has Git's format reftable, which keeps the branch elsewhere
+		return w.Branch, nil
 	}
 	return branch, nil
 }

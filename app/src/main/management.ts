@@ -48,22 +48,23 @@ const oneLine = (text: string, length = 100) => {
   return line.length > length ? `${line.slice(0, length)}…` : line;
 };
 
-/** How many worktrees, and how many changes and commits of each, a dialog names, so that its buttons stay on the screen. */
-const MAX_NAMED = 5;
+/** How many worktrees and warnings a dialog names, so that its buttons stay on the screen. */
+const MAX_NAMED = 3;
 
 /** The first ones, and how many more there are. The runner ends a long list with a text such as "and 7 more" itself. */
-function firstOnes(all: string[]): string[] {
+function firstOnes(all: string[], max: number): string[] {
   const uncounted = Number(/^and (\d+) more$/.exec(all.at(-1) ?? "")?.[1] ?? 0);
   const count = uncounted ? all.length - 1 + uncounted : all.length;
-  const named = all.slice(0, Math.min(MAX_NAMED, count)).map((text) => `  ${oneLine(text)}`);
+  const named = all.slice(0, Math.min(max, count)).map((text) => `  ${oneLine(text)}`);
   return count > named.length ? [...named, `  and ${count - named.length} more`] : named;
 }
 
-function lostWork({ path, changes, commits, problem }: LostWork): string {
+/** `max`: how many changes and commits it names. */
+function lostWork({ path, changes, commits, problem }: LostWork, max: number): string {
   const lines = [oneLine(path, 300)];
   if (problem) lines.push(`It could not be checked: ${oneLine(problem, 300)}`);
-  if (changes.length) lines.push("Not committed:", ...firstOnes(changes));
-  if (commits.length) lines.push("Commits that no remote has:", ...firstOnes(commits));
+  if (changes.length) lines.push("Not committed:", ...firstOnes(changes, max));
+  if (commits.length) lines.push("Commits that no remote has:", ...firstOnes(commits, max));
   return lines.join("\n");
 }
 
@@ -138,22 +139,26 @@ export function management(
     while (answer.lost) {
       const { lost, warnings } = answer;
       const more = lost.length > MAX_NAMED ? [`There is such work in ${lost.length - MAX_NAMED} more worktrees.`] : [];
-      const yes = await ask({
+      // The runner looks again after it has ended the host, and can have closed the session before it refused.
+      const closed = session.running && !sessions.session(id)?.open;
+      const question = {
         yes: "Archive and lose it",
         message: `Archive “${oneLine(session.title ?? "New session")}” and lose work?`,
         detail: [
-          "Archiving deletes the session's worktrees. This work is nowhere else:",
-          ...lost.slice(0, MAX_NAMED).map(lostWork),
+          "Archiving deletes the session's worktrees, with all changes that are not committed. Commits stay only on this machine, and only if they are on a branch.",
+          ...lost.slice(0, MAX_NAMED).map((work) => lostWork(work, lost.length > 1 ? 3 : 10)),
           ...more,
-          ...warnings.map((w) => oneLine(w, 300)),
+          ...warnings.slice(0, MAX_NAMED).map((w) => oneLine(w, 300)),
           "What the agent does until then is lost too. So are the files that Git ignores, and those in the session's folder “scratch”.",
         ].join("\n\n"),
-      });
-      if (!yes) {
-        // The runner looks again after it has ended the host, and has then closed the session.
-        if (session.running) await sessions.sessionOp("open", id);
-        return null;
+      };
+      let yes = false;
+      try {
+        yes = await ask(question);
+      } finally {
+        if (!yes && closed) await sessions.sessionOp("open", id); // also if another question is open
       }
+      if (!yes) return null;
       answer = await sessions.archive(id, true);
     }
     return answer.warnings;

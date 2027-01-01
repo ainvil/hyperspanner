@@ -235,6 +235,9 @@ func TestListedWorktrees(t *testing.T) {
 	lists("somebody deleted one", listedWorktree{repo, first, "b3"})
 	a.must("close", "one")
 	lists("the session is closed", listedWorktree{repo, first, "b3"})
+	// What Git writes there with the format reftable.
+	write(t, filepath.Join(repo, ".git/worktrees/x/HEAD"), "ref: refs/heads/.invalid\n")
+	lists("the branch is not known", listedWorktree{repo, first, "b1"})
 }
 
 func TestWorktreeFolders(t *testing.T) {

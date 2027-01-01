@@ -85,7 +85,7 @@ function ArchivedRow({ session, onRestore }: { session: ArchivedSession; onResto
       </span>
       <span className="saved-time">{savedTime(Date.parse(session.archived))}</span>
       {note && (
-        <p className="error" role="alert">
+        <p className="archived-note" data-level={note.level} role="alert">
           {note.text}
         </p>
       )}

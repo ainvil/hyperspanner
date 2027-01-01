@@ -216,8 +216,8 @@ export async function openSession(session: string, before: string[] = []): Promi
 type Named = Pick<Session, "id" | "title">;
 
 /** `what`: what did not work. The whole error stays at the session, since it can have the output of a script. */
-function keepError({ id, title }: Named, what: string, e: unknown): void {
-  setNote(id, { level: "error", text: e instanceof Error ? e.message : String(e) });
+function keepError({ id, title }: Named, what: string, e: unknown, warnings: string[] = []): void {
+  setNote(id, { level: "error", text: [e instanceof Error ? e.message : String(e), ...warnings].join("\n\n") });
   toast("error", `“${title ?? "New session"}” ${what}.`);
 }
 
@@ -227,7 +227,12 @@ export async function archiveSession(session: Named): Promise<void> {
   setNote(id);
   try {
     const warnings = await whileBusy(id, "archiving", () => window.hyperspanner.archiveSession(id));
-    for (const warning of warnings ?? []) toast("warning", warning);
+    if (!warnings?.length) return;
+    setNote(id, { level: "warning", text: warnings.join("\n\n") }); // it shows in the list of archived sessions
+    toast(
+      "warning",
+      `“${session.title ?? "New session"}” is archived, with a warning in the list of archived sessions.`,
+    );
   } catch (e) {
     keepError(session, "is not archived", e);
   }
@@ -238,18 +243,16 @@ export async function restoreSession(session: Named, wanted: () => boolean): Pro
   const { id } = session;
   if (state.get().busy[id]) return;
   setNote(id);
-  let restored = false;
+  let warnings: string[] | null = null;
   try {
     await whileBusy(id, "restoring", async () => {
-      const warnings = await window.hyperspanner.sessionOp("restore", id);
-      restored = true;
-      if (warnings.length) setNote(id, { level: "warning", text: warnings.join("\n\n") });
+      warnings = await window.hyperspanner.sessionOp("restore", id);
       if (wanted()) select(id);
       else toast("info", `“${session.title ?? "New session"}” is back in the list.`);
       await openSession(id, warnings);
     });
   } catch (e) {
-    keepError(session, restored ? "is back in the list, but did not open" : "is not restored", e);
+    keepError(session, warnings ? "is back in the list, but did not open" : "is not restored", e, warnings ?? []);
   }
 }
 

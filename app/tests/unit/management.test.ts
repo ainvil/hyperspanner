@@ -162,10 +162,10 @@ test("each change of the mods asks the person first, and names the folder and th
 
 /** A machine with one session, whose runner gives these answers in turn. */
 function oneSession(...answers: (Archiving | Error)[]) {
+  const session = { id: "m1/s", title: "Fix\nit\u202e", running: true, open: true } as unknown as Session;
   const asked: string[] = [];
   const sessions = {
-    session: (id: string) =>
-      id === "m1/s" ? ({ id, title: "Fix\nit\u202e", running: true } as unknown as Session) : undefined,
+    session: (id: string) => (id === session.id ? { ...session } : undefined),
     archive: async (id: string, lose: boolean) => {
       asked.push(`archive ${id} ${lose}`);
       const next = answers.shift();
@@ -178,10 +178,10 @@ function oneSession(...answers: (Archiving | Error)[]) {
     },
   };
   questions.length = 0;
-  return { asked, all: management(null, confirm, sessions) };
+  return { asked, session, all: management(null, confirm, sessions) };
 }
 
-const changes = ["?? a.ts", "?? b.ts", " M c.ts", " M d.ts", " M e.ts", " M f\u202e.ts", "and 7 more"];
+const changes = [..."abcdefghijk"].map((name) => ` M ${name}\u202e.ts`).concat("and 7 more");
 const refused: Archiving = {
   lost: [{ path: "/w/x", changes, commits: ["1a2b3c4 Fix y"], problem: "" }],
   warnings: ["The remote did not answer."],
@@ -202,14 +202,14 @@ test("before archiving loses work, the person sees it and says yes", async () =>
   await expect.poll(() => questions).toHaveLength(1);
   const [question] = questions;
   expect(question?.message).toBe("Archive “Fix it” and lose work?");
+  const named = [..."abcdefghij"].map((name) => `  M ${name} .ts\n`).join("");
   expect(question?.detail).toContain(
-    "/w/x\nNot committed:\n  ?? a.ts\n  ?? b.ts\n  M c.ts\n  M d.ts\n  M e.ts\n  and 8 more\nCommits that no remote has:\n  1a2b3c4 Fix y\n",
+    `/w/x\nNot committed:\n${named}  and 8 more\nCommits that no remote has:\n  1a2b3c4 Fix y\n`,
   );
   expect(question?.detail).toContain("The remote did not answer.");
   answer(false);
   expect(await first).toBe(null);
-  // The runner can have closed the session before it refused.
-  expect(no.asked).toEqual(["archive m1/s false", "open m1/s"]);
+  expect(no.asked).toEqual(["archive m1/s false"]);
 
   // The first yes did not arrive, and the runner refuses once more.
   const yes = oneSession(refused, refused, { warnings: [] });
@@ -220,4 +220,22 @@ test("before archiving loses work, the person sees it and says yes", async () =>
   }
   expect(await second).toEqual([]);
   expect(yes.asked).toEqual(["archive m1/s false", "archive m1/s true", "archive m1/s true"]);
+});
+
+test("after a no, a session that the runner has closed before it refused goes on", async () => {
+  const { asked, session, all } = oneSession(refused, refused);
+  const closing = async () => {
+    const answered = all.archiveSession("m1/s");
+    session.open = false;
+    return answered;
+  };
+  const first = closing();
+  await expect.poll(() => questions).toHaveLength(1);
+  session.open = true;
+  // Another question is open, so this one cannot be asked.
+  await expect(closing()).rejects.toThrow("already asking");
+  expect(asked.at(-1)).toBe("open m1/s");
+  answer(false);
+  expect(await first).toBe(null);
+  expect(asked).toEqual(["archive m1/s false", "archive m1/s false", "open m1/s", "open m1/s"]);
 });
