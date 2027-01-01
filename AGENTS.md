@@ -16,7 +16,11 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
 - [`install/`](install/) holds what builds, installs and updates the other three.
   Its `install.sh` runs on the Mac, and starts `hyperspanner-runner install` on the machine with the runner.
   Each push to `main` that passes CI replaces the pre-release `rolling`, from which `install.sh` downloads.
-- The server gets a folder of its own once its first code lands.
+- [`server/`](server/) holds the server, in Go, with its data in PostgreSQL.
+  It signs in people and their apps, and holds the control connection of each app, as [`server/docs/protocol.md`](server/docs/protocol.md) says.
+  Its addresses are in `routes` in `internal/server/server.go`, and a test calls each of them without a token.
+  A change to the tables is a new file in `internal/server/schema/`: never change one that is on `main`.
+  The app and the runner do not use the server yet.
 
 ## Checks
 
@@ -41,6 +45,9 @@ xvfb-run -a npm run e2e                # builds the app, and drives it with Play
 The tests of `runner/` start the runner and the chat hosts through the systemd user manager, so they need Linux with one.
 So do the Playwright tests in `app/tests/e2e/`, which also build the runner.
 
+The tests of `server/` need Docker, in which they start a PostgreSQL.
+They sign in through [`server/tests/fake-login/`](server/tests/fake-login/main.go), a login provider that believes everybody.
+
 The test of the installer needs Docker, since it installs the runner and the host in a container, over SSH:
 
 ```sh
@@ -64,6 +71,8 @@ Never point one at `~/.local/state` or `~/.pi`: chats that the user has open liv
 
 ## Rules
 
-- **Listen on 127.0.0.1 or a Unix socket only,** until the server has a login. Anyone who reaches it could run commands on every machine.
+- **The runner and the chat host listen on 127.0.0.1 or a Unix socket only.** Anyone who reaches one could run commands on its machine.
+  The server may listen elsewhere, since it asks for a token. Without one, it gives out nothing but the login, a health check and the installers.
+- **Logs and the database do not hold a token, a code or a key.** The database holds only the SHA-256 of each.
 - **Our own features use the plugin interfaces.** Do not give the app, an adapter or a backend that ships with Hyperspanner a way in that a plugin lacks.
 - **Borrowed code keeps its notice.** Name the project, the file and the commit it comes from in `THIRD_PARTY.md`, and check the licence first.

@@ -1,7 +1,7 @@
 # Hyperspanner
 
 Hyperspanner is one place to manage coding projects, the machines they run on and the agent sessions that work on them.
-It is at its very start: so far, there are a runner that starts and lists sessions, a host that runs one chat with [Pi](https://pi.dev), and an app that shows them.
+It is at its very start: so far, there are a runner that starts and lists sessions, a host that runs one chat with [Pi](https://pi.dev), an app that shows the sessions and the chat, and the start of a server.
 
 The plan is the [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on this repo's wiki.
 
@@ -67,6 +67,38 @@ The folder is `~/Library/Application Support/Hyperspanner` on a Mac, and `~/.con
 The app cannot answer a question of `ssh`, so `ssh devbox` has to work without a password.
 
 While you change the window, use `npm run dev --workspace @hyperspanner/app`: it shows each saved change at once.
+
+## Run the server from the source
+
+The server will stand between the app and the runners.
+So far, it only signs in people and their apps, and neither the app nor the runner uses it yet.
+
+It needs a PostgreSQL, version 13 or newer, and a client at an OIDC login provider.
+At the provider, allow the redirect address `<public address>/login/callback`.
+Environment variables configure the server, and it does not start if one is missing:
+
+| Variable                          | What it holds                                                                                      |
+| --------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `HYPERSPANNER_LISTEN`             | The address and port to listen on, such as `127.0.0.1:8080`                                        |
+| `HYPERSPANNER_PUBLIC_URL`         | The server's address for browsers and apps. It starts with `https://`, except on your own computer |
+| `HYPERSPANNER_DATABASE_URL`       | The database, as in `postgres://user:password@host/name`                                           |
+| `HYPERSPANNER_OIDC_ISSUER`        | The issuer's address, exactly as the login provider writes it                                      |
+| `HYPERSPANNER_OIDC_CLIENT_ID`     | The ID of the client                                                                               |
+| `HYPERSPANNER_OIDC_CLIENT_SECRET` | The secret of the client                                                                           |
+| `HYPERSPANNER_OIDC_SCOPES`        | The scopes, separated by spaces, such as `openid`                                                  |
+| `HYPERSPANNER_ALLOWED_SUBS`       | The people who can sign in, by the provider's `sub`, separated by commas                           |
+
+```sh
+go build ./server/cmd/hyperspanner-server
+./hyperspanner-server
+```
+
+To learn your `sub`, start the server with an empty `HYPERSPANNER_ALLOWED_SUBS` and sign in: the page that refuses you shows it.
+The server speaks plain HTTP, so put something in front of it that adds TLS.
+Limit the rate of requests to `/login` there, since anybody can make the server ask the login provider.
+Run one server for each database.
+
+The [protocol of the server](server/docs/protocol.md) has its addresses and the steps of the sign-in.
 
 ## Change the app with a mod
 
