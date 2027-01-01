@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 
-npm run build --workspace @hyperspanner/app
+HYPERSPANNER_VERSION="$version" npm run build --workspace @hyperspanner/app
 # Vite has put the app's packages into its files, so the app needs no node_modules.
 mkdir "$stage/app"
 cp -R app/package.json app/out "$stage/app"

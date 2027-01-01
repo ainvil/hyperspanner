@@ -27,8 +27,13 @@ export type Session = {
  */
 export type Mod = { id: string; name: string; api: number; hash: string | null; error: string | null };
 
+/** The server has the app in another `version`, which the command installs. */
+export type AppUpdate = { version: string; command: string };
+
 export type Connection =
-  | { state: "connecting"; error: string | null } // `error`: why the last try failed
+  /** `error`: why the last try failed. */
+  | { state: "connecting"; error: string | null }
+  | { state: "updating" } // the machine's runner restarts for an update, and the app connects again
   | { state: "connected" }
   | { state: "no-server"; file: string; problem: string } // the settings file that has to name it, and what is wrong
   /** `signingIn`: the app waits for the browser. `problem`: why the last sign-in ended or did not work. */
@@ -61,6 +66,7 @@ export type MessageState = { state: "waiting" } | { state: "unknown" } | { state
  * A machine on the server. `created`: when the person added it, as an ISO time.
  * `sameKey`: the server has just refused a second runner with the key of this one, as after a VM was cloned.
  * `unusedToken`: a runner can still join with the token that the person got last.
+ * `update`: its runner updates itself to this version of the server, or could not, for the reason in `error`.
  */
 export type Machine = {
   id: string;
@@ -69,6 +75,7 @@ export type Machine = {
   connected: boolean;
   sameKey: boolean;
   unusedToken: boolean;
+  update: { version: string; error?: string } | null;
 };
 /** One of the person's signed-in apps. `used`: when it was connected last. `self`: it is this app. */
 export type SignedInApp = { id: string; name: string; created: string; used: string; self: boolean };
@@ -93,6 +100,8 @@ export type HostRecord =
 export type AppEvent =
   | { type: "connection"; connection: Connection }
   | { type: "sessions"; sessions: Session[] }
+  /** The command that installs the server's version of the app, or null if this is that version. */
+  | { type: "app-update"; update: AppUpdate | null }
   | { type: "mods"; mods: Mod[] }
   | { type: "messages"; messages: Message[] }
   | { type: "unreachable"; session: string; error: string }
@@ -136,6 +145,8 @@ export type Api = {
   renameMachine(machine: string, name: string): Promise<void>;
   /** Asks the person. The machine's runner stays connected until another one joins with the new token. */
   newJoinCommand(machine: string): Promise<JoinCommand | null>;
+  /** Has the machine's runner try an update again that has failed. */
+  updateMachine(machine: string): Promise<void>;
   /** Asks the person. */
   removeMachine(machine: string): Promise<boolean>;
   listApps(): Promise<SignedInApp[]>;

@@ -16,6 +16,7 @@ export {
   removeApp,
   removeMachine,
   renameMachine,
+  updateMachine,
 } from "./machines.ts";
 export {
   openSavedSessions,

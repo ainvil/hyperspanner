@@ -68,7 +68,8 @@ server/tests/image.sh test hyperspanner-server:test release
 
 CI also checks the example for Kubernetes against the schemas, as the job `image` in [`ci.yml`](.github/workflows/ci.yml) shows.
 
-The test of the runner's installer needs Docker, since it installs the runner and the host in containers, from a real server:
+The test of the runner's installer needs Docker, since it installs the runner and the host in containers, from a real server.
+It also tests how a runner updates itself (`runner/internal/runner/update.go`):
 
 ```sh
 npm run test:linux --workspace @hyperspanner/install
@@ -97,5 +98,6 @@ Never point one at `~/.local/state` or `~/.pi`: chats that the user has open liv
 - **The app's token stays in its main process.** It opens all machines of the person, so neither the window nor a mod may get it, also not in the text of an error.
 - **The main process asks before a change that a mod must not make alone,** such as adding or removing a machine (`management.ts`).
   It asks in a dialog of the system: mods can draw in the window, and call all that the window can.
+- **Every old runner can update itself to every later build.** The server's protocol lists [what must never change](server/docs/protocol.md#what-must-never-change) for that.
 - **Our own features use the plugin interfaces.** Do not give the app, an adapter or a backend that ships with Hyperspanner a way in that a plugin lacks.
 - **Borrowed code keeps its notice.** Name the project, the file and the commit it comes from in `THIRD_PARTY.md`, and check the licence first.

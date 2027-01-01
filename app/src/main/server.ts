@@ -4,7 +4,7 @@ import { writePrivate } from "./files.ts";
 import { type Link, type LinkEvents, RETRY_MS, recordFramer } from "./link.ts";
 import { appInstallCommand } from "./settings.ts";
 import { codeIn, SignIn } from "./signin.ts";
-import { ask, bearer, explain, holdOpen, Refused } from "./socket.ts";
+import { ask, bearer, explain, holdOpen, Refused, UPDATING } from "./socket.ts";
 
 /** `ProtocolVersion` in server/internal/server/control.go. */
 const SERVER_VERSION = 1;
@@ -21,6 +21,8 @@ type Options = {
   tokenFile: string;
   /** The app's name on the server. */
   name: string;
+  /** The app's own build, or `dev` for one from the source. */
+  version: string;
   openBrowser(address: string): Promise<void>;
 };
 
@@ -166,12 +168,20 @@ export class ServerLink implements Link {
             return;
           }
           works();
+          const { version } = this.options;
+          const differs = version !== "dev" && rec.version !== version;
+          this.events.appUpdate(
+            differs ? { version: String(rec.version), command: appInstallCommand(this.options.server) } : null,
+          );
           if (reaching) return;
           reaching = true;
           void this.keepTrying(signal, (works) => this.reachMachine(token, signal, works), failed);
         },
       });
-    const failed = (e: Error) => this.events.down({ state: "connecting", error: explain(e) });
+    const failed = (e: Error) => {
+      const updating = e instanceof Refused && e.code === UPDATING;
+      this.events.down(updating ? { state: "updating" } : { state: "connecting", error: explain(e) });
+    };
     // Once the app reaches for the machine, only that connection says whether the app is connected.
     void this.keepTrying(signal, control, (e) => {
       if (!reaching) failed(e);
@@ -234,7 +244,7 @@ export class ServerLink implements Link {
   }
 }
 
-function parse(text: string): { t?: unknown; v?: unknown } | null {
+function parse(text: string): { t?: unknown; v?: unknown; version?: unknown } | null {
   try {
     return JSON.parse(text);
   } catch {

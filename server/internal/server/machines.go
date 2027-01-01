@@ -23,11 +23,15 @@ const (
 	// sameKeyFor is how long an app sees that a runner was refused with refusedSameKey.
 	// That runner tries again once a minute, so the app sees it until the runner has given up.
 	sameKeyFor = 90 * time.Second
+	// updatingFor is how long a machine without a connection counts as updating.
+	// A new runner has a minute to reach the server, and then the old one starts again.
+	updatingFor = 2 * time.Minute
 )
 
 // The reasons for which the server ends one side of a joined connection after the other.
 var (
 	closeOther     = websocket.CloseError{Code: websocket.StatusGoingAway, Reason: "the other side has ended"}
+	closeUpdating  = websocket.CloseError{Code: websocket.StatusGoingAway, Reason: refusedUpdating.Code}
 	closeNoMachine = websocket.CloseError{Code: 4004, Reason: refusedNoMachine.Code}
 )
 
@@ -158,6 +162,18 @@ type runners struct {
 	open map[string]*runnerLink // by the machine's ID
 	// refused has the time at which a second runner with the machine's key was refused last.
 	refused map[string]time.Time
+	// updates has what each runner said last about its update, on its last connection.
+	updates map[string]runnerUpdate
+}
+
+type runnerUpdate struct {
+	Update
+	lost time.Time // the end of the runner's connection, or zero while it is open
+}
+
+// running says whether the runner updates itself now.
+func (u runnerUpdate) running() bool {
+	return u.Version != "" && u.Error == "" && (u.lost.IsZero() || time.Since(u.lost) < updatingFor)
 }
 
 // describe fills in what the database does not know.
@@ -167,6 +183,28 @@ func (rs *runners) describe(m *Machine) {
 	defer rs.mu.Unlock()
 	at, ok := rs.refused[m.ID]
 	m.SameKey = ok && time.Since(at) < sameKeyFor
+	if u := rs.updates[m.ID]; u.Error != "" || u.running() {
+		m.Update = &u.Update
+	}
+}
+
+// noteUpdate keeps what the runner at the end of c says about its update. An empty one means that it has said nothing yet.
+func (rs *runners) noteUpdate(machine string, c *runnerLink, update Update) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if rs.open[machine] != c {
+		return // another runner has taken its place
+	}
+	if rs.updates == nil {
+		rs.updates = map[string]runnerUpdate{}
+	}
+	rs.updates[machine] = runnerUpdate{Update: update}
+}
+
+func (rs *runners) updating(machine string) bool {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	return rs.updates[machine].running()
 }
 
 // forgetRefusal is for a machine that has a new key.
@@ -206,8 +244,13 @@ func (rs *runners) claim(machine string, c *runnerLink) error {
 func (rs *runners) leave(machine string, c *runnerLink) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
-	if rs.open[machine] == c {
-		delete(rs.open, machine)
+	if rs.open[machine] != c {
+		return
+	}
+	delete(rs.open, machine)
+	if u, ok := rs.updates[machine]; ok {
+		u.lost = time.Now()
+		rs.updates[machine] = u
 	}
 }
 
@@ -261,14 +304,64 @@ func (s *server) runnerControl(w http.ResponseWriter, r *http.Request, m Machine
 		l.end(websocket.CloseError{Code: websocket.StatusPolicyViolation, Reason: "the first record has to be the hello"})
 		return
 	}
-	if err := l.conn.WriteRecord(s.welcome()); err != nil {
+	// Forget what the last connection said. A runner says again if its update runs or has failed.
+	s.runners.noteUpdate(m.ID, c, Update{})
+	welcome := s.welcome()
+	if s.runnerSHA256 != "" {
+		welcome["sha256"] = s.runnerSHA256
+	}
+	if err := l.conn.WriteRecord(welcome); err != nil {
 		l.end(err)
 		return
 	}
 	close(c.ready)
 	slog.Info("machine connected", "machine", m.ID, "name", m.Name, "protocol", hello.V, "version", hello.Version)
-	l.ignoreRecords() // a runner sends no others yet
+	s.readRunner(c, m)
 	slog.Info("machine lost", "machine", m.ID, "name", m.Name, "why", context.Cause(l.ctx))
+}
+
+// readRunner takes up what the runner says, until its connection ends.
+func (s *server) readRunner(c *runnerLink, m Machine) {
+	for {
+		var q struct{ T, Version, Error string }
+		if err := c.conn.ReadRecord(context.Background(), &q); err != nil {
+			c.end(err)
+			return
+		}
+		if q.T != "update" {
+			continue
+		}
+		s.runners.noteUpdate(m.ID, c, Update{q.Version, q.Error})
+		if q.Error == "" {
+			slog.Info("machine updates itself", "machine", m.ID, "name", m.Name, "version", q.Version)
+		} else {
+			slog.Warn("machine could not update itself", "machine", m.ID, "name", m.Name, "version", q.Version, "error", q.Error)
+		}
+	}
+}
+
+// updateMachine has the runner try an update again that has failed.
+func (s *server) updateMachine(w http.ResponseWriter, r *http.Request, app App) {
+	m, err := s.store.machine(r.Context(), app.owner, r.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	c := s.runners.get(m.ID)
+	if c == nil || c.conn.WriteRecord(map[string]any{"t": "update"}) != nil {
+		fail(w, s.notConnected(m))
+		return
+	}
+	slog.Info("machine has to try its update again", "machine", m.ID, "name", m.Name, "by", app.ID)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// notConnected is the refusal for a machine whose runner is not there.
+func (s *server) notConnected(m Machine) error {
+	if s.runners.updating(m.ID) {
+		return refusedUpdating
+	}
+	return refusedNotConnected
 }
 
 // call is an app that waits for a machine's runner.
@@ -341,7 +434,7 @@ func (s *server) connectMachine(w http.ResponseWriter, r *http.Request, app App)
 	pass := func(to, from *wire.Conn) {
 		_, err := io.Copy(to, from) // with a buffer of 32 KiB
 		slog.Debug("nothing more to pass on", "app", app.ID, "machine", m.ID, "error", err)
-		endBoth(l, runner)
+		s.endBoth(l, runner, m)
 	}
 	passing.Go(func() { pass(l.conn, runner.conn) })
 	passing.Go(func() { pass(runner.conn, l.conn) })
@@ -349,14 +442,17 @@ func (s *server) connectMachine(w http.ResponseWriter, r *http.Request, app App)
 	case <-l.ctx.Done():
 	case <-runner.ctx.Done():
 	}
-	endBoth(l, runner)
+	s.endBoth(l, runner, m)
 	passing.Wait()
 	slog.Info("app leaves a machine", "app", app.ID, "machine", m.ID)
 }
 
 // endBoth ends what has not ended yet of a joined connection, and tells the app why the runner's side ended.
-func endBoth(app, runner *link) {
+func (s *server) endBoth(app, runner *link, m Machine) {
 	why := closeOther
+	if s.runners.updating(m.ID) {
+		why = closeUpdating
+	}
 	switch context.Cause(runner.ctx) {
 	case closeRemoved:
 		why = closeNoMachine // not removed, which the app would take for itself
@@ -371,12 +467,12 @@ func endBoth(app, runner *link) {
 func (s *server) callRunner(r *http.Request, l *link, m Machine, app string) (*link, error) {
 	c := s.runners.get(m.ID)
 	if c == nil {
-		return nil, refusedNotConnected
+		return nil, s.notConnected(m)
 	}
 	id, waiting := s.calls.add(m.ID)
 	defer s.calls.end(id, waiting)
 	if err := c.conn.WriteRecord(map[string]any{"t": "connect", "id": id, "app": app}); err != nil {
-		return nil, refusedNotConnected
+		return nil, s.notConnected(m)
 	}
 	select {
 	case runner := <-waiting.runner:
@@ -384,7 +480,7 @@ func (s *server) callRunner(r *http.Request, l *link, m Machine, app string) (*l
 	case <-time.After(answerTimeout):
 		return nil, refusedNoAnswer
 	case <-c.ctx.Done():
-		return nil, refusedNotConnected
+		return nil, s.notConnected(m)
 	case <-r.Context().Done():
 		return nil, refusedRequest // nobody is there to read it
 	case <-l.ctx.Done():

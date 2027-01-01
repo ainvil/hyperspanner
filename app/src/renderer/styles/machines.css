@@ -45,28 +45,37 @@
   font-size: 12px;
 }
 
-.machines-command {
+.machines-command,
+.machines-update {
   display: grid;
   gap: 8px;
   justify-items: start;
   margin-top: 12px;
 }
 
-.machines-command p {
+.machines-command p,
+.machines-update p {
   margin: 0;
 }
 
-.machines-command .code {
+.machines-command .code,
+.machines-update .code {
   width: 100%;
 }
 
-.machines-command .code pre {
+.machines-command .code pre,
+.machines-update .code pre {
   padding-right: 68px; /* the copy button */
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
+.machines-update {
+  margin-bottom: 12px;
+}
+
 /* The person needs both buttons here, so they do not wait for the pointer. */
-.machines-command .copy {
+.machines-command .copy,
+.machines-update .copy {
   opacity: 1;
 }

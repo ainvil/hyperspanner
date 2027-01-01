@@ -175,6 +175,12 @@ func TestRealRunner(t *testing.T) {
 	isConnected := func() bool { return app.connected(m.id) }
 	eventually(t, 5*time.Second, "the runner is connected", isConnected)
 
+	// It is not installed, so it does not update itself to the server's version.
+	time.Sleep(time.Second)
+	if update := app.machines()[0].Update; update != nil || strings.Contains(r.log.String(), "updates itself") {
+		t.Errorf("a runner from the source updates itself: %v", update)
+	}
+
 	path := filepath.Join(r.state, "server.json")
 	info, err := os.Stat(path)
 	check(t, err)
@@ -245,9 +251,9 @@ func TestRealRunner(t *testing.T) {
 	l.until(`"id":"5"`, `"ok":true`)
 
 	for _, event := range []string{"start", "close", "remove"} {
-		if !strings.Contains(r.log.String(), event+` "one" by the app "Ada's Mac"`) {
-			t.Errorf("the runner's log lacks the %s", event)
-		}
+		eventually(t, 5*time.Second, "the runner's log has the "+event, func() bool {
+			return strings.Contains(r.log.String(), event+` "one" by the app "Ada's Mac"`)
+		})
 	}
 	for name, secret := range map[string]string{"first token": m.token, "second token": again.token, "key": saved.Key} {
 		if strings.Contains(r.log.String(), secret) || strings.Contains(s.log.String(), secret) {

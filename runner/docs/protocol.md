@@ -29,6 +29,8 @@ The [protocol of the chat host](../../host/docs/protocol.md) says what it holds.
 - The `welcome` comes first.
   Its `v` is the version of this protocol, `ProtocolVersion` in `runner/internal/runner/client.go`.
   Raise it with a change that breaks existing clients.
+  A program on the same machine also gets `"server":{"reached":true}`, which says whether the runner has reached its server since it started.
+  The `error` beside it says why the last try failed.
 - The record `sessions` has the whole list, oldest session first.
   It comes after the `welcome` and after each change.
 - The record `mods` has the whole list of mods, in the order of their folders' names.
@@ -130,5 +132,7 @@ What a host prints goes to `logs/<id>.out`.
 The last build of each mod that worked is in `mods/<folder>.json`.
 The file `server.json` has the address of the server that the runner has joined, and the key for it.
 Whoever has this key can take the machine's place on the server, so only the user can read the file.
+
+The file `update.json` says which version the runner could not [update itself](../../server/docs/protocol.md#updates-of-a-runner) to, and why.
 
 The runner listens on `sockets/runner.sock`, which only the user can open.

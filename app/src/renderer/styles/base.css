@@ -106,25 +106,29 @@ pre {
   white-space: nowrap;
 }
 
-.mod-problem {
+.mod-problem,
+.app-update {
   padding: 6px 12px 6px 20px;
   border-bottom: 1px solid var(--line);
 }
 
-.mod-problem-head {
+.mod-problem-head,
+.app-update-head {
   display: flex;
   gap: 8px;
   align-items: baseline;
   color: var(--amber);
 }
 
-.mod-problem-head p {
+.mod-problem-head p,
+.app-update-head p {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.mod-problem .code {
+.mod-problem .code,
+.app-update .code {
   max-height: 30vh;
   margin: 6px 8px 6px 0;
   overflow: auto;

@@ -209,15 +209,16 @@ These are for the person's machines and signed-in apps on the server.
 Before four of them change something, the app asks the person in a dialog of the system.
 After a no, they return null or false.
 
-| Function                  | What it does                                                                  | Asks |
-| ------------------------- | ----------------------------------------------------------------------------- | ---- |
-| `listMachines()`          | The machines, and whether each is connected                                   | no   |
-| `addMachine(name)`        | Adds a machine, and returns the command that installs its runner and joins it | yes  |
-| `renameMachine(id, name)` | Renames a machine                                                             | no   |
-| `newJoinCommand(id)`      | Returns a new command for a machine, such as one that was set up anew         | yes  |
-| `removeMachine(id)`       | Removes a machine, which loses its connection                                 | yes  |
-| `listApps()`              | The signed-in apps. The field `self` marks this one                           | no   |
-| `removeApp(id)`           | Removes an app, which loses its connection and has to sign in again           | yes  |
+| Function                  | What it does                                                                   | Asks |
+| ------------------------- | ------------------------------------------------------------------------------ | ---- |
+| `listMachines()`          | The machines, whether each is connected, and how the update of its runner goes | no   |
+| `addMachine(name)`        | Adds a machine, and returns the command that installs its runner and joins it  | yes  |
+| `renameMachine(id, name)` | Renames a machine                                                              | no   |
+| `newJoinCommand(id)`      | Returns a new command for a machine, such as one that was set up anew          | yes  |
+| `updateMachine(id)`       | Has the runner try an update again that has failed                             | no   |
+| `removeMachine(id)`       | Removes a machine, which loses its connection                                  | yes  |
+| `listApps()`              | The signed-in apps. The field `self` marks this one                            | no   |
+| `removeApp(id)`           | Removes an app, which loses its connection and has to sign in again            | yes  |
 
 The components are `Card`, `Code`, `Diff`, `DiffCounts`, `Markdown` and `Output`, and the hook `useFullOutput` loads the whole output of a tool call.
 

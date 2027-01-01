@@ -8,6 +8,7 @@ import { text } from "node:stream/consumers";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { type WebSocket, WebSocketServer } from "ws";
 import { ServerLink } from "../../src/main/server.ts";
+import type { AppUpdate } from "../../src/shared/api.ts";
 import { random } from "./random.ts";
 
 const TOKEN = "the-secret-token";
@@ -17,12 +18,15 @@ let fake: FakeServer;
 let link: ServerLink;
 /** All that the link tells the rest of the app. */
 let events: unknown[];
+/** The commands for an update of the app that the link has told it. */
+let appUpdates: (AppUpdate | null)[];
 /** The address that the app opened in the browser. */
 let opened: URL | null;
 
 /** Speaks as server/docs/protocol.md says, and sends the app what the test wants. */
 class FakeServer {
   version = 1;
+  build = "one";
   machines = [{ id: "m1" }, { id: "m2" }];
   /** An answer to all requests and WebSockets, or to those at one path, in place of the usual one. */
   refusal: { status: number; body: string; headers?: Record<string, string>; only?: string } | null = null;
@@ -61,7 +65,8 @@ class FakeServer {
         return;
       }
       sockets.handleUpgrade(req, socket, head, (ws) => {
-        if (req.url === "/api/app/control") return ws.send(JSON.stringify({ t: "welcome", v: this.version }));
+        if (req.url === "/api/app/control")
+          return ws.send(JSON.stringify({ t: "welcome", v: this.version, version: this.build }));
         this.toApp.push(ws);
         ws.on("message", (data) => {
           this.fromApp += data;
@@ -99,12 +104,17 @@ function open(server: string): void {
       server,
       tokenFile: tokenFile(),
       name: "Ada's Mac",
+      version: "one",
       openBrowser: async (address) => {
         opened = new URL(address);
         fake.challenge = opened.searchParams.get("code_challenge") ?? "";
       },
     },
-    { record: (record) => events.push({ record }), down: (connection) => events.push({ down: connection }) },
+    {
+      record: (record) => events.push({ record }),
+      down: (connection) => events.push({ down: connection }),
+      appUpdate: (update) => appUpdates.push(update),
+    },
   );
   link.start();
 }
@@ -117,6 +127,7 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "hs-server-"));
   fake = new FakeServer();
   events = [];
+  appUpdates = [];
   opened = null;
   address = await fake.listen();
 });
@@ -256,6 +267,35 @@ test("a server of another version is not used", async () => {
     expect(lastEvent()).toEqual(down({ state: "wrong-version", part: "server", version: 2, app: 1 })),
   );
   expect(fake.toApp).toEqual([]);
+});
+
+test("the app gets the command for its update while the server has another build", async () => {
+  fake.build = "two";
+  save(address);
+  open(address);
+  await vi.waitFor(() =>
+    expect(appUpdates).toEqual([{ version: "two", command: `curl -fsSL '${address}/install.sh' | sh` }]),
+  );
+  link.stop();
+  fake.build = "one";
+  open(address);
+  await vi.waitFor(() => expect(appUpdates.at(-1)).toBeNull());
+});
+
+test("a machine whose runner updates itself is no error", async () => {
+  save(address);
+  open(address);
+  await vi.waitFor(() => expect(fake.toApp).toHaveLength(1));
+  const body = JSON.stringify({ code: "updating", error: "The machine is updating its runner." });
+  fake.refusal = { status: 503, body, only: "/api/machines/m1/connect" };
+  events = [];
+  fake.toApp[0]?.close(1001, "updating");
+  const updating = { down: { state: "updating" } };
+  await vi.waitFor(() => expect(events).toEqual([updating, updating]), 3000);
+  fake.refusal = null;
+  await vi.waitFor(() => expect(fake.toApp).toHaveLength(2), 3000);
+  fake.toApp[1]?.close(1001, "the other side has ended");
+  await vi.waitFor(() => expect(lastEvent()).toEqual(down({ error: expect.stringContaining("1001") })), 3000);
 });
 
 test("records arrive whole, wherever the messages split them", async () => {
