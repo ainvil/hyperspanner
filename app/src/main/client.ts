@@ -42,6 +42,7 @@ type RunnerRecord =
   | ({ t: "res"; id: string } & Answer)
   | { t: "detached"; session: string };
 type Request = { rec: object; repeat: boolean; answer: (a: Answer) => void };
+type HostRequest = { session: string; rec: object; resolve(data: unknown): void; reject(e: Error): void };
 
 /**
  * Where a session's connection to its host stands. The app waits for each answer before it asks for the next change,
@@ -71,7 +72,8 @@ export class Client {
   private attachAgain = new Map<string, NodeJS.Timeout>();
   private nextId = 0;
   private requests = new Map<string, Request>();
-  private hostRequests = new Map<string, { session: string; resolve(data: unknown): void; reject(e: Error): void }>();
+  /** They go out once the session is attached, and keep it attached until they have their answers. */
+  private hostRequests = new Map<string, HostRequest>();
   /** The host of each session, by `hostId`. */
   private hosts = new Map<string, string>();
   /** The messages that went out on the session's current connection. */
@@ -136,11 +138,15 @@ export class Client {
 
   hostOp(session: string, op: string, args: Record<string, unknown> = {}): Promise<unknown> {
     if (op === "send") throw new Error("A message goes through the outbox");
-    if (this.attachments.get(session) !== "live") throw new ConnectionLost("This session is not connected");
+    const attachment = this.attachments.get(session);
+    // The app attaches to the selected session again, also if it is still letting go of it.
+    const waits = session === this.selected && attachment !== undefined && attachment !== "refused";
+    if (attachment !== "live" && !waits) throw new ConnectionLost("This session is not connected");
     const id = `h${++this.nextId}`;
+    const rec = { ...args, t: "req", id, op };
     return new Promise((resolve, reject) => {
-      this.hostRequests.set(id, { session, resolve, reject });
-      this.toHost(session, { ...args, t: "req", id, op });
+      this.hostRequests.set(id, { session, rec, resolve, reject });
+      if (attachment === "live") this.toHost(session, rec);
     });
   }
 
@@ -257,7 +263,7 @@ export class Client {
     if (this.connection.state !== "connected") return;
     for (const { id } of this.sessions ?? []) {
       const attachment = this.attachments.get(id);
-      const needed = id === this.selected || this.outbox.waiting(id).length > 0;
+      const needed = id === this.selected || this.outbox.waiting(id).length > 0 || this.requestsTo(id).length > 0;
       if (needed && !attachment && this.running(id) && !this.attachAgain.has(id)) this.attach(id);
       if (!needed && attachment === "live") this.detach(id);
     }
@@ -287,6 +293,7 @@ export class Client {
     const done = () => {
       this.attachments.delete(session);
       this.settle();
+      if (!this.attachments.has(session)) this.failHostRequests(session); // its host has ended meanwhile
     };
     this.ask({ op: "detach", session }, false).then(done, done);
   }
@@ -321,12 +328,16 @@ export class Client {
       this.settle();
       return;
     }
-    if (rec.t === "refused") this.attachments.set(session, "refused");
+    if (rec.t === "refused") {
+      this.attachments.set(session, "refused");
+      this.failHostRequests(session);
+    }
     this.emit({ type: "host", session, rec });
     if (rec.t !== "welcome") return;
     this.attachments.set(session, "live");
     this.hosts.set(session, hostId(rec.host));
     this.sent.set(session, new Set());
+    for (const { rec: request } of this.requestsTo(session)) this.toHost(session, request);
     void this.deliver(session);
     this.settle(); // the person may have selected another session meanwhile
   }
@@ -432,6 +443,10 @@ export class Client {
       offset += part.length;
       if (offset >= piece.bytes || !part.length) return { type: piece.type, bytes: Buffer.concat(parts) };
     }
+  }
+
+  private requestsTo(session: string): HostRequest[] {
+    return [...this.hostRequests.values()].filter((r) => r.session === session);
   }
 
   private failHostRequests(session?: string): void {

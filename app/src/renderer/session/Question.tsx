@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ClientState } from "../../shared/api.ts";
-import { report, toast, useChat } from "../store.ts";
+import { chatOf, report, toast, useChat } from "../store.ts";
 import { composerField } from "./composerField.ts";
 import { draftOf, isEmpty } from "./drafts.ts";
 
@@ -9,6 +9,10 @@ type Answer = { option: string } | { confirmed: boolean } | { value: string } | 
 
 /** What the person has typed for the open question of each session, which stays while another session is on screen. */
 const typed = new Map<string, { dialog: string; text: string }>();
+
+function giveBack(text: string): void {
+  toast("warning", `The question ended before you answered it. You had typed: ${text}`);
+}
 
 /** The oldest open question of pi's extensions. */
 export function Question({ session }: { session: string }) {
@@ -24,7 +28,7 @@ export function Question({ session }: { session: string }) {
     if (left && left.dialog !== id) {
       // The person may still be typing, and Enter would send the rest as a message or answer the next question.
       typed.delete(session);
-      toast("warning", `The question ended before you answered it. You had typed: ${left.text}`);
+      giveBack(left.text);
       return;
     }
     const at = document.activeElement;
@@ -58,8 +62,11 @@ function Card({ ref, session, dialog, more }: CardProps) {
       await window.hyperspanner.hostOp(session, "dialog_answer", { dialog: dialog.id, ...value });
     } catch (e) {
       answering.current = false;
-      if (kept) typed.set(session, kept);
       report(e);
+      if (!kept) return;
+      // While the answer waited for the connection, the question may have ended.
+      if (chatOf(session).state?.dialog?.id === dialog.id) typed.set(session, kept);
+      else giveBack(kept.text);
     }
   };
 

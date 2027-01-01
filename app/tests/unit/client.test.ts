@@ -176,7 +176,7 @@ function setUp(machine = new Machine()) {
   return { machine, client, events, outbox, file, settle };
 }
 
-test("random cuts, crashes, restarts of the app and changes of the session: pi gets each message once", {
+test("random cuts, crashes, restarts of the app and changes of the session: pi gets each message once, and no request stays open", {
   timeout: 60_000,
 }, async () => {
   for (let seed = 0; seed < 100; seed++) {
@@ -184,6 +184,7 @@ test("random cuts, crashes, restarts of the app and changes of the session: pi g
     const machine = new Machine();
     let { client, settle, outbox, file } = setUp(machine);
     const sent: Record<string, string[]> = { one: [], two: [] };
+    let open = new Set<number>();
     const session = () => (below(2) ? "one" : "two");
     for (let step = 0; step < 120; step++) {
       const what = below(24);
@@ -210,6 +211,11 @@ test("random cuts, crashes, restarts of the app and changes of the session: pi g
       else if (what === 8) {
         if (machine.up) machine.cut();
         ({ client, settle } = setUp(machine));
+        open = new Set();
+      } else if (what === 9) {
+        const requests = open.add(step);
+        const done = () => requests.delete(step);
+        void (async () => client.hostOp(session(), "models"))().then(done, done);
       } else machine.step(below(2) === 0);
       await vi.advanceTimersByTimeAsync(below(4) * 200);
     }
@@ -218,6 +224,7 @@ test("random cuts, crashes, restarts of the app and changes of the session: pi g
     else machine.connect();
     await settle();
     expect(outbox(), `seed ${seed}`).toEqual([]);
+    expect([...open], `seed ${seed}`).toEqual([]);
     expect(machine.got, `seed ${seed}`).toEqual(sent);
     if (existsSync(join(dir, "outbox-pictures")))
       expect(readdirSync(join(dir, "outbox-pictures")), `seed ${seed}`).toEqual([]);
@@ -310,6 +317,53 @@ test("a host's request fails if the connection ends", async () => {
   expect(() => client.hostOp("one", "history")).toThrow("not connected");
 });
 
+test("a request waits while the app attaches to the selected session, and gets its answer if the person moves on", async () => {
+  // After each number of records, the attachment is at another stage.
+  for (let records = 0; records < 8; records++) {
+    const { machine, client, settle } = setUp();
+    machine.connect();
+    client.select("one");
+    await settle();
+    client.select("two");
+    client.select("one"); // the app is still letting go of it
+    for (let i = 0; i < records; i++) {
+      machine.step(true) || machine.step(false);
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    const answer = client.hostOp("one", "dialog_answer");
+    client.select("two");
+    await expect(Promise.all([answer, settle()]), `${records} records`).resolves.toEqual([
+      { op: "dialog_answer" },
+      undefined,
+    ]);
+    expect(() => client.hostOp("one", "models"), "the app has let go of it").toThrow("not connected");
+  }
+});
+
+test("a request that waits fails if the app cannot attach", async () => {
+  const fails = async (stop: (machine: Machine) => void, leave: boolean) => {
+    const { machine, client, settle } = setUp();
+    machine.connect();
+    client.select("one");
+    if (leave) {
+      await settle();
+      client.select("two");
+      client.select("one");
+    } else machine.step(false);
+    machine.step(false);
+    const answer = expect(client.hostOp("one", "dialog_answer")).rejects.toThrow("The connection to the session ended");
+    stop(machine);
+    await Promise.all([answer, settle()]);
+  };
+  for (const leave of [false, true]) {
+    await fails((m) => m.cut(), leave);
+    await fails((m) => m.end("one"), leave);
+    await fails((m) => {
+      m.hostVersion = PROTOCOL_VERSION + 1;
+    }, leave);
+  }
+});
+
 test("an outbox that cannot be read is put aside", () => {
   writeFileSync(join(dir, "outbox.json"), "{");
   const { client } = setUp();
@@ -336,9 +390,9 @@ test("a picture of the timeline comes in pieces, and is asked for once", async (
   const { machine, client, settle } = setUp();
   machine.picture = Buffer.from(Array.from({ length: 3 * PIECE_BYTES + 7 }, (_, i) => i % 251));
   machine.connect();
-  client.select("one");
   const ref = { session: "one", host: "1 1", item: "t1", index: "0" };
   await expect(client.picture(ref)).rejects.toThrow("not connected");
+  client.select("one");
   await settle();
   const second = { ...ref, index: "1" };
   const [picture] = await Promise.all([client.picture(ref), client.picture(ref), client.picture(second), settle()]);
