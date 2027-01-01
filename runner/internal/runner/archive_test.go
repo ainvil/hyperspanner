@@ -2,6 +2,7 @@ package runner
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math/rand/v2"
@@ -329,7 +330,7 @@ func TestArchiveKeepsWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.commit(path, "file", "offline")
-	refused("offline")
+	refused("offline", "could not ask the remote")
 	s.git(path, "reset", "--quiet", "--hard", "HEAD~")
 	if warnings := a.archive("one", false); len(warnings) != 1 || !strings.Contains(warnings[0].(string), "could not ask the remote") {
 		t.Errorf("without the remote, the warnings are %q", warnings)
@@ -364,6 +365,69 @@ func TestArchiveKeepsWork(t *testing.T) {
 	a.must("open", "one")
 }
 
+func TestRestoreWithoutNetwork(t *testing.T) {
+	s := newService(t)
+	repo := s.repo("projects/x")
+	a := s.connect()
+	a.must("start", "one", s.home)
+	path := a.worktree("one", repo, "b1", "")
+	s.push(path, "file", "pushed")
+	a.archive("one", false)
+	// Only the remote has the commit, and it does not answer.
+	s.git(repo, "update-ref", "-d", "refs/remotes/origin/b1")
+	s.git(repo, "reflog", "expire", "--expire=now", "--all")
+	s.git(repo, "gc", "--quiet", "--prune=now")
+	remote := filepath.Join(s.home, "remotes")
+	if err := os.Rename(remote, remote+"-away"); err != nil {
+		t.Fatal(err)
+	}
+	if warnings := a.restore("one"); len(warnings) != 2 || !strings.Contains(warnings[0].(string), "fetch failed") {
+		t.Errorf("without the remote, the warnings are %q", warnings)
+	}
+	a.must("open", "one")
+	a.archive("one", false) // the commit is still written down after that
+	a.restore("one")
+	a.must("open", "one")
+	if err := os.Rename(remote+"-away", remote); err != nil {
+		t.Fatal(err)
+	}
+	if warnings := a.restore("one"); len(warnings) != 0 || read(t, filepath.Join(path, "file")) != "pushed" || !a.list()["one"].Running {
+		t.Errorf("with the remote again, the warnings are %q", warnings)
+	}
+	if s.sessionFile("one").Archive != nil {
+		t.Error("the restore is not complete")
+	}
+}
+
+// Between two tries to archive a session, the person goes on with its transcript and in its worktree.
+func TestArchiveAfterAChange(t *testing.T) {
+	s := newService(t)
+	s.quickAnswers()
+	repo := s.repo("projects/x")
+	s.scriptNamed(s.home, "teardown", `if [ -e "$HOME/fail" ]; then exit 1; fi`)
+	a := s.connect()
+	file := s.chat(a, "one", s.home)
+	path := a.worktree("one", repo, "b1", "")
+	write(t, filepath.Join(s.home, "fail"), "")
+	a.notArchived("one", "teardown failed")
+	longer := read(t, file) + "\n"
+	write(t, file, longer)
+	write(t, filepath.Join(path, "new"), "")
+	a.notArchived("one", "?? new")
+	if err := errors.Join(os.Remove(filepath.Join(path, "new")), os.Remove(filepath.Join(s.home, "fail"))); err != nil {
+		t.Fatal(err)
+	}
+	a.archive("one", false)
+	if read(t, filepath.Join(s.archiveFolder("one"), "transcript.jsonl")) != longer {
+		t.Error("the archive has the old transcript")
+	}
+	// A copy that is cut off does not replace anything.
+	write(t, filepath.Join(s.archiveFolder("one"), "transcript.jsonl"), "half")
+	if err := a.ask("restore", "one"); !strings.Contains(err, "not as they were archived") {
+		t.Errorf("with half a transcript, the error is %q", err)
+	}
+}
+
 func TestArchiveOfSubmodules(t *testing.T) {
 	s := newService(t)
 	repo := s.repo("projects/x")
@@ -381,6 +445,10 @@ func TestArchiveOfSubmodules(t *testing.T) {
 	s.git(sub, "checkout", "--quiet", "--detach", "HEAD~")
 	a.notArchived("one", "sub: ", "inside")
 	s.git(sub, "push", "--quiet", "origin", "work")
+	write(t, filepath.Join(sub, "file"), "stashed")
+	s.git(sub, "stash", "--quiet")
+	a.notArchived("one", "sub: ", "WIP")
+	s.git(sub, "stash", "drop", "--quiet")
 	a.archive("one", false)
 }
 

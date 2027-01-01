@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
@@ -23,7 +25,7 @@ import (
 type archive struct {
 	Step      string             `json:"step"`
 	Time      time.Time          `json:"time"`      // when archiving began
-	Files     []string           `json:"files"`     // what the folder archive/<id>/ got, apart from session.json
+	Files     map[string]string  `json:"files"`     // the SHA-256 of each file that the folder archive/<id>/ got, apart from session.json
 	Worktrees []archivedWorktree `json:"worktrees"` // one for each of the session's
 }
 
@@ -64,12 +66,16 @@ type lostWork struct {
 // maxLost is how many changes and commits of a worktree an answer names.
 const maxLost = 20
 
-type lostWorkError []lostWork
+// lostWorkError is also the data of the answer.
+type lostWorkError struct {
+	Lost     []lostWork `json:"lost"`
+	Warnings []string   `json:"warnings"`
+}
 
 func (e lostWorkError) Error() string {
 	var b strings.Builder
 	b.WriteString("the session is not archived, since this work would be lost:")
-	for _, l := range e {
+	for _, l := range e.Lost {
 		if l.Problem != "" {
 			fmt.Fprintf(&b, "\n%s could not be checked: %s", l.Path, l.Problem)
 		}
@@ -80,11 +86,14 @@ func (e lostWorkError) Error() string {
 			fmt.Fprintf(&b, "\n%s has commits that no remote has:\n  %s", l.Path, strings.Join(l.Commits, "\n  "))
 		}
 	}
+	for _, w := range e.Warnings {
+		b.WriteString("\n" + w)
+	}
 	return b.String()
 }
 
-// openOrArchive runs the operations whose answer has warnings.
-func (r *Runner) openOrArchive(q request) (any, error) {
+// doWithWarnings runs the operations whose answer has warnings.
+func (r *Runner) doWithWarnings(q request) (any, error) {
 	if !validID.MatchString(q.Session) {
 		return nil, errBadID
 	}
@@ -139,8 +148,8 @@ func (r *Runner) archive(id string, lose bool) (warnings []string, err error) {
 	look := &inspector{r: r, env: env, remotes: map[string]remoteState{}}
 	if !lose {
 		// Before the host ends, so that a refusal does not stop the agent.
-		if _, lost := look.all(s); len(lost) > 0 {
-			return nil, lost
+		if _, err := look.all(s); err != nil {
+			return nil, err
 		}
 	}
 
@@ -160,17 +169,26 @@ func (r *Runner) archive(id string, lose bool) (warnings []string, err error) {
 	// The agent could go on until now.
 	check := func() ([]archivedWorktree, error) {
 		s, _ = r.get(id)
-		found, lost := look.all(s)
-		if !lose && len(lost) > 0 {
-			return nil, lost
+		found, err := look.all(s)
+		if lose {
+			err = nil
 		}
-		return found, nil
+		return found, err
 	}
 	found, err := check()
 	if err != nil {
 		return nil, err
 	}
-	if s.Archive == nil || s.Archive.Step != stepTeardown && s.Archive.Step != stepRemove {
+	again := s.Archive == nil || s.Archive.Step != stepTeardown && s.Archive.Step != stepRemove
+	if !again {
+		// The person can have gone on with the transcript in a terminal since the last try.
+		now, err := sums(r.archivedFiles(s))
+		if err != nil {
+			return nil, err
+		}
+		again = !maps.Equal(now, s.Archive.Files)
+	}
+	if again {
 		if err := r.toArchive(id, env, found); err != nil {
 			return nil, err
 		}
@@ -312,21 +330,40 @@ func (r *Runner) archiveFolder(id string) string { return filepath.Join(r.StateD
 // archivedFile is a file or a folder that an archived session has under another name.
 type archivedFile struct {
 	name string // in the archive's folder
-	path string // where the session has it, or empty if it has none
+	path string // where the session has it
 }
 
 func (r *Runner) archivedFiles(s session) []archivedFile {
-	return []archivedFile{
-		{"transcript.jsonl", r.agentFile(s)},
+	files := []archivedFile{
 		{"messages.jsonl", filepath.Join(r.StateDir, "messages", s.ID+".jsonl")},
 		{"attachments", filepath.Join(r.StateDir, "attachments", s.ID)},
 	}
+	if path := r.agentFile(s); path != "" {
+		files = append(files, archivedFile{"transcript.jsonl", path})
+	}
+	return files
+}
+
+// sums returns the SHA-256 of each of these files, by its name in the archive's folder.
+func sums(files []archivedFile) (map[string]string, error) {
+	byName := map[string]string{}
+	for _, f := range files {
+		err := walkFiles(f.path, func(path, name string) error {
+			b, err := os.ReadFile(path)
+			byName[filepath.Join(f.name, name)] = fmt.Sprintf("%x", sha256.Sum256(b))
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return byName, nil
 }
 
 // toArchive copies the session's files into the archive's folder, and runs the script archive.
 // The originals stay, so that the session can go on if a later step fails.
 func (r *Runner) toArchive(id string, env []string, found []archivedWorktree) error {
-	a := &archive{Step: stepArchive, Time: time.Now().UTC(), Files: []string{}, Worktrees: found}
+	a := &archive{Step: stepArchive, Time: time.Now().UTC(), Worktrees: found}
 	if err := r.change(id, func(s *session) { s.Archive = a }); err != nil {
 		return err
 	}
@@ -338,20 +375,19 @@ func (r *Runner) toArchive(id string, env []string, found []archivedWorktree) er
 	if err := os.MkdirAll(to, 0o700); err != nil {
 		return err
 	}
-	var files []string
-	for _, f := range r.archivedFiles(s) {
-		if f.path == "" {
-			continue
-		}
-		copied, err := copyTree(f.path, filepath.Join(to, f.name))
-		if err != nil {
+	files := r.archivedFiles(s)
+	copies := slices.Clone(files)
+	for i, f := range files {
+		copies[i].path = filepath.Join(to, f.name)
+		if err := copyTree(f.path, copies[i].path); err != nil {
 			return err
 		}
-		for _, name := range copied {
-			files = append(files, filepath.Join(f.name, name))
-		}
 	}
-	if err := r.changeArchive(id, func(a *archive) { a.Files = files }); err != nil {
+	copied, err := sums(copies)
+	if err != nil {
+		return err
+	}
+	if err := r.changeArchive(id, func(a *archive) { a.Files = copied }); err != nil {
 		return err
 	}
 	b, err := r.describe(s)
@@ -450,12 +486,6 @@ func (r *Runner) tearDown(id string, env []string, i int) error {
 
 // removeArchived deletes a worktree, and its branch if the runner made that and a remote has all of it.
 func (r *Runner) removeArchived(id string, env []string, i int) (warning string, err error) {
-	// If the session goes on after all, a worktree that is only half there is made again.
-	if err := r.change(id, func(s *session) {
-		s.Worktrees = replaced(s.Worktrees, i, func(w *worktree) { w.Made, w.SetUp = false, false })
-	}); err != nil {
-		return "", err
-	}
 	s, _ := r.get(id)
 	w, a := s.Worktrees[i], s.Archive.Worktrees[i]
 	ctx, cancel := context.WithTimeoutCause(context.Background(), gitTimeout, errGitTimeout)
@@ -465,7 +495,14 @@ func (r *Runner) removeArchived(id string, env []string, i int) (warning string,
 		return "", err
 	}
 	defer unlock()
-	if err := removeWorktree(env, w); err != nil {
+	// In one step, so that the worktree is never half there: a later try would take the missing files for changes.
+	if err := removeAll(removing(w)); err != nil {
+		return "", err
+	}
+	if err := os.Rename(w.Path, removing(w)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if err := errors.Join(removeWorktree(env, w), removeAll(removing(w))); err != nil {
 		return "", err
 	}
 	if !w.OwnBranch || !a.Pushed || a.Branch != w.Branch {
@@ -473,14 +510,20 @@ func (r *Runner) removeArchived(id string, env []string, i int) (warning string,
 	}
 	g := gitIn{ctx, env, w.Checkout}
 	tip, err := g.run("rev-parse", "--verify", "--quiet", "refs/heads/"+a.Branch)
+	if exitedWith(err, 1) { // somebody has deleted it
+		return "", nil
+	}
 	if err == nil && strings.TrimSpace(tip) == a.Commit {
 		_, err = g.run("branch", "--quiet", "-D", "--", a.Branch)
 	}
-	if err != nil && !exitedWith(err, 1) {
+	if err != nil {
 		return fmt.Sprintf("The branch %s stays in %s: %v", a.Branch, w.Checkout, err), nil
 	}
 	return "", nil
 }
+
+// removing returns the path to which a worktree is moved before its files are deleted.
+func removing(w worktree) string { return w.Path + ".removing" }
 
 // finishArchives goes on with archives whose files the last runner had begun to delete.
 func (r *Runner) finishArchives() {
@@ -499,9 +542,7 @@ func (r *Runner) finishArchive(id string) error {
 	}
 	errs := []error{os.RemoveAll(filepath.Join(r.StateDir, "images", id))} // the host makes them from the transcript
 	for _, f := range r.archivedFiles(s) {
-		if f.path != "" {
-			errs = append(errs, os.RemoveAll(f.path))
-		}
+		errs = append(errs, os.RemoveAll(f.path))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("the session is archived, but some of its files are still at their old place, and the runner tries again when it starts: %w", err)
@@ -511,7 +552,9 @@ func (r *Runner) finishArchive(id string) error {
 }
 
 // restore brings an archived session back into the list, as a closed one.
+// A repeat makes the worktrees that the last try could not make, also if the session is open by now.
 func (r *Runner) restore(id string) (warnings []string, err error) {
+	defer r.lock(id + "/worktrees")() // in the same order as createWorktree
 	defer r.lock(id)()
 	s, ok := r.get(id)
 	if !ok {
@@ -545,20 +588,26 @@ func (r *Runner) fromArchive(id string) error {
 	if err := r.runSessionScript(s, env, "restore"); err != nil {
 		return err
 	}
-	var missing []string
-	for _, name := range s.Archive.Files {
-		if _, err := os.Stat(filepath.Join(from, name)); err != nil {
-			missing = append(missing, name)
+	files := r.archivedFiles(s)
+	copies := slices.Clone(files)
+	for i, f := range files {
+		copies[i].path = filepath.Join(from, f.name)
+	}
+	found, err := sums(copies)
+	if err != nil {
+		return err
+	}
+	var wrong []string
+	for _, name := range slices.Sorted(maps.Keys(s.Archive.Files)) {
+		if found[name] != s.Archive.Files[name] {
+			wrong = append(wrong, name)
 		}
 	}
-	if len(missing) > 0 {
-		return fmt.Errorf("the session can not be restored, since these files are not in %s, and no script restore has brought them back: %s", from, strings.Join(missing, ", "))
+	if len(wrong) > 0 {
+		return fmt.Errorf("the session can not be restored, since these files are missing in %s, or are not as they were archived: %s", from, strings.Join(wrong, ", "))
 	}
-	for _, f := range r.archivedFiles(s) {
-		if f.path == "" {
-			continue
-		}
-		if _, err := copyTree(filepath.Join(from, f.name), f.path); err != nil {
+	for i, f := range files {
+		if err := copyTree(copies[i].path, f.path); err != nil {
 			return err
 		}
 	}
@@ -583,6 +632,7 @@ func (r *Runner) bringBackWorktrees(id string) (warnings []string, err error) {
 		return nil, err
 	}
 	s, _ := r.get(id)
+	later := false
 	for _, a := range s.Archive.Worktrees {
 		at := func(w worktree) bool { return w.Path == a.Path }
 		i := slices.IndexFunc(s.Worktrees, at)
@@ -597,6 +647,11 @@ func (r *Runner) bringBackWorktrees(id string) (warnings []string, err error) {
 			}
 			if warning != "" {
 				warnings = append(warnings, warning)
+			}
+			if err != nil && !errors.Is(err, errGone) { // such as without a network
+				warnings = append(warnings, "Restore the session again to get this worktree back.")
+				later = true
+				continue
 			}
 			failed := err != nil
 			if err := r.change(id, func(s *session) {
@@ -618,17 +673,26 @@ func (r *Runner) bringBackWorktrees(id string) (warnings []string, err error) {
 			}
 		}
 	}
-	if err := r.change(id, func(s *session) { s.Archive = nil }); err != nil {
-		return nil, err
+	// If a worktree is still missing, its commit stays written down.
+	if !later {
+		if err := r.change(id, func(s *session) { s.Archive = nil }); err != nil {
+			return nil, err
+		}
 	}
 	logError(os.RemoveAll(r.archiveFolder(id)))
 	return warnings, nil
 }
 
+// errGone is for a worktree that no later try can bring back.
+var errGone = errors.New("neither the repo nor a remote has this commit any more")
+
 // makeAgain makes a worktree at its branch, or else at the commit that it had.
 func (r *Runner) makeAgain(env []string, dir string, w *worktree, a archivedWorktree) (warning string, err error) {
 	if a.Commit == "" {
-		return "", errors.New("it was not there when the session was archived")
+		return "", fmt.Errorf("%w, or it was not there when the session was archived", errGone)
+	}
+	if _, err := os.Stat(w.Checkout); errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("%w, since %s does not exist", errGone, w.Checkout)
 	}
 	ctx, cancel := context.WithTimeoutCause(context.Background(), gitTimeout, errGitTimeout)
 	defer cancel()
@@ -638,7 +702,7 @@ func (r *Runner) makeAgain(env []string, dir string, w *worktree, a archivedWork
 		return "", err
 	}
 	defer unlock()
-	if err := removeWorktree(env, *w); err != nil {
+	if err := errors.Join(removeWorktree(env, *w), removeAll(removing(*w))); err != nil {
 		return "", err
 	}
 	if err := g.getCommit(a.Commit); err != nil {
@@ -662,7 +726,7 @@ func (r *Runner) makeAgain(env []string, dir string, w *worktree, a archivedWork
 		logError(removeWorktree(env, *w))
 		return "", err
 	}
-	w.Made = true
+	w.Made, w.SetUp = true, false
 	w.OwnBranch = w.OwnBranch || start.newBranch() && a.Branch == w.Branch
 	return warning, nil
 }
@@ -680,18 +744,21 @@ func (g gitIn) getCommit(commit string) error {
 	if err != nil {
 		return err
 	}
-	var errs []error
+	var silent []error
 	for remote := range strings.FieldsSeq(remotes) {
-		// The commit can be on no branch any more, and some servers then give it only by its name.
-		for _, what := range [][]string{nil, {commit}} {
-			_, err := g.run(slices.Concat([]string{"fetch", "--quiet", remote}, what)...)
-			if has() {
-				return nil
-			}
-			errs = append(errs, err)
+		if _, err := g.run("fetch", "--quiet", remote); err != nil {
+			silent = append(silent, err)
+			continue
+		}
+		if !has() {
+			// It can be on no branch any more, and some servers then still give it by its name.
+			g.run("fetch", "--quiet", remote, commit)
+		}
+		if has() {
+			return nil
 		}
 	}
-	return errors.Join(append([]error{errors.New("neither the repo nor a remote has this commit any more")}, errs...)...)
+	return cmp.Or(errors.Join(silent...), errGone)
 }
 
 // archivedSessions returns the archived sessions, newest first.
@@ -751,7 +818,9 @@ type remoteState struct {
 }
 
 // all returns how to make each worktree of the session again, and what would be lost.
-func (i *inspector) all(s session) (found []archivedWorktree, lost lostWorkError) {
+// The error is a lostWorkError.
+func (i *inspector) all(s session) (found []archivedWorktree, err error) {
+	var lost []lostWork
 	ctx, cancel := context.WithTimeoutCause(context.Background(), gitTimeout, errGitTimeout)
 	defer cancel()
 	for _, w := range s.Worktrees {
@@ -776,7 +845,10 @@ func (i *inspector) all(s session) (found []archivedWorktree, lost lostWorkError
 		}
 		found = append(found, a)
 	}
-	return found, lost
+	if len(lost) > 0 {
+		err = lostWorkError{lost, append([]string{}, i.warnings...)}
+	}
+	return found, err
 }
 
 func (i *inspector) worktree(ctx context.Context, w worktree, a *archivedWorktree) lostWork {
@@ -819,7 +891,7 @@ func (i *inspector) worktree(ctx context.Context, w worktree, a *archivedWorktre
 		}
 		a.Pushed = asked && len(commits) == 0
 
-		// The repos of the submodules go with the worktree, so their other branches count too.
+		// The repos of the submodules go with the worktree, so their other branches, tags and stashes count too.
 		submodules := ""
 		if _, err := os.Stat(filepath.Join(w.Path, ".gitmodules")); err == nil {
 			if submodules, err = g.run("submodule", "foreach", "--quiet", "--recursive", `printf '%s\0' "$PWD"`); err != nil {
@@ -830,7 +902,7 @@ func (i *inspector) worktree(ctx context.Context, w worktree, a *archivedWorktre
 			if folder == "" {
 				continue
 			}
-			sub, _, err := i.unpushed(gitIn{ctx, i.env, folder}, folder, "HEAD", "--branches")
+			sub, _, err := i.unpushed(gitIn{ctx, i.env, folder}, folder, "HEAD", "--exclude=refs/remotes/*", "--all")
 			if err != nil {
 				return err
 			}
@@ -940,58 +1012,41 @@ func (g gitIn) remoteURL() (string, error) {
 	return address, nil
 }
 
-// copyTree copies a file, or a folder with all files in it, and returns their paths inside it.
-// It is done once the disk has them, since the originals may be deleted next.
-// If there is nothing at the path, it copies nothing.
-func copyTree(from, to string) (copied []string, err error) {
-	err = filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
-		if errors.Is(err, os.ErrNotExist) && path == from {
+// walkFiles calls f for a file, or for each file in a folder, with its path and its name inside the folder.
+// If there is nothing at the path, it does nothing.
+func walkFiles(top string, f func(path, name string) error) error {
+	return filepath.WalkDir(top, func(path string, d fs.DirEntry, err error) error {
+		if errors.Is(err, os.ErrNotExist) && path == top {
 			return nil
 		}
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		name, err := filepath.Rel(top, path)
 		if err != nil {
 			return err
 		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		name, err := filepath.Rel(from, path)
-		if err != nil {
-			return err
-		}
-		copied = append(copied, name)
-		return copySynced(path, filepath.Join(to, name))
+		return f(path, name)
 	})
-	return copied, err
 }
 
-// copySynced copies a file in one step. It refuses to replace one with another content.
-func copySynced(from, to string) error {
-	if old, err := os.ReadFile(to); err == nil {
-		b, err := os.ReadFile(from)
+// copyTree copies a file, or a folder with all files in it. It refuses to replace a file with another content.
+// It is done once the disk has the copies, since the originals may be deleted next.
+func copyTree(from, to string) error {
+	return walkFiles(from, func(path, name string) error {
+		to := filepath.Join(to, name)
+		in, err := os.Open(path)
 		if err != nil {
 			return err
 		}
-		if !bytes.Equal(old, b) {
-			return fmt.Errorf("another file is at %s", to)
+		defer in.Close()
+		if old, err := os.ReadFile(to); err == nil {
+			b, err := io.ReadAll(in)
+			if err == nil && !bytes.Equal(old, b) {
+				err = fmt.Errorf("another file is at %s", to)
+			}
+			return err // without one, an earlier try has copied it
 		}
-		return nil // an earlier try has copied it
-	}
-	in, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
-		return err
-	}
-	out, err := os.CreateTemp(filepath.Dir(to), ".tmp-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(out.Name()) // fails once the file has its name
-	_, err = io.Copy(out, in)
-	if err = errors.Join(err, out.Sync(), out.Close()); err != nil {
-		return err
-	}
-	return os.Rename(out.Name(), to)
+		return writeFrom(to, in)
+	})
 }

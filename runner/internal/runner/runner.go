@@ -3,9 +3,11 @@
 package runner
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -380,7 +382,7 @@ func (r *Runner) add(s session) error {
 }
 
 // open starts the host of a session.
-// If archiving or restoring the session was cut off, it first brings back the worktrees that are missing.
+// If archiving the session was cut off, or a worktree could not be restored, it first brings back those that are missing.
 func (r *Runner) open(id string) (warnings []string, err error) {
 	defer r.lock(id)()
 	s, ok := r.get(id)
@@ -390,7 +392,7 @@ func (r *Runner) open(id string) (warnings []string, err error) {
 	if s.archived() {
 		return nil, errArchived
 	}
-	if s.Archive != nil {
+	if s.Archive != nil && !s.Open { // an open session can have a create_worktree that runs
 		if warnings, err = r.bringBackWorktrees(id); err != nil {
 			return nil, err
 		}
@@ -495,7 +497,10 @@ func absFolder(folder string) (string, error) {
 }
 
 // writeFile replaces a file in one step, so that it is never half written.
-func writeFile(path string, b []byte) error {
+func writeFile(path string, b []byte) error { return writeFrom(path, bytes.NewReader(b)) }
+
+// writeFrom does the same with what it reads.
+func writeFrom(path string, from io.Reader) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -504,7 +509,7 @@ func writeFile(path string, b []byte) error {
 		return err
 	}
 	defer os.Remove(f.Name()) // fails once the file has its name
-	_, err = f.Write(b)
+	_, err = io.Copy(f, from)
 	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return err
 	}

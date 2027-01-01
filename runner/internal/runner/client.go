@@ -176,7 +176,7 @@ func (c *client) request(q request) {
 		log.Printf("%s %q%s: %v", q.Op, q.Session, c.by(), err)
 		res = map[string]any{"t": "res", "id": q.ID, "ok": false, "error": err.Error()}
 		if lost, ok := errors.AsType[lostWorkError](err); ok {
-			res["data"] = map[string]any{"lost": lost}
+			res["data"] = lost
 		}
 	} else if slices.Contains([]string{"start", "open", "close", "remove", "archive", "restore", "create_worktree", "set_guard", "send_message", "stop_run"}, q.Op) {
 		log.Printf("%s %q%s", q.Op, q.Session, c.by())
@@ -215,7 +215,7 @@ func (c *client) do(q request) (any, error) {
 	case "create_worktree":
 		return c.r.createWorktree(q)
 	case "open", "archive", "restore":
-		return c.r.openOrArchive(q)
+		return c.r.doWithWarnings(q)
 	case "archived_sessions":
 		return map[string]any{"sessions": c.r.archivedSessions()}, nil
 	case "send_message":

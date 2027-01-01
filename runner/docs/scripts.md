@@ -69,8 +69,8 @@ The folder holds these files when `archive` runs:
 | `attachments/`     | The images that you gave the agent. It can be missing                                                                                                                           |
 
 - The script may delete these files once they are elsewhere.
-  The script `restore` then has to bring all of them back under the same names, except `session.json`.
-  If one is missing after `restore`, the session stays archived.
+  The script `restore` then has to bring all of them back under the same names and unchanged, except `session.json`.
+  If one is missing or different after `restore`, the session stays archived.
 - The folder `HYPERSPANNER_SESSION_DIR` with its worktrees and `scratch/` is still there when `archive` runs.
   The runner deletes it afterwards, so `archive` is the last chance to take files from `scratch/`.
   Restoring does not bring those back.

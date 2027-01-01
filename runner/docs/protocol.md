@@ -198,7 +198,8 @@ The request `{"op":"archive","session":"<id>"}` does this:
           "commits": ["1a2b3c4 Fix y"], // newest first
           "problem": "" // why the runner could not look into this worktree, if it could not
         }
-      ]
+      ],
+      "warnings": [] // such as that a remote did not answer
     }
   }
   ```
@@ -216,7 +217,7 @@ The request `{"op":"archive","session":"<id>"}` does this:
 - **Other sessions:** the runner refuses if another open session works in `.sessions/<session>/`, or if another session or program has the same transcript.
 - **If a step fails,** the `error` says why, and for a script it has the end of its output.
   The session is in the list, as a closed one.
-  The next `archive` goes on at the step that failed, so a script that has succeeded does not run again.
+  The next `archive` goes on at the step that failed, so a script that has succeeded does not run again, unless the transcript has changed since.
   An `open` instead brings back what is missing, as `restore` does, and the session goes on.
   Both also work after the runner has ended at any step.
 - **Time:** each script can take ten minutes, and the work with Git five in each step.
@@ -229,9 +230,12 @@ The session is closed after that, and the program opens it with `open`.
 - **Worktrees:** each one is at its branch, which is the one in the repo, or else the remote's.
   If neither has the branch, the runner makes it again at the commit that the worktree had.
   If another worktree has the branch, the new worktree is at the commit, without a branch.
-- **A worktree that does not come back,** such as one whose commit neither the repo nor a remote has any more, is a warning, and the session does not have it any more.
-  A `setup` that fails is a warning too, and the tool `create_worktree` runs it again.
-- **If `restore` fails** or a file is missing, the session stays archived.
+- **If neither the repo nor a remote has the commit any more,** a warning says so, and the session goes on without that worktree.
+- **If a worktree does not come back for another reason,** such as a remote that does not answer, a warning says so too.
+  Another `restore` tries it again, also while the session is open.
+  So does the next `open` after a `close`.
+- **If `setup` fails,** that is a warning, and the tool `create_worktree` runs it again.
+- **If the script `restore` fails,** or a file is missing or not as it was archived, the session stays archived.
 
 The operations `open` and `remove` refuse an archived session.
 For a sender that waits for one of its messages, an archived session is a `removed` one.
@@ -385,13 +389,13 @@ If the session has worktrees, the file also has the folder `dir` that holds them
 ```
 
 The chat host reads this file for [what it does with the worktrees](../../host/docs/protocol.md#worktrees).
-If the session is archived, or archiving or restoring it has begun, the file also has `archive`:
+If the session is archived, or archiving or restoring it has begun and is not complete, the file also has `archive`:
 
 ```jsonc
 {
   "step": "archived", // or "archive", "teardown", "remove", "files" or "setup" on the way there and back
   "time": "2026-12-24T12:00:00Z",
-  "files": ["transcript.jsonl", "messages.jsonl", "attachments/a.png"], // what `restore` has to bring back
+  "files": { "transcript.jsonl": "…", "attachments/a.png": "…" }, // what `restore` has to bring back, with the SHA-256 of each
   "worktrees": [
     // how to make each again
     {
