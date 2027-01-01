@@ -185,6 +185,18 @@ func (r *Runner) serveClient(conn io.ReadWriteCloser, from origin) {
 }
 
 func (c *client) request(q request) {
+	if !slices.Contains(passive, q.Op) {
+		done, err := c.r.begin(need{"operation", q.Session, q.Op})
+		if err != nil && !c.local {
+			c.conn.Close() // without an answer, so that the program asks again once the machine is awake
+			return
+		}
+		if err != nil {
+			c.answer(q, nil, err)
+			return
+		}
+		defer done()
+	}
 	data, err := c.do(q)
 	c.answer(q, data, err)
 }
@@ -311,6 +323,8 @@ func (c *client) doWithSession(q request) error {
 		return c.r.stoppedBy(q.By, "", q.Session, c.r.becameHere, func() error { return c.r.close(q.Session) })
 	case "stop_run":
 		return c.r.stopRun(q.Session, q.By)
+	case "use":
+		return c.r.use(q.Session)
 	case "set_guard":
 		return c.r.setGuard(q.Session, q.On)
 	case "remove":
@@ -414,6 +428,16 @@ func (c *client) fromHost(id string, h *hostConn) {
 }
 
 func (c *client) toHost(id string, rec []byte) {
+	a := &c.r.awake
+	a.gate.RLock()
+	defer a.gate.RUnlock()
+	if a.asleep {
+		c.sendDetached(id)
+		return
+	}
+	a.mu.Lock()
+	a.record = time.Now()
+	a.mu.Unlock()
 	c.mu.Lock()
 	h := c.hosts[id]
 	c.mu.Unlock()

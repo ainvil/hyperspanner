@@ -53,6 +53,8 @@ type Session = {
   startedBy: SessionRef | null; // the session that started it, or null if the person did
   guard: boolean; // whether the host keeps the agent from editing files in a main checkout
   worktrees: Worktree[]; // those that are there, oldest first
+  waitsFor?: SessionRef[]; // the sessions on other machines from which it expects reports, if there are any
+  reports?: number; // how many reports the messages to this session have led to so far, if there are any. The server compares it with the last one
 };
 
 type Worktree = {
@@ -68,7 +70,7 @@ type SessionRef = {
 ```
 
 A session is `open` and not `running` while its host starts, after its host crashed, and after the machine restarted.
-The runner does not start the host by itself then: the operation `open` does.
+The operation `open` then starts the host, and so does a message or a report for the session.
 
 ## Requests
 
@@ -76,7 +78,7 @@ The runner does not start the host by itself then: the operation `open` does.
 { "rec": { "t": "req", "id": "r1", "op": "start", "session": "<id>", "folder": "~/projects/x" } }
 ```
 
-The operations down to `stop_run` name a `session`.
+The operations down to `use` name a `session`.
 The `error` of a failed one is a text for the person.
 
 | Op                     | What it does                                                                                                      |
@@ -94,6 +96,7 @@ The `error` of a failed one is a text for the person.
 | `send_message`         | Sends a message of one session to another, see [Messages between sessions](#messages-between-sessions)            |
 | `await_message`        | Answers once something has become of such a message                                                               |
 | `stop_run`             | Stops the run of the session for another one                                                                      |
+| `use`                  | Says that the person uses the session in an app, see [What needs the machine](#what-needs-the-machine)            |
 | `archived_sessions`    | Lists the archived sessions, the one that was archived last first                                                 |
 | `saved_sessions`       | Lists all saved sessions of the agent, newest first, or searches them for the words of `query`                    |
 | `close_saved_sessions` | Ends the process that `saved_sessions` started                                                                    |
@@ -310,7 +313,8 @@ If the host got the message and its answer is lost, the `disposition` is `unknow
 - **Repeats:** a sender that got no answer sends the request again with the same `message`.
   The other session gets the message once, and the sender gets its reports once.
 - **Errors:** after an error, the other session does not have the message, and no report follows.
-  The runner refuses a message to a session that is closed or has no running host.
+  The runner refuses a message to a session that is closed.
+  If the session is open and its host does not run, the runner starts the host first.
   It also refuses one to a host that is too old to keep what became of a message: the person has to close that session and open it again.
 
 ### Reports
@@ -320,6 +324,7 @@ A report is a message of its own, which the agent gets at its next step, or whic
 
 - The reports that are new at the same time come as one message, which lists each.
   So a session that was closed gets one message once it is open again.
+  If a session is open and its host does not run, the runner starts the host for the report.
 - In the report's [`fromSession`](../../host/docs/protocol.md#messages-of-other-sessions) is the session that it is about, or the first of several.
   The message's ID starts with `report-`.
 - If a session was closed or removed, the report says so.
@@ -354,10 +359,48 @@ The request `{"op":"await_message","session":"…","message":"…","questions":1
 
 - A program that wants the end asks again with the new number of questions, until `end` is set or the `session` is `removed`.
 - It works without a running host, and also after the connection or the runner has ended.
-  If the session was removed more than a minute ago, or the runner started since then, the `end` is null and the `session` is `removed`: the runner does not know the message any more.
+  If the session was removed more than ten minutes ago, or the runner started since then, the `end` is null and the `session` is `removed`: the runner does not know the message any more.
 - With `"now":true`, the answer comes at once, whatever has become of the message.
 - If the session is open and its host has not got the message within 30 seconds, the `end` is `lost`.
   The sender can still repeat the message after that.
+
+## What needs the machine
+
+The server can [put the machine to sleep](../../server/docs/protocol.md#sleep) if it has created it.
+The runner therefore tells the server what needs the machine, as a list that an app can show:
+
+```ts
+type Need = {
+  kind: string;
+  session?: string; // the ID of the session that it belongs to, if it is one's
+  text?: string; // more about it
+};
+```
+
+| `kind`      | What needs the machine                                                                                                               | The `text`            |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------- |
+| `agent`     | An agent works, or its host has a message that waits. An agent that only waits for the person's answer does not count                |                       |
+| `subagent`  | Subagents of the session work                                                                                                        | How many              |
+| `process`   | The session has processes in the background: those of pi's extension, and those that lost their parent, as after `nohup` or with `&` | How many, or its name |
+| `script`    | A [script](scripts.md) of the session runs                                                                                           |                       |
+| `operation` | The runner works on a request, such as Git for a worktree                                                                            | The operation         |
+| `use`       | The person uses the session in an app                                                                                                |                       |
+| `ssh`       | Somebody is logged in over SSH                                                                                                       | How many logins       |
+| `report`    | A report is on its way, or the runner has yet to ask another machine for one                                                         | The machine           |
+| `update`    | The runner updates itself                                                                                                            | The version           |
+| `unknown`   | The runner cannot find out whether something needs the machine                                                                       | Why                   |
+
+- **What does not count:** a chat that is only open on a screen, an open question, and a session that waits for a report.
+  Two kinds of questions do count: one with a time limit, since the agent goes on by itself after that, and one that no tool of the agent has asked, such as a command's.
+- **Use:** an app sends the operation `use` once a minute while the person uses a session.
+  It counts for 90 seconds.
+- **Before the machine sleeps,** the runner asks each host and each machine that it waits for, and does not rely on what they said last.
+  While it asks, nothing new begins.
+- **Once the machine is about to sleep,** the runner ends the connection of a program that asks for something new, without an answer, and passes nothing more on to a host.
+  The program then sends the same request again, which wakes the machine.
+- **Hosts from before this version** do not say what they do, so they count as `unknown` until the person closes and opens the session.
+- **Not noticed:** what runs outside the session's own processes, such as a container that `docker run -d` has started, or a program that goes on after an SSH login has ended.
+  For such work, set the machine's time to `"never"`.
 
 ## Sessions on other machines
 
@@ -383,6 +426,11 @@ So each report comes once, whatever ends meanwhile: the server, either runner or
 
 The runner keeps one connection to another machine while a session here waits for a message there, and connects again if it ends.
 Without such a message, a connection lasts only as long as the program or the request that needs it.
+
+The other machine can be [asleep](../../server/docs/protocol.md#sleep).
+A message, `connect_machine` and the other operations wake it, and the runner waits up to five minutes until it is there.
+Waiting for reports does not wake it, since nothing runs there.
+Only a runner that has just started wakes it to ask once, because the other machine could have finished while this one was off.
 
 If the person takes the permission back or removes the other machine, the runner cannot learn any more about the messages there.
 The sender then gets one last report for each, which says that nobody knows what became of the message.

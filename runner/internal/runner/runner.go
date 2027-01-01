@@ -73,6 +73,11 @@ type entry struct {
 	Guard bool `json:"guard"`
 	// Worktrees are those that are there, oldest first.
 	Worktrees []listedWorktree `json:"worktrees"`
+	// WaitsFor are the sessions on other machines from which it expects reports.
+	// Reports counts what its messages have led to so far that a report says: questions, and ends of runs.
+	// With both, the server finds the machines to wake after a change.
+	WaitsFor []ref `json:"waitsFor,omitempty"`
+	Reports  int   `json:"reports,omitempty"`
 }
 
 type Runner struct {
@@ -89,14 +94,16 @@ type Runner struct {
 
 	messages sync.Map // a messagesFile per session ID
 
-	reporting sync.Mutex         // guards outboxes and what is in them
-	outboxes  map[string]*outbox // by the session that gets the reports
-	hearing   map[string]bool    // the machines for which hear runs
+	reporting sync.Mutex           // guards outboxes and what is in them
+	outboxes  map[string]*outbox   // by the session that gets the reports
+	hearing   map[string]bool      // the machines for which hear runs
+	unheard   map[string]time.Time // since when this runner tries to reach those that an earlier one waited for
 
 	joining sync.Mutex // guards leave
 	leave   func()     // ends the connections to the server, or nil if there is none
 
 	updates updates
+	awake   awake
 
 	refreshing sync.Mutex // held while a list is made, so that an older one never replaces a newer one
 
@@ -109,6 +116,7 @@ type Runner struct {
 	entries  []entry // the list of sessions
 	list     []byte  // the record `sessions` with it
 	version  int     // counts the changes of list
+	listSent int     // the version that the server has
 	server   serverState
 	onServer *onServer // nil while there is no connection to the server
 }
@@ -120,7 +128,7 @@ func socketPath(stateDir string) string {
 // Serve runs the runner of a state folder.
 // It returns only if it fails.
 func Serve(c Config) error {
-	r := &Runner{Config: c, scriptTimeout: 10 * time.Minute, sessions: map[string]session{}, creating: map[string]*worktreeCreation{}, leaving: map[string]string{}, removed: map[string]removedSession{}, outboxes: map[string]*outbox{}, hearing: map[string]bool{}, clients: map[*client]bool{}}
+	r := &Runner{Config: c, scriptTimeout: 10 * time.Minute, sessions: map[string]session{}, creating: map[string]*worktreeCreation{}, leaving: map[string]string{}, removed: map[string]removedSession{}, outboxes: map[string]*outbox{}, hearing: map[string]bool{}, unheard: map[string]time.Time{}, clients: map[*client]bool{}}
 	sockets := filepath.Dir(socketPath(c.StateDir))
 	if err := os.MkdirAll(sockets, 0o700); err != nil {
 		return err
@@ -239,6 +247,10 @@ func (r *Runner) refresh() {
 		} else {
 			entries[i].Asks = len(h.Questions) > 0
 		}
+		if s.Open {
+			entries[i].WaitsFor = r.waitsOf(s.ID)
+		}
+		entries[i].Reports = r.countReports(s.ID, running, len(h.Questions) > 0)
 	}
 	list := record(map[string]any{"t": "sessions", "sessions": entries})
 

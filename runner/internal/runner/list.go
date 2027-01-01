@@ -17,6 +17,7 @@ const listInterval = time.Second
 
 // keepListOnServer sends the list to the server now and after each change, until ctx ends.
 func (r *Runner) keepListOnServer(ctx context.Context, s savedServer) {
+	r.setListSent(0)
 	r.refresh()                                // nothing did if neither a client nor the server was connected
 	sent, wait, problem := 0, listInterval, "" // the first list has the version 1
 	for {
@@ -31,6 +32,7 @@ func (r *Runner) keepListOnServer(ctx context.Context, s savedServer) {
 				return
 			case err == nil:
 				sent, wait, problem = version, listInterval, ""
+				r.setListSent(version)
 			default:
 				wait = min(2*wait, retryMost)
 				if text := err.Error(); text != problem {
@@ -45,6 +47,12 @@ func (r *Runner) keepListOnServer(ctx context.Context, s savedServer) {
 			return
 		}
 	}
+}
+
+func (r *Runner) setListSent(version int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.listSent = version
 }
 
 // listBody leaves out the sessions that were archived first if the list has more than limit bytes.

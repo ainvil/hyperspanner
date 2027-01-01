@@ -57,6 +57,8 @@ var errNotOnServer = errors.New("this machine is not connected to its server")
 // unsure is an error after which the other machine may have done what was asked, now or at an earlier try.
 type unsure struct{ error }
 
+func (u unsure) Unwrap() error { return u.error }
+
 // kept is a connection to another machine. Its Close also ends the pings.
 type kept struct {
 	*wire.Conn
@@ -69,12 +71,21 @@ func (k kept) Close() error {
 }
 
 // dialMachine opens a connection to the runner of another machine.
-func (r *Runner) dialMachine(id string) (io.ReadWriteCloser, error) {
+// With `wake`, the server starts the machine if it sleeps, and this waits until it has.
+func (r *Runner) dialMachine(id string, wake bool) (io.ReadWriteCloser, error) {
 	at := r.place()
 	if at == nil {
 		return nil, errNotOnServer
 	}
-	conn, err := dial(at.ctx, machineTimeout, at.server, "/api/runner/machines/"+url.PathEscape(id)+"/connect")
+	path := "/api/runner/machines/" + url.PathEscape(id) + "/connect"
+	if wake {
+		path += "?wake=true"
+	}
+	conn, err := dial(at.ctx, machineTimeout, at.server, path)
+	for end := time.Now().Add(wakeTimeout); refusedWith(err) == "waking" && at.ctx.Err() == nil && time.Now().Before(end); {
+		time.Sleep(time.Second)
+		conn, err = dial(at.ctx, machineTimeout, at.server, path)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -82,8 +93,8 @@ func (r *Runner) dialMachine(id string) (io.ReadWriteCloser, error) {
 }
 
 // reachMachine does the same for the runner's own requests.
-func (r *Runner) reachMachine(id string) (*toolConn, error) {
-	conn, err := r.dialMachine(id)
+func (r *Runner) reachMachine(id string, wake bool) (*toolConn, error) {
+	conn, err := r.dialMachine(id, wake)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +133,7 @@ func (r *Runner) listMachines() (json.RawMessage, error) {
 // passOn makes the client's connection one to another machine: after the answer, all that either side sends goes to the other.
 // It returns false if that did not work, and the client then goes on here.
 func (c *client) passOn(q request, in io.Reader) bool {
-	other, err := c.r.dialMachine(q.Machine)
+	other, err := c.r.dialMachine(q.Machine, true)
 	if err != nil {
 		c.answer(q, nil, err)
 		return false
@@ -150,7 +161,20 @@ func (r *Runner) sendToMachine(q request) (any, error) {
 	if q.Message == "" {
 		return nil, errNoMessageID
 	}
-	c, err := r.reachMachine(q.Machine)
+	// A machine that goes to sleep ends its connections. The next one wakes it, and the same ID makes a repeat safe.
+	for try := 1; ; try++ {
+		data, err := r.sendOnce(by, q)
+		if !errors.Is(err, errLost) || try == sendTries {
+			return data, err
+		}
+	}
+}
+
+// sendTries is how often sendToMachine sends a message whose connection ends.
+const sendTries = 3
+
+func (r *Runner) sendOnce(by string, q request) (any, error) {
+	c, err := r.reachMachine(q.Machine, true)
 	if err != nil {
 		return nil, unsure{err}
 	}
@@ -181,7 +205,7 @@ func (r *Runner) sendToMachine(q request) (any, error) {
 // endOnMachine stops a run, or closes or archives a session, on another machine, for a session here.
 // It returns the other runner's answer.
 func (r *Runner) endOnMachine(q request) (data json.RawMessage, err error) {
-	c, err := r.reachMachine(q.Machine)
+	c, err := r.reachMachine(q.Machine, true)
 	if err != nil {
 		return nil, err
 	}
@@ -246,8 +270,13 @@ func (r *Runner) hear(machine string) {
 			pause = retryFirst // stayConnected tries
 			continue
 		}
-		c, err := r.reachMachine(machine)
+		r.reporting.Lock()
+		since, first := r.unheard[machine]
+		r.reporting.Unlock()
+		// It can have gone to sleep while this machine slept, and then only it knows what became of the messages.
+		c, err := r.reachMachine(machine, first && time.Since(since) < firstContact)
 		if err == nil {
+			r.reached(machine)
 			pause = retryFirst
 			r.listen(c, machine)
 			c.close()
@@ -262,6 +291,13 @@ func (r *Runner) hear(machine string) {
 			pause = min(2*pause, retryMost)
 		}
 	}
+}
+
+// reached notes that this runner has heard from a machine.
+func (r *Runner) reached(machine string) {
+	r.reporting.Lock()
+	defer r.reporting.Unlock()
+	delete(r.unheard, machine)
 }
 
 // listen asks over one connection, until it ends or there is nothing more to ask.
@@ -346,6 +382,7 @@ func (r *Runner) heard(w wait, o outcome) {
 
 // cannotHear ends the waits for the messages on a machine that this one cannot reach any more.
 func (r *Runner) cannotHear(machine, why string) {
+	r.reached(machine)
 	r.changeWaits(func(w *wait) bool {
 		if w.Machine != machine || w.ended() || w.flights > 0 {
 			return false

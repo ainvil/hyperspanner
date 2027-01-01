@@ -31,9 +31,18 @@ type hostFile struct {
 	RunsWithoutPerson *int `json:"runsWithoutPerson"`
 	// The open questions of a run, which the session's next host asks again.
 	Questions []json.RawMessage `json:"questions"`
+	// What an end of the host would cut off. A host without Works is too old to say so.
+	Works     *bool `json:"works"`
+	Subagents int   `json:"subagents"`
+	Processes int   `json:"processes"`
 	// The agent's own file of the session.
 	// It changes if the agent goes on in another one.
 	SessionFile *string `json:"sessionFile"`
+}
+
+// takesReports says whether the host can get messages of other sessions, as far as it can tell before one comes.
+func (h hostFile) takesReports() bool {
+	return h.RunsWithoutPerson != nil && (h.Phase == nil || *h.Phase != "conflict")
 }
 
 func (r *Runner) hostFilePath(id string) string {

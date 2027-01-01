@@ -255,9 +255,17 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 	if err := conn.WriteRecord(map[string]any{"t": "hello", "v": controlVersion, "version": r.Version}); err != nil {
 		return false, err
 	}
+	orders := make(chan func(), 16)
+	defer close(orders)
+	go func() {
+		for do := range orders {
+			do()
+		}
+	}()
 	for {
 		var q struct {
 			T, ID, App, Folder, Version, SHA256 string
+			Asleep                              bool  // the server shuts the machine down
 			Machine                             named // in the welcome this one, and in a connect the one that asks
 		}
 		if err := conn.ReadRecord(context.Background(), &q); err != nil {
@@ -269,8 +277,18 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 			log.Printf("connected to the server %s", s.Address)
 			r.noteServer(func(s *serverState) { *s = serverState{Reached: true, Machine: q.Machine.ID} })
 			defer r.setOnServer(&onServer{ctx, s})()
+			r.setAsleep(q.Asleep)
 			go r.keepListOnServer(whileOpen, s)
+			go r.sendNeeds(whileOpen, conn)
 			r.offered(&offer{ctx: whileOpen, conn: conn, server: s.Address, version: q.Version, sha256: q.SHA256})
+		case "sleep": // in order with the next, but not in the way of a connect
+			orders <- func() {
+				needs := r.fallAsleep(whileOpen)
+				log.Printf("the server asks whether the machine can sleep: %d reasons against it", len(needs))
+				conn.WriteRecord(map[string]any{"t": "sleep", "id": q.ID, "needs": append([]need{}, needs[:min(len(needs), maxNeeds)]...)})
+			}
+		case "wake":
+			orders <- func() { r.setAsleep(false) }
 		case "update":
 			r.updateAgain()
 		case "connect":
