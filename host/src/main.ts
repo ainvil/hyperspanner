@@ -16,8 +16,9 @@ import { readRegistry, writeRegistry } from "./registry.ts";
 import { serveSessions } from "./saved.ts";
 import { ChatServer, socketPath } from "./server.ts";
 
-const USAGE = `hyperspanner-host serve   --chat <id> --cwd <dir> [--state-dir <dir>] [--session <file>] [--pi <cmd>] [-- <pi args>]
-  (--pi <cmd> or HYPERSPANNER_PI picks the pi binary; the default state folder is ~/.local/state/hyperspanner)
+const USAGE = `hyperspanner-host serve   --chat <id> --cwd <dir> [--state-dir <dir>] [--session <file>] [--pi <cmd>] [--runner <path>] [-- <pi args>]
+  (--pi <cmd> or HYPERSPANNER_PI picks the pi binary; the default state folder is ~/.local/state/hyperspanner;
+  --runner names the runner's program, which gives pi the tools that manage other sessions)
 hyperspanner-host sessions
   (answers the runner's requests for the list of Pi's saved sessions, until its input ends)
 hyperspanner-host inspect --chat <id> [--state-dir <dir>] [--wait 'phase=idle,items>=3'] [--timeout <s>]
@@ -73,7 +74,8 @@ async function serve(a: Args): Promise<void> {
   }
   if (claimed.tookOver) log(`took over the claim of a host that died (pid ${claimed.tookOver.pid})`);
   const command = a.flags.get("pi")?.[0] || process.env.HYPERSPANNER_PI || "pi";
-  const adapter = new PiAdapter({ cwd, command, args: a.after, registry: { chat: chatId, stateDir } });
+  const runner = a.flags.get("runner")?.[0];
+  const adapter = new PiAdapter({ cwd, command, args: a.after, registry: { chat: chatId, stateDir }, runner });
   log(`serve chat=${chatId} cwd=${cwd} session=${session ?? "-"} cmd=${command} pid=${process.pid}`);
 
   // Images saved by an earlier run of this chat belong to items that no longer exist.

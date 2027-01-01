@@ -319,6 +319,8 @@ export type AdapterOptions = {
   cwd: string;
   /** Where the agent can find this chat's host. */
   registry: { chat: string; stateDir: string };
+  /** The runner's program, which gives the agent the tools that manage other sessions. Without it, the agent has none. */
+  runner?: string;
   /** The agent's command (`pi`, or a test double). */
   command: string;
   /** Extra arguments for the agent (after `--` on the host's command line). */

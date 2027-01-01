@@ -2,10 +2,14 @@
 
 import type { ClientState } from "../../../host/src/chat.ts";
 import type { SavedList, SavedSession } from "../../../host/src/saved.ts";
+import type { SessionRef } from "../../../host/src/sender.ts";
 import type { WireItem } from "../../../host/src/timeline.ts";
 
 export type { ClientState, SavedList, SavedSession };
-export type Item = WireItem;
+
+/** The same type, with the `id` of a `Session` wherever a host names a session by its pair of IDs. */
+type WithAppIds<T> = T extends SessionRef ? string : { [K in keyof T]: WithAppIds<T[K]> };
+export type Item = WithAppIds<WireItem>;
 export type ItemOf<K extends Item["kind"]> = Extract<Item, { kind: K }>;
 
 /**
@@ -24,6 +28,8 @@ export type Session = {
   file: string | null;
   /** A question of one of pi's extensions waits for an answer. */
   asks: boolean;
+  /** The ID of the session that started it, or null if the person did. An older runner does not send it. */
+  startedBy?: string | null;
 };
 
 /** An installed mod in the server's list (server/docs/protocol.md), which has the mod that was installed last at its end. */

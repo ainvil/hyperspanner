@@ -30,7 +30,7 @@ import type {
 import { AgentError } from "./providers/types.ts";
 import type { LockInfo } from "./registry.ts";
 import { releaseLock, takeLock } from "./registry.ts";
-import { hcEnvelope, parseHcEnvelope, type Sender, sessionRef } from "./sender.ts";
+import { hcEnvelope, MAX_RUNS_WITHOUT_PERSON, parseHcEnvelope, type Sender, sessionRef } from "./sender.ts";
 import type { SessionList } from "./sessions.ts";
 import { SessionCatalog } from "./sessions.ts";
 import type { SkillLead, SkillRef } from "./skill.ts";
@@ -51,8 +51,6 @@ const SEND_REPLY_WAIT_MS = 1500;
 const STARTUP_DIALOG_HINT_MS = 10_000;
 const STARTUP_TIMEOUT_MS = 45_000;
 const COMMAND_HINT_MS = 10_000;
-/** After this many runs in a row without a message of the person, the chat takes no more messages of other sessions. */
-const MAX_RUNS_WITHOUT_PERSON = 100;
 // The chat shows this many of the last lines that an exited Pi printed. They have to reach back to Node's
 // message, which Node prints above its stack (19 lines above the end at most, with Node 24).
 const LAST_LINES = 25;
@@ -103,6 +101,8 @@ export type ChatState = {
    * that already shows the conversation (a restarted host) keeps it until this clears.
    */
   historyPending: boolean;
+  /** So many runs went by without a message of the person that the chat takes none of other sessions until they write. */
+  refusesSessions: boolean;
 };
 /** The state as one client gets it, with what its own composer has to take (editortext.ts). */
 export type ClientState = ChatState & ForComposer;
@@ -309,6 +309,7 @@ export class Chat {
       conflict: null,
       git: null,
       historyPending: true,
+      refusesSessions: this.runsWithoutPerson >= MAX_RUNS_WITHOUT_PERSON,
     };
     this.state.commands = this.menu();
     this.git = new GitWatch(
@@ -1008,6 +1009,7 @@ export class Chat {
   private countRuns(n: number): void {
     if (n === this.runsWithoutPerson) return;
     this.runsWithoutPerson = n;
+    this.set({ refusesSessions: n >= MAX_RUNS_WITHOUT_PERSON });
     this.opts.onRunsWithoutPerson?.(n);
   }
 
@@ -1783,11 +1785,7 @@ export class Chat {
               }
             : undefined;
         // Not under the message's ID, so that its sender can send it again once the person has written.
-        if (
-          fromSession &&
-          this.runsWithoutPerson >= MAX_RUNS_WITHOUT_PERSON &&
-          !(message && this.opts.messages.has(message))
-        )
+        if (fromSession && this.state.refusesSessions && !(message && this.opts.messages.has(message)))
           throw new Error(
             `This session had ${MAX_RUNS_WITHOUT_PERSON} runs in a row without a message of the person. It takes messages of other sessions again once the person has written to it.`,
           );

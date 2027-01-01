@@ -2,7 +2,16 @@ import type { ClientState } from "../../shared/api.ts";
 import { report } from "../store.ts";
 
 type Queue = ClientState["queue"];
-type Row = { id: string | null; lane: string; text: string; from: string | null; images: number; removable: boolean };
+type Row = {
+  id: string | null;
+  lane: string;
+  text: string;
+  from: string | null;
+  images: number;
+  removable: boolean;
+  /** The person can take it into the text box: only a message of their own. */
+  editable: boolean;
+};
 
 /** The messages that wait until pi takes them, in the order in which it does. */
 export function queueRows(queue: Queue | undefined): Row[] {
@@ -17,6 +26,7 @@ export function queueRows(queue: Queue | undefined): Row[] {
       from: from?.[i] ?? null,
       images: images?.[i] ?? 0,
       removable: can?.[i] ?? false,
+      editable: !!can?.[i] && !from?.[i],
     });
   };
   return [
@@ -35,7 +45,7 @@ export function Queue({ session, queue }: { session: string; queue: Queue | unde
   if (!rows.length) return null;
   return (
     <ul className="queue" aria-label="Queued messages">
-      {rows.map(({ id, lane, text, from, images, removable }, i) => (
+      {rows.map(({ id, lane, text, from, images, removable, editable }, i) => (
         <li key={id ?? i}>
           <span className="queue-lane">{lane}</span>
           <span className="queue-text">
@@ -45,9 +55,15 @@ export function Queue({ session, queue }: { session: string; queue: Queue | unde
           </span>
           {id && removable && (
             <>
-              <button type="button" className="button quiet small" onClick={() => takeBack(session, id, "queue_edit")}>
-                Edit
-              </button>
+              {editable && (
+                <button
+                  type="button"
+                  className="button quiet small"
+                  onClick={() => takeBack(session, id, "queue_edit")}
+                >
+                  Edit
+                </button>
+              )}
               <button
                 type="button"
                 className="button quiet small"

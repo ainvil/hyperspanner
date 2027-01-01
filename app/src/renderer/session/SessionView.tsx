@@ -6,6 +6,7 @@ import { Composer } from "./Composer.tsx";
 import { InUse } from "./InUse.tsx";
 import { Question } from "./Question.tsx";
 import { Queue } from "./Queue.tsx";
+import { RunLimit } from "./RunLimit.tsx";
 import { SessionHeader } from "./SessionHeader.tsx";
 import { StatusLine } from "./StatusLine.tsx";
 import { OtherVersion, Stopped } from "./Stopped.tsx";
@@ -58,6 +59,7 @@ export function SessionView({ session }: { session: Session }) {
               ) : (
                 <>
                   <Widgets widgets={chat.state?.widgets} placement="aboveEditor" />
+                  <RunLimit session={session.id} />
                   <Composer session={session} />
                   <Widgets widgets={chat.state?.widgets} placement="belowEditor" />
                   <StatusLine session={session.id} />

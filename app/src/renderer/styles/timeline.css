@@ -27,6 +27,16 @@
   border-radius: 6px;
 }
 
+/* A message of another session must not look like one of the person. */
+.session-message {
+  display: grid;
+  gap: 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--petrol);
+  border-radius: 6px;
+}
+
 .quiet-text,
 .from,
 .pending-state {

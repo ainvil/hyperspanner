@@ -389,6 +389,7 @@ export class PiAdapter {
     this.queueOurs = false;
     // They come from the host's own install, so they always fit this adapter.
     const extension = (file: string) => ["-e", join(import.meta.dirname, "../../../extension", file)];
+    const { runner } = this.opts;
     const args = [
       "--mode",
       "rpc",
@@ -397,6 +398,7 @@ export class PiAdapter {
       ...(session ? ["--session", session] : []),
       ...extension("ask-user/pi-chat-ask-user.ts"),
       ...extension("pi-chat-subagents-processes.ts"),
+      ...(runner ? extension("hyperspanner-mcp.ts") : []),
     ];
     const { chat, stateDir } = this.opts.registry;
     const env = {
@@ -404,6 +406,7 @@ export class PiAdapter {
       HERDR_CHAT_HOST: "1",
       PI_CHAT_ID: chat,
       PI_CHAT_STATE_DIR: stateDir,
+      ...(runner ? { HYPERSPANNER_RUNNER: runner } : {}),
     };
     host.log(`spawn ${this.opts.command} ${args.join(" ")}`);
     const pi = new PiProcess({ command: this.opts.command, args, cwd: this.opts.cwd, env });

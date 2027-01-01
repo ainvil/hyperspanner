@@ -521,8 +521,10 @@ test("after 100 runs without the person, only the person's message goes through,
     await h.stop();
     writeRegistry(h.stateDir, { ...readRegistry(h.stateDir, h.chat)!, runsWithoutPerson: 99 });
     await restarted(h, async (next, d) => {
+      assert.equal(d.state.refusesSessions, false);
       await d.req("send", { text: "last", message: "last", ...OTHER });
       await d.waitFor(ended(next, "last"), 5000);
+      await d.waitFor((x) => x.state.refusesSessions, 5000);
       const over = () => d.req("send", { text: "over", message: "over", ...OTHER });
       await assert.rejects(over(), /100 runs in a row/);
       await assert.rejects(d.req("send", { text: "x", mode: "followUp", ...OTHER }), /100 runs in a row/);
@@ -532,8 +534,10 @@ test("after 100 runs without the person, only the person's message goes through,
       await restarted(next, async (third, e) => {
         const again = () => e.req("send", { text: "over", message: "over", ...OTHER });
         await assert.rejects(again(), /100 runs in a row/);
+        assert.equal(e.state.refusesSessions, true);
         await e.req("send", { text: "mine", message: "mine" });
         await e.waitFor(ended(third, "mine"), 5000);
+        await e.waitFor((x) => !x.state.refusesSessions, 5000);
         assert.equal((await again()).disposition, "started", "the same ID works now");
         await e.waitFor(ended(third, "over"), 5000);
       });

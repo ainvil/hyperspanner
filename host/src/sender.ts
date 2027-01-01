@@ -8,6 +8,9 @@ export const EXTENSION_SENDER = "an extension";
 export type SessionRef = { machine: string; session: string };
 export type Sender = { from?: string; fromSession?: SessionRef };
 
+/** After this many runs in a row without a message of the person, a chat takes no more messages of other sessions. */
+export const MAX_RUNS_WITHOUT_PERSON = 100;
+
 /** What the agent reads about a message of another session. The parser drops it. */
 const NOTE = "Sent by another agent session, not by the user.";
 
