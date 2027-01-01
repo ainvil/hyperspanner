@@ -21,17 +21,18 @@ It ends with the code 0 if the action has worked, and else with another one.
 }
 ```
 
+The disk cannot be smaller than the one that the program copies for a new machine.
 The `id` is the one that the machine has on the server.
 It holds up to 48 lower-case letters, digits and dashes.
 Each request has the `version`, and a program refuses one that it does not know.
 
-| Action   | Needs                           | What it does                                                                                                             |
-| -------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `create` | `id`, `size`, `server`, `token` | Makes the machine, starts it, and gives it the address and the token. The machine then installs the runner and joins     |
-| `start`  | `id`                            | Starts the machine                                                                                                       |
-| `stop`   | `id`                            | Shuts the machine down, and cuts its power if that takes longer than two minutes                                         |
-| `delete` | `id`                            | Cuts the machine's power, and deletes it with its disk                                                                   |
-| `list`   | nothing                         | Lists the machines that the program has made                                                                             |
+| Action   | Needs                           | What it does                                                                                                         |
+| -------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `create` | `id`, `size`, `server`, `token` | Makes the machine, starts it, and gives it the address and the token. The machine then installs the runner and joins |
+| `start`  | `id`                            | Starts the machine                                                                                                   |
+| `stop`   | `id`                            | Shuts the machine down, and cuts its power if that takes longer than two minutes                                     |
+| `delete` | `id`                            | Cuts the machine's power, and deletes it with its disk                                                               |
+| `list`   | nothing                         | Lists the machines that the program has made                                                                         |
 
 An action ends once it is done, which can take many minutes for a `create`.
 A `create` does not wait until the machine has joined, since only the server sees that.

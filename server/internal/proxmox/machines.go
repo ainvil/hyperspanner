@@ -57,18 +57,21 @@ func (b *backend) list(ctx context.Context) ([]machine, error) {
 
 // look fails if it cannot read one of the machines, since one that is left out would count as gone.
 func (b *backend) look(ctx context.Context) ([]machine, error) {
-	var all []struct {
-		Type, Node, Pool string
-		VMID             int
+	// Without a permission, this call or the next one fails. The one for all machines of Proxmox would leave them out.
+	var pools []struct {
+		Members []struct {
+			Node string
+			VMID int
+		}
 	}
-	if err := b.call(ctx, http.MethodGet, "/cluster/resources", url.Values{"type": {"vm"}}, &all); err != nil {
+	if err := b.call(ctx, http.MethodGet, "/pools", url.Values{"poolid": {b.pool}, "type": {"qemu"}}, &pools); err != nil {
 		return nil, err
 	}
+	if len(pools) != 1 {
+		return nil, fmt.Errorf("Proxmox answers with %d pools in place of %s", len(pools), b.pool)
+	}
 	machines := []machine{}
-	for _, vm := range all {
-		if vm.Type != "qemu" || vm.Pool != b.pool {
-			continue
-		}
+	for _, vm := range pools[0].Members {
 		m := machine{node: vm.Node, vmid: vm.VMID, path: fmt.Sprintf("/nodes/%s/qemu/%d", vm.Node, vm.VMID)}
 		var config struct {
 			Description string
@@ -185,7 +188,7 @@ func (b *backend) create(ctx context.Context, r request) error {
 		// This also succeeds if the disk has that size already.
 		err = b.do(ctx, http.MethodPut, m.path+"/resize", url.Values{"disk": {disk}, "size": {fmt.Sprintf("%dG", r.Size.DiskGiB)}})
 		if err != nil {
-			return fmt.Errorf("could not set the disk to %d GiB, and it cannot be smaller than the template's: %w", r.Size.DiskGiB, err)
+			return fmt.Errorf("could not set the disk to %d GiB, with the template's size as the smallest: %w", r.Size.DiskGiB, err)
 		}
 		if err := b.powerOn(ctx, m); err != nil {
 			return err

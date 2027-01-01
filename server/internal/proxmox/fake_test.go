@@ -150,21 +150,18 @@ func (f *fakeProxmox) task(kind string, vmid int, end func()) (int, string, any)
 func (f *fakeProxmox) handle(method, path string, form url.Values) (status int, message string, data any) {
 	part := strings.Split(strings.Trim(path, "/"), "/")
 	switch {
-	case path == "/cluster/resources":
-		var list []map[string]any
-		for _, vmid := range slices.Sorted(maps.Keys(f.machines)) {
-			m := f.machines[vmid]
-			if m.locked {
-				continue // not in the pool yet, so the token may not see it
-			}
-			// The state here is an old one on a real Proxmox.
-			entry := map[string]any{"type": "qemu", "node": "node1", "vmid": vmid, "status": "unknown"}
-			if m.pool != "" {
-				entry["pool"] = m.pool
-			}
-			list = append(list, entry)
+	case path == "/pools":
+		if form.Get("poolid") != "test" || form.Get("type") != "qemu" {
+			return 403, "Permission check failed (/pool/" + form.Get("poolid") + ", Pool.Audit)", nil
 		}
-		return 200, "", append(list, map[string]any{"type": "lxc", "node": "node1", "vmid": 800, "pool": "test"})
+		members := []map[string]any{}
+		for _, vmid := range slices.Sorted(maps.Keys(f.machines)) {
+			if f.machines[vmid].pool == "test" && !f.machines[vmid].locked {
+				// The state here is an old one on a real Proxmox.
+				members = append(members, map[string]any{"type": "qemu", "node": "node1", "vmid": vmid, "status": "unknown"})
+			}
+		}
+		return 200, "", []map[string]any{{"poolid": "test", "members": members}}
 	case path == "/cluster/nextid":
 		for id := 100; ; id++ {
 			if f.machines[id] == nil {

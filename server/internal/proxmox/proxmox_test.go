@@ -345,6 +345,7 @@ func TestConfiguration(t *testing.T) {
 		{"HYPERSPANNER_PROXMOX_TOKEN", apiToken + "0", "no such token"},
 		{"HYPERSPANNER_PROXMOX_URL", "http://proxmox.example.com", "has to look like https://"},
 		{"HYPERSPANNER_PROXMOX_TEMPLATE", "ubuntu", "has to be the template's number"},
+		{"HYPERSPANNER_PROXMOX_POOL", "another", "/pool/another, Pool.Audit"}, // and not an empty list
 		{"HYPERSPANNER_PROXMOX_CA_FILE", "", "certificate"},
 		{"HYPERSPANNER_PROXMOX_CA_FILE", "/dev/null", "does not hold a certificate"},
 		{"", "", ""},
@@ -377,7 +378,7 @@ func TestRefusals(t *testing.T) {
 		{requestFor("delete", "one\ntwo", ""), "cannot be the ID"},
 		{requestFor("create", "one", "a b"), "token is not valid"},
 		{strings.Replace(create, `"cpus":4`, `"cpus":0`, 1), "the size needs"},
-		{strings.Replace(create, `:40`, `:8`, 1), "cannot be smaller than the template's"},
+		{strings.Replace(create, `:40`, `:8`, 1), "with the template's size as the smallest"},
 		{strings.Replace(create, "https://", "http://", 1), "https://"},
 		{strings.Replace(create, ".com", ".com/$(id)", 1), "cannot have a path"},
 	} {

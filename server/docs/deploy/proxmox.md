@@ -7,6 +7,7 @@ The server does not call it yet.
 A new machine is a full copy of a template.
 It runs Ubuntu with Docker, Node, Git, `gh`, pi and the guest agent, and its user `ubuntu` can use `sudo` without a password.
 It gets its network address by DHCP, and it has to reach the server.
+Its disk has at least 16 GiB, as the template's has.
 
 ## Set up Proxmox
 
@@ -53,30 +54,30 @@ To replace the template, build one with another number, give the user the role `
 
 ## What each permission is for
 
-| Permission                | On           | For                                                   |
-| ------------------------- | ------------ | ----------------------------------------------------- |
-| `VM.Clone`                | the template | Copying it                                            |
-| `Datastore.AllocateSpace` | the storage  | The disk of a new machine, and making it larger       |
-| `SDN.Use`                 | the bridge   | The network card of a new machine                     |
-| `VM.Allocate`             | the pool     | Making a machine in the pool, and deleting it         |
-| `Pool.Audit`, `VM.Audit`  | the pool     | Seeing what is in the pool, and finding the machines  |
-| `VM.Config.CPU`, `VM.Config.Memory`, `VM.Config.Disk` | the pool | Setting the size          |
-| `VM.PowerMgmt`            | the pool     | Starting and stopping                                 |
-| `VM.GuestAgent.FileWrite` | the pool     | Giving a new machine the server's address and a token |
+| Permission                                            | On           | For                                                   |
+| ----------------------------------------------------- | ------------ | ----------------------------------------------------- |
+| `VM.Clone`                                            | the template | Copying it                                            |
+| `Datastore.AllocateSpace`                             | the storage  | The disk of a new machine, and making it larger       |
+| `SDN.Use`                                             | the bridge   | The network card of a new machine                     |
+| `VM.Allocate`                                         | the pool     | Making a machine in the pool, and deleting it         |
+| `Pool.Audit`, `VM.Audit`                              | the pool     | Seeing what is in the pool, and finding the machines  |
+| `VM.Config.CPU`, `VM.Config.Memory`, `VM.Config.Disk` | the pool     | Setting the size                                      |
+| `VM.PowerMgmt`                                        | the pool     | Starting and stopping                                 |
+| `VM.GuestAgent.FileWrite`                             | the pool     | Giving a new machine the server's address and a token |
 
 ## Settings
 
 The program reads them from its environment:
 
-| Variable                        | What it holds                                                                          |
-| ------------------------------- | -------------------------------------------------------------------------------------- |
-| `HYPERSPANNER_PROXMOX_URL`      | The address of the API, such as `https://proxmox.example.com:8006`                     |
-| `HYPERSPANNER_PROXMOX_CA_FILE`  | A file with the certificate of the authority that has signed the API's certificate     |
-| `HYPERSPANNER_PROXMOX_TOKEN`    | The token, as in `hyperspanner@pve!server=<secret>`                                    |
-| `HYPERSPANNER_PROXMOX_NODE`     | The node that has the template, on which new machines run                              |
-| `HYPERSPANNER_PROXMOX_POOL`     | The pool, such as `hyperspanner`                                                       |
-| `HYPERSPANNER_PROXMOX_STORAGE`  | The storage for the disks, such as `local-lvm`                                         |
-| `HYPERSPANNER_PROXMOX_TEMPLATE` | The template's number, such as `9000`                                                  |
+| Variable                        | What it holds                                                                      |
+| ------------------------------- | ---------------------------------------------------------------------------------- |
+| `HYPERSPANNER_PROXMOX_URL`      | The address of the API, such as `https://proxmox.example.com:8006`                 |
+| `HYPERSPANNER_PROXMOX_CA_FILE`  | A file with the certificate of the authority that has signed the API's certificate |
+| `HYPERSPANNER_PROXMOX_TOKEN`    | The token, as in `hyperspanner@pve!server=<secret>`                                |
+| `HYPERSPANNER_PROXMOX_NODE`     | The node that has the template, on which new machines run                          |
+| `HYPERSPANNER_PROXMOX_POOL`     | The pool, such as `hyperspanner`                                                   |
+| `HYPERSPANNER_PROXMOX_STORAGE`  | The storage for the disks, such as `local-lvm`                                     |
+| `HYPERSPANNER_PROXMOX_TEMPLATE` | The template's number, such as `9000`                                              |
 
 Proxmox signs its certificate itself, and its authority's certificate is in `/etc/pve/pve-root-ca.pem` on the host.
 Leave out `HYPERSPANNER_PROXMOX_CA_FILE` if the API has a certificate that every system accepts, such as one from Let's Encrypt.
@@ -92,7 +93,7 @@ If you copy a machine, remove the line from the copy's description: with two mac
 Through the guest agent, the program writes the server's address and a token into the file `/var/lib/hyperspanner/join`, which only root can read.
 The service `hyperspanner-join` on the machine waits for that file, installs the runner from the server and joins it, and deletes the file.
 If that fails, it tries again every ten seconds for an hour.
-On the machine, `journalctl --unit hyperspanner-join` shows why.
+On the machine, `journalctl --identifier hyperspanner-join` shows why.
 
 If the Proxmox host itself goes down while it copies the template, an unfinished machine with a lock can stay behind outside the pool.
 The program cannot see that one, so delete it by hand.

@@ -20,12 +20,16 @@ set -eu
 export HOME=/root DEBIAN_FRONTEND=noninteractive
 apt() { apt-get -o DPkg::Lock::Timeout=600 -y "$@"; }
 
+# First, so that the Proxmox host can look into the machine if something below fails.
+apt update
+apt install qemu-guest-agent
+
 curl -fsSL -o /etc/apt/keyrings/nodesource.asc https://deb.nodesource.com/gpgkey/nodesource.gpg.key
 echo 'deb [signed-by=/etc/apt/keyrings/nodesource.asc] https://deb.nodesource.com/node_24.x nodistro main' \
   >/etc/apt/sources.list.d/nodesource.list
 apt update
 apt upgrade
-apt install qemu-guest-agent docker.io docker-buildx docker-compose-v2 git gh nodejs
+apt install docker.io docker-buildx docker-compose-v2 git gh nodejs
 npm install --global --ignore-scripts @earendil-works/pi-coding-agent
 usermod --append --groups docker ubuntu
 loginctl enable-linger ubuntu
@@ -92,7 +96,7 @@ SETUP
 
 [ $# = 3 ] || fail "usage: sh proxmox-template.sh <free number for the template> <storage> <bridge>"
 vmid=$1 storage=$2 bridge=$3
-[ "$(id -u)" = 0 ] && command -v qm >/dev/null || fail "run this as root on the Proxmox host"
+if [ "$(id -u)" != 0 ] || ! command -v qm >/dev/null; then fail "run this as root on the Proxmox host"; fi
 ! qm status "$vmid" >/dev/null 2>&1 || fail "there is a machine $vmid already"
 
 dir=$(mktemp -d -p /var/tmp)
@@ -119,7 +123,8 @@ echo "Installing the programs on machine $vmid, which takes some minutes. To wat
 end=$(($(date +%s) + 1800))
 while [ "$(qm status "$vmid")" != "status: stopped" ]; do
   [ "$(date +%s)" -lt "$end" ] ||
-    fail "the machine has not finished within 30 minutes. Its log says why: qm guest exec $vmid -- tail /var/log/cloud-init-output.log"
+    fail "the machine has not finished within 30 minutes. Its log says why: qm guest exec $vmid -- tail /var/log/cloud-init-output.log
+  To try again, delete it first: qm stop $vmid && qm destroy $vmid"
   sleep 5
 done
 
