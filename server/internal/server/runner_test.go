@@ -245,9 +245,9 @@ func TestRealRunner(t *testing.T) {
 	l.until(`"id":"5"`, `"ok":true`)
 
 	for _, event := range []string{"start", "close", "remove"} {
-		if !strings.Contains(r.log.String(), event+` "one" by the app "Ada's Mac"`) {
-			t.Errorf("the runner's log lacks the %s", event)
-		}
+		eventually(t, 5*time.Second, "the runner's log has the "+event, func() bool {
+			return strings.Contains(r.log.String(), event+` "one" by the app "Ada's Mac"`)
+		})
 	}
 	for name, secret := range map[string]string{"first token": m.token, "second token": again.token, "key": saved.Key} {
 		if strings.Contains(r.log.String(), secret) || strings.Contains(s.log.String(), secret) {
