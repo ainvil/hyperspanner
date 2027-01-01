@@ -1,0 +1,82 @@
+# The server with a PostgreSQL, and Traefik in front of it. README.md in this folder says how to use it.
+# The values come from the file .env beside this one.
+name: hyperspanner
+
+services:
+  server:
+    image: ghcr.io/ainvil/hyperspanner-server:${HYPERSPANNER_COMMIT:?}
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy # the server stops if it cannot reach the database
+    environment:
+      HYPERSPANNER_PUBLIC_URL: https://${HYPERSPANNER_HOST:?}
+      HYPERSPANNER_DATABASE_URL: postgres://hyperspanner:${POSTGRES_PASSWORD:?}@database/hyperspanner
+      HYPERSPANNER_OIDC_ISSUER: ${HYPERSPANNER_OIDC_ISSUER:?}
+      HYPERSPANNER_OIDC_CLIENT_ID: ${HYPERSPANNER_OIDC_CLIENT_ID:?}
+      HYPERSPANNER_OIDC_CLIENT_SECRET: ${HYPERSPANNER_OIDC_CLIENT_SECRET:?}
+      HYPERSPANNER_OIDC_SCOPES: ${HYPERSPANNER_OIDC_SCOPES:?}
+      HYPERSPANNER_ALLOWED_SUBS: ${HYPERSPANNER_ALLOWED_SUBS?}
+
+  database:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: hyperspanner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP, since the first start runs a PostgreSQL for a moment that only listens on a Unix socket.
+      test: pg_isready --host 127.0.0.1 --username hyperspanner
+      interval: 2s
+      retries: 30
+
+  # Traefik adds TLS, with a certificate from Let's Encrypt.
+  # It lets WebSockets and requests of any size through, without a setting.
+  proxy:
+    image: traefik:v3.8
+    restart: unless-stopped
+    command:
+      - --entrypoints.http.address=:80
+      - --entrypoints.http.http.redirections.entrypoint.to=https
+      - --entrypoints.https.address=:443
+      - --certificatesresolvers.letsencrypt.acme.tlschallenge=true
+      - --certificatesresolvers.letsencrypt.acme.storage=/certificates/acme.json
+      - --providers.file.filename=/routes.yaml
+    ports:
+      - 80:80
+      - 443:443
+    configs:
+      - source: routes
+        target: /routes.yaml
+    volumes:
+      - certificates:/certificates
+
+configs:
+  routes:
+    content: |
+      http:
+        routers:
+          server:
+            rule: Host(`${HYPERSPANNER_HOST:?}`)
+            entryPoints: [https]
+            tls: {certResolver: letsencrypt}
+            service: server
+          login:
+            rule: Host(`${HYPERSPANNER_HOST:?}`) && PathPrefix(`/login`)
+            entryPoints: [https]
+            tls: {certResolver: letsencrypt}
+            service: server
+            middlewares: [login-rate]
+        middlewares:
+          login-rate: # for each address that requests come from
+            rateLimit: {average: 30, period: 1m, burst: 20}
+        services:
+          server:
+            loadBalancer:
+              servers: [{url: http://server:8080}]
+
+volumes:
+  database:
+  certificates:
