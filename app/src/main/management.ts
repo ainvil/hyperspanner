@@ -29,9 +29,11 @@ type Management = Pick<
 const isName = (name: unknown): name is string =>
   typeof name === "string" && /^[\p{L}\p{M}\p{N}\p{P}\p{S} ]{1,100}$/u.test(name);
 
-/** The same for `ValidFolder`. */
+/** The same for `ValidFolder`. A `..` could make the folder in the dialog look like another one. */
 const isFolder = (folder: unknown): folder is string =>
-  typeof folder === "string" && /^[\p{L}\p{M}\p{N}\p{P}\p{S} ]{1,1000}$/u.test(folder);
+  typeof folder === "string" &&
+  /^[\p{L}\p{M}\p{N}\p{P}\p{S} ]{1,1000}$/u.test(folder) &&
+  !folder.split("/").some((part) => part === "." || part === "..");
 
 const day = (time: string) => new Date(time).toLocaleDateString("en", { dateStyle: "long" });
 
@@ -84,7 +86,9 @@ export function management(
   /** Asks whether to link a folder, and sends what the server needs for it. */
   const link = async (method: string, path: string, machine: string, folder: string, mod?: Mod): Promise<boolean> => {
     if (!isFolder(folder))
-      throw new Error("The path of the folder has to have 1 to 1000 characters, and no invisible ones.");
+      throw new Error(
+        "The path of the folder has to have 1 to 1000 characters, no invisible ones, and no “.” or “..” as a part.",
+      );
     const { id, name, created } = one(await listMachines(), machine, "machine");
     const yes = await ask({
       yes: "Link",

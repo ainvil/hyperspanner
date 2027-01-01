@@ -39,14 +39,21 @@ type modServer struct {
 	mu     sync.Mutex
 	mods   []wire.LinkedMod
 	code   map[string]string
-	got    int  // the requests
-	broken bool // it refuses them all
+	got    int           // the requests
+	broken bool          // it refuses them all
+	full   bool          // it refuses the builds
+	slow   chan struct{} // the builds of the first mod wait for this, if there is one
 }
 
 // serveMods starts a server with these folders linked, and the part of the runner that builds them.
 func serveMods(t *testing.T, folders ...string) *modServer {
 	t.Helper()
-	s := &modServer{lists: make(chan []wire.LinkedMod, 1), code: map[string]string{}}
+	return serveModsOn(t, &modServer{}, folders...)
+}
+
+func serveModsOn(t *testing.T, s *modServer, folders ...string) *modServer {
+	t.Helper()
+	s.lists, s.code = make(chan []wire.LinkedMod, 1), map[string]string{}
 	for i, folder := range folders {
 		s.mods = append(s.mods, wire.LinkedMod{ID: fmt.Sprint(i), Folder: folder})
 	}
@@ -66,6 +73,9 @@ func (s *modServer) sendList() {
 
 func (s *modServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
+	if s.slow != nil && strings.HasSuffix(r.URL.Path, "/0/build") {
+		<-s.slow
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.got++
@@ -79,6 +89,9 @@ func (s *modServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case s.broken || r.Header.Get("Authorization") != "Bearer the-key":
 		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	case parts[5] == "build" && s.full:
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
 		return
 	case parts[5] == "build" && q.Get("folder") == m.Folder:
 		m.Hash, m.Error, s.code[m.ID] = q.Get("hash"), "", string(body)
@@ -247,6 +260,37 @@ func TestModsReachTheServer(t *testing.T) {
 	if got := s.requests(); got != before {
 		t.Errorf("the runner sent %d more requests", got-before)
 	}
+}
+
+func TestSlowUploadDoesNotHoldUpOtherMods(t *testing.T) {
+	t.Parallel()
+	large, small := t.TempDir(), t.TempDir()
+	for _, folder := range []string{large, small} {
+		saveMod(t, folder, map[string]string{"mod.json": helloManifest, "index.tsx": "export default () => 1"})
+	}
+	slow := make(chan struct{})
+	s := serveModsOn(t, &modServer{slow: slow}, large, small)
+	s.until(t, 1, "the small mod comes", func(_ wire.LinkedMod, code string) bool { return code != "" })
+	saveMod(t, small, map[string]string{"index.tsx": "export default () => 22"})
+	saveMod(t, large, map[string]string{"index.tsx": "export default () => 333"})
+	s.until(t, 1, "its saved change too", func(_ wire.LinkedMod, code string) bool { return strings.Contains(code, "22") })
+	s.until(t, 0, "the large one is on its way", func(m wire.LinkedMod, _ string) bool { return m.Hash == "" })
+	close(slow)
+	s.until(t, 0, "its newest build comes", func(_ wire.LinkedMod, code string) bool { return strings.Contains(code, "333") })
+}
+
+func TestPersonHearsOfABuildThatTheServerDoesNotTake(t *testing.T) {
+	t.Parallel()
+	folder := t.TempDir()
+	saveMod(t, folder, map[string]string{"mod.json": helloManifest, "index.tsx": "export default () => 1"})
+	s := serveModsOn(t, &modServer{full: true}, folder)
+	s.until(t, 0, "the app gets the reason", func(m wire.LinkedMod, _ string) bool {
+		return strings.Contains(m.Error, "the server did not take it") && strings.Contains(m.Error, "413") && m.Hash == ""
+	})
+	s.mu.Lock()
+	s.full = false
+	s.mu.Unlock()
+	s.until(t, 0, "the next try works", func(m wire.LinkedMod, _ string) bool { return m.Error == "" && m.Hash != "" })
 }
 
 func TestFolderOfAMod(t *testing.T) {

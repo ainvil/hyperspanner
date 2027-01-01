@@ -63,7 +63,7 @@ export default function changedFiles(app: Hyperspanner) {
 
 ### Link the folder
 
-1. Open the app's panel “Mods”. ⌘J shows the panels, or Ctrl+J on Linux, and so does `/panel`.
+1. Open the app's panel “Mods”. An app without mods has a button for it above the chat. ⌘J shows the panels, or Ctrl+J on Linux, and so does `/panel`.
 2. Under “Link a mod’s folder”, choose the machine, and enter the folder, such as `~/mods/changed-files`.
    The machine has to be connected.
 3. Choose “Link…”. A dialog of the system asks whether to link the folder, since its code then runs in all your apps.

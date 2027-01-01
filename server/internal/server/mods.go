@@ -17,9 +17,6 @@ import (
 	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
-// uploadTimeout is how long a build can take to arrive, in place of the server's limit for other requests.
-const uploadTimeout = 5 * time.Minute
-
 // changes tells the open control connections that the mods of their person or machine have changed.
 type changes struct {
 	mu        sync.Mutex
@@ -248,7 +245,8 @@ func (s *server) saveBuild(w http.ResponseWriter, r *http.Request, m Machine) {
 		fail(w, refusedRequest)
 		return
 	}
-	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(uploadTimeout)); err != nil {
+	// The server has a shorter limit for other requests.
+	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(wire.UploadTimeout)); err != nil {
 		fail(w, err)
 		return
 	}

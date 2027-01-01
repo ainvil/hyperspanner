@@ -39,13 +39,15 @@ test("a folder that the person links is a mod in both apps, also while its machi
   const page = await signedIn(m);
   const otherPage = await another(machine(ECHO), s);
 
-  // Nothing looks at folders that are not linked, also not at the one from before.
+  // Nothing looks at folders that are not linked, also not at ~/.config/hyperspanner/mods.
   m.writeMod("clock", says("Clock", "one"));
   m.writeMod("other", says("Other", "not linked"));
   const before = join(m.home, ".config/hyperspanner/mods/old");
   mkdirSync(before, { recursive: true });
   for (const [name, text] of Object.entries(says("Old", "not linked"))) writeFileSync(join(before, name), text);
-  await openMods(page);
+  await screenshot(page, "no-mods-hint");
+  await page.getByRole("button", { name: "Open “Mods”" }).click();
+  await expect(page.getByText("To add one, link its folder")).toHaveCount(0);
   await expect(panel(page)).toContainText("You have no mods. Link the folder of each mod below");
   await screenshot(page, "no-mods");
 

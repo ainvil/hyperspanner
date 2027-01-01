@@ -194,6 +194,7 @@ type Mod = {
    It also builds a mod whose files keep changing for two seconds.
 3. If the list has another hash or another error for the mod, the runner sends what it has.
    It repeats a request that fails, until the server has taken it.
+   If the server does not take a build twice in a row, the runner also sends that as an error, so that the person sees it.
 4. The server keeps the build, and sends each of the person's apps the new list.
 5. Each app gets the code from `GET /api/mods/<id>/<hash>`.
 

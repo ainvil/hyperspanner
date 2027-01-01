@@ -11,17 +11,35 @@ import {
   unlinkMod,
   useMods,
 } from "hyperspanner";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
+
+/** The panel reads the machines again this often, so that their names and connections are right. */
+const AGAIN_MS = 2000;
 
 export function Mods() {
   const mods = useMods();
-  const [machines, setMachines] = useState<Machine[]>([]);
+  const [machines, setMachines] = useState<Machine[] | null>(null);
+  const [unread, setUnread] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
 
-  const read = useCallback(() => listMachines().then(setMachines), []);
   useEffect(() => {
-    read().catch((e: Error) => setFailed(e.message));
-  }, [read]);
+    let timer: ReturnType<typeof setTimeout>;
+    let current = true;
+    const read = async () => {
+      try {
+        setMachines(await listMachines());
+        setUnread(null);
+      } catch (e) {
+        setUnread((e as Error).message);
+      }
+      if (current) timer = setTimeout(read, AGAIN_MS);
+    };
+    void read();
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, []);
 
   /** Runs what the person asked for. Returns false after an error or a no. */
   const run = async (action: () => Promise<boolean>): Promise<boolean> => {
@@ -34,11 +52,12 @@ export function Mods() {
     }
   };
 
+  const problem = failed ?? unread;
   return (
     <div className="machines">
-      {failed && (
+      {problem && (
         <p className="error" role="alert">
-          {failed}
+          {problem}
         </p>
       )}
       {mods && (
@@ -56,7 +75,6 @@ export function Mods() {
                 key={mod.id}
                 mod={mod}
                 machines={machines}
-                onOpen={() => void read().catch(() => {})}
                 onLink={(machine, folder) => run(() => moveMod(mod.id, machine, folder))}
                 onUnlink={() => void run(() => unlinkMod(mod.id))}
                 onRemove={() => void run(() => removeMod(mod.id))}
@@ -64,11 +82,7 @@ export function Mods() {
             ))}
           </ul>
           <h2>Link a mod’s folder</h2>
-          <LinkForm
-            machines={machines}
-            onOpen={() => void read().catch(() => {})}
-            onLink={(...to) => run(() => linkMod(...to))}
-          />
+          <LinkForm machines={machines ?? []} onLink={(...to) => run(() => linkMod(...to))} />
         </>
       )}
     </div>
@@ -79,21 +93,22 @@ const time = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyl
 
 type RowProps = {
   mod: Mod;
-  machines: Machine[];
-  onOpen(): void;
+  /** Null until the app has read them. */
+  machines: Machine[] | null;
   onLink(machine: string, folder: string): Promise<boolean>;
   onUnlink(): void;
   onRemove(): void;
 };
 
-function ModRow({ mod, machines, onOpen, onLink, onUnlink, onRemove }: RowProps) {
+function ModRow({ mod, machines, onLink, onUnlink, onRemove }: RowProps) {
   const [moving, setMoving] = useState(false);
-  const machine = machines.find((m) => m.id === mod.machine)?.name ?? "a machine that is not in the list";
+  const machine = machines?.find((m) => m.id === mod.machine)?.name ?? "a machine that is not in the list";
   return (
     <li>
       <div className="machines-name">{mod.name}</div>
       <p className="mods-folder">
-        {mod.folder} on {machine}
+        {mod.folder}
+        {machines && ` on ${machine}`}
       </p>
       <p className="machines-quiet">
         {mod.linked ? "Linked" : "Not linked"}. {mod.changed ? `Last change: ${time(mod.changed)}` : "No build yet"}
@@ -101,9 +116,8 @@ function ModRow({ mod, machines, onOpen, onLink, onUnlink, onRemove }: RowProps)
       {mod.error && <Code code={mod.error} />}
       {moving && (
         <LinkForm
-          machines={machines}
+          machines={machines ?? []}
           from={mod}
-          onOpen={onOpen}
           onLink={async (...to) => {
             const linked = await onLink(...to);
             if (linked) setMoving(false);
@@ -132,12 +146,10 @@ type LinkFormProps = {
   machines: Machine[];
   /** The form starts with this mod's folder. */
   from?: Mod;
-  /** The person looks at the machines, so the list should be a new one. */
-  onOpen(): void;
   onLink(machine: string, folder: string): Promise<boolean>;
 };
 
-function LinkForm({ machines, from, onOpen, onLink }: LinkFormProps) {
+function LinkForm({ machines, from, onLink }: LinkFormProps) {
   const [chosen, setChosen] = useState(from?.machine);
   const [folder, setFolder] = useState(from?.folder ?? "");
   const machine = machines.find((m) => m.id === chosen) ?? machines.find((m) => m.connected) ?? machines[0];
@@ -146,7 +158,7 @@ function LinkForm({ machines, from, onOpen, onLink }: LinkFormProps) {
     if (machine && folder.trim() && (await onLink(machine.id, folder.trim()))) setFolder("");
   };
   return (
-    <form className="mods-link" onSubmit={link} onFocus={onOpen}>
+    <form className="mods-link" onSubmit={link}>
       <select aria-label="Machine" value={machine?.id} onChange={(e) => setChosen(e.target.value)}>
         {machines.map((m) => (
           <option key={m.id} value={m.id}>

@@ -104,7 +104,16 @@ test("each change of the mods asks the person first, and names the folder and th
     }
 
   questions.length = 0;
-  for (const folder of ["", "/a\nb", "/a\u202eb", `/${"x".repeat(1000)}`, ["/a"] as unknown as string])
+  for (const folder of [
+    "",
+    "/a\nb",
+    "/a\u202eb",
+    `/${"x".repeat(1000)}`,
+    "/a/../b",
+    "~/./b",
+    "/b/..",
+    ["/a"] as unknown as string,
+  ])
     await expect(all.linkMod("m1", folder)).rejects.toThrow("1 to 1000 characters");
   await expect(all.linkMod("m2", "/a")).rejects.toThrow("no such machine");
   for (const call of [all.unlinkMod, all.removeMod]) await expect(call("c2")).rejects.toThrow("no such mod");

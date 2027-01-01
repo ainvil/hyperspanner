@@ -34,9 +34,6 @@ const (
 	maxLooks     = 8
 )
 
-// uploadTimeout is as long as the server waits for a build.
-const uploadTimeout = 5 * time.Minute
-
 // modules are what a mod gets from the app and not from its build.
 var modules = []string{"react", "react/jsx-runtime", "hyperspanner"}
 
@@ -54,9 +51,15 @@ type mod struct {
 	name           string // what follows is of that build
 	build          *build // nil if it failed
 	err            string // why it failed
+
+	sending bool // a request is on its way
+	listed  bool // a list came after that request began
 	// After a request that failed, the next one waits until again.
 	again time.Time
 	wait  time.Duration
+	// What follows is of the build that the server lacks.
+	failed  int    // how often the server did not take it
+	refusal string // why, if the server is to tell the person
 }
 
 type build struct {
@@ -68,6 +71,7 @@ type build struct {
 // buildMods builds the mods of the newest list that came, after each saved change, until ctx ends.
 func buildMods(ctx context.Context, s savedServer, lists <-chan []wire.LinkedMod) {
 	var all []*mod
+	sent := make(chan func()) // what a request that has ended changes in its mod
 	tick := time.NewTicker(modsInterval)
 	defer tick.Stop()
 	for {
@@ -76,10 +80,12 @@ func buildMods(ctx context.Context, s savedServer, lists <-chan []wire.LinkedMod
 			return
 		case list := <-lists:
 			all = withList(all, list)
+		case change := <-sent:
+			change()
 		case <-tick.C:
 			for _, m := range all {
 				m.refresh()
-				m.send(ctx, s)
+				m.send(ctx, s, sent)
 			}
 		}
 	}
@@ -97,7 +103,7 @@ func withList(all []*mod, list []wire.LinkedMod) []*mod {
 		if m == nil {
 			m = &mod{}
 		}
-		m.LinkedMod, m.again, m.wait = linked, time.Time{}, 0
+		m.LinkedMod, m.listed, m.again, m.wait = linked, true, time.Time{}, 0
 		next[i] = m
 	}
 	return next
@@ -119,7 +125,7 @@ func (m *mod) refresh() {
 		return
 	}
 	m.built, m.err = files, ""
-	m.again, m.wait = time.Time{}, 0
+	m.again, m.wait, m.failed, m.refusal = time.Time{}, 0, 0, ""
 	m.name, m.build, err = buildMod(m.Folder)
 	if err != nil {
 		m.err = errorText(err)
@@ -133,47 +139,82 @@ func errorText(err error) string {
 	return strings.ToValidUTF8(text[:min(len(text), wire.MaxErrorBytes)], "")
 }
 
-// send sends the last build or its error, unless the server has it.
-func (m *mod) send(ctx context.Context, s savedServer) {
-	if m.built == "" || time.Now().Before(m.again) {
+// send begins to send the last build or its error, unless the server has it.
+// The runner goes on looking at all folders meanwhile, since a large build can take minutes.
+func (m *mod) send(ctx context.Context, s savedServer, sent chan<- func()) {
+	if m.built == "" || m.sending || time.Now().Before(m.again) {
 		return
 	}
-	var err error
-	address := s.Address + "/api/runner/mods/" + url.PathEscape(m.ID)
+	b, problem := m.build, m.err
 	switch {
-	case m.build != nil && (m.build.Hash != m.Hash || m.Error != ""):
-		query := url.Values{
-			"folder": {m.Folder}, "name": {m.name}, "api": {strconv.Itoa(m.build.API)}, "hash": {m.build.Hash},
-		}
-		err = put(ctx, s, address+"/build?"+query.Encode(), "text/javascript", m.build.Code)
-	case m.build == nil && m.err != m.Error:
-		var body []byte
-		body, err = json.Marshal(map[string]string{"folder": m.Folder, "name": m.name, "error": m.err})
-		if err == nil {
-			err = put(ctx, s, address+"/error", "application/json", body)
-		}
-	default:
+	case m.refusal != "":
+		b, problem = nil, m.refusal
+	case b != nil && b.Hash == m.Hash && m.Error == "", b == nil && problem == m.Error:
 		return
 	}
-	if err != nil {
-		m.wait = min(max(2*m.wait, retryFirst), retryMost)
-		m.again = time.Now().Add(m.wait)
-		if ctx.Err() == nil {
-			log.Printf("could not send the mod in %s to the server: %v", m.Folder, err)
+	m.sending, m.listed = true, false
+	files, id, folder, name := m.built, m.ID, m.Folder, m.name
+	go func() {
+		err := put(ctx, s, id, folder, name, b, problem)
+		select {
+		case sent <- func() { m.end(files, b, problem, err) }:
+		case <-ctx.Done():
 		}
-		return
-	}
-	m.wait = 0
-	m.Error = m.err
-	if m.build != nil {
-		m.Hash = m.build.Hash
-	}
-	log.Printf("sent the mod in %s to the server", m.Folder)
+	}()
 }
 
-// put sends a request with the machine's key.
-func put(ctx context.Context, s savedServer, address, kind string, body []byte) error {
-	ctx, cancel := context.WithTimeout(ctx, uploadTimeout)
+// end takes in how the request with this build or problem ended. It was of these files, which can have changed since.
+func (m *mod) end(files string, b *build, problem string, err error) {
+	m.sending = false
+	if err == nil {
+		log.Printf("sent the mod in %s to the server", m.Folder)
+		if !m.listed { // else the list is newer, or one that is newer follows
+			m.Error = problem
+			if b != nil {
+				m.Hash = b.Hash
+			}
+		}
+	} else {
+		log.Printf("could not send the mod in %s to the server: %v", m.Folder, err)
+	}
+	if files != m.built {
+		return
+	}
+	m.refusal = ""
+	if err == nil {
+		m.wait = 0
+		return
+	}
+	m.wait = min(max(2*m.wait, retryFirst), retryMost)
+	m.again = time.Now().Add(m.wait)
+	if b == nil {
+		return
+	}
+	// The first time can be a short cut of the network. Later ones would only say the same again.
+	if m.failed++; m.failed == 2 {
+		m.refusal = errorText(fmt.Errorf("The mod was built, but the server did not take it: %w", err))
+		m.again = time.Time{}
+	}
+}
+
+// put sends a build, or the problem if there is none.
+func put(ctx context.Context, s savedServer, id, folder, name string, b *build, problem string) error {
+	address := s.Address + "/api/runner/mods/" + url.PathEscape(id)
+	var kind string
+	var body []byte
+	if b != nil {
+		query := url.Values{"folder": {folder}, "name": {name}, "api": {strconv.Itoa(b.API)}, "hash": {b.Hash}}
+		address += "/build?" + query.Encode()
+		kind, body = "text/javascript", b.Code
+	} else {
+		var err error
+		if body, err = json.Marshal(map[string]string{"folder": folder, "name": name, "error": problem}); err != nil {
+			return err
+		}
+		address += "/error"
+		kind = "application/json"
+	}
+	ctx, cancel := context.WithTimeout(ctx, wire.UploadTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, address, bytes.NewReader(body))
 	if err != nil {
@@ -182,6 +223,10 @@ func put(ctx context.Context, s savedServer, address, kind string, body []byte) 
 	req.Header.Set("Authorization", "Bearer "+s.Key)
 	req.Header.Set("Content-Type", kind)
 	res, err := (&http.Client{CheckRedirect: wire.NoRedirect}).Do(req)
+	var failed *url.Error
+	if errors.As(err, &failed) {
+		return failed.Err // without the long address
+	}
 	if err != nil {
 		return err
 	}
