@@ -63,9 +63,11 @@ func (r *Runner) readHost(id string) (hostFile, bool) {
 
 // scope is the name of the systemd scope of the session's host, or with scriptScope(id) the one of its script.
 // Two runners with state folders of their own never share one.
-func (r *Runner) scope(id string) string {
+func (r *Runner) scope(id string) string { return r.unitPrefix() + "-" + id + ".scope" }
+
+func (r *Runner) unitPrefix() string {
 	hash := sha256.Sum256([]byte(r.StateDir))
-	return fmt.Sprintf("hyperspanner-%x-%s.scope", hash[:4], id)
+	return fmt.Sprintf("hyperspanner-%x", hash[:4])
 }
 
 // inScope says whether the process runs in the session's scope.
@@ -121,14 +123,13 @@ func (r *Runner) startHost(s session) error {
 	defer out.Close()
 
 	// In a scope of its own, the host goes on when the runner's service stops.
-	args := []string{"--user", "--scope", "--collect", "--quiet",
-		"--unit=" + r.scope(id), "--property=TimeoutStopSec=10", "--",
-		r.Node, r.HostMain, "serve", "--chat", id, "--cwd", folder, "--state-dir", r.StateDir, "--pi", r.Pi, "--runner", self}
+	args := append(r.runInScope(r.scope(id), theOthersGoOn),
+		r.Node, r.HostMain, "serve", "--chat", id, "--cwd", folder, "--state-dir", r.StateDir, "--pi", r.Pi, "--runner", self)
 	// A later host goes on in the file that the last one wrote down.
 	if h, _ := r.readHost(id); h.SessionFile == nil && s.File != "" {
 		args = append(args, "--session", s.File)
 	}
-	cmd := exec.Command("systemd-run", args...)
+	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = folder
 	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = out, out
@@ -212,11 +213,14 @@ func (r *Runner) removeSessionFiles(id string) error {
 		filepath.Join("setup", id+".env"),
 		filepath.Join("archive", id),
 		filepath.Join("chats", id+".lock"),
-		filepath.Join("chats", id+".json"),
 	} {
 		errs = append(errs, os.RemoveAll(filepath.Join(r.StateDir, path)))
 	}
-	return errors.Join(errs...)
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	// It has the title, which the person needs to try again.
+	return os.RemoveAll(filepath.Join(r.StateDir, "chats", id+".json"))
 }
 
 func checkFolder(folder string) error {

@@ -188,6 +188,8 @@ export type Api = {
   archiveSession(session: string): Promise<string[] | null>;
   /** The archived sessions of the machine, the one that was archived last first. */
   archivedSessions(machine: string): Promise<ArchivedSession[]>;
+  /** Asks the person in a dialog of the system, and then deletes the archived session for good. Returns whether it did. */
+  deleteArchivedSession(session: string): Promise<boolean>;
   /** Turns the guard of the main checkouts on or off for a session. */
   setGuard(session: string, on: boolean): Promise<void>;
   /**

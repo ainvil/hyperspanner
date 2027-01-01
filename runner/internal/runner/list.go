@@ -25,7 +25,7 @@ func (r *Runner) keepListOnServer(ctx context.Context, s savedServer) {
 		version, entries := r.version, r.entries
 		r.mu.Unlock()
 		if version != sent {
-			// The archived sessions change only together with the others.
+			// The version also changes with the archived sessions.
 			err := putList(ctx, s, listBody(entries, r.archivedSessions(), wire.MaxListBytes))
 			switch {
 			case ctx.Err() != nil:

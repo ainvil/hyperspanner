@@ -84,6 +84,7 @@ type Runner struct {
 	Config
 
 	scriptTimeout time.Duration // ends a script of the person's
+	oomPolicy     bool          // systemd knows OOMPolicy for a scope
 
 	locks sync.Map // a *sync.Mutex per session ID: one operation at a time
 	repos sync.Map // a chan struct{} per main checkout: one session at a time changes the repo
@@ -115,7 +116,7 @@ type Runner struct {
 	clients  map[*client]bool
 	entries  []entry // the list of sessions
 	list     []byte  // the record `sessions` with it
-	version  int     // counts the changes of list
+	version  int     // counts the changes of list, and each archived session that was deleted
 	listSent int     // the version that the server has
 	server   serverState
 	onServer *onServer // nil while there is no connection to the server
@@ -148,6 +149,9 @@ func Serve(c Config) error {
 	}
 	if err := r.load(); err != nil {
 		return err
+	}
+	if err := r.limitMemory(); err != nil { // before the first script or host starts
+		log.Printf("does not limit the memory of the sessions: %v", err)
 	}
 	r.finishArchives()
 	r.loadReports()
@@ -308,8 +312,11 @@ func (r *Runner) change(id string, f func(*session)) error {
 // The sessions that wait for its messages still get their reports.
 // The runner's own file goes last: until then, a remove can be repeated.
 func (r *Runner) forget(id string) error {
-	if err := r.keepForReports(id, false); err != nil {
-		return err
+	s, _ := r.get(id)
+	if !s.archived() { // archiving has done it
+		if err := r.keepForReports(id, false); err != nil {
+			return err
+		}
 	}
 	if err := r.removeSessionFiles(id); err != nil {
 		return err
@@ -319,8 +326,11 @@ func (r *Runner) forget(id string) error {
 		return err
 	}
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	delete(r.sessions, id)
-	r.mu.Unlock()
+	if s.archived() {
+		r.version++ // the server's list has the archived sessions too, and refresh does not look at them
+	}
 	return nil
 }
 
@@ -460,14 +470,20 @@ func (r *Runner) close(id string) error {
 
 // remove takes the session off the list.
 // Pi's own session file stays, and so do the session's worktrees, which can hold work.
-func (r *Runner) remove(id string) error {
+// An archived session's files can be the only ones, so the request has to name the time at which it was archived.
+func (r *Runner) remove(id string, archived *time.Time) error {
 	defer r.lock(id)()
 	s, ok := r.get(id)
 	if !ok {
 		return nil // a repeat
 	}
-	if s.archived() {
-		return errArchived // its files can be the only ones
+	switch {
+	case s.archived() && archived == nil:
+		return errArchived
+	case archived != nil && !s.archived():
+		return errors.New("this session is not archived any more") // such as after another app has restored it
+	case archived != nil && !s.Archive.Time.Equal(*archived):
+		return errors.New("this session was restored and archived again, and can have gone on in between")
 	}
 	defer r.markLeaving(id, stateRemoved)()
 	if err := r.stopHost(id); err != nil {
@@ -475,6 +491,11 @@ func (r *Runner) remove(id string) error {
 	}
 	if err := r.stopWorktreeCreation(id); err != nil {
 		return err
+	}
+	if s.archived() {
+		if err := errors.Join(r.finishArchive(id), r.removeRestored(s)); err != nil {
+			return err
+		}
 	}
 	return r.forget(id)
 }
@@ -498,6 +519,8 @@ var (
 	errClosed    = errors.New("this session is closed")
 	errNoHost    = errors.New("the chat host of this session does not run")
 	errArchived  = errors.New("this session is archived: restore it first")
+
+	errOnlyPerson = errors.New("only the person can say that work may be lost")
 )
 
 // absFolder resolves the folder that a person typed.

@@ -79,9 +79,10 @@ func (f backendFiles) power(id string) string {
 }
 
 // setPower is somebody who starts or stops a machine without the server.
+// The fake backend can write the file at the same time, so each has a name of its own for the new one.
 func (f backendFiles) setPower(id, state string) {
-	f.write(id+".json.new", fmt.Sprintf(`{"id":%q,"state":%q}`, id, state))
-	check(f.t, os.Rename(filepath.Join(f.dir, id+".json.new"), filepath.Join(f.dir, id+".json")))
+	f.write(id+".json.set", fmt.Sprintf(`{"id":%q,"state":%q}`, id, state))
+	check(f.t, os.Rename(filepath.Join(f.dir, id+".json.set"), filepath.Join(f.dir, id+".json")))
 }
 
 func (a testApp) create(name string) string {

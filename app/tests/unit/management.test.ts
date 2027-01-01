@@ -163,6 +163,14 @@ test("each change of the mods asks the person first, and names the folder and th
 /** A machine with one session, whose runner gives these answers in turn. */
 function oneSession(...answers: (Archiving | Error)[]) {
   const session = { id: "m1/s", title: "Fix\nit\u202e", running: true, open: true } as unknown as Session;
+  const old = {
+    id: "m1/old",
+    machine: "m1",
+    folder: "/p",
+    title: "A\nb",
+    archived: "2027-01-01T12:00:05Z",
+    worktrees: [],
+  };
   const asked: string[] = [];
   const sessions = {
     session: (id: string) => (id === session.id ? { ...session } : undefined),
@@ -176,6 +184,11 @@ function oneSession(...answers: (Archiving | Error)[]) {
       asked.push(`${op} ${id}`);
       return [];
     },
+    archivedSession: async (id: string) => (id === old.id ? old : undefined),
+    deleteArchived: async ({ id, archived }: { id: string; archived: string }) => {
+      asked.push(`delete ${id} of ${archived}`);
+    },
+    machineName: (machine: string) => `the ${machine}`,
   };
   questions.length = 0;
   return { asked, session, all: management(null, confirm, sessions) };
@@ -238,4 +251,20 @@ test("after a no, a session that the runner has closed before it refused goes on
   answer(false);
   expect(await first).toBe(null);
   expect(asked).toEqual(["archive m1/s false", "archive m1/s false", "open m1/s", "open m1/s"]);
+});
+
+test("an archived session is only deleted after a yes", async () => {
+  const { asked, all } = oneSession();
+  await expect(all.deleteArchivedSession("m1/s")).rejects.toThrow("not among the archived ones");
+  for (const yes of [false, true]) {
+    questions.length = 0;
+    const answered = all.deleteArchivedSession("m1/old");
+    await expect.poll(() => questions).toHaveLength(1);
+    expect(questions[0]?.message).toBe("Delete “A b” for good?");
+    expect(questions[0]?.detail).toContain("It ran in /p on “the m1”, and was archived on January 1, 2027 at ");
+    expect(asked).toEqual([]);
+    answer(yes);
+    expect(await answered).toBe(yes);
+  }
+  expect(asked).toEqual(["delete m1/old of 2027-01-01T12:00:05Z"]);
 });

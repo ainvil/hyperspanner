@@ -25,6 +25,7 @@ const api = {
   sessionOp: call("sessionOp"),
   archiveSession: call("archiveSession"),
   archivedSessions: call("archivedSessions"),
+  deleteArchivedSession: call("deleteArchivedSession"),
   setGuard: call("setGuard"),
   savedSessions: call("savedSessions"),
   closeSavedSessions: call("closeSavedSessions"),

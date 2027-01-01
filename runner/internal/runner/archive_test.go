@@ -452,6 +452,117 @@ func TestArchiveOfSubmodules(t *testing.T) {
 	a.archive("one", false)
 }
 
+func TestRemoveArchived(t *testing.T) {
+	s := newService(t)
+	s.quickAnswers()
+	a := s.connect()
+	file := s.chat(a, "one", s.home)
+	s.chat(a, "two", s.home)
+	first := time.Now()
+	remove := func(more map[string]any) string {
+		q := map[string]any{"op": "remove", "session": "one"}
+		maps.Copy(q, more)
+		_, err := a.request(q)
+		return err
+	}
+	refused := func(what, want string, more map[string]any) {
+		t.Helper()
+		if err := remove(more); !strings.Contains(err, want) {
+			t.Errorf("%s: the error is %q, and not %q", what, err, want)
+		}
+	}
+	refused("a session in the list", "not archived", map[string]any{"archived": first})
+	if !a.list()["one"].Open {
+		t.Error("the refusal has closed the session")
+	}
+	a.archive("one", false)
+	first = a.archivedSessions()[0].Archived
+	a.restore("one")
+
+	// The runner could not delete the transcript at its old place.
+	if err := os.Chmod(filepath.Dir(file), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	a.archive("one", false)
+	now := map[string]any{"archived": a.archivedSessions()[0].Archived}
+	refused("the transcript at its old place", "old place", now)
+	if err := os.Chmod(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	refused("an agent", "only the person", map[string]any{"by": ref{Session: "two"}, "archived": now["archived"]})
+	refused("no time", "is archived", nil)
+	refused("the time of an earlier archive", "archived again", map[string]any{"archived": first})
+	if list := a.archivedSessions(); len(list) != 1 || *list[0].Title != "hello" || !exists(filepath.Join(s.archiveFolder("one"), "transcript.jsonl")) {
+		t.Errorf("after the refusals, the archived sessions are %+v", list)
+	}
+
+	// A restore was cut off after it had put the transcript back.
+	s.stop()
+	s.start()
+	a = s.connect()
+	if exists(file) {
+		t.Fatal("the next runner has not deleted the transcript at its old place")
+	}
+	write(t, file, read(t, filepath.Join(s.archiveFolder("one"), "transcript.jsonl")))
+	for range 2 { // the second one is a repeat
+		if err := remove(now); err != "" {
+			t.Fatal(err)
+		}
+		s.noFilesOf("one")
+		if list := a.archivedSessions(); len(list) != 0 || exists(file) {
+			t.Errorf("the archived sessions are %+v, and the transcript is there: %v", list, exists(file))
+		}
+	}
+	s.hasChat(a, "two")
+
+	// Another file is at the transcript's place.
+	file = s.chat(a, "three", s.home)
+	a.archive("three", false)
+	write(t, file, "other")
+	if err := remove(map[string]any{"session": "three", "archived": a.archivedSessions()[0].Archived}); err != "" || read(t, file) != "other" {
+		t.Errorf("with another file at the transcript's place: %q", err)
+	}
+}
+
+func TestRemoveArchivedIsCutOff(t *testing.T) {
+	s := newService(t)
+	s.quickAnswers()
+	a := s.connect()
+	s.chat(a, "one", s.home)
+	a.archive("one", false)
+	// Deleting so many files takes longer than ending the runner.
+	many := filepath.Join(s.archiveFolder("one"), "attachments")
+	const count = 20_000
+	for i := range count {
+		if err := os.WriteFile(filepath.Join(many, fmt.Sprint(i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	marker := filepath.Join(s.StateDir, "logs", "one.out") // it goes just before them
+	write(t, marker, "")
+	remove := map[string]any{"op": "remove", "session": "one", "archived": a.archivedSessions()[0].Archived}
+	a.sendRequest(remove)
+	s.eventually("the runner deletes files", func() bool { return !exists(marker) })
+	s.kill("runner")
+	left, _ := os.ReadDir(many)
+	if len(left) == 0 {
+		t.Fatal("the runner has deleted all files before it ended")
+	}
+	t.Logf("%d of %d files were left", len(left), count)
+	s.start()
+	a = s.connect()
+	if list := a.archivedSessions(); len(list) != 1 || *list[0].Title != "hello" {
+		t.Fatalf("the archived sessions are %+v", list)
+	}
+	if _, err := a.request(remove); err != "" {
+		t.Fatal(err)
+	}
+	s.noFilesOf("one")
+	if list := a.archivedSessions(); len(list) != 0 {
+		t.Errorf("the archived sessions are %+v", list)
+	}
+}
+
 // Each step of archiving and restoring fails, or the runner ends at it.
 // The session then goes on, or the next try archives it.
 func TestArchiveIsCutOff(t *testing.T) {

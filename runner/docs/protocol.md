@@ -254,12 +254,20 @@ The session is closed after that, and the program opens it with `open`.
 - **If `setup` fails,** that is a warning, and the tool `create_worktree` runs it again.
 - **If the script `restore` fails,** or a file is missing or not as it was archived, the session stays archived.
 
-The operations `open` and `remove` refuse an archived session.
+**To delete an archived session for good,** send `{"op":"remove","session":"<id>","archived":"<time>"}` after the person has said yes to that.
+The `archived` is the one from the `data` of `archived_sessions`.
+If somebody has restored the session since then, the runner refuses, also if the session is archived again.
+Otherwise, the runner deletes all that it has of the session, which can be the only copy of the transcript.
+What the script `archive` has put elsewhere stays, and so do the branches of the session's worktrees.
+If the runner ends before it has deleted everything, the session is still archived, and the next such `remove` completes the work.
+
+The operation `open` refuses an archived session, and so does `remove` without `archived`.
 For a sender that waits for one of its messages, an archived session is a `removed` one.
 So if the session has an open question, the message ends as `stopped`. Restoring brings the question back for the person, but the sender gets no further report.
 
 **From another machine,** a program can archive and restore sessions as it can close and remove them, if the person lets that machine [reach this one](#sessions-on-other-machines).
 For an agent's tool, the own runner passes on `archive`, but never `lose` or `restore`.
+The runner also refuses a `remove` with `archived` that has a `by`.
 
 The `data` of `archived_sessions` is this:
 
