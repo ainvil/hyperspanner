@@ -254,7 +254,7 @@ The session is closed after that, and the program opens it with `open`.
 **To delete an archived session for good,** send `{"op":"remove","session":"<id>","archived":"<time>"}` after the person has said yes to that.
 The `archived` is the one from the `data` of `archived_sessions`.
 If somebody has restored the session since then, the runner refuses, also if the session is archived again.
-The runner then deletes all that it has of the session, which can be the only copy of the transcript.
+Otherwise, the runner deletes all that it has of the session, which can be the only copy of the transcript.
 What the script `archive` has put elsewhere stays, and so do the branches of the session's worktrees.
 If the runner ends before it has deleted everything, the session is still archived, and the next such `remove` completes the work.
 
