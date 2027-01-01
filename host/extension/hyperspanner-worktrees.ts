@@ -199,8 +199,10 @@ export default function hyperspannerWorktrees(pi: ExtensionAPI) {
     now: typeof was,
   ): Promise<string | null> {
     try {
+      // Before the snapshots are there: by then, the next message may have changed the setting.
+      if (!guards(checkout)) return null;
       const [a, b] = await Promise.all([was, now]);
-      if (!a || !b || !guards(checkout)) return null;
+      if (!a || !b) return null;
       if (a instanceof Error) throw a;
       if (b instanceof Error) throw b;
       const files = await changedFiles(checkout, a, b);
