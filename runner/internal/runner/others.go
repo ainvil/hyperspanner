@@ -178,21 +178,23 @@ func (r *Runner) sendToMachine(q request) (any, error) {
 	return data, lostIsUnsure(err)
 }
 
-// endOnMachine stops a run or closes a session on another machine, for a session here.
-func (r *Runner) endOnMachine(q request) error {
+// endOnMachine stops a run, or closes or archives a session, on another machine, for a session here.
+// It returns the other runner's answer.
+func (r *Runner) endOnMachine(q request) (data json.RawMessage, err error) {
 	c, err := r.reachMachine(q.Machine)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer c.close()
 	became := func(w wait) (message, error) {
 		a, err := c.became(w)
 		return a.message(), err
 	}
-	return lostIsUnsure(r.stoppedBy(q.By, q.Machine, q.Session, became, func() error {
-		_, err := c.ask(map[string]any{"op": q.Op, "session": q.Session, "by": ref{Session: q.By.Session}})
+	err = r.stoppedBy(q.By, q.Machine, q.Session, became, func() error {
+		data, err = c.ask(map[string]any{"op": q.Op, "session": q.Session, "by": ref{Session: q.By.Session}})
 		return err
-	}))
+	})
+	return data, lostIsUnsure(err)
 }
 
 func lostIsUnsure(err error) error {

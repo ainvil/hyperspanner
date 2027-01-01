@@ -1,0 +1,9 @@
+#!/bin/sh
+# Moves the files of an archived session to S3, into a folder with the session's ID.
+# It needs the AWS CLI. ~/.profile has to set ARCHIVE_BUCKET, and what the AWS CLI needs to sign in.
+set -eu
+
+aws s3 cp --recursive --only-show-errors "$HYPERSPANNER_ARCHIVE_DIR" "s3://$ARCHIVE_BUCKET/$HYPERSPANNER_SESSION_ID/"
+
+# S3 has them all now, so this machine does not need them.
+rm -r "${HYPERSPANNER_ARCHIVE_DIR:?}"/*

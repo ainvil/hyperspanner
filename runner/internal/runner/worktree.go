@@ -18,8 +18,10 @@ import (
 	"time"
 )
 
-// gitTimeout ends the steps of create_worktree before the script.
+// gitTimeout ends the work with Git of create_worktree, and of each step of archiving and restoring.
 const gitTimeout = 5 * time.Minute
+
+var errGitTimeout = fmt.Errorf("Git took longer than %s", gitTimeout)
 
 // worktree is a Git worktree that the runner made for a session.
 type worktree struct {
@@ -28,6 +30,8 @@ type worktree struct {
 	Path     string `json:"path"`
 	Made     bool   `json:"made"`  // false if the runner ended while it made the worktree: nobody has worked in it
 	SetUp    bool   `json:"setUp"` // the script setup has succeeded, or there was none
+	// The runner made the branch for this worktree, so archiving may delete it.
+	OwnBranch bool `json:"ownBranch,omitempty"`
 }
 
 // worktreeCreation is a create_worktree that runs.
@@ -182,7 +186,7 @@ func mainCheckout(g gitIn) (string, error) {
 
 // ensureWorktree returns the session's worktree for the branch, and makes it if it is not there.
 func (r *Runner) ensureWorktree(ctx context.Context, env []string, id, repo, branch, base string) (worktree, error) {
-	ctx, cancel := context.WithTimeoutCause(ctx, gitTimeout, fmt.Errorf("Git took longer than %s", gitTimeout))
+	ctx, cancel := context.WithTimeoutCause(ctx, gitTimeout, errGitTimeout)
 	defer cancel()
 	g := gitIn{ctx, env, repo}
 	checkout, err := mainCheckout(g)
@@ -210,12 +214,13 @@ func (r *Runner) ensureWorktree(ctx context.Context, env []string, id, repo, bra
 	}
 	defer unlock()
 	if i >= 0 {
-		removeWorktree(env, w)
+		logError(removeWorktree(env, w))
 	}
 	start, err := g.startPoint(branch, base)
 	if err != nil {
 		return worktree{}, err
 	}
+	w.OwnBranch = w.OwnBranch || start.newBranch()
 	if s.Dir == "" {
 		s.Dir = filepath.Join(filepath.Dir(checkout), ".sessions", id)
 	}
@@ -240,23 +245,31 @@ func (r *Runner) ensureWorktree(ctx context.Context, env []string, id, repo, bra
 		return worktree{}, err
 	}
 	err = func() error {
-		if err := os.MkdirAll(filepath.Join(s.Dir, "scratch"), 0o755); err != nil {
+		if err := g.addWorktree(s.Dir, w.Path, start); err != nil {
 			return err
-		}
-		if _, err := g.run(slices.Concat([]string{"worktree", "add"}, start.options, []string{w.Path, start.commit})...); err != nil {
-			return err
-		}
-		if err := g.copyIncluded(w.Path); err != nil {
-			return fmt.Errorf("could not copy the files that .worktreeinclude names: %w", err)
 		}
 		w.Made = true
 		return save()
 	}()
 	if err != nil {
-		removeWorktree(env, w)
+		logError(removeWorktree(env, w))
 		return worktree{}, errors.Join(err, r.dropWorktree(id, this))
 	}
 	return w, nil
+}
+
+// addWorktree makes a worktree in the folder dir of a session, with the ignored files that .worktreeinclude names.
+func (g gitIn) addWorktree(dir, path string, start startPoint) error {
+	if err := os.MkdirAll(filepath.Join(dir, "scratch"), 0o755); err != nil {
+		return err
+	}
+	if _, err := g.run(slices.Concat([]string{"worktree", "add"}, start.options, []string{path, start.commit})...); err != nil {
+		return err
+	}
+	if err := g.copyIncluded(path); err != nil {
+		return fmt.Errorf("could not copy the files that .worktreeinclude names: %w", err)
+	}
+	return nil
 }
 
 // freePath returns the folder for a worktree of the repo with this name, which ends in -2, -3 and so on if others are taken.
@@ -277,14 +290,32 @@ func (s session) freePath(repo string) (string, error) {
 	}
 }
 
-// removeWorktree deletes a worktree that nobody has worked in.
-func removeWorktree(env []string, w worktree) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute) // also if the session was closed
+// removeWorktree deletes a worktree, with all changes in it.
+func removeWorktree(env []string, w worktree) error {
+	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout) // also if the session was closed
 	defer cancel()
 	// Forced twice, it also removes one that Git was still making. It fails if Git had not begun.
 	gitIn{ctx, env, w.Checkout}.run("worktree", "remove", "--force", "--force", w.Path)
-	if err := os.RemoveAll(w.Path); err != nil {
-		log.Printf("could not delete %s: %v", w.Path, err)
+	return removeAll(w.Path)
+}
+
+// removeAll deletes a folder, also if it has folders that nobody may write in, such as those of Go's module cache.
+func removeAll(path string) error {
+	if os.RemoveAll(path) == nil {
+		return nil
+	}
+	filepath.WalkDir(path, func(path string, d fs.DirEntry, _ error) error {
+		if d != nil && d.IsDir() {
+			os.Chmod(path, 0o700)
+		}
+		return nil
+	})
+	return os.RemoveAll(path)
+}
+
+func logError(err error) {
+	if err != nil {
+		log.Print(err)
 	}
 }
 
@@ -310,6 +341,8 @@ type startPoint struct {
 	options []string
 	commit  string
 }
+
+func (p startPoint) newBranch() bool { return slices.Contains(p.options, "-b") }
 
 // startPoint finds out where the branch is, or where a new one starts.
 func (g gitIn) startPoint(branch, base string) (startPoint, error) {

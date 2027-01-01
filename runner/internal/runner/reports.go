@@ -42,6 +42,8 @@ type wait struct {
 	Stopped bool `json:"stopped,omitempty"`
 	// What became of the message, if its session was removed.
 	Removed *toldMessage `json:"removed,omitempty"`
+	// That session was not removed, but archived.
+	Archived bool `json:"archived,omitempty"`
 	// What the other machine has said about the message, or nil before its first answer and for a session here.
 	Heard *heard `json:"heard,omitempty"`
 
@@ -398,9 +400,9 @@ func (r *Runner) stoppedBy(by *ref, machine, id string, became func(wait) (messa
 	return nil
 }
 
-// keepForReports keeps what became of a session's messages, before its files are deleted.
+// keepForReports keeps what became of a session's messages, before its files are deleted or archived.
 // Its host has ended.
-func (r *Runner) keepForReports(id string) error {
+func (r *Runner) keepForReports(id string, archived bool) error {
 	messages, err := r.readMessages(id)
 	if err != nil {
 		return err
@@ -420,7 +422,7 @@ func (r *Runner) keepForReports(id string) error {
 	for _, o := range r.outboxes {
 		for i, w := range o.Waits {
 			if m, ok := ended[w.Message]; ok && w.Machine == "" && w.Session == id && w.Removed == nil {
-				o.Waits[i].Removed = &toldMessage{title, m}
+				o.Waits[i].Removed, o.Waits[i].Archived = &toldMessage{title, m}, archived
 				changed = true
 			}
 		}
@@ -573,6 +575,9 @@ func (r *Runner) nextReport(o *outbox) *report {
 			name += " on the machine " + w.Machine
 		case w.Removed != nil:
 			m, state, title = w.Removed.message, stateRemoved, w.Removed.Title
+			if w.Archived {
+				state = stateArchived
+			}
 		default:
 			var err error
 			if m, state, err = r.whatBecame(w.Session, w.Message); err != nil {
@@ -654,6 +659,8 @@ func describe(session string, w wait, m message, state string) (lines []string) 
 		line += " The session is closed."
 	case stateRemoved:
 		line += " The session was removed."
+	case stateArchived:
+		line += " The session was archived."
 	case stateNotAllowed:
 		line += " The person does not allow this machine to reach their other machines any more."
 	case stateNoMachine:

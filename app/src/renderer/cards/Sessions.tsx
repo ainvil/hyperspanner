@@ -7,6 +7,7 @@ const TITLES: Record<string, string> = {
   read_session: "Read session",
   stop_run: "Stop run",
   close_session: "Close session",
+  archive_session: "Archive session",
 };
 
 /** As pi names them. */

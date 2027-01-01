@@ -439,6 +439,7 @@ func TestToolsOnAnotherMachine(t *testing.T) {
 	calls := map[string]args{
 		"list_sessions": {}, "read_session": {"session": "me"}, "start_session": {"folder": "~", "message": "work"},
 		"send_message": {"session": "me", "message": "hi"}, "stop_run": {"session": "me"}, "close_session": {"session": "me"},
+		"archive_session": {"session": "me"},
 	}
 	for tool, in := range calls {
 		me.refused("does not allow this machine", tool, on(b.id, in))
@@ -510,6 +511,9 @@ func TestToolsOnAnotherMachine(t *testing.T) {
 	me.refused("not in the list", "send_message", on(b.id, args{"session": "none", "message": "hi"}))
 	me.refused("there is no model", "start_session", on(b.id, args{"folder": "~", "message": "x", "model": "no/model"}))
 	equal(t, strings.Count(me.must("list_sessions", on(b.id, args{})), "\n"), 2)
+	me.refused("the person started this session", "archive_session", on(b.id, args{"session": "me"}))
+	equal(t, me.must("archive_session", on(b.id, args{"session": id})), "The session is archived.")
+	equal(t, strings.Count(me.must("list_sessions", on(b.id, args{})), "\n"), 1)
 	a.reported("me", "quiet", "did not reach the agent")
 	a.settled()
 	equal(t, a.has("me", aboutMessages), 4)
@@ -530,7 +534,7 @@ func TestToolsOnAnotherMachine(t *testing.T) {
 	l.ask("start", "posing", `,"folder":"~","by":{"machine":"","session":"me"}`)
 	l.ask("start", "posing2", `,"folder":"~","by":{"machine":"`+foreign.id+`","session":"me"}`)
 	sessions = me.must("list_sessions", on(b.id, args{}))
-	equal(t, strings.Count(sessions, `"startedBy":"me","startedByMachine":"`+a.id+`"`), 3)
+	equal(t, strings.Count(sessions, `"startedBy":"me","startedByMachine":"`+a.id+`"`), 2)
 	l.send(`{"rec":{"t":"req","id":"on","op":"connect_machine","machine":"` + a.id + `"}}`)
 	l.until(`"id":"on"`, `"ok":false`)
 	conn.Close()
