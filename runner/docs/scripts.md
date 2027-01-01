@@ -107,5 +107,8 @@ The agent still has the tool.
   After that, the runner ends it, and it has failed.
 - **All that it starts ends with it.**
   To start a database that stays, use a service, such as one of `systemd-run --user` or Docker.
+- **It shares its memory with the sessions.**
+  All sessions and scripts of a machine together can use its memory except for 1 GB. If they need more, Linux ends the largest of their programs.
+  If that is a program of the script, the whole script ends, and has failed.
 - **It fails with an exit code other than 0.**
   Whoever asked for it then gets the end of the output, and can try again.

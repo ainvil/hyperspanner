@@ -72,8 +72,9 @@ func (r *Runner) runScript(ctx context.Context, id, path, folder string, env []s
 	defer cancel()
 	// If the runner ends, systemd still ends the script, a little later than the runner would.
 	limit := int((r.scriptTimeout + 30*time.Second).Seconds())
-	cmd := exec.Command("systemd-run", "--user", "--scope", "--collect", "--quiet",
-		"--unit="+r.scope(scriptScope(id)), "--property=TimeoutStopSec=10", fmt.Sprintf("--property=RuntimeMaxSec=%d", limit), "--", path)
+	// A script such as `tar … | upload` can succeed without one of its programs, and the runner then deletes the files.
+	args := append(r.runInScope(r.scope(scriptScope(id)), allEndAtOnce, fmt.Sprintf("RuntimeMaxSec=%d", limit)), path)
+	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = folder
 	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = out, out
@@ -85,6 +86,9 @@ func (r *Runner) runScript(ctx context.Context, id, path, folder string, env []s
 	go func() { ended <- cmd.Wait() }()
 	select {
 	case err = <-ended:
+		if cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() == syscall.SIGKILL {
+			err = fmt.Errorf("%w, probably since there was no memory left for the sessions", err)
+		}
 	case <-ctx.Done():
 		err = errors.Join(context.Cause(ctx), r.stopScope(scriptScope(id)))
 		cmd.Process.Kill() // if it is still systemd-run, outside the scope

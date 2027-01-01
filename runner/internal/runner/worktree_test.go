@@ -435,6 +435,7 @@ sleep 1000`)
 
 func TestSetupTakesTooLong(t *testing.T) {
 	r := &Runner{Config: Config{StateDir: t.TempDir()}, scriptTimeout: time.Second}
+	t.Cleanup(func() { exec.Command("systemctl", "--user", "stop", r.slice()).Run() })
 	folder := t.TempDir()
 	script := filepath.Join(folder, "setup")
 	write(t, script, "#!/bin/sh\necho the end of the output\nsleep 1000 &\nsleep 1000\n")
