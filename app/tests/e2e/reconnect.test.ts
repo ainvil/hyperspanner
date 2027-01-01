@@ -30,7 +30,9 @@ test("the network goes after a message is sent and before it is answered: pi get
   expect(m.prompts()).toEqual(["Build it"]);
   // A message that never left, and one that waits while the app is closed.
   await send(page, "And test it");
-  await expect(page.locator('[data-kind="pending"]')).toContainText("The app sends this once it is connected.");
+  // "Build it" is pending too if the network went before the app got it back in the timeline.
+  const pending = page.locator('[data-kind="pending"]').filter({ hasText: "And test it" });
+  await expect(pending).toContainText("The app sends this once it is connected.");
   const id = await sessionId(page);
   await m.quit();
   // Pi would take a message that arrives during the run into that run.
