@@ -105,6 +105,7 @@ Each is used in the version that `go.mod` names.
 ### coder/websocket
 
 - **Source:** [coder/websocket](https://github.com/coder/websocket).
+  It is compiled into the runner too.
 - **Licence:** ISC, as follows.
 
 ```
