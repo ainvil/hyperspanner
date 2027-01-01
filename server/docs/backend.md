@@ -1,12 +1,17 @@
 # Backends (version 1)
 
 A backend is a program that creates and controls machines on one infrastructure.
-The server will start it once for each action, and can use any program that keeps to this page.
+The server starts it once for each action, and can use any program that keeps to this page.
+The variable `HYPERSPANNER_BACKEND` of the server names the program.
 Hyperspanner ships one, `hyperspanner-proxmox`, for [Proxmox VE](deploy/proxmox.md).
 
 The program reads one JSON object from its input, and writes one to its output.
 It takes its settings from its environment, and writes its log to the error output.
 It ends with the code 0 if the action has worked, and else with another one.
+
+Of the server's environment, the program gets only `PATH`, `HOME`, and the variables that begin with its own name in capitals, with `_` for each other character.
+So `hyperspanner-proxmox` gets those that begin with `HYPERSPANNER_PROXMOX_`.
+The server keeps the name of the program with each machine, and leaves the machines of a program with another name alone.
 
 ## Requests
 
@@ -46,13 +51,20 @@ A `create` does not wait until the machine has joined, since only the server see
 Only the answer to `list` has `machines`. The `state` is `running` or `stopped`.
 A machine that is not in the list does not exist. If the program cannot be sure that the list is complete, the action fails.
 
-If an action fails, the answer has the reason as a text for the person:
+If an action fails, the server writes the last 4 KiB of the program's log to its own log, and the answer has the reason as a text for the person:
 
 ```json
 { "version": 1, "error": "could not start the machine: …" }
 ```
 
+If the program ends without an answer, the person gets the last line of its log.
 Neither an answer nor the log contains a token.
+
+## Time limits
+
+A `create` has an hour, a `list` two minutes, and every other action ten minutes.
+After that, and also if the server stops, the program gets the signal `SIGTERM`, and five seconds later `SIGKILL`.
+On Linux, it gets `SIGKILL` at once if the server is killed.
 
 ## Repeating an action
 

@@ -10,6 +10,7 @@ import (
 	"html"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -38,6 +39,7 @@ const clientSecret = "the-client-secret"
 var (
 	program       string // the server
 	runnerProgram string
+	fakeBackend   string
 	issuer        string // of the fake login provider
 	postgres      string // the URL of the PostgreSQL, without a database
 )
@@ -67,12 +69,14 @@ func runTests(m *testing.M) (int, error) {
 	program = filepath.Join(dir, "hyperspanner-server")
 	fakeLogin := filepath.Join(dir, "fake-login")
 	runnerProgram = filepath.Join(dir, "hyperspanner-runner")
+	fakeBackend = filepath.Join(dir, "fake-backend")
 	versions := map[string]string{program: "dev", runnerProgram: "another"}
 	for out, source := range map[string]string{
-		program: "../../cmd/hyperspanner-server", fakeLogin: "../../tests/fake-login", runnerProgram: "../../../runner/cmd/hyperspanner-runner",
+		program: "../../cmd/hyperspanner-server", fakeLogin: "../../tests/fake-login", fakeBackend: "../../tests/fake-backend", runnerProgram: "../../../runner/cmd/hyperspanner-runner",
 	} {
+		// The server calls its backend more often than a real one.
 		// A runner of another version than the server's, which does not update itself, since it is not installed.
-		if text, err := exec.Command("go", "build", "-ldflags", "-X main.version="+versions[out], "-o", out, source).CombinedOutput(); err != nil {
+		if text, err := exec.Command("go", "build", "-ldflags", "-X main.version="+versions[out]+" -X github.com/ainvil/hyperspanner/server/internal/server.pace=200ms", "-o", out, source).CombinedOutput(); err != nil {
 			return 0, fmt.Errorf("go build %s: %w\n%s", source, err, text)
 		}
 	}
@@ -173,6 +177,12 @@ func (b *safeBuffer) String() string {
 // newServer starts a server on which the people with these `sub`s can sign in.
 func newServer(t *testing.T, allowed string) *testServer {
 	t.Helper()
+	return newServerWith(t, allowed, nil)
+}
+
+// newServerWith also gives the server these variables.
+func newServerWith(t *testing.T, allowed string, more map[string]string) *testServer {
+	t.Helper()
 	t.Parallel()
 	ctx := context.Background()
 	name := "test_" + strings.ToLower(rand.Text())
@@ -199,6 +209,7 @@ func newServer(t *testing.T, allowed string) *testServer {
 		"HYPERSPANNER_OIDC_SCOPES":        "openid",
 		"HYPERSPANNER_ALLOWED_SUBS":       allowed,
 	}}
+	maps.Copy(s.env, more)
 	t.Cleanup(func() {
 		s.stop()
 		if t.Failed() {

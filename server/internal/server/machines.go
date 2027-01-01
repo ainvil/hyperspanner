@@ -51,14 +51,26 @@ func (s *server) listMachines(w http.ResponseWriter, r *http.Request, app App) {
 	answer(w, http.StatusOK, map[string]any{"machines": machines})
 }
 
+// addMachine adds a machine that joins with a command, or has the backend create one if the request has a size.
 func (s *server) addMachine(w http.ResponseWriter, r *http.Request, app App) {
-	name, err := readName(w, r)
-	if err != nil {
-		fail(w, err)
+	var q struct {
+		Name string
+		Size *Size
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q); err != nil {
+		fail(w, refusedRequest)
+		return
+	}
+	if !wire.ValidName(q.Name) {
+		fail(w, refusedName)
+		return
+	}
+	if q.Size != nil {
+		s.createMachine(w, r, app, q.Name, *q.Size)
 		return
 	}
 	token := newSecret()
-	m, err := s.store.addMachine(r.Context(), app.owner, name, token)
+	m, err := s.store.addMachine(r.Context(), app.owner, q.Name, token)
 	if err != nil {
 		fail(w, err)
 		return
@@ -71,7 +83,16 @@ func (s *server) addMachine(w http.ResponseWriter, r *http.Request, app App) {
 // renewToken is for a machine that was set up anew, or whose last token ended.
 func (s *server) renewToken(w http.ResponseWriter, r *http.Request, app App) {
 	token := newSecret()
-	m, err := s.store.renewToken(r.Context(), app.owner, r.PathValue("id"), token)
+	m, err := s.store.machine(r.Context(), app.owner, r.PathValue("id"))
+	// The backend gives a new machine its token, which another one would end.
+	if err == nil && m.is(stateCreating, stateJoining) {
+		err = refusedCreating
+	} else if err == nil && m.is(stateGone) {
+		err = refusedGone
+	}
+	if err == nil {
+		m, err = s.store.renewToken(r.Context(), app.owner, m.ID, token)
+	}
 	if err != nil {
 		fail(w, err)
 		return
@@ -120,22 +141,16 @@ func (s *server) changeMachine(w http.ResponseWriter, r *http.Request, app App) 
 // toOthers is the key in conns of the connections that a machine has opened to others.
 func toOthers(machine string) string { return machine + " to others" }
 
-func readName(w http.ResponseWriter, r *http.Request) (string, error) {
-	var q struct{ Name string }
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q); err != nil {
-		return "", refusedRequest
-	}
-	if !wire.ValidName(q.Name) {
-		return "", refusedName
-	}
-	return q.Name, nil
-}
-
 func (s *server) removeMachine(w http.ResponseWriter, r *http.Request, app App) {
 	// If the caller goes away meanwhile, the removed machine still loses its connections.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
 	defer cancel()
-	m, err := s.store.removeMachine(ctx, app.owner, r.PathValue("id"))
+	m, err := s.store.machine(ctx, app.owner, r.PathValue("id"))
+	if err == nil && m.Backend != nil && !m.is(stateGone) {
+		fail(w, refusedExists) // without its entry, nobody would find it again
+		return
+	}
+	m, err = s.store.removeMachine(ctx, app.owner, r.PathValue("id"))
 	if err != nil {
 		fail(w, err)
 		return

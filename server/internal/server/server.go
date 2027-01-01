@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -24,6 +25,7 @@ type server struct {
 	runners  runners
 	calls    calls
 	changes  changes
+	backend  *backend // nil if the server has none
 	// runnerSHA256 is that of the archive with the runner, or empty if there is no release.
 	runnerSHA256 string
 }
@@ -45,6 +47,15 @@ func Serve(ctx context.Context, c Config) error {
 	listener, err := net.Listen("tcp", c.Listen)
 	if err != nil {
 		return err
+	}
+	if c.Backend != "" {
+		if s.backend, err = newBackend(c, store); err != nil {
+			return err
+		}
+		defer s.backend.stop()
+		if err := s.backend.start(ctx); err != nil {
+			return err
+		}
 	}
 	h := &http.Server{
 		Handler:           s.handler(),
@@ -100,6 +111,8 @@ func (s *server) routes() []route {
 		{pattern: "PATCH /api/machines/{id}", app: s.changeMachine},
 		{pattern: "DELETE /api/machines/{id}", app: s.removeMachine},
 		{pattern: "POST /api/machines/{id}/token", app: s.renewToken},
+		{pattern: "POST /api/machines/{id}/start", app: s.want(stateRunning)},
+		{pattern: "POST /api/machines/{id}/stop", app: s.want(stateStopped)},
 		{pattern: "GET /api/machines/{id}/connect", app: s.connectMachine},
 		{pattern: "POST /api/mods", app: s.linkMod},
 		{pattern: "PATCH /api/mods/{id}", app: s.moveMod},
@@ -222,6 +235,12 @@ var (
 	refusedOwnMachine     = &refusal{http.StatusBadRequest, "own_machine", "This is the machine that asks."}
 	refusedOldRunner      = &refusal{http.StatusServiceUnavailable, "old_runner", "The runner of this machine is too old for connections of other machines."}
 
+	refusedNoBackend = &refusal{http.StatusConflict, "no_backend", "The server has no backend that could do this. A machine that joined with a command cannot be started or stopped."}
+	refusedSize      = &refusal{http.StatusBadRequest, "bad_size", "A machine needs at least one processor, one MiB of memory and one GiB of disk."}
+	refusedCreating  = &refusal{http.StatusConflict, "creating", "The server is still creating this machine, which then joins by itself."}
+	refusedGone      = &refusal{http.StatusConflict, "gone", "This machine does not exist any more. You can only remove it from the list."}
+	refusedExists    = &refusal{http.StatusConflict, "exists", "The server has made this machine, and cannot delete it yet. Once the machine is gone, you can remove it from the list."}
+
 	refusedNoMod       = &refusal{http.StatusNotFound, "no_mod", "There is no such mod, or its folder is not linked, or it has another build."}
 	refusedFolder      = &refusal{http.StatusBadRequest, "bad_folder", "The path of the folder has to have 1 to 1000 characters, and no invisible ones."}
 	refusedFolderTaken = &refusal{http.StatusConflict, "folder_taken", "This folder is the one of another mod. Remove that one first."}
@@ -230,6 +249,10 @@ var (
 
 	refusedStop = &refusal{http.StatusServiceUnavailable, "stopping", "The server is stopping."}
 )
+
+func refusedTooMany(max int) error {
+	return &refusal{http.StatusConflict, "too_many", fmt.Sprintf("The server makes no more than %d machines. Whoever runs it can change that number.", max)}
+}
 
 // fail answers with the refusal that err is.
 // Any other error is a fault of the server, which never looks like a refusal.
