@@ -244,7 +244,7 @@ A machine can have a `sleepAfter` of its own, which `PATCH /api/machines/<id>` s
 With `null`, the machine follows the person's setting again.
 
 **What needs a machine:** its runner sends the [list](../../runner/docs/protocol.md#what-needs-the-machine) after each change, and an app finds it in `needs`.
-The time begins when the list becomes empty, and begins anew when the runner connects again.
+The server starts to count the time when the list becomes empty, and starts over when the runner connects again.
 A machine whose runner is not connected does not go to sleep, since nobody knows what it does.
 
 **Going to sleep:**
@@ -267,7 +267,8 @@ Without `wake=true`, the server refuses a connection to a sleeping machine with 
 So an app can look at its machines, and connect again after a cut, without waking any.
 
 **Nothing gets lost:** the server does not hold messages.
-It refuses a connection with `waking` from the moment at which the runner could miss something until the machine is there again.
+From the moment at which the runner could miss something, the server refuses a connection with `waking`.
+It does so until the machine is there again.
 Whoever has a message, an answer or a report keeps it, and sends the same request every second or so until it gets an answer.
 If the backend could not start the machine, or if the runner has not connected three minutes after the start, the refusal is `not_connected`, and its text says why.
 A message has an ID, so a repeat does not arrive twice.
