@@ -40,10 +40,14 @@ type Machine struct {
 	Created time.Time `json:"created"`
 	// UnusedToken: a runner can still join with the machine's last token.
 	UnusedToken bool `json:"unusedToken"`
+	// ReachesOthers: the person lets its runner connect to their other machines.
+	ReachesOthers bool `json:"reachesOthers"`
 	// The database does not know these three. SameKey: the server has just refused a second runner with the machine's key.
 	Connected bool    `json:"connected"`
 	SameKey   bool    `json:"sameKey"`
 	Update    *Update `json:"update"` // nil if the runner has the server's version, or does not update itself
+
+	owner string
 }
 
 // Update is how a runner stands that updates itself to the server's version.
@@ -65,7 +69,7 @@ type signin struct {
 //go:embed schema/*.sql
 var schema embed.FS
 
-const schemaVersion = 4
+const schemaVersion = 5
 
 func openStore(ctx context.Context, url, issuer string) (*store, error) {
 	db, err := pgxpool.New(ctx, url)
@@ -234,11 +238,16 @@ func (s *store) removeApp(ctx context.Context, owner, id string) (App, error) {
 	return app, err
 }
 
-const machineColumns = `machines.id, machines.name, machines.created, coalesce(machines.token_expires > now(), false)`
+const machineColumns = `machines.id, machines.name, machines.created, coalesce(machines.token_expires > now(), false), machines.reaches_others, machines.owner`
+
+// columns is where machineColumns go.
+func (m *Machine) columns() []any {
+	return []any{&m.ID, &m.Name, &m.Created, &m.UnusedToken, &m.ReachesOthers, &m.owner}
+}
 
 func scanMachine(row pgx.CollectableRow) (Machine, error) {
 	var m Machine
-	err := row.Scan(&m.ID, &m.Name, &m.Created, &m.UnusedToken)
+	err := row.Scan(m.columns()...)
 	return m, err
 }
 
@@ -276,10 +285,11 @@ func (s *store) machines(ctx context.Context, owner string) ([]Machine, error) {
 	return pgx.CollectRows(rows, scanMachine)
 }
 
-func (s *store) renameMachine(ctx context.Context, owner, id, name string) (Machine, error) {
+// changeMachine changes what is not nil.
+func (s *store) changeMachine(ctx context.Context, owner, id string, name *string, reachesOthers *bool) (Machine, error) {
 	return s.oneMachine(ctx, `
-		UPDATE machines SET name = $3
-		WHERE owner = $1 AND id::text = $2 AND removed IS NULL RETURNING `+machineColumns, owner, id, name)
+		UPDATE machines SET name = coalesce($3, name), reaches_others = coalesce($4, reaches_others)
+		WHERE owner = $1 AND id::text = $2 AND removed IS NULL RETURNING `+machineColumns, owner, id, name, reachesOthers)
 }
 
 // removeMachine also finds a machine that is removed already, as removeApp does.
@@ -293,9 +303,10 @@ func (s *store) removeMachine(ctx context.Context, owner, id string) (Machine, e
 }
 
 // takeToken uses up the token, and replaces the key of its machine.
+// The runner may be on another computer than the last one, and the person has not let that one reach the other machines.
 func (s *store) takeToken(ctx context.Context, token, key string, allowed []string) (Machine, error) {
 	m, err := s.oneMachine(ctx, `
-		UPDATE machines SET key_hash = $2, token_hash = NULL, token_expires = NULL FROM people
+		UPDATE machines SET key_hash = $2, token_hash = NULL, token_expires = NULL, reaches_others = false FROM people
 		WHERE token_hash = $1 AND token_expires > now() AND removed IS NULL
 			AND people.id = owner AND issuer = $3 AND sub = ANY($4)
 		RETURNING `+machineColumns, hash(token), hash(key), s.issuer, allowed)
@@ -312,7 +323,7 @@ func (s *store) useKey(ctx context.Context, key string, allowed []string) (Machi
 	err := s.db.QueryRow(ctx, `
 		SELECT `+machineColumns+`, removed IS NOT NULL, coalesce(issuer = $2 AND sub = ANY($3), false)
 		FROM machines JOIN people ON people.id = owner WHERE key_hash = $1`, hash(key), s.issuer, allowed).
-		Scan(&m.ID, &m.Name, &m.Created, &m.UnusedToken, &removed, &isAllowed)
+		Scan(append(m.columns(), &removed, &isAllowed)...)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Machine{}, refusedUnknownKey

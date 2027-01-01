@@ -108,24 +108,26 @@ const (
 // whatBecame returns what became of a message so far, and the state of its session.
 // A message has also ended if its host is gone: the host that was killed could not write that down, and the next one
 // may start much later or never.
+// But if the run left a question open, the message ends only with the run that the person's answer starts.
 func (r *Runner) whatBecame(session, id string) (message, string, error) {
 	// A host that runs at neither time cannot have added anything to the file in between.
 	_, before := r.readHost(session)
 	messages, err := r.readMessages(session)
-	_, after := r.readHost(session)
+	h, after := r.readHost(session)
 	r.mu.Lock()
 	s, listed := r.sessions[session]
 	removed, gone := r.removed[session]
 	leaving := r.leaving[session]
 	r.mu.Unlock()
 	if gone || !listed { // the file may have been deleted before it was read
-		return removed[id], stateRemoved, nil // empty if the runner does not know it any more
+		return removed.messages[id], stateRemoved, nil // empty if the runner does not know it any more
 	}
 	if err != nil {
 		return message{}, "", err
 	}
 	m := messages[id]
-	if !before && !after && (m.known || !s.Open) {
+	asked := m.taken && len(h.Questions) > 0
+	if !before && !after && !asked && (m.known || !s.Open) {
 		m = m.finish()
 	}
 	if leaving != "" {
@@ -137,23 +139,37 @@ func (r *Runner) whatBecame(session, id string) (message, string, error) {
 	return m, stateClosed, nil
 }
 
+// becameHere is whatBecame for stoppedBy.
+func (r *Runner) becameHere(w wait) (message, error) {
+	m, _, err := r.whatBecame(w.Session, w.Message)
+	return m, err
+}
+
+// arriveTimeout is how long await_message waits for a message that an open session has not got. Its sender has given up by then.
+const arriveTimeout = 30 * time.Second
+
 // awaitMessage answers once the message has ended, or its run has asked more questions than the client has seen.
+// With `now`, it answers at once.
 func (c *client) awaitMessage(q request) (any, error) {
 	if !validID.MatchString(q.Session) || q.Message == "" || q.Questions < 0 {
 		return nil, errors.New("await_message needs a session, a message and how many of its questions were seen")
 	}
-	for {
+	for since := time.Now(); ; {
+		_, listed := c.r.get(q.Session) // one that is being removed still is, and its host can yet write down the end
 		m, state, err := c.r.whatBecame(q.Session, q.Message)
 		if err != nil {
 			return nil, err
 		}
-		if m.End != "" || state == stateRemoved || len(m.Questions) > q.Questions {
+		if !m.known && state == stateOpen && time.Since(since) > arriveTimeout {
+			m.End = "lost"
+		}
+		if q.Now || m.End != "" || !listed || len(m.Questions) > q.Questions {
 			unseen := append([]string{}, m.Questions[min(q.Questions, len(m.Questions)):]...)
-			data := map[string]any{"questions": unseen, "end": nil, "session": state}
+			o := outcome{Questions: unseen, Session: state, Title: c.r.title(q.Session), Known: m.known}
 			if m.End != "" {
-				data["end"] = m.End
+				o.End = &m.End
 			}
-			return data, nil
+			return o, nil
 		}
 		select {
 		case <-c.gone:

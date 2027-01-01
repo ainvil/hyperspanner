@@ -97,7 +97,7 @@ func (s *server) routes() []route {
 		{pattern: "GET /api/app/control", app: s.appControl},
 		{pattern: "GET /api/machines", app: s.listMachines},
 		{pattern: "POST /api/machines", app: s.addMachine},
-		{pattern: "PATCH /api/machines/{id}", app: s.renameMachine},
+		{pattern: "PATCH /api/machines/{id}", app: s.changeMachine},
 		{pattern: "DELETE /api/machines/{id}", app: s.removeMachine},
 		{pattern: "POST /api/machines/{id}/token", app: s.renewToken},
 		{pattern: "GET /api/machines/{id}/connect", app: s.connectMachine},
@@ -110,6 +110,8 @@ func (s *server) routes() []route {
 		{pattern: "POST /api/runner/join", open: s.joinRunner},
 		{pattern: "GET /api/runner/control", runner: s.runnerControl},
 		{pattern: "GET /api/runner/connect/{id}", runner: s.connectRunner},
+		{pattern: "GET /api/runner/machines", runner: s.runnerMachines},
+		{pattern: "GET /api/runner/machines/{id}/connect", runner: s.connectOther},
 		{pattern: "GET /api/runner/mods", runner: s.runnerMods},
 		{pattern: "PUT /api/runner/mods/{id}/build", runner: s.saveBuild},
 		{pattern: "PUT /api/runner/mods/{id}/error", runner: s.saveError},
@@ -215,7 +217,10 @@ var (
 	refusedUpdating       = &refusal{http.StatusServiceUnavailable, "updating", "The machine is updating its runner."}
 	refusedNoAnswer       = &refusal{http.StatusGatewayTimeout, "no_answer", "The machine did not answer."}
 	refusedSameKey        = &refusal{http.StatusConflict, "same_key", "Another runner with the same key is connected."}
-	refusedNoCall         = &refusal{http.StatusNotFound, "no_call", "No app waits for this connection."}
+	refusedNoCall         = &refusal{http.StatusNotFound, "no_call", "Nobody waits for this connection."}
+	refusedNoPermission   = &refusal{http.StatusForbidden, "no_permission", "The person does not allow this machine to reach their other machines. Only they can change that, in the app's panel “Machines and apps”."}
+	refusedOwnMachine     = &refusal{http.StatusBadRequest, "own_machine", "This is the machine that asks."}
+	refusedOldRunner      = &refusal{http.StatusServiceUnavailable, "old_runner", "The runner of this machine is too old for connections of other machines."}
 
 	refusedNoMod       = &refusal{http.StatusNotFound, "no_mod", "There is no such mod, or its folder is not linked, or it has another build."}
 	refusedFolder      = &refusal{http.StatusBadRequest, "bad_folder", "The path of the folder has to have 1 to 1000 characters, and no invisible ones."}

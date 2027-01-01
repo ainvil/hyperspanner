@@ -36,7 +36,8 @@ export class Messages {
   private unwritten: Line[] = [];
   private log: (message: string) => void;
 
-  constructor(path: string, log: (message: string) => void) {
+  /** `asked`: a run of the last host left a question open, so the messages that Pi has taken don't end yet. */
+  constructor(path: string, log: (message: string) => void, asked = false) {
     this.path = path;
     this.log = log;
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -63,7 +64,7 @@ export class Messages {
       this.answers.set(line.id, answer);
     }
     // The last host left these open, and its Pi has ended with it.
-    for (const [id, { taken }] of [...this.open]) this.end(id, taken ? "failed" : "lost");
+    for (const [id, { taken }] of [...this.open]) if (!taken || !asked) this.end(id, taken ? "failed" : "lost");
   }
 
   /** The message came before, so `once` gives its first answer. */

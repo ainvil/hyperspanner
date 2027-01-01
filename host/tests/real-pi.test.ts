@@ -630,6 +630,41 @@ test("real pi: ask_user returns the label, a typed answer or no answer, and the 
   }
 });
 
+test("real pi: a question stays when the host ends, and the model gets it with the answer", real, async () => {
+  const question = "Which branch should I build?";
+  const text = step("ask_user", { question, options: [{ label: "main" }, { label: "stable" }] });
+  for (const signal of ["SIGKILL", "SIGTERM"] as const) {
+    const h = await start(`question-${signal}`);
+    await h.client.req("send", { text });
+    await h.client.waitFor((x) => x.state.dialog !== null, 10_000, "the question");
+    const { dialog } = h.client.state;
+    h.proc.kill(signal);
+    await h.exited;
+    const next = await start("question-next", {}, { dir: h.dir });
+    try {
+      const c = next.client;
+      await c.waitFor(idle, 10_000, "the next host");
+      assert.deepEqual(c.state.dialog, dialog);
+      await c.req("dialog_answer", { dialog: dialog.id, option: signal === "SIGKILL" ? "1" : "2" });
+      if (signal === "SIGTERM") {
+        await c.waitFor((x) => x.state.dialog?.method === "input", 5000, "the input that Other… opens");
+        await c.req("dialog_answer", { dialog: c.state.dialog.id, value: "release" });
+      }
+      await c.waitFor((x) => idle(x) && next.items("assistant").length > 0, 20_000, "the answer of the model");
+      const sent = sentToModel(next);
+      assert.equal(sent.length, 2);
+      assert.equal(sent[0], text);
+      assert.ok(sent[1]!.includes(`${question}\nAnswer: ${signal === "SIGKILL" ? "stable" : "release"}\n`), sent[1]);
+      assert.equal(c.state.dialog, null);
+      const tool = next.items("tool")[0];
+      assert.notEqual(tool.status, "done", "the call of the tool was cut off");
+      next.artifact(`real-question-${signal}`);
+    } finally {
+      await next.stop();
+    }
+  }
+});
+
 test("real pi: an extension's dialogs open in the chat, and the extension gets the answers", real, async () => {
   const h = await start("dialogs");
   try {
