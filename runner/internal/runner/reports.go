@@ -499,7 +499,7 @@ func (r *Runner) sendReports(from string, o *outbox) {
 		if !running {
 			s, _ := r.get(from)
 			if s.Open && time.Now().After(notBefore) && r.nextReport(o) != nil {
-				if err := r.startMissingHost(from); err != nil && !errors.Is(err, errClosed) {
+				if err := r.startMissingHost(from); err != nil && !errors.Is(err, errClosed) && !errors.Is(err, errAsleep) {
 					log.Printf("could not start the chat host of %q for a report: %v", from, err)
 					r.refuse(o)
 					backOff()
@@ -709,7 +709,7 @@ func (r *Runner) countReports(id string, running, asks bool) (n int) {
 			continue
 		}
 		n += len(m.Questions)
-		if m.End != "" || !running && !(m.taken && asks) { // as whatBecame says it
+		if m.End != "" || m.cutOff(running, asks) {
 			n++
 		}
 	}

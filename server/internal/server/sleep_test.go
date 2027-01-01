@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -139,15 +138,6 @@ func (s *sleepBox) sleeps() {
 	s.a.sleepsAfter(s.id, `"never"`)
 }
 
-// wakes waits until the machine's runner is there again.
-func (s *sleepBox) wakes() {
-	s.t.Helper()
-	eventually(s.t, 30*time.Second, "the machine is awake", func() bool {
-		m := s.a.machine(s.id)
-		return m.is(stateRunning) && m.Connected
-	})
-}
-
 // toSession has an app send a session's host something, and waits for the answer.
 func (s *sleepBox) toSession(l *lines, session, request string) {
 	s.t.Helper()
@@ -249,23 +239,21 @@ func TestWhatKeepsAMachineAwake(t *testing.T) {
 	for range l.in { // the app's connection ends
 	}
 
-	// The person's answer wakes it. The question is still there, and its host asks it again.
-	app.must(m.id, "start")
-	m.wakes()
-	m.open2("one")
-	l = m.attached("one")
-	eventually(t, 10*time.Second, "the question is open", func() bool { return m.asks("one") })
-	m.toSession(l, "one", `"op":"abort"`)
+	// The person's answer wakes it.
+	m.until("the answer arrives", func() bool { return m.answers("one") })
+	eventually(t, 10*time.Second, "the question has its answer", func() bool { return !m.asks("one") })
+
+	// A session waits for a report of another machine, which wakes this one.
+	other := app.newBox("other")
+	other.open(app, "works")
+	app.allow(m.id, true)
+	m.agent("one").must("send_message", args{"machine": other.id, "session": "works", "message": "long"})
 	m.needed()
 	m.sleeps()
-}
-
-// open2 has the runner start the host of a session again.
-func (s *sleepBox) open2(session string) {
-	s.t.Helper()
-	l := s.a.lines(s.id)
-	defer l.conn.Close()
-	l.ask("open", session, "")
+	f.rounds(5)
+	equal(t, *app.machine(m.id).Wanted, stateStopped)
+	other.abort(app, "works")
+	m.reported("one", "works", "was stopped")
 }
 
 func (s *sleepBox) asks(session string) bool {
@@ -433,6 +421,32 @@ func TestWakeDuringAStopThatFails(t *testing.T) {
 	_, err := app.wake(r.id)
 	equal(t, refusedWith(err), "waking")
 	equal(t, within(t, 5*time.Second, "the runner goes on", func() string { return (<-r.apps).T }), "wake")
+	r.joined(app)
+}
+
+// Whoever wakes a machine hears why that does not work, instead of waiting for it.
+func TestWakeThatCannotWork(t *testing.T) {
+	_, app, f := newBackendServer(t)
+	r := app.created(f, "box").connect()
+	r.conn.End(nil)
+	eventually(t, 5*time.Second, "the runner has left", func() bool { return !app.connected(r.id) })
+	_, err := app.wake(r.id)
+	equal(t, refusedWith(err), "not_connected")
+
+	app.must(r.id, "stop")
+	app.reaches(r.id, stateStopped)
+	f.write("fault", "start begun fail always")
+	_, err = app.wake(r.id)
+	equal(t, refusedWith(err), "waking")
+	eventually(t, 5*time.Second, "the start has failed", func() bool {
+		_, err = app.wake(r.id)
+		return refusedWith(err) == "not_connected" && strings.Contains(err.Error(), "it failed at begun")
+	})
+	f.remove("fault")
+	app.reaches(r.id, stateRunning)
+	_, err = app.wake(r.id)
+	equal(t, refusedWith(err), "waking")
+	r.connect()
 	r.joined(app)
 }
 
@@ -604,5 +618,5 @@ func (s *sleepBox) answers(session string) bool {
 	if len(chat.Questions) == 0 {
 		return false
 	}
-	return s.gives(session, `"op":"dialog_answer","confirmed":true,"dialog":"`+url.QueryEscape(chat.Questions[0].ID)+`"`)
+	return s.gives(session, `"op":"dialog_answer","confirmed":true,"dialog":"`+chat.Questions[0].ID+`"`)
 }

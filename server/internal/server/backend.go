@@ -89,6 +89,7 @@ type backend struct {
 	runners *runners
 
 	sleepers sleepers
+	began    time.Time // when the server began
 
 	ctx     context.Context // ends when the server stops
 	cancel  context.CancelFunc
@@ -109,7 +110,7 @@ func newBackend(c Config, store *store, runners *runners) (*backend, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &backend{store: store, program: c.Backend, name: filepath.Base(c.Backend), server: c.Public.String(), pace: every, runners: runners, loops: map[string]*loop{}}
+	b := &backend{store: store, program: c.Backend, name: filepath.Base(c.Backend), server: c.Public.String(), pace: every, runners: runners, began: time.Now(), loops: map[string]*loop{}}
 	b.env = backendEnv(b.name, os.Environ())
 	b.ctx, b.cancel = context.WithCancel(context.Background())
 	return b, nil
@@ -219,7 +220,9 @@ func (b *backend) settle(id string, l *loop) bool {
 		case m.is(stateCreating):
 			err = b.act(m, l, "create", stateJoining)
 		case m.is(stateStopped) && *m.Wanted == stateRunning:
-			err = b.act(m, l, "start", stateRunning)
+			if err = b.act(m, l, "start", stateRunning); err == nil {
+				b.noteStart(id)
+			}
 		case m.is(stateRunning) && *m.Wanted == stateStopped:
 			var still bool
 			if still, err = b.beginStop(id); err == nil && !still {

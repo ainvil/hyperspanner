@@ -167,7 +167,8 @@ func (r *Runner) needs(now bool) []need {
 	r.mu.Unlock()
 
 	hosts := map[string]int{} // the host's pid by session
-	var mu sync.Mutex
+	var mu sync.Mutex         // guards answers
+	var answers []need
 	var asking sync.WaitGroup
 	for _, id := range open {
 		h, running := r.readHost(id)
@@ -183,10 +184,11 @@ func (r *Runner) needs(now bool) []need {
 			found := h.needsNow(id)
 			mu.Lock()
 			defer mu.Unlock()
-			needs = append(needs, found...)
+			answers = append(answers, found...)
 		})
 	}
 	asking.Wait()
+	needs = append(needs, answers...)
 	needs = append(needs, r.processes(hosts)...)
 	needs = append(needs, r.logins(now)...)
 	needs = append(needs, r.reportsDue(now)...)
@@ -402,7 +404,7 @@ func (r *Runner) reportsDue(now bool) (needs []need) {
 			}
 			machines[w.Machine] = append(machines[w.Machine], w)
 			if since, ok := r.unheard[w.Machine]; ok && time.Since(since) < firstContact {
-				needs = append(needs, need{"report", from, "asking the machine " + w.Machine})
+				needs = append(needs, need{"report", from, w.Machine})
 			}
 		}
 	}
@@ -430,7 +432,7 @@ func (r *Runner) reportsDue(now bool) (needs []need) {
 				if r.hasNews(machine, waits) {
 					mu.Lock()
 					defer mu.Unlock()
-					needs = append(needs, need{Kind: "report", Text: "news from the machine " + machine})
+					needs = append(needs, need{Kind: "report", Text: machine})
 				}
 			})
 		}

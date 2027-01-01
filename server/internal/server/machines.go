@@ -583,8 +583,7 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, from asker, m M
 	}
 	if err == nil {
 		runner, err = s.callRunner(r, l, m, from)
-		// It starts, or has just gone to sleep. Whoever wants it awake tries again.
-		if wake && s.backend.has(m) && m.is(stateRunning, stateStopped) && (errors.Is(err, refusedNotConnected) || errors.Is(err, refusedNoAnswer)) {
+		if wake && s.backend.has(m) && errors.Is(err, refusedNotConnected) && s.backend.starts(r.Context(), m.ID) {
 			err = refusedWaking
 		}
 	}

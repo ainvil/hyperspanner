@@ -269,6 +269,7 @@ So an app can look at its machines, and connect again after a cut, without wakin
 **Nothing gets lost:** the server does not hold messages.
 It refuses a connection with `waking` from the moment at which the runner could miss something until the machine is there again.
 Whoever has a message, an answer or a report keeps it, and sends the same request every second or so until it gets an answer.
+If the backend could not start the machine, or if the runner has not connected three minutes after the start, the refusal is `not_connected`, and its text says why.
 A message has an ID, so a repeat does not arrive twice.
 
 For an app, this means:

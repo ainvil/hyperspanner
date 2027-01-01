@@ -108,6 +108,12 @@ const (
 // stateArchived is only for the text of a report. For await_message, such a session is removed.
 const stateArchived = "archived"
 
+// cutOff says whether a message that has no end yet has ended with its host.
+// If the host has left a question open, the run goes on with the person's answer.
+func (m message) cutOff(runs, asks bool) bool {
+	return !runs && !(m.taken && asks)
+}
+
 // whatBecame returns what became of a message so far, and the state of its session.
 // A message has also ended if its host is gone: the host that was killed could not write that down, and the next one
 // may start much later or never.
@@ -129,8 +135,7 @@ func (r *Runner) whatBecame(session, id string) (message, string, error) {
 		return message{}, "", err
 	}
 	m := messages[id]
-	asked := m.taken && len(h.Questions) > 0
-	if !before && !after && !asked && (m.known || !s.Open) {
+	if m.cutOff(before || after, len(h.Questions) > 0) && (m.known || !s.Open) {
 		m = m.finish()
 	}
 	if leaving != "" {

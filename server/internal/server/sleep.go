@@ -21,6 +21,9 @@ var minute = "1m"
 // sleepAnswer is how long a runner has to say whether its machine can go to sleep. It asks its chat hosts first.
 const sleepAnswer = 30 * time.Second
 
+// startLasts is how long a machine has until its runner connects. After that, whoever wants to reach it gets an error.
+const startLasts = 3 * time.Minute
+
 // maxSleepAfter is a year, in minutes.
 const maxSleepAfter = 365 * 24 * 60
 
@@ -68,10 +71,13 @@ type sleeper struct {
 
 	asleep   bool // the runner on c starts nothing new
 	stopping bool // the backend stops the machine now
+
+	started time.Time // when the backend has started the machine, until its runner connects
 }
 
 // sleepers has a sleeper for each machine of the backend.
-// Whoever changes what is wanted of a machine holds mu, and so does whoever acts on what is wanted now.
+// The person's orders, a wake and going to sleep change what is wanted of a machine while they hold mu, and so does whoever acts on that.
+// The store also has a machine run after a new list of sessions or of the backend. Whoever asks it for that calls wake or started next.
 type sleepers struct {
 	mu       sync.Mutex
 	machines map[string]*sleeper // by the machine's ID
@@ -151,7 +157,7 @@ func (b *backend) welcome(id string, c *runnerLink, write func(asleep bool) erro
 	b.sleepers.mu.Lock()
 	defer b.sleepers.mu.Unlock()
 	s := b.sleepers.of(id)
-	s.c, s.needs, s.unused, s.asleep = c, nil, time.Time{}, !wanted
+	s.c, s.needs, s.unused, s.asleep, s.started = c, nil, time.Time{}, !wanted, time.Time{}
 	if s.asleep {
 		// Somebody can have woken it meanwhile.
 		if wanted, err := b.isWanted(ctx, id); err != nil {
@@ -213,17 +219,42 @@ func (b *backend) admit(ctx context.Context, m Machine, wake bool) error {
 	}
 	b.sleepers.mu.Lock()
 	defer b.sleepers.mu.Unlock()
-	wanted, err := b.isWanted(ctx, m.ID)
+	m, err := b.store.createdMachine(ctx, m.ID)
 	if err != nil {
 		return err
 	}
-	if !wanted {
+	if *m.Wanted != stateRunning {
 		return refusedAsleep
+	}
+	if m.is(stateStopped) && m.Error != nil {
+		return &refusal{refusedNotConnected.status, refusedNotConnected.Code, "The machine could not be started: " + *m.Error}
 	}
 	if s := b.sleepers.of(m.ID); s.stopping || s.asleep || wake && (s.asking || slept) {
 		return refusedWaking
 	}
 	return nil
+}
+
+// starts says whether a machine without a runner is on its way up. After the server's own start, that holds for each one until its runner has connected.
+func (b *backend) starts(ctx context.Context, id string) bool {
+	b.sleepers.mu.Lock()
+	defer b.sleepers.mu.Unlock()
+	m, err := b.store.createdMachine(ctx, id)
+	if err != nil {
+		return false
+	}
+	if m.is(stateStopped) {
+		return *m.Wanted == stateRunning && m.Error == nil
+	}
+	s := b.sleepers.of(id)
+	return m.is(stateRunning) && (time.Since(s.started) < startLasts || s.c == nil && time.Since(b.began) < startLasts)
+}
+
+// noteStart is for after the backend has started a machine.
+func (b *backend) noteStart(id string) {
+	b.sleepers.mu.Lock()
+	defer b.sleepers.mu.Unlock()
+	b.sleepers.of(id).started = time.Now()
 }
 
 // started has the runner go on if somebody else has started the machine, and the server lets it run.
