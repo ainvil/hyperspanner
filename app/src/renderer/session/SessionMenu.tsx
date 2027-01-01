@@ -3,10 +3,11 @@ import { Menu } from "@base-ui/react/menu";
 import { useState } from "react";
 import type { Session, SessionOp } from "../../shared/api.ts";
 import { sessionTitle } from "../sessions/names.ts";
-import { report } from "../store.ts";
+import { archiveSession, openSession, report, useApp } from "../store.ts";
 
 export function SessionMenu({ session }: { session: Session }) {
   const [removing, setRemoving] = useState(false);
+  const busy = useApp((s) => s.busy[session.id] !== undefined);
   const run = (op: SessionOp) => window.hyperspanner.sessionOp(op, session.id).catch(report);
   return (
     <>
@@ -18,17 +19,33 @@ export function SessionMenu({ session }: { session: Session }) {
           <Menu.Positioner align="end" sideOffset={4}>
             <Menu.Popup className="popup">
               {session.running ? (
-                <Menu.Item className="popup-item" onClick={() => run("close")}>
+                <Menu.Item className="popup-item" disabled={busy} onClick={() => run("close")}>
                   Close
                 </Menu.Item>
               ) : (
-                <Menu.Item className="popup-item" onClick={() => run("open")}>
+                <Menu.Item className="popup-item" disabled={busy} onClick={() => openSession(session.id).catch(report)}>
                   Open
                 </Menu.Item>
               )}
-              <Menu.Item className="popup-item" onClick={() => setRemoving(true)}>
+              <Menu.Item className="popup-item" disabled={busy} onClick={() => void archiveSession(session)}>
+                Archive
+              </Menu.Item>
+              <Menu.Item className="popup-item" disabled={busy} onClick={() => setRemoving(true)}>
                 Remove…
               </Menu.Item>
+              {session.guard !== undefined && (
+                <Menu.CheckboxItem
+                  className="popup-item popup-check"
+                  disabled={busy}
+                  closeOnClick
+                  checked={session.guard}
+                  onCheckedChange={(on) => void window.hyperspanner.setGuard(session.id, on).catch(report)}
+                  title="Keeps the agent from editing files in the main checkout of a repo"
+                >
+                  <Menu.CheckboxItemIndicator className="popup-checked">✓</Menu.CheckboxItemIndicator>
+                  Guard the main checkouts
+                </Menu.CheckboxItem>
+              )}
             </Menu.Popup>
           </Menu.Positioner>
         </Menu.Portal>

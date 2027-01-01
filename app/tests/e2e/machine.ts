@@ -68,6 +68,36 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     return file;
   }
 
+  /** Runs git in a folder of the home folder, as a person without settings. */
+  git(folder: string, ...args: string[]): string {
+    const person = ["-c", "user.name=a", "-c", "user.email=a@example.com"];
+    const env = { ...process.env, HOME: this.home, GIT_CONFIG_NOSYSTEM: "1" };
+    return execFileSync("git", ["-C", join(this.home, folder), ...person, ...args], { encoding: "utf8", env }).trim();
+  }
+
+  /** Makes the folder `~/project` a repo with one commit, which its remote has too. */
+  makeRepo(): void {
+    mkdirSync(join(this.home, "remote.git"));
+    this.git("remote.git", "init", "--quiet", "--bare", "--initial-branch=main");
+    this.git("project", "init", "--quiet", "--initial-branch=main");
+    this.git("project", "remote", "add", "origin", join(this.home, "remote.git"));
+    this.git("project", "commit", "--quiet", "--allow-empty", "--message=first");
+    this.git("project", "push", "--quiet", "origin", "main");
+  }
+
+  /** Writes one of the person's scripts for worktrees and archiving, for all of the home folder. */
+  writeScript(name: string, text: string): void {
+    const folder = join(this.home, ".hyperspanner");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, name), `#!/bin/sh\nset -eu\n${text}\n`, { mode: 0o700 });
+  }
+
+  /** Makes a worktree of `~/project` for the session, as the tool create_worktree does, and returns its path. */
+  async makeWorktree(session: string, branch: string): Promise<string> {
+    await this.askRunner({ op: "create_worktree", session, repo: "~/project", branch });
+    return join(this.home, ".sessions", session, "worktrees/project");
+  }
+
   /** Saves files of the mod in this folder of `~/mods`. */
   writeMod(folder: string, files: Record<string, string>): void {
     const dir = join(this.home, "mods", folder);

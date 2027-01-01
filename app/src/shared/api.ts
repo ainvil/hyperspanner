@@ -30,7 +30,23 @@ export type Session = {
   asks: boolean;
   /** The ID of the session that started it, or null if the person did. An older runner does not send it. */
   startedBy?: string | null;
+  /** Whether the chat host keeps the agent from editing files in a main checkout. An older runner does not send it. */
+  guard?: boolean;
+  /** Those that are there, the oldest first. An older runner does not send them. */
+  worktrees?: Worktree[];
 };
+
+/** `checkout`: the repo's main checkout. `branch`: the one that the worktree is on now, or empty if it is on none. */
+export type Worktree = { checkout: string; path: string; branch: string };
+
+/** An archived session, which is not in the list of sessions. `archived`: when archiving began, as an ISO time. */
+export type ArchivedSession = Pick<Session, "id" | "machine" | "folder" | "title"> & {
+  archived: string;
+  worktrees: { checkout: string; branch: string; commit: string }[];
+};
+
+/** Work in a worktree that archiving would lose. `problem`: why the runner could not look into it, or empty. */
+export type LostWork = { path: string; changes: string[]; commits: string[]; problem: string };
 
 /** An installed mod in the server's list (server/docs/protocol.md), which has the mod that was installed last at its end. */
 export type Mod = {
@@ -121,7 +137,7 @@ export type SignedInApp = { id: string; name: string; created: string; used: str
  */
 export type JoinCommand = { machine: string; command: string };
 
-export type SessionOp = "open" | "close" | "remove";
+export type SessionOp = "open" | "close" | "remove" | "restore";
 
 /** A record of a chat host, as far as the window reads it (host/docs/protocol.md). */
 export type HostRecord =
@@ -163,8 +179,17 @@ export type Api = {
    * with the runner's error text. While there is no connection to the machine, it waits for one.
    */
   startSession(machine: string, folder: string, file?: string): Promise<string>;
-  /** Fails and waits in the same way. */
-  sessionOp(op: SessionOp, session: string): Promise<void>;
+  /** Fails and waits in the same way. Returns warnings for the person, which only `open` and `restore` can have. */
+  sessionOp(op: SessionOp, session: string): Promise<string[]>;
+  /**
+   * Archives the session, which can take many minutes, and returns warnings for the person. If work would be lost, it
+   * asks the person in a dialog of the system first, and returns null after a no.
+   */
+  archiveSession(session: string): Promise<string[] | null>;
+  /** The archived sessions of the machine, the one that was archived last first. */
+  archivedSessions(machine: string): Promise<ArchivedSession[]>;
+  /** Turns the guard of the main checkouts on or off for a session. */
+  setGuard(session: string, on: boolean): Promise<void>;
   /**
    * All of pi's sessions on the machine that have the words of `query`. The machine keeps what it read until
    * `closeSavedSessions`. `refresh`: look for new ones first. While there is no connection, it waits for one.

@@ -5,14 +5,18 @@ export function folderName(folder: string): string {
   return folder.split("/").findLast(Boolean) ?? folder;
 }
 
-export function sessionTitle(session: Session): string {
+export function sessionTitle(session: Pick<Session, "title">): string {
   return session.title ?? "New session";
 }
 
 /** What follows the folder of a session if the person has more than one machine. */
-export function useMachineLabel(session: Session): string {
+export function useMachineLabel(session: Pick<Session, "machine">): string {
   return useApp((s) => (s.machines && s.machines.length > 1 ? ` on ${machineOf(s, session.machine)?.name}` : ""));
 }
+
+/** A worktree as its repo and its branch. */
+export const worktreeName = ({ checkout, branch }: { checkout: string; branch: string }) =>
+  `${folderName(checkout)}: ${branch || "no branch"}`;
 
 /** When a saved session last changed: the time if that was today, else the day. */
 export function savedTime(ms: number): string {
@@ -33,9 +37,15 @@ const PHASES: Record<string, string> = {
   conflict: "Open in another program",
 };
 
+const BUSY = { archiving: "Archiving", restoring: "Restoring" };
+
 /** What the session does, in a word or a few. The app does not know it while it is not connected to the machine. */
 export function useSessionStatus(session: Session): string {
-  return useApp((s) => (isConnected(s, session.machine) ? sessionStatus(session) : "Not connected"));
+  return useApp((s) => {
+    if (!isConnected(s, session.machine)) return "Not connected";
+    const busy = s.busy[session.id];
+    return busy ? BUSY[busy] : sessionStatus(session);
+  });
 }
 
 function sessionStatus(session: Session): string {

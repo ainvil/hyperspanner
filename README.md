@@ -58,6 +58,49 @@ To let it do so on your other machines too, tick “Its agents may use my other 
 A dialog of the system asks first, since every program that runs as your user on that machine can then run commands on all the others.
 It is off for each new machine, and again after another “New command…” of this machine was used.
 
+### Worktrees, and what happens with a finished session
+
+Before an agent first changes a repo, it gets a Git worktree of its own, on a branch of its own.
+So two sessions can change the same repo at the same time, and your main checkout stays as it is.
+The header of a session names its worktrees with their branches.
+They are in a folder `.sessions/` beside the first repo that the session changed.
+
+If the agent tries to edit a file in a main checkout, a guard refuses the edit.
+To turn it off for one session, choose “Guard the main checkouts” in the session's menu (⋯).
+To turn it off for a repo, see [Work without worktrees](runner/docs/scripts.md#work-without-worktrees).
+If files of a main checkout have changed while the agent worked, the chat says so.
+
+“Archive” in the same menu is for a session whose work is done.
+It ends the session and all that it has started, deletes its worktrees, and keeps the chat.
+If you have not committed a change, or if no remote has a commit, a dialog of the system names this work first, and nothing is lost unless you say yes.
+**The dialog does not come for files that Git ignores,** such as `.env` or build output, nor for files in the session's folder `scratch/`.
+Archiving deletes them without a question, so copy those that you need before.
+
+“Archived sessions”, below the list of sessions, has the archived ones of all machines.
+“Restore” brings back the chat and the worktrees with what was committed, and opens the session.
+If a worktree could not be made again, the app says why.
+If the reason has passed, such as a missing network, close the session and open it to try again.
+
+You can add four scripts of your own, for example to install the packages for each worktree, or to keep the archived chats in a bucket.
+All four are optional:
+
+| Script     | When it runs                                                        |
+| ---------- | ------------------------------------------------------------------- |
+| `setup`    | After a worktree was made, also when a session is restored          |
+| `archive`  | When you archive a session, before anything is deleted              |
+| `teardown` | When you archive a session, after `archive`, once for each worktree |
+| `restore`  | When you restore a session, before anything else                    |
+
+Put them on the machine into a folder `.hyperspanner/`, and make them executable.
+The folder can be in a repo's main checkout, or in any folder above it: the nearest one that has the script counts.
+So one folder can be for a single repo, for all repos of a project, or for all in your home folder.
+
+If a script fails, the app shows the end of its output.
+If that happens while you archive a session, the session is closed and still in the list.
+You can then open it and go on, or archive it again.
+
+[Scripts for a session](runner/docs/scripts.md) says what each script gets, and has examples for R, Python, Node and S3.
+
 ### Update
 
 The server's image holds the app, the runner and the chat host of the same commit.

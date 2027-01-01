@@ -1,9 +1,16 @@
 import { useState } from "react";
 import type { Session, SessionOp } from "../../shared/api.ts";
-import { report } from "../store.ts";
+import { openSession, report, useApp } from "../store.ts";
 
 /** Below the timeline of a session whose host does not run. */
 export function Stopped({ session }: { session: Session }) {
+  const busy = useApp((s) => s.busy[session.id]);
+  if (busy)
+    return (
+      <div className="stopped">
+        <p>The app is {busy} this session, which can take minutes.</p>
+      </div>
+    );
   return (
     <SessionButton session={session} label="Open" ops={["open"]}>
       {session.open ? "This session is not running." : "This session is closed."}
@@ -28,7 +35,9 @@ function SessionButton({ session, label, ops, children }: Props) {
   const run = async () => {
     setBusy(true);
     try {
-      for (const op of ops) await window.hyperspanner.sessionOp(op, session.id);
+      for (const op of ops)
+        if (op === "open") await openSession(session.id);
+        else await window.hyperspanner.sessionOp(op, session.id);
     } catch (e) {
       report(e);
     } finally {

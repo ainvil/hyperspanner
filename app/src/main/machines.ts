@@ -1,6 +1,6 @@
-import type { Api, AppEvent, SavedList, Session, SessionOp } from "../shared/api.ts";
+import type { Api, AppEvent, ArchivedSession, SavedList, Session, SessionOp } from "../shared/api.ts";
 import type { PictureRef } from "../shared/pictures.ts";
-import { appSessionId, Client, namesMachine, type Shared } from "./client.ts";
+import { type Archiving, appSessionId, Client, namesMachine, type Shared } from "./client.ts";
 import type { Link, LinkEvents } from "./link.ts";
 import { Outbox, type PictureData } from "./outbox.ts";
 import type { NamedMachine } from "./server.ts";
@@ -99,8 +99,25 @@ export class Machines {
     return this.clientOf(machine).startSession(folder, file);
   }
 
-  async sessionOp(op: SessionOp, session: string): Promise<void> {
-    await this.need(session).sessionOp(op, session);
+  async sessionOp(op: SessionOp, session: string): Promise<string[]> {
+    return this.need(session).sessionOp(op, session);
+  }
+
+  async archive(session: string, lose: boolean): Promise<Archiving> {
+    return this.need(session).archive(session, lose);
+  }
+
+  async archivedSessions(machine: string): Promise<ArchivedSession[]> {
+    return this.clientOf(machine).archivedSessions();
+  }
+
+  async setGuard(session: string, on: boolean): Promise<void> {
+    await this.need(session).setGuard(session, on);
+  }
+
+  /** The session as the last list has it. */
+  session(id: string): Session | undefined {
+    return this.find(id)?.sessions?.find((s) => s.id === id);
   }
 
   async savedSessions(machine: string, query: string, refresh: boolean): Promise<SavedList> {

@@ -87,13 +87,15 @@ function serve(machines: Machines | null, notConnected: Connection): void {
     resync: (session) => need().resync(session),
     startSession: (machine, folder, file) => need().startSession(machine, folder, file),
     sessionOp: (op, session) => need().sessionOp(op, session),
+    archivedSessions: (machine) => need().archivedSessions(machine),
+    setGuard: (session, on) => need().setGuard(session, on),
     savedSessions: (machine, query, refresh) => need().savedSessions(machine, query, refresh),
     closeSavedSessions: (machine) => need().closeSavedSessions(machine),
     hostOp: (session, op, args) => need().hostOp(session, op, args),
     send: (session, message) => need().send(session, message),
     sendAgain: (message) => need().sendAgain(message),
     discard: (message) => need().discard(message),
-    ...management(server, confirm),
+    ...management(server, confirm, machines),
   };
   for (const [name, call] of Object.entries(functions))
     ipcMain.handle(name, (_event, ...args) => (call as (...args: unknown[]) => unknown)(...args));
