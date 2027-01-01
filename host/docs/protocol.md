@@ -315,6 +315,7 @@ Each line is a JSON object with the message's `id` and one more field:
   It gets the questions that are still open then and those that come later, but not those that the person had answered before.
 - **If a host was killed,** the chat's next host ends the messages that are still open when it starts: as `failed` if Pi had taken them, and else as `lost`.
   Such a `lost` can be wrong if Pi took the message in the moment before the kill.
+  The runner comes to the same end for such a message without waiting for that host, and does not write it here.
 - **Hosts from before this section** wrote only the ID and the answer.
   Their messages have no `open` line, and get no `end`.
 

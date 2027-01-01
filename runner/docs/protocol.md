@@ -48,6 +48,12 @@ type Session = {
   file: string | null; // the agent's own file of the session, or null until it is known
   asks: boolean; // a question of one of pi's extensions waits for an answer
   created: string; // when it was made, as an ISO time. A program can order the sessions of several machines by it
+  startedBy: SessionRef | null; // the session that started it, or null if the person did
+};
+
+type SessionRef = {
+  machine: string; // the ID of the session's machine, or empty for the runner's own
+  session: string;
 };
 ```
 
@@ -60,7 +66,7 @@ The runner does not start the host by itself then: the operation `open` does.
 { "rec": { "t": "req", "id": "r1", "op": "start", "session": "<id>", "folder": "~/projects/x" } }
 ```
 
-The first six operations of the table name a `session`.
+The first nine operations of the table name a `session`.
 The `error` of a failed one is a text for the person.
 
 | Op                     | What it does                                                                                                      |
@@ -71,6 +77,9 @@ The `error` of a failed one is a text for the person.
 | `remove`               | Does the same, then takes the session off the list and deletes its files in the state folder. Pi's own file stays |
 | `attach`               | Connects this program to the session's host. It fails if the host does not run                                    |
 | `detach`               | Ends that connection                                                                                              |
+| `send_message`         | Sends a message of one session to another, see [Messages between sessions](#messages-between-sessions)            |
+| `await_message`        | Answers once something has become of such a message                                                               |
+| `stop_run`             | Stops the run of the session for another one                                                                      |
 | `saved_sessions`       | Lists all saved sessions of the agent, newest first, or searches them for the words of `query`                    |
 | `close_saved_sessions` | Ends the process that `saved_sessions` started                                                                    |
 | `join`                 | Joins a server. The command `hyperspanner-runner join` sends it                                                   |
@@ -80,6 +89,11 @@ The `error` of a failed one is a text for the person.
 - **Repeats:** a program that got no answer can send the same request again.
   A `start` with the ID of a session that exists does not make another one, and does not open a closed one.
   If the session is open and its host does not run, it starts the host, as `open` does.
+- **Started by a session:** a `start` with `by`, a `SessionRef`, comes from an agent in that session.
+  The runner refuses it while eight sessions that were started this way are open.
+  A session that the person opens again counts too.
+  The runner never refuses an `open` or a `start` without `by` for this.
+- **Closed by a session:** a `close` can have `by` too, see [Reports](#reports).
 - **Saved sessions:** a `start` with a `file`, the `path` of a saved session, goes on in that session.
   Its `folder` is the one that the saved session ran in.
   The program first looks for the `file` in the list of sessions, since a second session with it could not open it.
@@ -99,10 +113,78 @@ The `error` of a failed one is a text for the person.
   The host then sends its `welcome` and `snapshot`.
   A second `attach` replaces the first connection.
 
+## Messages between sessions
+
+An agent in one session can send a message to another session on the same machine:
+
+```jsonc
+{
+  "t": "req",
+  "id": "r1",
+  "op": "send_message",
+  "session": "<the session that gets it>",
+  "by": { "machine": "", "session": "<the sender>" },
+  "message": "<an ID that the sender makes up>",
+  "text": "…",
+  "mode": "auto", // or "followUp" or "steer", as in the host's `send`; optional
+  "report": true // false: the sender gets no reports; optional
+}
+```
+
+The runner gives the message to the [chat host](../../host/docs/protocol.md#messages-of-other-sessions) in the sender's name, and the `data` is the host's answer, such as `{"disposition":"started"}`.
+If the host got the message and its answer is lost, the `disposition` is `unknown`, and the sender's report says what became of the message.
+
+- **Repeats:** a sender that got no answer sends the request again with the same `message`.
+  The other session gets the message once, and the sender gets its reports once.
+- **Errors:** after an error, the other session does not have the message, and no report follows.
+  The runner refuses a message to a session that is closed or has no running host.
+  It also refuses one to a host that is too old to keep what became of a message: the person has to close that session and open it again.
+
+### Reports
+
+The sender gets one report for each question that the run with its message asks the person, and one for the end of that run.
+A report is a message of its own, which the agent gets at its next step, or which starts a run.
+
+- The reports that are new at the same time come as one message, which lists each.
+  So a session that was closed gets one message once it is open again.
+- In the report's [`fromSession`](../../host/docs/protocol.md#messages-of-other-sessions) is the session that it is about, or the first of several.
+  The message's ID starts with `report-`.
+- If a session was closed or removed, the report says so.
+- A run can also end because its host does.
+  The report then does not wait for the session's next host.
+- A report never causes a report, and neither does a run that the person starts.
+- **Own stops:** if the sender itself stops the run with `stop_run`, or closes the session with `close`, it gets no report about the messages that end by that.
+  Both name it in `by`, which `stop_run` always needs.
+- **Limit of runs:** if the sender's host refuses a report since [100 runs went by without the person](../../host/docs/protocol.md#messages-of-other-sessions), the report waits until the person writes.
+- If pi does not take a report, the runner sends it again with a new ID.
+  It waits a second before the first repeat and twice as long before each further one, up to five minutes.
+- **Exactly once:** this holds also if the runner, a host or pi ends meanwhile, with one exception.
+  If a host is killed just after pi took a message and before the host wrote that down, the message counts as `lost`.
+  So a report then comes twice, and the report about another message says wrongly that it did not reach the agent.
+
+### Waiting for a message
+
+The request `{"op":"await_message","session":"…","message":"…","questions":1}` gets its answer once the message has ended, or its run has asked more questions than the number in `questions`:
+
+```jsonc
+{
+  "questions": ["Delete the folder?"], // those after the first `questions` ones
+  "end": null, // or "done", "failed", "stopped" or "lost"
+  "session": "open" // or "closed" or "removed"
+}
+```
+
+- A program that wants the end asks again with the new number of questions, until `end` is set or the `session` is `removed`.
+- It works without a running host, and also after the connection or the runner has ended.
+  If the session was removed more than a minute ago, or the runner started since then, the `end` is null and the `session` is `removed`: the runner does not know the message any more.
+- As long as the session is open, the runner also waits for a message that the host has not got yet.
+
 ## Files in the state folder
 
-The runner writes `sessions/<id>.json` with the session's ID, its folder, whether it is open, and the saved session that it began with.
+The runner writes `sessions/<id>.json` with the session's ID, its folder, whether it is open, the saved session that it began with, and the session that started it.
 The chat host writes the [files of its own](../../host/docs/protocol.md#files-in-the-state-folder), which the runner reads twice a second while a program is connected.
+The file `reports.json` has the messages that each session waits for, and the report that is on its way to it.
+A message is in it from before the runner sends it until pi has taken the report about its end.
 What a host prints goes to `logs/<id>.out`.
 The file `server.json` has the address of the server that the runner has joined, and the key for it.
 Whoever has this key can take the machine's place on the server, so only the user can read the file.

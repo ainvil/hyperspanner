@@ -27,6 +27,7 @@ type client struct {
 	local   bool          // it came over the Unix socket, and not through the server
 	app     string        // its name on the server, if it came through that
 	changed chan struct{} // the list of sessions has changed
+	gone    chan struct{} // closed once the client sends no more
 
 	writing sync.Mutex // guards conn's output and sent
 	conn    io.ReadWriteCloser
@@ -58,6 +59,13 @@ type request struct {
 	Server  string          `json:"server"`
 	Token   string          `json:"token"`
 
+	By        *ref   `json:"by"` // the session that asks, or nil if the person does
+	Message   string `json:"message"`
+	Text      string `json:"text"`
+	Mode      string `json:"mode"`
+	Report    *bool  `json:"report"`
+	Questions int    `json:"questions"`
+
 	turn turn
 }
 
@@ -79,7 +87,7 @@ func record(rec any) []byte {
 // serveClient talks to a program until its connection ends.
 // It is local if it came over the Unix socket. Otherwise app is the name that the server gave for it.
 func (r *Runner) serveClient(conn io.ReadWriteCloser, local bool, app string) {
-	c := &client{r: r, local: local, app: app, conn: conn, changed: make(chan struct{}, 1), hosts: map[string]*hostConn{}}
+	c := &client{r: r, local: local, app: app, conn: conn, changed: make(chan struct{}, 1), gone: make(chan struct{}), hosts: map[string]*hostConn{}}
 	welcome := map[string]any{"t": "welcome", "v": ProtocolVersion, "version": r.Version}
 	if local {
 		r.mu.Lock()
@@ -139,7 +147,8 @@ func (r *Runner) serveClient(conn io.ReadWriteCloser, local bool, app string) {
 	}
 
 	// The client sends no more.
-	// What it asked for is still done and answered.
+	// What it asked for is still done and answered, except that nobody waits for a message any more.
+	close(c.gone)
 	requests.Wait()
 	c.closeSaved()
 	r.mu.Lock()
@@ -160,7 +169,7 @@ func (c *client) request(q request) {
 	if err != nil {
 		log.Printf("%s %q%s: %v", q.Op, q.Session, c.by(), err)
 		res = map[string]any{"t": "res", "id": q.ID, "ok": false, "error": err.Error()}
-	} else if slices.Contains([]string{"start", "open", "close", "remove"}, q.Op) {
+	} else if slices.Contains([]string{"start", "open", "close", "remove", "send_message", "stop_run"}, q.Op) {
 		log.Printf("%s %q%s", q.Op, q.Session, c.by())
 	}
 	// As with a host, the client has an operation's effects before its answer.
@@ -194,6 +203,10 @@ func (c *client) do(q request) (any, error) {
 		}
 		machine, err := c.r.join(q.Server, q.Token)
 		return map[string]any{"machine": machine}, err
+	case "send_message":
+		return c.r.sendMessage(q)
+	case "await_message":
+		return c.awaitMessage(q)
 	}
 	return struct{}{}, c.doWithSession(q)
 }
@@ -204,11 +217,16 @@ func (c *client) doWithSession(q request) error {
 	}
 	switch q.Op {
 	case "start":
-		return c.r.start(q.Session, q.Folder, q.File)
+		return c.r.start(q.Session, q.Folder, q.File, q.By)
 	case "open":
 		return c.r.open(q.Session)
 	case "close":
-		return c.r.close(q.Session)
+		if q.By == nil {
+			return c.r.close(q.Session)
+		}
+		return c.r.stoppedBy(q.By, q.Session, func() error { return c.r.close(q.Session) })
+	case "stop_run":
+		return c.r.stopRun(q.Session, q.By)
 	case "remove":
 		return c.r.remove(q.Session)
 	case "attach":
@@ -254,7 +272,7 @@ func (c *client) attach(id string) error {
 	c.detach(id)
 	host, running := c.r.readHost(id)
 	if !running {
-		return errors.New("the chat host of this session does not run")
+		return errNoHost
 	}
 	conn, err := net.Dial("unix", host.Socket)
 	if err != nil {
