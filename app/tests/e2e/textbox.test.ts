@@ -211,12 +211,6 @@ test("the slash menu runs commands of pi and of the app, and /new leaves the ses
   expect(await sessionId(page)).toBe(first);
   await expect(page.locator('[data-kind="assistant"]').last()).toHaveText("Worked.");
 
-  await box(page).fill("/copy");
-  await page.keyboard.press("Enter");
-  await expect(page.getByText("Copied pi's last answer.")).toBeVisible();
-  await expect(box(page)).toHaveText("");
-  await box(page).press("ControlOrMeta+v");
-  await expect(box(page)).toHaveText("Worked.");
   expect(m.prompts()).toEqual(["/greet Ada", "work on it"]);
 });
 

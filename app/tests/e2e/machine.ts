@@ -108,6 +108,22 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     writeFileSync(join(this.home, "answer"), button);
   }
 
+  /** Puts a text or a PNG on the clipboard, as another program would. */
+  async copy(what: string | Buffer): Promise<void> {
+    await this.apps.at(-1)?.evaluate(
+      async ({ clipboard, ClipboardItem }, { type, data }) => {
+        const blob = new Blob([Buffer.from(data, "base64")], { type });
+        await clipboard.write([new ClipboardItem({ [type]: blob })]);
+      },
+      { type: typeof what === "string" ? "text/plain" : "image/png", data: Buffer.from(what).toString("base64") },
+    );
+  }
+
+  /** The text on the clipboard. */
+  async clipboard(): Promise<string> {
+    return (await this.apps.at(-1)?.evaluate(({ clipboard }) => clipboard.readText())) ?? "";
+  }
+
   /** The key with which the machine's runner connects to the server. */
   key(): string {
     return JSON.parse(readFileSync(join(this.state, "server.json"), "utf8")).key;
