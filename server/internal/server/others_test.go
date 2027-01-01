@@ -429,7 +429,7 @@ func TestToolsOnAnotherMachine(t *testing.T) {
 	foreign := alan.addMachine("foreign").join().connect()
 	// Both machines have a session with the same ID, as after a VM was cloned.
 	a.open(ada, "me")
-	b.open(ada, "me")
+	b.open(ada, "me", "quiet")
 	me := a.agent("me")
 	on := func(machine string, in args) args {
 		in["machine"] = machine
@@ -455,7 +455,7 @@ func TestToolsOnAnotherMachine(t *testing.T) {
 
 	// The runner of the sender ended before the message went out, and the agent did not repeat it.
 	a.stop()
-	check(t, os.WriteFile(filepath.Join(a.state, "reports.json"), []byte(`{"me":{"waits":[{"machine":"`+b.id+`","session":"me","message":"never"}]}}`), 0o600))
+	check(t, os.WriteFile(filepath.Join(a.state, "reports.json"), []byte(`{"me":{"waits":[{"machine":"`+b.id+`","session":"quiet","message":"never"}]}}`), 0o600))
 	ada.allow(a.id, true)
 	a.start()
 	eventually(t, 10*time.Second, "a is connected again", func() bool { return ada.connected(a.id) })
@@ -491,6 +491,13 @@ func TestToolsOnAnotherMachine(t *testing.T) {
 	a.reported("me", "me", "Delete it?")
 	me.refused("the person started this session", "stop_run", on(b.id, args{"session": "me"}))
 	me.refused("your own session", "send_message", on(a.id, args{"session": "me", "message": "hi"}))
+	// The question stays while the session has no host, and so does the wait for the end.
+	l := ada.lines(b.id)
+	l.ask("close", "me", "")
+	time.Sleep(2 * time.Second)
+	equal(t, a.has("me", aboutMessages, "(me on the machine "), 1)
+	l.ask("open", "me", "")
+	l.conn.Close()
 	b.abort(ada, "me")
 	a.reported("me", "me", "was stopped")
 
@@ -502,8 +509,8 @@ func TestToolsOnAnotherMachine(t *testing.T) {
 	me.refused("this session is closed", "send_message", on(b.id, args{"session": id, "message": "hi"}))
 	me.refused("not in the list", "send_message", on(b.id, args{"session": "none", "message": "hi"}))
 	me.refused("there is no model", "start_session", on(b.id, args{"folder": "~", "message": "x", "model": "no/model"}))
-	equal(t, strings.Count(me.must("list_sessions", on(b.id, args{})), "\n"), 1)
-	a.reported("me", "me", "did not reach the agent")
+	equal(t, strings.Count(me.must("list_sessions", on(b.id, args{})), "\n"), 2)
+	a.reported("me", "quiet", "did not reach the agent")
 	a.settled()
 	equal(t, a.has("me", aboutMessages), 4)
 
@@ -519,7 +526,7 @@ func TestToolsOnAnotherMachine(t *testing.T) {
 	// The other runner takes the asker's machine from the server, whatever a request says.
 	conn, err := s.dial("/api/runner/machines/"+b.id+"/connect", a.key())
 	check(t, err)
-	l := newLines(t, conn)
+	l = newLines(t, conn)
 	l.ask("start", "posing", `,"folder":"~","by":{"machine":"","session":"me"}`)
 	l.ask("start", "posing2", `,"folder":"~","by":{"machine":"`+foreign.id+`","session":"me"}`)
 	sessions = me.must("list_sessions", on(b.id, args{}))
