@@ -645,12 +645,16 @@ test("real pi: a question stays when the host ends, and the model gets it with t
       const c = next.client;
       await c.waitFor(idle, 10_000, "the next host");
       assert.deepEqual(c.state.dialog, dialog);
-      await c.req("dialog_answer", { dialog: dialog.id, option: "1" });
+      await c.req("dialog_answer", { dialog: dialog.id, option: signal === "SIGKILL" ? "1" : "2" });
+      if (signal === "SIGTERM") {
+        await c.waitFor((x) => x.state.dialog?.method === "input", 5000, "the input that Other… opens");
+        await c.req("dialog_answer", { dialog: c.state.dialog.id, value: "release" });
+      }
       await c.waitFor((x) => idle(x) && next.items("assistant").length > 0, 20_000, "the answer of the model");
       const sent = sentToModel(next);
       assert.equal(sent.length, 2);
       assert.equal(sent[0], text);
-      assert.ok(sent[1]!.includes(`${question}\nAnswer: stable\n`), sent[1]);
+      assert.ok(sent[1]!.includes(`${question}\nAnswer: ${signal === "SIGKILL" ? "stable" : "release"}\n`), sent[1]);
       assert.equal(c.state.dialog, null);
       const tool = next.items("tool")[0];
       assert.notEqual(tool.status, "done", "the call of the tool was cut off");

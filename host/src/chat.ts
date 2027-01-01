@@ -168,7 +168,7 @@ export type ChatOptions = {
   onRunsWithoutPerson?: (n: number) => void;
   /** The questions that the chat's last host left, for the same session. */
   questions?: Question[];
-  /** The open questions that the chat's next host has to ask again, after each change. */
+  /** The questions for the chat's next host, after each change, with the answers that Pi hasn't got yet. */
   onQuestions?: (questions: Question[]) => void;
   onShutdown?: () => void;
 };
@@ -254,9 +254,12 @@ export class Chat {
   private dialogTimers = new Map<string, NodeJS.Timeout>();
   /**
    * The questions of a run whose program has ended, with Pi or with the last host. They stay until Pi takes their answers
-   * or another message of the person. Until then, the messages of that run have not ended, and those of other sessions wait.
+   * or another message of the person, or until a stop or another session. Until then, the messages of that run have not
+   * ended, and those of other sessions wait.
    */
   private asked: Question[];
+  /** The answers are on their way, and not in `unconfirmed` yet: Pi may have to start first. */
+  private sendingAnswers = false;
 
   private runActive = false;
   private runAborted = false;
@@ -646,6 +649,7 @@ export class Chat {
     if (info.streaming) this.adoptRun();
     if (this.state.phase === "starting") this.set({ phase: this.runActive || info.streaming ? "working" : "idle" });
     this.readyResolve?.();
+    this.drainHeld();
   }
 
   /** History's user messages with their skills split off, as live ones are. */
@@ -1052,9 +1056,10 @@ export class Chat {
     this.publishQueue();
   }
 
+  /** Those that wait for an answer stay. */
   private takeHeld(): Held[] {
-    const held = this.held;
-    this.held = [];
+    const held = this.held.filter((h) => !this.waitsForAnswer(h));
+    this.held = this.held.filter((h) => this.waitsForAnswer(h));
     for (const h of held) this.opts.messages.end(h.message, "lost");
     if (held.some((h) => h.answers)) this.reopen();
     return held;
@@ -1321,7 +1326,7 @@ export class Chat {
 
   /** Pi didn't take the answers, so the person gets the questions again. Does nothing while one still has no answer. */
   private reopen(): void {
-    if (!this.asked.length || this.asked.some((q) => q.answer === undefined)) return;
+    if (this.sendingAnswers || !this.asked.length || this.asked.some((q) => q.answer === undefined)) return;
     this.asked = this.asked.map(({ answer, ...q }) => q);
     this.syncDialogs();
   }
@@ -1357,6 +1362,7 @@ export class Chat {
     this.syncDialogs();
     if (this.asked.some((x) => x.answer === undefined)) return {};
     this.opts.onOwnMessage?.();
+    this.sendingAnswers = true;
     await this.send({ text: answerMessage(this.asked), own: true, answers: true });
     return {};
   }
@@ -1426,11 +1432,6 @@ export class Chat {
     return this.adapter;
   }
 
-  /** Pi has ended or never started, and the next message starts it. */
-  private get ended(): boolean {
-    return this.state.phase === "exited" || (this.state.phase === "error" && !this.adapter.alive);
-  }
-
   private get busy(): boolean {
     return this.runActive || this.state.phase === "working" || this.state.phase === "compacting";
   }
@@ -1448,7 +1449,10 @@ export class Chat {
       return answer;
     } catch (e) {
       this.opts.messages.end(args.message, "lost");
-      if (args.answers) this.reopen();
+      if (args.answers) {
+        this.sendingAnswers = false;
+        this.reopen();
+      }
       throw e;
     }
   }
@@ -1462,7 +1466,6 @@ export class Chat {
     // Here and not only once it runs: a held follow-up's sender has its answer already.
     if (builtin && args.fromSession) throw new Error(`Only the person can run /${builtin.name}, not another session.`);
     const waits = this.waitsForAnswer(args) && this.state.phase !== "conflict"; // which refuses the message below
-    if (waits && this.ended) this.start(); // now, since a start gives up what the host holds
     // A follow-up while working: the host holds it (a command too: it runs after the run) and sends it when the run settles.
     if (waits || (args.mode === "followUp" && this.busy && this.adapter.alive)) {
       this.held.push({ id: randomUUID(), text, images: imagePaths, ...originOf(args) });
@@ -1475,7 +1478,7 @@ export class Chat {
       if (builtin.name !== "compact") this.drainHeld();
       return { disposition: "handled" };
     }
-    if (this.ended) this.start();
+    if (this.state.phase === "exited" || (this.state.phase === "error" && !this.adapter.alive)) this.start();
     if (this.state.phase === "starting") await this.whenStarted();
     const agent = this.requireAgent();
     // The agent expands only what stands in front of an envelope, so the host has to know its skills first.
@@ -1516,6 +1519,7 @@ export class Chat {
       this.urgent();
     }
     this.unconfirmed.set(id, sent);
+    if (args.answers) this.sendingAnswers = false;
     const counted = !working;
     if (counted) {
       this.expectRun++;
@@ -1631,9 +1635,13 @@ export class Chat {
    */
   async abort(): Promise<Record<string, never>> {
     this.dropAsked();
-    if (!this.adapter.alive) return {};
     // The held follow-ups first: none of them may start a run when this one settles.
     const held = this.takeHeld();
+    if (!this.adapter.alive) {
+      this.returnToComposer(held);
+      this.publishQueue();
+      return {};
+    }
     // Its ids before `clear_queue`: the agent may report the emptied queue before it answers.
     const queue = this.agentQueue;
     const gone = this.forgetQueue(queue, await this.adapter.clearQueue());

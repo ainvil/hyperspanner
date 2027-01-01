@@ -9,7 +9,10 @@ export type Question = Dialog & { answer?: string | null };
 /** Such a question no longer times out, since nobody would go on without an answer. */
 export const withoutTimeout = ({ timeoutAt, ...q }: Question): Question => q;
 
-/** A choice with this text lets the person type an answer. The program that would have asked for it is gone, so the host asks. */
+/**
+ * A choice with this text lets the person type an answer, as in extension/ask-user/pi-chat-ask-user.ts. The program that
+ * would have asked for it is gone, so the host asks.
+ */
 export const OTHER = "Other…";
 
 /** What Pi gets. It no longer has the question, and its model would only see that the tool gave no result. */

@@ -1,11 +1,10 @@
 // A question that is open when the host or Pi ends (protocol.md "Questions after a restart").
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
 import { test } from "node:test";
 import type { ChatClient } from "../src/client.ts";
 import { writeRegistry } from "../src/registry.ts";
-import { type Host, idle, jsonLines, prompts, sleep, startHost } from "./harness.ts";
+import { became, ended, type Host, idle, prompts, sleep, startHost } from "./harness.ts";
 
 const SELECT = {
   method: "select",
@@ -23,11 +22,7 @@ const SCENARIO = {
 };
 const OTHER = { from: "Fix the parser", fromSession: { machine: "", session: "s-1" } };
 
-const became = (h: Host, id: string) =>
-  jsonLines(join(h.stateDir, "messages", `${h.chat}.jsonl`))
-    .filter((l) => l.id === id)
-    .flatMap((l) => (l.taken ? ["taken"] : l.question !== undefined ? ["asked"] : l.end ? [l.end] : []));
-const ended = (h: Host, id: string) => () => ["done", "failed", "stopped", "lost"].includes(became(h, id).at(-1)!);
+const ASKED = `? ${SELECT.title}`;
 const open = (x: ChatClient) => idle(x) && x.state.dialog !== null;
 const choices = (c: ChatClient) => c.state.dialog!.options.map((o: any) => o.text);
 
@@ -64,13 +59,13 @@ for (const end of ["SIGKILL", "SIGTERM", "shutdown"] as const)
       assert.deepEqual(choices(c), ["main", "next"]);
       assert.equal(h.registry!.asks, true);
       assert.deepEqual(h.items("notice"), [], "no notice asks for a message");
-      assert.deepEqual(became(h, "theirs"), ["taken", "asked"]);
+      assert.deepEqual(became(h, "theirs"), ["taken", ASKED]);
       const before = prompts(h).length;
       await c.req("dialog_answer", { dialog: dialog.id, option: "1" });
       await c.waitFor(ended(h, "theirs"), 10_000);
       assert.equal(prompts(h).length, before + 1, "one message");
       assert.match(prompts(h).at(-1), /Which branch\?\nAnswer: next\n/);
-      assert.deepEqual(became(h, "theirs"), ["taken", "asked", "done"]);
+      assert.deepEqual(became(h, "theirs"), ["taken", ASKED, "done"]);
       assert.equal(c.state.dialog, null);
       assert.deepEqual(h.registry!.questions, []);
       await assert.rejects(c.req("dialog_answer", { dialog: dialog.id, option: "1" }), /no longer open/);
@@ -92,11 +87,16 @@ test("a question stays over several restarts, and while only Pi has ended", asyn
   await h.client.waitFor((x) => x.state.dialog !== null, 10_000);
   process.kill(h.piCommands().findLast((x) => x.type === "_start")!.pid, "SIGKILL");
   await h.client.waitFor((x) => x.state.phase === "exited", 10_000);
-  assert.deepEqual(became(h, "mine"), ["taken", "asked"]);
+  assert.deepEqual(became(h, "mine"), ["taken", ASKED]);
+  // Another session's message waits also now, and the answer starts Pi.
+  await h.client.req("send", { text: "hello", message: "second", ...OTHER });
+  const { records } = h.client;
+  const from = records.length;
   await h.client.req("dialog_answer", { dialog: h.client.state.dialog.id, option: "0" });
-  await h.client.waitFor(ended(h, "mine"), 10_000);
-  assert.deepEqual(became(h, "mine"), ["taken", "asked", "done"]);
-  assert.match(prompts(h).at(-1), /Answer: main/);
+  await h.client.waitFor(ended(h, "second"), 10_000);
+  assert.ok(!records.slice(from).some((r) => r.state?.dialog), "the question doesn't come back while Pi starts");
+  assert.deepEqual(became(h, "mine"), ["taken", ASKED, "done"]);
+  assert.match(prompts(h).at(-2), /Answer: main/);
   await h.stop();
 });
 
@@ -109,7 +109,7 @@ test("the person writes something else: the question is gone, and the messages e
     await c.req("send", { text: "never mind", message: "mine" });
     await c.waitFor(ended(h, "mine"), 10_000);
     assert.equal(c.state.dialog, null);
-    assert.deepEqual(became(h, "theirs"), ["taken", "asked", "done"]);
+    assert.deepEqual(became(h, "theirs"), ["taken", ASKED, "done"]);
     await h.stop();
     assert.deepEqual(h.registry!.questions, []);
   } finally {
@@ -123,12 +123,12 @@ test("a stop removes the question, before and after a restart", async () => {
     const c = h.client;
     await c.req("abort");
     await c.waitFor((x) => x.state.dialog === null, 5000);
-    assert.deepEqual(became(h, "theirs"), ["taken", "asked", "stopped"]);
+    assert.deepEqual(became(h, "theirs"), ["taken", ASKED, "stopped"]);
     await c.req("send", { text: "pick", message: "live" });
     await c.waitFor((x) => x.state.dialog !== null, 5000);
     await c.req("abort");
     await c.waitFor(idle, 5000);
-    assert.deepEqual(became(h, "live"), ["taken", "asked", "stopped"]);
+    assert.deepEqual(became(h, "live"), ["taken", ASKED, "stopped"]);
     assert.deepEqual(h.registry!.questions, []);
   } finally {
     await h.stop();
@@ -136,15 +136,23 @@ test("a stop removes the question, before and after a restart", async () => {
 });
 
 test("a message of another session waits for the answer", async () => {
-  const { dialog, next: h } = await askAndEnd("waits", "pick", "SIGKILL");
+  const { dialog, next } = await askAndEnd("waits", "pick", "SIGKILL");
+  await next.stop();
+  const failed = { assistant: { text: "", stopReason: "error", errorMessage: "overloaded" } };
+  const timers = [{ after: 1000, steps: [{ run: [failed] }] }];
+  const h = await startHost({ ...next.opts, dir: next.dir, scenario: { ...SCENARIO, timers } });
+  await h.client.waitFor(open, 10_000);
   try {
     const c = h.client;
     const before = prompts(h).length;
     const answer = await c.req("send", { text: "hello", message: "second", ...OTHER });
     assert.equal(answer.disposition, "queued");
     assert.deepEqual(c.state.queue.followUp, ["hello"]);
-    await sleep(200);
+    await c.req("resume");
+    await c.waitFor((x) => open(x) && x.items.some((i) => i.text === "overloaded" || i.error === "overloaded"), 10_000);
+    await sleep(100);
     assert.equal(prompts(h).length, before);
+    assert.deepEqual(c.state.queue.followUp, ["hello"], "neither a restart of Pi nor a failed run drops it");
     await c.req("dialog_answer", { dialog: dialog.id, option: "0" });
     await c.waitFor(ended(h, "second"), 10_000);
     assert.match(prompts(h).at(-2), /Answer: main/);
@@ -188,7 +196,7 @@ test("Pi refuses the answer: the person gets the question again", async () => {
     assert.equal(c.state.editorText, null, "the answer isn't the person's draft");
     await c.req("dialog_answer", { dialog: dialog.id, option: "0" });
     await c.waitFor(ended(refusing, "theirs"), 10_000);
-    assert.deepEqual(became(refusing, "theirs"), ["taken", "asked", "done"]);
+    assert.deepEqual(became(refusing, "theirs"), ["taken", ASKED, "done"]);
   } finally {
     await refusing.stop();
   }
@@ -214,10 +222,10 @@ test("a run that an extension starts ends neither the question nor the message t
   try {
     const c = h.client;
     await c.waitFor((x) => open(x) && x.items.some((i) => i.text === "On my own."), 10_000);
-    assert.deepEqual(became(h, "theirs"), ["taken", "asked"]);
+    assert.deepEqual(became(h, "theirs"), ["taken", ASKED]);
     await c.req("dialog_answer", { dialog: dialog.id, option: "0" });
     await c.waitFor(ended(h, "theirs"), 10_000);
-    assert.deepEqual(became(h, "theirs"), ["taken", "asked", "done"]);
+    assert.deepEqual(became(h, "theirs"), ["taken", ASKED, "done"]);
   } finally {
     await h.stop();
   }

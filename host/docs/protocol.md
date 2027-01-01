@@ -346,6 +346,7 @@ It writes the dialog to the field `questions` of the [registry](#registry) as so
 - **If the person writes a message instead,** the questions are gone once Pi has taken it.
   A command that Pi or the host carries out without a run leaves them open.
 - **Messages of other sessions** wait in the lane for follow-ups until then.
+  They are only in the memory of the host, so they end as `lost` if it ends first.
 - **What becomes of the messages** of the run that asked: they end with the run that the answer starts, or the person's message.
   A run that an extension starts meanwhile does not end them.
 - **The op `abort`** removes the questions, and the messages end as `stopped`.
