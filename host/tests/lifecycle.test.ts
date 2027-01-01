@@ -278,8 +278,7 @@ test("after an extension's command changes the session, the chat shows only what
         ask: [{ dialog: { method: "confirm", title: "Delete the branch?" } }],
         fresh: [{ newSession: true }],
       },
-      // The wait keeps Pi on the old session until the host has asked which one this came from.
-      sessionShutdown: [status("build", "stopping"), title("Bye"), { wait: 300 }],
+      sessionShutdown: [status("build", "stopping"), title("Bye")],
       sessionStart: [
         status("branch", "main"),
         { ui: { method: "confirm", title: "Trust this folder?", id: "trust" } },
@@ -297,7 +296,7 @@ test("after an extension's command changes the session, the chat shows only what
     await c.req("send", { text: "/ask" });
     await c.waitFor((x) => x.state.dialog?.title === "Delete the branch?", 5000, "the old session's question");
     const changed = c.req("send", { text: "/fresh" });
-    await c.waitFor((x) => x.state.dialogsPending === 3, 5000, "the new session's questions");
+    await c.waitFor((x) => x.state.dialogsPending === 2, 5000, "only the new session's questions");
     await c.req("dialog_answer", { dialog: "trust", confirmed: true });
     await changed;
     await c.waitFor((x) => x.state.sessionFile !== first && x.state.dialogsPending === 1, 5000, "the new session");

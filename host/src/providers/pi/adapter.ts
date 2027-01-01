@@ -38,26 +38,8 @@ import { expandSkills, PiSkillFiles, piSkillBlock, userText } from "./skill.ts";
 
 type Rec = Record<string, any>;
 
-/**
- * What extensions have set or asked while one of their commands ran, since the command may change the session: each with
- * the id of the session that Pi was on right after that (undefined until Pi has answered). The chat shows it at once.
- * If the session has changed, the chat clears it and then shows again what came from the new session.
- */
-type SetUi = { ev: EventOf<"status" | "widget" | "title" | "ask">; session?: string };
-
-/** What an event sets: a later event with the same key replaces it. */
-function uiKey(ev: SetUi["ev"]): string {
-  switch (ev.type) {
-    case "status":
-      return `status:${ev.key}`;
-    case "widget":
-      return `widget:${ev.key}`;
-    case "title":
-      return "title";
-    case "ask":
-      return `ask:${ev.ask.id}`;
-  }
-}
+/** The status by which extension/pi-chat-session-change.ts says that Pi has opened another session. */
+const SESSION_CHANGE = "pi-chat-session-change";
 
 function str(v: unknown): string | undefined {
   return typeof v === "string" ? v : undefined;
@@ -353,8 +335,6 @@ export class PiAdapter {
    * first looks up skill files can't be overtaken (Pi matches echoes by order).
    */
   private sendOrder: Promise<unknown> = Promise.resolve();
-  /** For each extension's command under way: what extensions have set since then. */
-  private commandUis = new Set<SetUi[]>();
   /** How often Pi has said that the session has another name. */
   private renames = 0;
   /** The session Pi was on when it last answered `get_state`. */
@@ -392,10 +372,17 @@ export class PiAdapter {
     this.host = host;
     this.unechoed = [];
     this.queueOurs = false;
-    const args = ["--mode", "rpc", ...this.opts.args, ...(session ? ["--session", session] : [])];
     // They come from the host's own install, so they always fit this adapter.
-    for (const file of ["ask-user/pi-chat-ask-user.ts", "pi-chat-subagents-processes.ts"])
-      args.push("-e", join(import.meta.dirname, "../../../extension", file));
+    const extension = (file: string) => ["-e", join(import.meta.dirname, "../../../extension", file)];
+    const args = [
+      "--mode",
+      "rpc",
+      ...extension("pi-chat-session-change.ts"), // before any other extension, also those in the person's Pi arguments
+      ...this.opts.args,
+      ...(session ? ["--session", session] : []),
+      ...extension("ask-user/pi-chat-ask-user.ts"),
+      ...extension("pi-chat-subagents-processes.ts"),
+    ];
     const { chat, stateDir } = this.opts.registry;
     const env = {
       ...process.env,
@@ -743,7 +730,7 @@ export class PiAdapter {
       case "confirm":
       case "input":
       case "editor":
-        this.emitExtensionUi({
+        this.emit({
           type: "ask",
           ask: {
             id,
@@ -763,14 +750,18 @@ export class PiAdapter {
         return;
       }
       case "setStatus":
-        this.emitExtensionUi({
+        if (ev.statusKey === SESSION_CHANGE) {
+          this.emit({ type: "extension_ui_cleared" });
+          return;
+        }
+        this.emit({
           type: "status",
           key: String(ev.statusKey ?? ""),
           text: typeof ev.statusText === "string" && ev.statusText.length ? ev.statusText : null,
         });
         return;
       case "setWidget":
-        this.emitExtensionUi({
+        this.emit({
           type: "widget",
           key: String(ev.widgetKey ?? ""),
           placement: ev.widgetPlacement === "belowEditor" ? "belowEditor" : "aboveEditor",
@@ -778,7 +769,7 @@ export class PiAdapter {
         });
         return;
       case "setTitle":
-        this.emitExtensionUi({ type: "title", text: typeof ev.title === "string" && ev.title ? ev.title : null });
+        this.emit({ type: "title", text: typeof ev.title === "string" && ev.title ? ev.title : null });
         return;
       case "set_editor_text":
         this.emit({ type: "editor_text", text: typeof ev.text === "string" ? ev.text : null });
@@ -787,25 +778,6 @@ export class PiAdapter {
         // An unknown method that may await an answer: cancel it so Pi doesn't hang.
         if (id) this.proc?.write({ type: "extension_ui_response", id, cancelled: true });
     }
-  }
-
-  /** Emits the event. While an extension's command runs, this also asks Pi which session the event came from (see SetUi). */
-  private emitExtensionUi(ev: SetUi["ev"]): void {
-    this.emit(ev);
-    if (!this.commandUis.size) return;
-    const ui: SetUi = { ev };
-    // Only the last event for each status, widget, title or question is shown again, so the list keeps no other.
-    // A command can run for a long time, if it waits for a run in the new session.
-    const key = uiKey(ev);
-    for (const uis of this.commandUis) {
-      const i = uis.findIndex((x) => uiKey(x.ev) === key);
-      if (i >= 0) uis.splice(i, 1);
-      uis.push(ui);
-    }
-    this.proc?.request("get_state", {}, 0).then(
-      (st) => (ui.session = (st as Rec).sessionId),
-      () => {},
-    );
   }
 
   /**
@@ -894,41 +866,30 @@ export class PiAdapter {
   async prompt(p: Prompt): Promise<{ disposition: Disposition; sessionChanged?: boolean; streaming?: boolean }> {
     if (!/^\/\S/.test(p.text)) return this.send(p);
     const before = this.sessionId;
-    const uis: SetUi[] = [];
-    this.commandUis.add(uis);
     // Pi echoes a message only in the session it was sent to. One that Pi hasn't echoed by now, such as an extension's
     // command that still waits for an answer, would otherwise take the echo of the next message in the new session.
     const unechoed = new Set(this.unechoed);
+    const r = await this.send(p);
+    if (r.disposition !== "handled") return r;
+    let st: Rec;
     try {
-      const r = await this.send(p);
-      if (r.disposition !== "handled") return r;
-      let st: Rec;
-      try {
-        st = (await this.readState(0)).st;
-      } catch (e) {
-        // If Pi has exited, the chat's notice of the exit says so.
-        if (!(e instanceof AgentError && e.agentExited)) {
-          const command = p.text.split(/\s/)[0];
-          this.emit({
-            type: "notice",
-            level: "warning",
-            source: "host",
-            text: `The chat couldn't ask Pi which session it is on after ${command}: ${e instanceof Error ? e.message : String(e)}. If ${command} opened another session, the chat still shows the old one.`,
-          });
-        }
-        return r;
+      st = (await this.readState(0)).st;
+    } catch (e) {
+      // If Pi has exited, the chat's notice of the exit says so.
+      if (!(e instanceof AgentError && e.agentExited)) {
+        const command = p.text.split(/\s/)[0];
+        this.emit({
+          type: "notice",
+          level: "warning",
+          source: "host",
+          text: `The chat couldn't ask Pi which session it is on after ${command}: ${e instanceof Error ? e.message : String(e)}. If ${command} opened another session, the chat still shows the old one.`,
+        });
       }
-      if (st.sessionId === before) return r;
-      this.commandUis.delete(uis);
-      this.unechoed = this.unechoed.filter((u) => !unechoed.has(u));
-      // In RPC mode, Pi doesn't say that what the old session's extensions showed has to go.
-      this.emit({ type: "extension_ui_cleared" });
-      // No session yet: Pi answers in order, so this came after its answer to the command.
-      for (const ui of uis) if (ui.session === undefined || ui.session === st.sessionId) this.emit(ui.ev);
-      return { ...r, sessionChanged: true, streaming: st.isStreaming === true };
-    } finally {
-      this.commandUis.delete(uis);
+      return r;
     }
+    if (st.sessionId === before) return r;
+    this.unechoed = this.unechoed.filter((u) => !unechoed.has(u));
+    return { ...r, sessionChanged: true, streaming: st.isStreaming === true };
   }
 
   private async send(p: Prompt): Promise<{ disposition: Disposition }> {
@@ -1064,11 +1025,6 @@ export class PiAdapter {
   }
 
   answer(askId: string, a: AskAnswer): void {
-    // An answered question is over: a change of the session doesn't show it again.
-    for (const uis of this.commandUis) {
-      const i = uis.findIndex((ui) => ui.ev.type === "ask" && ui.ev.ask.id === askId);
-      if (i >= 0) uis.splice(i, 1);
-    }
     this.proc?.write({ type: "extension_ui_response", id: askId, ...a });
   }
 

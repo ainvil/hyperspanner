@@ -718,13 +718,17 @@ test(
   "real pi: after a change of the session, the chat shows only what the new session's extensions set",
   real,
   async () => {
-    // The old session's extension sets the title as it ends, and the new one's sets the status as it starts. Pi answers the host after both.
-    const h = await start("extension-sessions", {
-      "extensions/branch.ts": `export default (pi) => {
-    pi.on("session_start", (_event, { ui }) => ui.setStatus("branch", "main"));
+    // The old session's extensions set the title as they end, and the new one's set a status as they start. Pi answers the host after both.
+    // Pi loads an extension that its arguments name before one from its folder, so each of the two ways has an extension here.
+    const extension = (key: string) => `export default (pi) => {
+    pi.on("session_start", (_event, { ui }) => ui.setStatus("${key}", "main"));
     pi.on("session_shutdown", (_event, { ui }) => ui.setTitle("Bye"));
-  };`,
-    });
+  };`;
+    const h = await start(
+      "extension-sessions",
+      { "extensions/branch.ts": extension("branch"), "named.ts": extension("named") },
+      { piArgs: ["-e", "~/.pi/agent/named.ts", ...PI_ARGS, "--thinking", "off"] },
+    );
     try {
       const c = h.client;
       await ask(h, "one");
@@ -734,14 +738,18 @@ test(
         await c.waitFor((x) => x.state.editorText, 10_000, `the composer's text before ${how}`);
         assert.deepEqual(
           [c.state.statuses.length, c.state.widgets.length, c.state.title],
-          [2, 1, "Release 1.2.3"],
+          [3, 1, "Release 1.2.3"],
           `before ${how}`,
         );
         await changeSession(h, how);
         const { statuses, widgets, title } = c.state;
         assert.deepEqual(
           { statuses, widgets, title },
-          { statuses: [{ key: "branch", spans: [{ text: "main" }] }], widgets: [], title: null },
+          {
+            statuses: ["named", "branch"].map((key) => ({ key, spans: [{ text: "main" }] })),
+            widgets: [],
+            title: null,
+          },
           `after ${how}`,
         );
       }
