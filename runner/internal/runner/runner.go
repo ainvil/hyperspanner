@@ -49,6 +49,7 @@ type session struct {
 	Dir       string            `json:"dir,omitempty"`       // holds the worktrees and what their setup makes, or empty before the first one
 	Worktrees []worktree        `json:"worktrees,omitempty"` // oldest first
 	Variables map[string]string `json:"variables,omitempty"` // what the script setup has set for the session's commands
+	GuardOff  bool              `json:"guardOff,omitempty"`  // the session's agent may edit files in a main checkout
 }
 
 // entry is a session as the apps see it.
@@ -64,6 +65,8 @@ type entry struct {
 	// Created orders the sessions of several machines.
 	Created   time.Time `json:"created"`
 	StartedBy *ref      `json:"startedBy"`
+	// Guard says whether the host keeps the agent from editing files in a main checkout.
+	Guard bool `json:"guard"`
 }
 
 type Runner struct {
@@ -216,7 +219,7 @@ func (r *Runner) refresh() {
 	entries := make([]entry, len(sessions))
 	for i, s := range sessions {
 		h, running := r.readHost(s.ID)
-		entries[i] = entry{ID: s.ID, Folder: s.Folder, Open: s.Open, Running: running, Title: h.Title, File: h.SessionFile, Created: s.Created, StartedBy: s.StartedBy}
+		entries[i] = entry{ID: s.ID, Folder: s.Folder, Open: s.Open, Running: running, Title: h.Title, File: h.SessionFile, Created: s.Created, StartedBy: s.StartedBy, Guard: !s.GuardOff}
 		if h.SessionFile == nil && s.File != "" {
 			entries[i].File = &s.File
 		}
@@ -387,6 +390,16 @@ func (r *Runner) open(id string) error {
 		return errors.Join(err, r.change(id, func(s *session) { s.Open = wasOpen }))
 	}
 	return nil
+}
+
+// setGuard turns the guard of the main checkouts on or off for a session.
+// Its host reads that in the session's file (host/extension/hyperspanner-worktrees.ts).
+func (r *Runner) setGuard(id string, on *bool) error {
+	if on == nil {
+		return errors.New("set_guard needs `on`, which is true or false")
+	}
+	defer r.lock(id)()
+	return r.change(id, func(s *session) { s.GuardOff = !*on })
 }
 
 func (r *Runner) ensureHost(s session) error {

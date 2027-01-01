@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -90,13 +91,26 @@ type sendArgs struct {
 	Report   bool   `json:"report,omitempty" jsonschema:"whether you get reports"`
 }
 
+type worktreeArgs struct {
+	Repo   string `json:"repo" jsonschema:"a folder in the repo: a full path, or one that starts with ~/"`
+	Branch string `json:"branch" jsonschema:"the branch to work on. If neither the repo nor its remote has it, it is a new one"`
+	Base   string `json:"base,omitempty" jsonschema:"where a new branch starts: a commit, a tag or a branch. By default, it is the remote's default branch"`
+}
+
 func (t *tools) server(version string) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "hyperspanner", Version: version}, nil)
 	reads := &mcp.ToolAnnotations{ReadOnlyHint: true}
 	adds := &mcp.ToolAnnotations{DestructiveHint: new(false)}
+	add(s, "create_worktree", adds, t.createWorktree,
+		"Makes a Git worktree of a repo for your session, and sets it up with the person's script. "+
+			"Call it before you first change a file of a repo, so that you work neither in the repo's main checkout nor in the files of another session. "+
+			"Do not call it if you only read, or if your folder is a worktree of the repo already. "+
+			"It answers with the worktree's path once all is ready, which can take minutes. "+
+			"If the script fails, you get the end of its output: the worktree is there, and the same call runs the script again. "+
+			"A session can have worktrees of several repos, and of several branches of one.")
 	add(s, "list_machines", reads, t.listMachines,
 		"Lists the person's machines: whether each is connected, and whether you may manage the sessions on it. Yours has `you`. "+
-			"The other tools take the `machine` of an answer. Only the person can allow your machine to reach the others, in their app's panel “Machines and apps”.")
+			"The other tools take the `machine` of an answer, except create_worktree, which works only on yours. Only the person can allow your machine to reach the others, in their app's panel “Machines and apps”.")
 	add(s, "list_sessions", reads, t.listSessions,
 		"Lists the agent sessions on your machine or another one, the open ones first, and the newest first among those: each one's ID, title, folder and state, and the session that started it. "+
 			"The `startedByMachine` is there if that one is on another machine than the list. "+
@@ -130,8 +144,8 @@ func add[In any](s *mcp.Server, name string, hints *mcp.ToolAnnotations, answer 
 		p.Default = json.RawMessage("true")
 	}
 	tool := &mcp.Tool{Name: name, Description: strings.TrimSpace(description), Annotations: hints, InputSchema: schema}
-	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
-		text, err := answer(ctx, in)
+	mcp.AddTool(s, tool, func(ctx context.Context, call *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
+		text, err := answer(context.WithValue(ctx, callKey{}, call), in)
 		if err != nil {
 			return nil, nil, err // the SDK makes it an answer that the agent sees
 		}
@@ -139,7 +153,65 @@ func add[In any](s *mcp.Server, name string, hints *mcp.ToolAnnotations, answer 
 	})
 }
 
+// callKey is the key of the *mcp.CallToolRequest in the context of a tool.
+type callKey struct{}
+
+// progressInterval is how often a tool that takes minutes says that it still works.
+const progressInterval = 5 * time.Second
+
+// showProgress sends a text every few seconds until done is called.
+// Without that, pi gives up after the timeout that host/extension/hyperspanner-mcp.ts sets.
+func showProgress(ctx context.Context, text string) (done func()) {
+	call, _ := ctx.Value(callKey{}).(*mcp.CallToolRequest)
+	if call == nil || call.Params.GetProgressToken() == nil {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		tick := time.NewTicker(progressInterval)
+		defer tick.Stop()
+		for n := 1.0; ; n++ {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				// If it fails, the client is gone.
+				call.Session.NotifyProgress(ctx, &mcp.ProgressNotificationParams{ProgressToken: call.Params.GetProgressToken(), Progress: n, Message: text})
+			}
+		}
+	}()
+	return func() { cancel(); <-ended }
+}
+
 func (t *tools) me() ref { return ref{Session: t.self} }
+
+func (t *tools) createWorktree(ctx context.Context, in worktreeArgs) (string, error) {
+	c, err := t.reach(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer c.close()
+	me, err := c.session(t.self)
+	if err != nil {
+		return "", err
+	}
+	defer showProgress(ctx, "Git and the script setup still work.")()
+	b, err := c.ask(map[string]any{"op": "create_worktree", "session": t.self, "repo": in.Repo, "branch": in.Branch, "base": in.Base})
+	if err != nil {
+		return "", err
+	}
+	var data struct{ Path string }
+	if err := json.Unmarshal(b, &data); err != nil {
+		return "", err
+	}
+	return jsonLine(struct {
+		Path string `json:"path"`
+		Note string `json:"note"`
+	}{data.Path, fmt.Sprintf("Change the repo's files in this worktree only. From now on, your shell commands start in your newest worktree. "+
+		"All other tools still take a relative path from %s, and subagents and background processes start there. So use full paths, and give subagents the worktree's path.", me.Folder)})
+}
 
 func (t *tools) listMachines(ctx context.Context, _ noArgs) (string, error) {
 	c, err := t.reach(ctx)

@@ -2,7 +2,7 @@
 // It also loads our Pi extensions with a stand-in for Pi.
 import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,6 +22,20 @@ export const HOST_ENTRY = join(ROOT, "src", "main.ts");
 /** Pi-chat's extension for Pi in a terminal: it takes the same lock (herdr-chat-lock.ts). */
 const LOCK_EXTENSION = join(ROOT, "tests", "herdr-chat-lock.ts");
 
+/** The options of git in tests, which use no setting of the person. */
+const GIT_OPTIONS = [
+  "-c",
+  "user.name=Test",
+  "-c",
+  "user.email=test@example.com",
+  "-c",
+  "commit.gpgsign=false",
+  "-c",
+  "init.defaultBranch=main",
+];
+export const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", [...GIT_OPTIONS, ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
 export type HostOptions = {
   name: string;
   scenario?: string | object; // file name in scenarios/ or an inline object
@@ -34,6 +48,7 @@ export type HostOptions = {
   dir?: string; // reuse a temp dir (restart on the same state)
   cwd?: string;
   chat?: string;
+  runner?: string; // the runner's program
 };
 
 export function sleep(ms: number): Promise<void> {
@@ -144,6 +159,7 @@ export class Host {
       this.opts.pi ?? FAKE_PI,
     ];
     if (this.opts.session) args.push("--session", this.opts.session);
+    if (this.opts.runner) args.push("--runner", this.opts.runner);
     const piArgs = this.opts.piArgs ?? ["--session-dir", join(this.dir, "sessions")];
     if (piArgs.length) args.push("--", ...piArgs);
     this.proc = spawn(process.execPath, args, { cwd: this.cwd, env, stdio: ["ignore", "pipe", "pipe"] });

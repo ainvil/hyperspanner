@@ -51,6 +51,7 @@ type Session = {
   asks: boolean; // a question of one of pi's extensions waits for an answer
   created: string; // when it was made, as an ISO time. A program can order the sessions of several machines by it
   startedBy: SessionRef | null; // the session that started it, or null if the person did
+  guard: boolean; // whether the host keeps the agent from editing files in a main checkout
 };
 
 type SessionRef = {
@@ -78,6 +79,7 @@ The `error` of a failed one is a text for the person.
 | `close`                | Stops the host and all that it started. The session stays in the list                                             |
 | `remove`               | Does the same, then takes the session off the list and deletes its files in the state folder. Pi's own file stays |
 | `create_worktree`      | Makes a Git worktree for the session and sets it up, see [Worktrees](#worktrees)                                  |
+| `set_guard`            | Turns the [guard of the main checkouts](../../host/docs/protocol.md#worktrees) `on` (true or false)               |
 | `attach`               | Connects this program to the session's host. It fails if the host does not run                                    |
 | `detach`               | Ends that connection                                                                                              |
 | `send_message`         | Sends a message of one session to another, see [Messages between sessions](#messages-between-sessions)            |
@@ -158,6 +160,9 @@ The `data` is then `{"path":"<the worktree>"}`.
 - **Time:** the work with Git can take five minutes, and `setup` ten.
   The requests of one session wait for each other.
   So do those of several sessions for the same repo, until Git is done.
+- **Guard:** the chat host keeps the agent from [editing files in a main checkout](../../host/docs/protocol.md#worktrees).
+  The request `{"op":"set_guard","session":"<id>","on":false}` turns that off for one session, also for a closed one, and `"on":true` turns it on again.
+  It takes effect at once, and is for the app: the agent has no tool for it.
 - **End of the session:** `close` and `remove` end a `create_worktree` that runs, and its script.
   The worktrees stay, also after `remove`, since they can hold work.
   To delete one after that, use `git worktree remove` in the main checkout.
@@ -269,19 +274,25 @@ The server speaks MCP over its input and output, and ends when its input ends.
 The runner gives each chat host the path of the runner's program, and the host's extension `host/extension/hyperspanner-mcp.ts` hands the server to pi, which shows the tools as `mcp__hyperspanner__<tool>`.
 A server with the name `hyperspanner` in the person's `mcp.json` takes its place.
 
-| Tool            | Arguments                                                      | What it asks for                                                                             |
-| --------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `list_machines` |                                                                | `list_machines`. It lists only the agent's own machine if the runner has not joined a server |
-| `list_sessions` | `machine?`                                                     | The record `sessions`, open sessions first                                                   |
-| `read_session`  | `session`, `machine?`, `before?`                               | `attach`, and the host's `snapshot` and `history`                                            |
-| `start_session` | `folder`, `message`, `machine?`, `title?`, `model?`, `report?` | `start`, the host's `models`, `set_model` and `set_name`, and `send_message`                 |
-| `send_message`  | `session`, `message`, `machine?`, `after_run?`, `report?`      | `send_message`, with the mode `followUp` for `after_run`                                     |
-| `stop_run`      | `session`, `machine?`                                          | `stop_run`                                                                                   |
-| `close_session` | `session`, `machine?`                                          | `close`                                                                                      |
+| Tool              | Arguments                                                      | What it asks for                                                                             |
+| ----------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `create_worktree` | `repo`, `branch`, `base?`                                      | `create_worktree`                                                                            |
+| `list_machines`   |                                                                | `list_machines`. It lists only the agent's own machine if the runner has not joined a server |
+| `list_sessions`   | `machine?`                                                     | The record `sessions`, open sessions first                                                   |
+| `read_session`    | `session`, `machine?`, `before?`                               | `attach`, and the host's `snapshot` and `history`                                            |
+| `start_session`   | `folder`, `message`, `machine?`, `title?`, `model?`, `report?` | `start`, the host's `models`, `set_model` and `set_name`, and `send_message`                 |
+| `send_message`    | `session`, `message`, `machine?`, `after_run?`, `report?`      | `send_message`, with the mode `followUp` for `after_run`                                     |
+| `stop_run`        | `session`, `machine?`                                          | `stop_run`                                                                                   |
+| `close_session`   | `session`, `machine?`                                          | `close`                                                                                      |
 
 - **Another machine:** with a `machine`, the tools work on the sessions of that one, as [above](#sessions-on-other-machines).
   Without it, or with the ID of the agent's own machine, they work on this one.
   The IDs of sessions on two machines can be the same.
+  The tool `create_worktree` does not take one, and makes worktrees only on the agent's own machine.
+- **The new worktree:** the answer of `create_worktree` is a JSON object, `{"path":"<the worktree>","note":"…"}`.
+  If `setup` fails, the answer is the error, with the end of the script's output.
+- **Time:** the answer of `create_worktree` can take many minutes.
+  Until then, the server sends MCP's progress notifications every five seconds, since pi gives up after three minutes without one.
 - **Only what an agent started:** the tools `stop_run` and `close_session` refuse a session whose `startedBy` is null.
   This protects against mistakes, and not against an attack: the runner does the operations for everybody.
 - **The agent's own session:** these two and `send_message` refuse it.
@@ -317,10 +328,12 @@ If the session has worktrees, the file also has the folder `dir` that holds them
       "setUp": true // `setup` has succeeded, or there is none
     }
   ],
-  "variables": { "R_LIBS": "/home/me/projects/.sessions/<id>/library" }
+  "variables": { "R_LIBS": "/home/me/projects/.sessions/<id>/library" },
+  "guardOff": true // missing if the guard is on
 }
 ```
 
+The chat host reads this file for [what it does with the worktrees](../../host/docs/protocol.md#worktrees).
 The output of the last `setup` is in `logs/<id>.setup.out`, and the variables that it writes are in `setup/<id>.env` while it runs.
 The chat host writes the [files of its own](../../host/docs/protocol.md#files-in-the-state-folder), which the runner reads twice a second while a program is connected.
 The file `reports.json` has the messages that each session waits for, and the report that is on its way to it.
