@@ -515,7 +515,7 @@ func (r *Runner) nextReport(o *outbox) *report {
 	rep.Session = rep.About[0].Session
 	rep.From = titles[rep.Session]
 	if n := len(titles); n > 1 {
-		rep.From = fmt.Sprintf("%d sessions", n)
+		rep.From = fmt.Sprintf("%d sessions", n) // the app knows such a report by this (User.tsx)
 	}
 	rep.Text = lines[0]
 	if len(lines) > 1 {

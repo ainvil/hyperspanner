@@ -2,7 +2,7 @@
 // pi of the host's tests. Each test has one with a home folder of its own, and never sees the user's sessions.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -22,6 +22,9 @@ const electronProgram = createRequire(import.meta.url)("electron") as string;
 const runnerProgram = () => join(process.env.PROGRAMS ?? "", "hyperspanner-runner");
 
 process.env.XDG_RUNTIME_DIR ||= `/run/user/${process.getuid?.()}`;
+
+/** A session on the same machine, as the runner names it. */
+const here = (session: string) => ({ machine: "", session });
 
 type JoinAnswer = { machine: { id: string }; token: string };
 
@@ -210,10 +213,21 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     return network;
   }
 
-  /** Makes a session through the runner's own socket, with an ID that the test chooses. */
-  async makeSession(id: string): Promise<void> {
+  /** Makes a session with an ID that the test chooses. `by`: the session that starts it. */
+  async makeSession(id: string, by?: string): Promise<void> {
+    await this.askRunner({ op: "start", session: id, folder: "~/project", ...(by && { by: here(by) }) });
+  }
+
+  /** Sends a message of the session `by` to another one, as an agent does. */
+  async tell(by: string, session: string, text: string, more: { mode?: string; report?: boolean } = {}): Promise<void> {
+    const message = randomUUID();
+    await this.askRunner({ op: "send_message", session, by: here(by), message, text, report: false, ...more });
+  }
+
+  /** Sends a request through the runner's own socket. */
+  async askRunner(request: object): Promise<void> {
     const socket = connect(join(this.state, "sockets/runner.sock"));
-    const rec = { t: "req", id: "1", op: "start", session: id, folder: "~/project" };
+    const rec = { t: "req", id: "1", ...request };
     socket.write(`${JSON.stringify({ rec })}\n`);
     for await (const line of createInterface({ input: socket })) {
       const answer = JSON.parse(line).rec;
@@ -269,6 +283,14 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
   waitingMessage(): string {
     const file = join(this.home, "app/server/outbox.json");
     return JSON.parse(readFileSync(file, "utf8"))[0].id;
+  }
+
+  /** Closes the session, and opens it again as if it had had so many runs without a message of the person. */
+  async setRuns(session: string, runs: number): Promise<void> {
+    await this.askRunner({ op: "close", session });
+    const file = join(this.state, "chats", `${session}.json`);
+    writeFileSync(file, JSON.stringify({ ...this.host(session), runsWithoutPerson: runs }));
+    await this.askRunner({ op: "open", session });
   }
 
   /** What the session's host has on disk about itself. */

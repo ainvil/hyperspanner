@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { LIMITS, Timeline, type ToolItem } from "../src/timeline.ts";
-import { presentTool } from "../src/tools.ts";
+import { applyResult, presentTool } from "../src/tools.ts";
 
 const card = (name: string, args: unknown) => presentTool(name, args, "/w");
 
@@ -73,4 +73,23 @@ test("tool cards: the partial args stop growing at the args limit", () => {
   for (let i = 0; i < 10; i++) tl.apply({ type: "tool_call_delta", index: 0, delta: piece });
   const card = tl.items.find((i) => i.kind === "tool") as ToolItem;
   assert.equal(card.args, "x".repeat(LIMITS.args));
+});
+
+test("tool cards: a call of our own MCP server names a session, by its arguments or by what it has started", () => {
+  const detail = (tool: string, args: object, output = "", isError = false, server = "hyperspanner") =>
+    (
+      applyResult(presentTool(`mcp__${server}__${tool}`, args, "/w").detail, {}, isError, output) as {
+        session?: object;
+      }
+    ).session;
+  const here = { machine: "", session: "s-1" };
+  const text = "x".repeat(10_000); // the card gets only the start of such arguments
+  assert.deepEqual(detail("send_message", { text, session: "s-1" }), here);
+  assert.deepEqual(detail("read_session", { machine: "m-2", session: "s-1" }), { machine: "m-2", session: "s-1" });
+  assert.deepEqual(detail("start_session", { text }, '{"session":"s-1"}'), here);
+  assert.equal(detail("read_session", {}, '{"session":"s-1"}'), undefined, "the output of another tool");
+  assert.equal(detail("start_session", {}, '{"session":"s-1"}', true), undefined, "a failed call");
+  for (const output of ["", "Started.", "null", "[]", '{"session":1}', '{"session":""}'])
+    assert.equal(detail("start_session", {}, output), undefined, output);
+  assert.equal(detail("send_message", { session: "s-1" }, "", false, "other"), undefined, "another server");
 });

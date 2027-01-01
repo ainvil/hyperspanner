@@ -20,6 +20,10 @@ class Machine {
   running: Record<string, boolean> = { one: true, two: true };
   version = 2;
   hostVersion = PROTOCOL_VERSION;
+  /** The session that started each. */
+  startedBy: Record<string, { machine: string; session: string }> = {};
+  /** What a host's snapshot and its `history` have. */
+  items: () => object[] = () => [];
   /** When each session was made, if the runner says so. */
   created: Record<string, string> = {};
   /** What a host says about another program that has its session open. */
@@ -79,6 +83,7 @@ class Machine {
       open: true,
       running,
       created: this.created[id],
+      startedBy: this.startedBy[id] ?? null,
     }));
     if (this.up) this.toApp.push({ rec: { t: "sessions", sessions } });
   }
@@ -88,6 +93,11 @@ class Machine {
     this.greeted.delete(session);
     if (this.attached.delete(session)) this.toApp.push({ rec: { t: "detached", session } });
     this.list();
+  }
+
+  /** A record that a host sends by itself. */
+  say(session: string, rec: object): void {
+    this.toApp.push({ session, rec });
   }
 
   /** Moves one record along. False if there is none. */
@@ -131,7 +141,13 @@ class Machine {
       }
       this.greeted.add(session);
       reply({ t: "welcome", host: { pid: 1, startedAt: 1 } });
-      return void reply({ t: "snapshot", seq: 1, state: { conflict: this.conflict }, items: [], hasOlder: false });
+      return void reply({
+        t: "snapshot",
+        seq: 1,
+        state: { conflict: this.conflict },
+        items: this.items(),
+        hasOlder: false,
+      });
     }
     if (!this.greeted.has(session)) throw new Error("a request before hello");
     if (rec.op === "upload_image") {
@@ -152,6 +168,8 @@ class Machine {
         data: { data, bytes: this.picture.length, type: "image/png" },
       });
     }
+    if (rec.op === "history")
+      return void reply({ t: "res", id: rec.id, ok: true, data: { items: this.items(), hasOlder: false } });
     if (rec.op !== "send") return void reply({ t: "res", id: rec.id, ok: true, data: { op: rec.op } });
     let answer = this.answers.get(rec.message);
     if (!answer) {
@@ -543,4 +561,38 @@ test("a session that another one of its machine has open names that one", async 
   await settle();
   const snapshot = events.find((e) => e.type === "host" && e.rec.t === "snapshot");
   expect(snapshot).toMatchObject({ session: "m1/one", rec: { state: { conflict: { chat: "m1/two", pid: 7 } } } });
+});
+
+test("a session that a machine names has its ID in the app, in the list and in each record with items", async () => {
+  const second = new Machine();
+  const { machine, client, events, settle } = setUp(new Machine(), second);
+  second.startedBy = { one: { machine: "", session: "two" }, two: { machine: "m1", session: "one" } };
+  second.items = () => [
+    { id: "u", kind: "user", fromSession: { machine: "", session: "two" } },
+    { id: "v", kind: "user" },
+    { id: "x", kind: "tool", detail: { type: "generic", session: { machine: "m1", session: "one" } } },
+  ];
+  const named = [
+    { id: "u", kind: "user", fromSession: "m2/two" },
+    { id: "v", kind: "user" },
+    { id: "x", kind: "tool", detail: { type: "generic", session: "m1/one" } },
+  ];
+  machine.connect();
+  second.connect();
+  client.select("m2/one");
+  await settle();
+  const list = events.findLast((e) => e.type === "sessions");
+  expect(list?.sessions.map(({ id, startedBy }) => [id, startedBy])).toEqual([
+    ["m1/one", null],
+    ["m1/two", null],
+    ["m2/one", "m2/two"],
+    ["m2/two", "m1/one"],
+  ]);
+  const last = () => events.findLast((e) => e.type === "host")?.rec;
+  expect(last()).toMatchObject({ t: "snapshot", items: named });
+  second.say("one", { t: "patch", seq: 2, state: {}, upsert: second.items(), remove: [] });
+  await settle();
+  expect(last()).toMatchObject({ t: "patch", upsert: named });
+  const [page] = await Promise.all([client.hostOp("m2/one", "history", { before: "u" }), settle()]);
+  expect(page).toEqual({ items: named, hasOlder: false });
 });

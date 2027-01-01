@@ -228,6 +228,19 @@ The field `machine` of a session is the ID of its machine, and `listMachines()` 
 The `machine` of `startSession` is such an ID too.
 Without it, the session starts on the machine of the session on screen, or else on the one that the person used last.
 
+Some fields name another session by its `id`:
+
+- The field `startedBy` of a session is the one whose agent started it, or null if the person did.
+- The field `fromSession` of a user message in the timeline is the one that sent it.
+  It is missing from the person's own messages.
+- The field `detail.session` of a tool call is the one that the call is about, if the call is one of Hyperspanner's own tools for sessions.
+
+The person can have removed such a session.
+The component `<SessionLink session={id} />` shows its title, which opens it, or says that it was removed.
+With a `name`, it shows that in place of the title.
+In a `Card`, put it into `aside`, since a click on the rest of the title opens the card.
+A `Card` also takes a `title`, which shows in place of the one that the chat host gives the call.
+
 These are for the person's machines, signed-in apps and mods on the server.
 Before most of them change something, the app asks the person in a dialog of the system.
 After a no, they return null or false.
@@ -248,7 +261,7 @@ After a no, they return null or false.
 | `unlinkMod(id)`                | Ends the link, and keeps the mod as it was last built                          | yes  |
 | `removeMod(id)`                | Removes a mod from all apps                                                    | yes  |
 
-The components are `Card`, `Code`, `Diff`, `DiffCounts`, `Markdown` and `Output`, and the hook `useFullOutput` loads the whole output of a tool call.
+The components are `Card`, `Code`, `Diff`, `DiffCounts`, `Markdown`, `Output` and `SessionLink`, and the hook `useFullOutput` loads the whole output of a tool call.
 
 ## What happens on each save
 

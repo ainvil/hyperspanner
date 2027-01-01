@@ -2,6 +2,7 @@
 // Names that aren't in PI_TOOLS become a generic card, never an error.
 import { isAbsolute, relative } from "node:path";
 import { PI_TOOLS } from "./providers/pi/tools.ts";
+import type { SessionRef } from "./sender.ts";
 import type { ToolDetail } from "./timeline.ts";
 
 export const ARGS_LIMIT = 4 * 1024;
@@ -124,7 +125,12 @@ export function presentTool(name: string, args: unknown, cwd: string): Presented
     }
   }
   const mcp = /^mcp__([^_]+(?:_[^_]+)*?)__(.+)$/.exec(name);
-  if (mcp) return { title: `mcp ${mcp[1]} · ${mcp[2]}`, detail: { type: "generic", server: mcp[1]!, tool: mcp[2]! } };
+  if (mcp) {
+    const [, server, tool] = mcp as unknown as [string, string, string];
+    const session = server === OWN_SERVER ? sessionIn(a) : null;
+    const detail: ToolDetail = { type: "generic", server, tool, ...(session ? { session } : {}) };
+    return { title: `mcp ${server} · ${tool}`, detail };
+  }
   if (lower === "mcp" && (str(a.tool) || str(a.server))) {
     const server = str(a.server);
     const tool = str(a.tool) ?? "";
@@ -135,6 +141,25 @@ export function presentTool(name: string, args: unknown, cwd: string): Presented
   }
   const summary = Object.values(a).find((v) => typeof v === "string" && v.length > 0) as string | undefined;
   return { title: summary ? `${name} ${firstLine(summary, 80)}` : name, detail: { type: "generic", tool: name } };
+}
+
+/** The MCP server with the tools for sessions, `hyperspanner-runner mcp`. */
+const OWN_SERVER = "hyperspanner";
+
+/** The session that the arguments or the result of one of its tools name. Without a `machine`, it is on the host's own. */
+function sessionIn(v: Rec): SessionRef | null {
+  const session = str(v.session);
+  return session ? { machine: str(v.machine) ?? "", session } : null;
+}
+
+/** The session that `start_session` has made. Pi's session file keeps only the text of the result, which is JSON. */
+function startedSession(output: string): SessionRef | null {
+  try {
+    const v = JSON.parse(output);
+    return v && typeof v === "object" ? sessionIn(v) : null;
+  } catch {
+    return null;
+  }
 }
 
 function exitCode(result: unknown, isError: boolean, output: string): number | null {
@@ -162,9 +187,13 @@ function questionOf(result: unknown): ToolDetail | null {
   return { type: "question", question: d.question, answer: d.answer };
 }
 
-/** Updates a tool card's detail from the tool's native result: the exit code for shells, the real patch for edits, a question's answer. */
+/** Updates a tool card's detail from the tool's native result: the exit code for shells, the real patch for edits, a question's answer, the session that a call has started. */
 export function applyResult(detail: ToolDetail, result: unknown, isError: boolean, output: string): ToolDetail {
   if (detail.type === "generic" && detail.tool === "ask_user" && !isError) return questionOf(result) ?? detail;
+  if (detail.type === "generic" && detail.server === OWN_SERVER && detail.tool === "start_session" && !isError) {
+    const session = startedSession(output);
+    return session ? { ...detail, session } : detail;
+  }
   if (detail.type === "edit") {
     const patch = str((result as Rec | null | undefined)?.details?.patch);
     if (patch) detail.diff = patch;
