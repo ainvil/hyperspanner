@@ -7,7 +7,7 @@ import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync }
 import { basename, dirname, join, resolve } from "node:path";
 import { Minimatch } from "minimatch";
 import lockfile from "proper-lockfile";
-import { EXTENSION_SENDER } from "../../sender.ts";
+import { EXTENSION_SENDER, parseHcEnvelope } from "../../sender.ts";
 import { newId } from "../../timeline.ts";
 import type {
   AdapterHost,
@@ -308,6 +308,17 @@ function historyEvents(messages: Rec[]): NormalizedEvent[] {
 const isText = (u: { text: string; lead?: SkillLead }, text: string): boolean =>
   u.text === text || (!!u.lead && text.startsWith("<skill ") && text.endsWith(u.lead.rest));
 
+/** A message of the host that Pi hasn't echoed yet. */
+type Unechoed = {
+  id: string;
+  kind: "prompt" | "steer" | "followUp";
+  text: string;
+  lead?: SkillLead;
+  images: ImageBlock[];
+  /** Pi has answered the `prompt`. It does so before it starts the message's run. */
+  answered?: boolean;
+};
+
 export class PiAdapter {
   private opts: AdapterOptions;
   private proc: PiProcess | null = null;
@@ -321,15 +332,7 @@ export class PiAdapter {
    * ids, so its echoes are matched by their text, and else in the order it delivers them: a
    * prompt at once, then steers, then follow-ups (Pi drains the steers before a follow-up).
    */
-  private unechoed: {
-    id: string;
-    kind: "prompt" | "steer" | "followUp";
-    text: string;
-    lead?: SkillLead;
-    images: ImageBlock[];
-    /** Pi has answered the `prompt`. It does so before it starts the message's run. */
-    answered?: boolean;
-  }[] = [];
+  private unechoed: Unechoed[] = [];
   /** How many messages wait in Pi's queue, by its last queue_update, without those known to be an extension's. */
   private queued = { steer: 0, followUp: 0 };
   /** The texts that an extension put into Pi's queue, until Pi echoes them. */
@@ -395,7 +398,7 @@ export class PiAdapter {
       ...(session ? ["--session", session] : []),
       ...extension("ask-user/pi-chat-ask-user.ts"),
       ...extension("pi-chat-subagents-processes.ts"),
-      ...(runner ? extension("hyperspanner-mcp.ts") : []),
+      ...(runner ? [...extension("hyperspanner-mcp.ts"), ...extension("hyperspanner-worktrees.ts")] : []),
     ];
     const { chat, stateDir } = this.opts.registry;
     const env = {
@@ -939,7 +942,7 @@ export class PiAdapter {
     const images = p.images.map((i) => ({ type: "image", data: i.data, mimeType: i.mimeType }));
     // Recorded before anything awaits: the echo can come before the reply, and
     // Pi delivers in the order the messages were sent.
-    const entry: (typeof this.unechoed)[number] = {
+    const entry: Unechoed = {
       id: p.id,
       kind: behavior ?? "prompt",
       text: p.text,
@@ -982,7 +985,7 @@ export class PiAdapter {
   }
 
   /** The host will see no echo of these messages. One that Pi hasn't answered yet gets its end from the answer. */
-  private forgetUnechoed(gone: (u: (typeof this.unechoed)[number]) => boolean): void {
+  private forgetUnechoed(gone: (u: Unechoed) => boolean): void {
     const ids = this.unechoed.filter((u) => gone(u) && u.answered).map((u) => u.id);
     this.unechoed = this.unechoed.filter((u) => !gone(u));
     if (ids.length) this.emit({ type: "messages_dropped", ids });
@@ -1006,7 +1009,7 @@ export class PiAdapter {
    * extension), so if none has it, the echo is the next one in Pi's delivery order, unless it is an extension's message.
    */
   private takeEchoed(text?: string): string | undefined {
-    const of = (kind: (typeof this.unechoed)[number]["kind"]) => this.unechoed.filter((u) => u.kind === kind);
+    const of = (kind: Unechoed["kind"]) => this.unechoed.filter((u) => u.kind === kind);
     const inOrder = [...of("prompt").filter((u) => u.answered), ...of("steer"), ...of("followUp")];
     const exact = inOrder.find((u) => text !== undefined && isText(u, text));
     if (!exact && text !== undefined && this.extensions.delete(text)) return undefined;
@@ -1021,20 +1024,7 @@ export class PiAdapter {
     const pi = this.proc;
     if (!pi) return [];
     try {
-      const q = (await pi.request("clear_queue", {}, 5_000)) as Rec;
-      // Pi may have taken some of them meanwhile, whose echoes still come. So each text is matched from the newest on.
-      const mine = (texts: unknown[], kind: "steer" | "followUp") =>
-        texts
-          .map(String)
-          .reverse()
-          .map((text) => {
-            const left = this.unechoed.filter((u) => u.kind === kind);
-            const u = left.findLast((u) => isText(u, text)) ?? left.findLast((u) => !u.lead && u.text.startsWith("/"));
-            if (u) this.unechoed.splice(this.unechoed.indexOf(u), 1);
-            return { text, id: u?.id ?? null };
-          })
-          .reverse();
-      return [...mine(q?.steering ?? [], "steer"), ...mine(q?.followUp ?? [], "followUp")];
+      return (await this.emptyQueue(pi)).map(({ text, u }) => ({ text, id: u?.id ?? null }));
     } catch {
       return [];
     }
@@ -1058,38 +1048,74 @@ export class PiAdapter {
 
   private async clearAndReadd(id: string): Promise<boolean> {
     const pi = this.require();
-    const q = (await pi.request("clear_queue", {}, 5_000)) as Rec;
-    const steering = (q?.steering ?? []).map(String);
-    const followUp = (q?.followUp ?? []).map(String);
-    // Pi delivers its oldest steers first: the ones it gave back are our newest.
-    const mine = this.unechoed.filter((u) => u.kind === "steer");
-    const back = steering.length <= mine.length ? mine.slice(mine.length - steering.length) : [];
-    const ours = new Set(back.map((u) => u.id));
-    this.unechoed = this.unechoed.filter((u) => !ours.has(u.id) && u.kind !== "followUp");
-    const found = ours.has(id);
-    const busy = this.host?.running ?? true;
-    if (back.length === steering.length) {
-      for (const [i, u] of back.entries()) {
-        if (u.id === id) continue;
-        try {
-          await this.prompt({
-            id: u.id,
-            text: u.text,
-            ...(u.lead ? { lead: u.lead } : {}),
-            images: u.images,
-            mode: "steer",
-            busy,
-          });
-        } catch (e) {
-          this.emit({ type: "messages_dropped", ids: back.slice(i).map((b) => b.id) });
-          throw e;
+    const back = await this.emptyQueue(pi);
+    const found = back.some(({ u }) => u?.id === id);
+    for (const { kind, text, u } of back) {
+      if (u?.id === id) continue;
+      try {
+        // An extension's, which goes back as the text that Pi returned.
+        if (!u) await pi.request("prompt", { message: text, streamingBehavior: kind }, 0);
+        else {
+          const { id, text, lead, images } = u;
+          // `busy` also if the run has ended: the first one then starts a run, and Pi queues the others.
+          await this.prompt({ id, text, ...(lead ? { lead } : {}), images, mode: kind, busy: true });
         }
+      } catch (e) {
+        // The chat ends all of Pi's messages as Pi exits.
+        if (this.proc !== pi || (e instanceof AgentError && e.agentExited)) throw e;
+        // The others still go back, and the message that was asked for is out of the queue.
+        if (u) this.emit({ type: "messages_dropped", ids: [u.id] });
+        const why = e instanceof Error ? e.message : String(e);
+        this.emit({
+          type: "notice",
+          level: "error",
+          source: "host",
+          text: `Pi didn't take a queued message back: ${why}\n${parseHcEnvelope(u?.text ?? text).text}`,
+        });
       }
-    } else {
-      // Not all ours after all (an extension queued one meanwhile): put back what Pi returned, as text.
-      for (const text of steering) await pi.request("prompt", { message: text, streamingBehavior: "steer" }, 0);
     }
-    for (const text of followUp) await pi.request("prompt", { message: text, streamingBehavior: "followUp" }, 0);
+    return found;
+  }
+
+  /**
+   * Empties Pi's queue, and returns what was in it, each with the host's message that it is. Those leave `unechoed`, so
+   * that `prompt` puts each one that goes back at the end, in the order of Pi's new queue.
+   */
+  private async emptyQueue(pi: PiProcess) {
+    let back: { kind: "steer" | "followUp"; text: string; u?: Unechoed }[] = [];
+    // As the answer comes, and not once it is awaited: Pi's answer to a newer message can be right behind it.
+    const onReply = (q: unknown) => {
+      const { steering, followUp } = (q ?? {}) as Rec;
+      const lane = (kind: "steer" | "followUp", texts: string[]) => {
+        const mine = this.givenBack(kind, texts);
+        return texts.map((text, i) => ({ kind, text, u: mine[i] }));
+      };
+      back = [...lane("steer", (steering ?? []).map(String)), ...lane("followUp", (followUp ?? []).map(String))];
+      this.unechoed = this.unechoed.filter((u) => !back.some((b) => b.u === u));
+    };
+    await pi.request("clear_queue", {}, 5_000, onReply);
+    return back;
+  }
+
+  /**
+   * Which of the host's messages Pi's answer to `clear_queue` has, for each of its `texts`. Not by their number alone: Pi
+   * may have taken an older one meanwhile, whose echo still comes, and the host may have sent a newer one, which Pi got
+   * after it had emptied its queue. Pi has not answered such a newer one yet.
+   */
+  private givenBack(kind: "steer" | "followUp", texts: string[]): (Unechoed | undefined)[] {
+    const left = this.unechoed.filter((u) => u.kind === kind);
+    const found = texts.map(() => undefined as Unechoed | undefined);
+    const match = (is: (u: Unechoed, text: string) => boolean) => {
+      for (let i = texts.length - 1; i >= 0; i--) {
+        if (found[i]) continue;
+        const at = left.findLastIndex((u) => is(u, texts[i]!));
+        if (at >= 0) found[i] = left.splice(at, 1)[0];
+      }
+    };
+    match((u, text) => !!u.answered && isText(u, text));
+    match(isText);
+    // Pi can change a text (a template, an extension).
+    match((u, text) => !!u.answered && !this.extensions.has(text));
     return found;
   }
 

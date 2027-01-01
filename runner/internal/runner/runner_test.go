@@ -312,6 +312,14 @@ func (a *app) list() map[string]entry {
 	return list
 }
 
+// listNow returns the list with what another connection has changed before.
+// The runner sends the newest list before each answer.
+func (a *app) listNow() map[string]entry {
+	a.s.t.Helper()
+	a.must("close_saved_sessions", "")
+	return a.list()
+}
+
 // attach attaches to a session and returns the welcome of its host.
 func (a *app) attach(session string) map[string]any {
 	a.s.t.Helper()

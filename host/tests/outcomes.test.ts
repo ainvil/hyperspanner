@@ -261,10 +261,141 @@ test("a message that Pi queues right behind a stop stays in the lane, and the ne
   await chat("stop-then-send", stopThenSend, { ...SCENARIO, clearWithPrompt: true });
 });
 
-test("a queued message of another session keeps its sender and its ID if it is moved, and can't be edited", async () => {
-  await chat("move-sender", async (h, c) => {
-    await c.req("send", { text: "work" });
+/** Answers both dialogs of an "ask" run, which waits for that: the messages sent before stay in Pi's queue until then. */
+async function answerAsk(c: ChatClient) {
+  await c.waitFor((x) => x.state.dialog?.method === "confirm", 5000);
+  await c.req("dialog_answer", { dialog: c.state.dialog!.id, confirmed: true });
+  await c.waitFor((x) => x.state.dialog?.method === "input", 5000);
+  await c.req("dialog_answer", { dialog: c.state.dialog!.id, value: "x" });
+}
+
+test("a message that comes while another one is removed from Pi's queue reaches Pi once, and the removed one is lost", async () => {
+  const removeAndSend = (first: string, second: string) => async (h: Host, c: ChatClient) => {
+    await c.req("send", { text: "ask" });
+    await c.waitFor((x) => !!x.state.dialog, 5000);
+    await c.req("send", { text: first, mode: "steer", message: "m1", ...OTHER });
+    await c.waitFor((x) => x.state.queue.steering.length === 1, 5000);
+    const [removed] = await h.atOnce(() =>
+      Promise.allSettled([
+        c.req("queue_remove", { message: c.state.queue.steeringIds[0] }),
+        c.req("send", { text: second, mode: "steer", message: "m2", ...OTHER }),
+      ]),
+    );
+    await answerAsk(c);
+    await c.waitFor((x) => idle(x) && ended(h, "m2")(), 5000);
+    assert.deepEqual([became(h, "m1"), became(h, "m2")], [["lost"], ["taken", "done"]]);
+    assert.equal(removed.status, "fulfilled");
+    assert.deepEqual(
+      h.items("user").map((i) => i.text),
+      ["ask", second],
+    );
+  };
+  // Pi's answers to the two requests come one by one, or in one packet.
+  const packet = { ...SCENARIO, clearWithPrompt: true };
+  await Promise.all([
+    chat("remove-and-send", removeAndSend("quick one", "quick two")),
+    chat("remove-and-send-packet", removeAndSend("quick one", "quick two"), packet),
+    chat("remove-and-send-same", removeAndSend("quick", "quick")),
+    chat("remove-and-send-same-packet", removeAndSend("quick", "quick"), packet),
+    chat("remove-and-send-changed", removeAndSend("quick one", "quick two"), {
+      ...packet,
+      expandPrompts: { one: "1" },
+    }),
+  ]);
+});
+
+test("a stop gives back a message whose text Pi changed, and not the one that Pi queued right behind the stop", async () => {
+  const run = async (h: Host, c: ChatClient) => {
+    await c.req("send", { text: "long" });
     await c.waitFor(running, 5000);
+    await c.req("send", { text: "quick one", mode: "steer", message: "m1", ...OTHER });
+    await c.waitFor((x) => x.state.queue.steering.length === 1, 5000);
+    await h.atOnce(() =>
+      Promise.all([c.req("abort"), c.req("send", { text: "quick two", mode: "steer", message: "m2", ...OTHER })]),
+    );
+    await c.waitFor(idle, 5000);
+    assert.deepEqual([became(h, "m1"), became(h, "m2")], [["lost"], []]);
+    assert.deepEqual(c.state.queue.steering, ["quick two"]);
+  };
+  await chat("stop-changed", run, { ...SCENARIO, clearWithPrompt: true, expandPrompts: { one: "1" } });
+});
+
+test("a follow-up in Pi's queue keeps its ID if a message before it is removed", async () => {
+  await chat("remove-before-follow-up", async (h, c) => {
+    await c.req("send", { text: "crash" });
+    await c.waitFor((x) => x.state.phase === "exited", 5000);
+    // Both wait for Pi to start, so the host doesn't hold the second one: it goes into Pi's own queue.
+    await h.atOnce(() =>
+      Promise.all([
+        c.req("send", { text: "long" }),
+        c.req("send", { text: "theirs", mode: "followUp", message: "m1", ...OTHER }),
+      ]),
+    );
+    await c.req("send", { text: "gone", mode: "steer", message: "m2", ...OTHER });
+    await c.waitFor((x) => x.state.queue.steering.length === 1 && x.state.queue.followUp.length === 1, 5000);
+    const { steeringIds, followUpIds } = c.state.queue;
+    await c.req("queue_remove", { message: steeringIds[0] });
+    await c.waitFor((x) => !x.state.queue.steering.length && x.state.queue.followUp.length === 1, 5000);
+    const shown = c.state.queue.followUpIds;
+    await c.req("abort");
+    await c.waitFor(idle, 5000);
+    assert.deepEqual([became(h, "m1"), became(h, "m2")], [["lost"], ["lost"]]);
+    assert.deepEqual(shown, followUpIds);
+  });
+});
+
+test("Pi takes a follow-up from its own queue after a message before it was removed: a stop doesn't end it as lost", async () => {
+  await chat("remove-then-take", async (h, c) => {
+    await c.req("send", { text: "crash" });
+    await c.waitFor((x) => x.state.phase === "exited", 5000);
+    await h.atOnce(() =>
+      Promise.all([
+        c.req("send", { text: "ask" }),
+        c.req("send", { text: "long", mode: "followUp", message: "m1", ...OTHER }),
+        c.req("send", { text: "gone", mode: "steer", message: "m2", ...OTHER }),
+      ]),
+    );
+    await c.waitFor((x) => x.state.queue.steering.length === 1 && x.state.queue.followUp.length === 1, 5000);
+    await c.req("queue_remove", { message: c.state.queue.steeringIds[0] });
+    await answerAsk(c);
+    await c.waitFor((x) => running(x) && x.items.some((i) => i.kind === "user" && i.text === "long"), 5000);
+    await c.req("resume");
+    assert.deepEqual([became(h, "m1"), became(h, "m2")], [["taken", "stopped"], ["lost"]]);
+  });
+});
+
+test("a message is removed from Pi's queue also if Pi refuses to take back the one behind it", async () => {
+  const [ask] = SCENARIO.prompts.filter((p) => p.match === "ask");
+  const scenario = {
+    prompts: [{ match: "start", steps: [ask!.steps[0], { failNext: "prompt" }, ...tool("long", { until: "abort" })] }],
+  };
+  const run = async (h: Host, c: ChatClient) => {
+    await c.req("send", { text: "start" });
+    await c.waitFor((x) => !!x.state.dialog, 5000);
+    for (const text of ["m1", "m2", "m3"]) await c.req("send", { text, mode: "steer", message: text, ...OTHER });
+    await c.waitFor((x) => x.state.queue.steering.length === 3, 5000);
+    await c.req("dialog_answer", { dialog: c.state.dialog!.id, confirmed: true });
+    await c.waitFor(running, 5000);
+    await c.req("queue_remove", { message: c.state.queue.steeringIds[0] });
+    await c.waitFor((x) => x.state.queue.steering.length === 1, 5000);
+    assert.deepEqual(c.state.queue.steering, ["m3"]);
+    assert.deepEqual(
+      ["m1", "m2", "m3"].map((id) => became(h, id)),
+      [["lost"], ["lost"], []],
+    );
+    const notices = h.items("notice").map((i) => i.text);
+    assert.ok(notices.includes("Pi didn't take a queued message back: Failed: prompt\nm2"), notices.join("; "));
+  };
+  await chat("refused-behind", run, scenario);
+});
+
+test("a queued message of another session keeps its sender and its ID if it is moved, and can't be edited", async () => {
+  // The run waits for the answer, so that it lasts until the message has moved.
+  const question = { dialog: { method: "confirm", title: "Go on?" } };
+  const scenario = { prompts: [{ match: "start", steps: [question, ...tool("work", { duration: 50 })] }] };
+  const run = async (h: Host, c: ChatClient) => {
+    await c.req("send", { text: "start" });
+    await c.waitFor((x) => x.state.dialog !== null, 5000);
     await c.req("send", { text: "theirs", mode: "followUp", message: "m1", ...OTHER });
     await c.req("send", { text: "gone", mode: "followUp", message: "m2", ...OTHER });
     await c.waitFor((x) => x.state.queue.followUp.length === 2, 5000);
@@ -272,12 +403,14 @@ test("a queued message of another session keeps its sender and its ID if it is m
     await assert.rejects(c.req("queue_edit", { message: id }), /Another session sent this message/);
     await c.req("queue_remove", { message: gone });
     await c.req("queue_move", { message: id, to: "steer" });
+    await c.req("dialog_answer", { dialog: c.state.dialog!.id, confirmed: true });
     await c.waitFor((x) => idle(x) && h.items("user").length === 2, 10_000);
     const { text, from, fromSession, message } = h.items("user")[1];
     assert.deepEqual({ text, from, fromSession, message }, { text: "theirs", ...OTHER, message: "m1" });
     assert.deepEqual([became(h, "m1"), became(h, "m2")], [["taken", "done"], ["lost"]]);
     assert.equal(c.state.editorText, null);
-  });
+  };
+  await chat("move-sender", run, scenario);
 });
 
 test("the next host ends what a killed one left open, and leaves the messages of an older host alone", async () => {
@@ -430,7 +563,9 @@ async function randomOrder(seed: number): Promise<void> {
   const r = dice(seed);
   const dir = tempDir(`pich-random-${seed}-`);
   mkdirSync(join(dir, "cwd"));
-  const open = () => startHost({ name: "random", scenario: SCENARIO, speed: 8, dir });
+  // Half of them with a slow Pi, so that more steps come before it has answered the last one.
+  const scenario = { ...SCENARIO, lagMs: seed % 2 ? 0 : 40 };
+  const open = () => startHost({ name: "random", scenario, speed: 8, dir });
   let h = await open();
   await h.client.waitFor(idle, 10_000);
   const own = new Set<string>();
