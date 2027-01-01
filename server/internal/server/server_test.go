@@ -86,9 +86,10 @@ func TestPersonNotOnTheList(t *testing.T) {
 			check(t, s.db.QueryRow(context.Background(),
 				`SELECT (SELECT count(*) FROM people) + (SELECT count(*) FROM signins) + (SELECT count(*) FROM apps)`).Scan(&rows))
 			equal(t, rows, 0)
-			if log := s.log.String(); !strings.Contains(log, "not on the list") || !strings.Contains(log, "eve|42") {
-				t.Errorf("the log lacks the refusal")
-			}
+			eventually(t, 5*time.Second, "the log has the refusal", func() bool {
+				log := s.log.String()
+				return strings.Contains(log, "not on the list") && strings.Contains(log, "eve|42")
+			})
 		})
 	}
 }
