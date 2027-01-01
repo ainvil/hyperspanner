@@ -37,7 +37,7 @@ func newReportService(t *testing.T) *service {
 			map[string]any{"match": ">\nlong", "once": false, "steps": tool(60000)},
 			map[string]any{"match": "^busy", "once": false, "steps": tool(4000)},
 			map[string]any{"match": ">\nfail", "once": false, "steps": []any{map[string]any{"assistant": map[string]any{"text": "", "stopReason": "error", "errorMessage": "overloaded"}}}},
-			map[string]any{"match": ">\nask", "once": false, "steps": []any{map[string]any{"dialog": map[string]any{"method": "confirm", "title": "Delete it?"}}, say("Asked.")}},
+			map[string]any{"match": ">\nask", "once": false, "steps": []any{map[string]any{"dialog": map[string]any{"id": "q1", "method": "confirm", "title": "Delete it?"}}, say("Asked.")}},
 		},
 	})
 	write(t, filepath.Join(s.home, "scenario.json"), string(scenario))
@@ -232,10 +232,7 @@ func TestReportsAfterAnEnd(t *testing.T) {
 			}
 			switch test.step {
 			case "a question is open":
-				text, want = "ask", []string{"Delete it?", "has failed"}
-				if !strings.HasSuffix(test.victim, " b") {
-					want[1] = "was stopped"
-				}
+				text, want = "ask", []string{"Delete it?", "was stopped"}
 			case "the report waits":
 				a.attach("a")
 				a.prompt("a", "busy")
@@ -277,7 +274,12 @@ func TestReportsAfterAnEnd(t *testing.T) {
 			if test.victim == "host a" { // b stays without a host: the runner says what became of the message
 				a.must("open", "a")
 			}
-			if text == "ask" && !strings.HasSuffix(test.victim, " b") {
+			if text == "ask" { // the question stays, whoever ended
+				if test.victim == "host b" {
+					time.Sleep(3 * watchInterval)
+					s.reported("a", "m1", "Delete it?")
+					a.must("open", "b")
+				}
 				a.attach("b")
 				a.toHost("b", map[string]any{"t": "req", "id": "x", "op": "abort"})
 			}
@@ -353,12 +355,16 @@ func TestReportsForAClosedSession(t *testing.T) {
 	a = s.connect()
 	a.must("open", "a")
 	s.reported("a", "m1", "has finished")
-	s.reported("a", "m2", "Delete it?", "was stopped. The session is closed.")
+	s.reported("a", "m2", "Delete it?")
 	s.reported("a", "m3", "has finished")
-	s.settled()
+	time.Sleep(3 * watchInterval)
 	if texts := s.userTexts("a"); len(texts) != 1 || !strings.Contains(texts[0], `from="2 sessions"`) {
 		t.Errorf("a got %q, want one message", texts)
 	}
+	// The question would have been there for the session's next host.
+	a.must("remove", "c")
+	s.reported("a", "m2", "Delete it?", "was stopped. The session was removed.")
+	s.settled()
 }
 
 func TestReportsOnAClosedOrRemovedSession(t *testing.T) {
@@ -450,13 +456,17 @@ func TestAwaitMessage(t *testing.T) {
 	if got := await(0); fmt.Sprint(got["questions"]) != "[Delete it?]" || got["end"] != nil || got["session"] != "open" {
 		t.Errorf("after the question: %v", got)
 	}
+	// The question stays open without a host, and the message ends with the run that its answer starts.
 	s.kill("host b")
-	if got := await(1); len(got["questions"].([]any)) != 0 || got["end"] != "failed" || got["session"] != "open" {
-		t.Errorf("without a host: %v", got)
-	}
+	waiting := s.connect()
+	id := waiting.sendRequest(map[string]any{"op": "await_message", "session": "b", "message": "m1", "questions": 1})
+	time.Sleep(3 * watchInterval)
 	a.must("open", "b")
-	if got := await(0); len(got["questions"].([]any)) != 1 || got["end"] != "failed" {
-		t.Errorf("after the next host's start: %v", got)
+	a.attach("b")
+	a.toHost("b", map[string]any{"t": "req", "id": "x", "op": "dialog_answer", "dialog": "q1", "confirmed": true})
+	data, err := waiting.answer(id)
+	if got, ok := data.(map[string]any); !ok || len(got["questions"].([]any)) != 0 || got["end"] != "done" || got["session"] != "open" {
+		t.Errorf("after the host's end and the answer: %v, %q", data, err)
 	}
 }
 

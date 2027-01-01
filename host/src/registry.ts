@@ -4,6 +4,7 @@ import { chmodSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, unlin
 import { dirname, join } from "node:path";
 import type { Phase } from "./chat.ts";
 import { commandLine, startStamp } from "./process.ts";
+import type { Question } from "./questions.ts";
 
 /** What the runner and the clients read about a chat: which process serves it, and where. */
 export type RegistryEntry = {
@@ -29,6 +30,8 @@ export type RegistryEntry = {
   lastMessageAt: number;
   /** How many runs there were in a row without a message of the person (chat.ts). An older host doesn't write it. */
   runsWithoutPerson?: number;
+  /** The open questions of a run, which the chat's next host asks again (questions.ts). An older host doesn't write them. */
+  questions?: Question[];
 };
 
 export function registryPath(stateDir: string, chat: string): string {

@@ -611,6 +611,9 @@ async function randomOrder(seed: number): Promise<void> {
       if (!["idle", "exited"].includes(c.state.phase)) {
         quietFor = 0;
         await c.req("abort").catch(() => {});
+      } else if (c.state.dialog) {
+        quietFor = 0;
+        await c.req("abort").catch(() => {});
       } else if (c.state.phase === "idle" && c.state.queue.steering.length + c.state.queue.followUp.length) {
         // Pi keeps what came into its queue between the two halves of a stop, until its next run.
         quietFor = 0;

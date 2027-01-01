@@ -96,7 +96,7 @@ type ChatState = {
     cost: number | null;
   } | null;
   queue: Queue; // see The queue
-  dialog: Dialog | null; // the oldest open dialog of an extension
+  dialog: Dialog | null; // the oldest open dialog of an extension, or a question after a restart
   dialogsPending: number; // all open dialogs, with `dialog`
   statuses: { key: string; spans: Span[] }[]; // an extension's setStatus
   widgets: { key: string; placement: "aboveEditor" | "belowEditor"; lines: Span[][] }[];
@@ -323,11 +323,35 @@ Each line is a JSON object with the message's `id` and one more field:
   A command, such as `/name`, starts no run, and is `done` without having been `taken`.
 - **A message that steers Pi** belongs to the run that takes it.
   It gets the questions that are still open then and those that come later, but not those that the person had answered before.
-- **If a host was killed,** the chat's next host ends the messages that are still open when it starts: as `failed` if Pi had taken them, and else as `lost`.
+- **If the run has left a question open,** its messages stay open while Pi or the host ends, as [Questions after a restart](#questions-after-a-restart) says.
+- **If a host was killed,** the chat's next host ends the other messages that are still open when it starts: as `failed` if Pi had taken them, and else as `lost`.
   Such a `lost` can be wrong if Pi took the message in the moment before the kill.
   The runner comes to the same end for such a message without waiting for that host, and does not write it here.
 - **Hosts from before this section** wrote only the ID and the answer.
   Their messages have no `open` line, and get no `end`.
+
+### Questions after a restart
+
+If Pi or the host ends while an extension's dialog is open, the program that asked has ended too.
+The host keeps the dialog if it opened during a run, whichever extension opened it.
+It writes the dialog to the field `questions` of the [registry](#registry) as soon as it opens, so this also holds after a crash, a shutdown of the machine, or a close of the chat.
+
+- **The next host** shows the same dialog in `state.dialog`, with the same `id` and `options`, and it takes `dialog_answer` as before.
+  It has no `timeoutAt`, since no program is left that would go on without an answer.
+- **The answer** goes to Pi as a message of the person, which has the question too, and it starts a run.
+  If several dialogs were open, the message goes out once each has its answer.
+  A cancelled one counts as skipped, and the message says so.
+- **The choice `Other…`** of a select, with exactly this text, opens an input with the same title, since the extension can no longer do that.
+- **If Pi does not take the answer,** the question comes back.
+- **If the person writes a message instead,** the questions are gone once Pi has taken it.
+  A command that Pi or the host carries out without a run leaves them open.
+- **Messages of other sessions** wait in the lane for follow-ups until then.
+- **What becomes of the messages** of the run that asked: they end with the run that the answer starts, or the person's message.
+  A run that an extension starts meanwhile does not end them.
+- **The op `abort`** removes the questions, and the messages end as `stopped`.
+  A `resume` while the run still goes on does the same, and one after the run has ended leaves the questions open.
+- **A dialog that opened outside a run** is not kept.
+  Pi asks it again as it starts, or a command asked it, of which the agent knows nothing.
 
 ### Messages of other sessions
 
@@ -470,7 +494,8 @@ Clients find a host through `<state folder>/chats/<chat>.json`, which only the h
   "phase": "idle", // as in ChatState
   "asks": false, // whether a dialog of an extension is open
   "lastMessageAt": 1766400000000, // the person's last `send` to this host, or 0
-  "runsWithoutPerson": 3 // the runs in a row without a message of the person
+  "runsWithoutPerson": 3, // the runs in a row without a message of the person
+  "questions": [] // the open questions of a run: each a Dialog, and its `answer` while the others have none
 }
 ```
 
@@ -479,7 +504,7 @@ Clients find a host through `<state folder>/chats/<chat>.json`, which only the h
   After a crash they are not, so only a `welcome` proves that the host runs.
 - A host without `runsWithoutPerson` is older than [Messages of other sessions](#messages-of-other-sessions).
   It ignores `fromSession`, and gives Pi the bare text.
-- If the last host ended while `phase` was `working` or `compacting`, the next one says in a notice that the run was interrupted.
+- If the last host ended while `phase` was `working` or `compacting`, the next one says in a notice that the run was interrupted, unless there are `questions`.
 
 ### Other files of a chat
 
