@@ -38,6 +38,7 @@ type listedSession struct {
 	Open, Running, Asks      bool
 	Created                  time.Time
 	StartedBy                *struct{ Machine, Session string }
+	Worktrees                []struct{ Checkout, Path, Branch string }
 }
 
 func (a testApp) sessions(machine string) reply {
@@ -254,6 +255,15 @@ func TestRealRunnerSendsItsList(t *testing.T) {
 	git("init", "--quiet")
 	git("commit", "--quiet", "--allow-empty", "--message", "first")
 	b.local(`"op":"create_worktree","session":"two","repo":"~/x","branch":"fix-y"`)
+	worktree := filepath.Join(home, ".sessions", "two", "worktrees", "x")
+	isOn := func(branch string) func(sessionList) bool {
+		return session("two", func(s listedSession) bool {
+			return len(s.Worktrees) == 1 && s.Worktrees[0].Checkout == repo && s.Worktrees[0].Path == worktree && s.Worktrees[0].Branch == branch
+		})
+	}
+	has("the worktree", isOn("fix-y"))
+	git("-C", worktree, "switch", "--quiet", "--create", "fix-z")
+	has("the worktree's new branch", isOn("fix-z"))
 	git("remote", "add", "origin", "http://ada:the-password@127.0.0.1:1/x.git") // it does not answer
 	b.local(`"op":"archive","session":"two","lose":true`)
 	has("the archived session", func(l sessionList) bool { return l.find("two") == nil && len(l.Archived) == 1 })
@@ -264,7 +274,7 @@ func TestRealRunnerSendsItsList(t *testing.T) {
 	w := archived.Worktrees[0]
 	equal(t, w.Checkout, repo)
 	equal(t, w.Remote, "http://127.0.0.1:1/x.git")
-	equal(t, w.Branch, "fix-y")
+	equal(t, w.Branch, "fix-z")
 	equal(t, w.Commit, git("rev-parse", "HEAD"))
 
 	// The list stays while the machine is away, and a new one replaces it.
