@@ -337,10 +337,11 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
   async end(): Promise<void> {
     for (const app of this.apps) await app.close();
     await this.server?.end();
-    // The scopes of this runner's hosts (`scope` in runner/internal/runner/host.go).
+    // The slice of this runner's hosts (`slice` in runner/internal/runner/memory.go), for which the runner has set a limit.
     const hash = createHash("sha256").update(this.state).digest("hex").slice(0, 8);
     // A unit that has stopped is gone, and systemctl then fails.
-    spawnSync("systemctl", ["--user", "stop", this.unit, `hyperspanner-${hash}-*.scope`]);
+    spawnSync("systemctl", ["--user", "stop", this.unit, `hyperspanner-${hash}.slice`]);
+    spawnSync("systemctl", ["--user", "revert", `hyperspanner-${hash}.slice`]);
     rmSync(this.home, { recursive: true, force: true });
   }
 }

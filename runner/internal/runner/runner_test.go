@@ -102,7 +102,8 @@ export PATH="%s:$PATH" FAKE_PI_SCENARIO="$HOME/scenario.json" PI_CODING_AGENT_DI
 				t.Logf("%s:\n%s", path, b)
 			}
 		}
-		exec.Command("systemctl", "--user", "stop", s.unit, s.scope("*")).Run()
+		exec.Command("systemctl", "--user", "stop", s.unit, s.scope("*"), s.slice()).Run()
+		exec.Command("systemctl", "--user", "revert", s.slice()).Run() // deletes the limit
 		os.RemoveAll(home)
 	})
 	s.start()

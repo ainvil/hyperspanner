@@ -416,6 +416,12 @@ It reads the runner's file `<state folder>/sessions/<chat>.json` when Pi starts,
 - **Without the guard:** the person can turn it off [in a file](../../runner/docs/scripts.md#work-without-worktrees), or for one session with the runner's operation `set_guard`.
   There is no check then either.
 
+### Memory
+
+With `--runner`, the chat host and all that it starts share a [memory limit](../../README.md#add-a-machine) with the other sessions.
+If Linux ends a program of the session because there is no memory left, the extension `host/extension/hyperspanner-memory.ts` adds a text about it to the next result of a tool.
+So the agent knows it even if the command's exit code is 0, and if the program ran in the background.
+
 ### Text for the composer
 
 Several clients can show one chat, and each has a composer of its own.

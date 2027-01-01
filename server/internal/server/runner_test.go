@@ -44,11 +44,13 @@ func newRunner(t *testing.T) *realRunner {
 		"export PATH=\"%s:$PATH\" FAKE_PI_SCENARIO=\"$HOME/scenario.json\" PI_CODING_AGENT_DIR=\"$HOME/pi\"\n", filepath.Dir(node)), 0o600))
 	t.Cleanup(func() {
 		r.stop()
-		// The chat hosts run in scopes of their own, named after the state folder.
+		// The chat hosts run in a slice, named after the state folder. The runner has set a limit for it.
 		hash := sha256.Sum256([]byte(r.state))
-		stop := exec.Command("systemctl", "--user", "stop", fmt.Sprintf("hyperspanner-%x-*.scope", hash[:4]))
-		stop.Env = r.env
-		stop.Run()
+		for _, op := range []string{"stop", "revert"} {
+			cmd := exec.Command("systemctl", "--user", op, fmt.Sprintf("hyperspanner-%x.slice", hash[:4]))
+			cmd.Env = r.env
+			cmd.Run()
+		}
 		if t.Failed() {
 			t.Logf("the runner's log:\n%s", r.log)
 		}
