@@ -545,7 +545,7 @@ with zipfile.ZipFile(f"{name}-1.0-py3-none-any.whl", "w") as z:
 		write(t, profile, read(t, profile)+"export R_LIBS_USER=\"$HOME/R\"\n")
 		for _, name := range []string{"shared", "own"} {
 			s.folder("projects/r/" + name)
-			s.commit(repo, name+"/NAMESPACE", "")
+			s.commit(repo, name+"/NAMESPACE", "# exports nothing\n")
 			s.commit(repo, name+"/DESCRIPTION", "Package: "+name+"\nVersion: 1.0\nTitle: T\nDescription: D.\nLicense: MIT\nAuthor: A\nMaintainer: A <a@example.com>\n")
 		}
 		s.git(repo, "push", "--quiet", "origin", "trunk")
