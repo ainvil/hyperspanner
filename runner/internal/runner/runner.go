@@ -79,6 +79,7 @@ type Runner struct {
 	Config
 
 	scriptTimeout time.Duration // ends a script of the person's
+	oomPolicy     bool          // systemd knows OOMPolicy for a scope
 
 	locks sync.Map // a *sync.Mutex per session ID: one operation at a time
 	repos sync.Map // a chan struct{} per main checkout: one session at a time changes the repo
@@ -140,6 +141,9 @@ func Serve(c Config) error {
 	}
 	if err := r.load(); err != nil {
 		return err
+	}
+	if err := r.limitMemory(); err != nil { // before the first script or host starts
+		log.Printf("does not limit the memory of the sessions: %v", err)
 	}
 	r.finishArchives()
 	r.loadReports()

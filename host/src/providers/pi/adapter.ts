@@ -398,7 +398,13 @@ export class PiAdapter {
       ...(session ? ["--session", session] : []),
       ...extension("ask-user/pi-chat-ask-user.ts"),
       ...extension("pi-chat-subagents-processes.ts"),
-      ...(runner ? [...extension("hyperspanner-mcp.ts"), ...extension("hyperspanner-worktrees.ts")] : []),
+      ...(runner
+        ? [
+            ...extension("hyperspanner-mcp.ts"),
+            ...extension("hyperspanner-worktrees.ts"),
+            ...extension("hyperspanner-memory.ts"),
+          ]
+        : []),
     ];
     const { chat, stateDir } = this.opts.registry;
     const env = {

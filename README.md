@@ -43,6 +43,16 @@ The runner is a systemd user service, `hyperspanner.service`.
 The installer turns on lingering for your user, so that systemd does not end the service and the sessions when you log out.
 The program's files are in `~/.local/share/hyperspanner`, in one folder for each version that is in use.
 
+All sessions of a machine together can use its memory except for 1 GB, and no swap.
+If they need more, Linux ends the largest of their programs, and the agent is told so.
+The runner and your login over SSH keep working.
+The limit includes your [scripts](runner/docs/scripts.md), but not what an agent starts outside its session, such as a container in Docker.
+There is no limit on a machine with less than 2 GB, or if its systemd cannot set one. The runner's log then says so:
+
+```sh
+journalctl --user --unit hyperspanner.service
+```
+
 If you set the machine up anew, choose “New command…” there, and run that one.
 The machine keeps its place and its name in the app.
 A machine or an app that you remove loses its connection at once.
