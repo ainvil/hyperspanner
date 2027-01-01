@@ -141,7 +141,10 @@ export type Api = {
    */
   savedSessions(query: string, refresh: boolean): Promise<SavedList>;
   closeSavedSessions(): Promise<void>;
-  /** Any operation of the session's host but `send`. It fails if the connection ends. */
+  /**
+   * Any operation of the session's host but `send`. While the app attaches to the selected session, it waits. It fails
+   * if the connection ends.
+   */
   hostOp(session: string, op: string, args?: Record<string, unknown>): Promise<unknown>;
   send(session: string, message: { text: string; followUp?: boolean; pictures?: NewPicture[] }): Promise<void>;
   /** Sends a failed or unknown message as a new one. */
