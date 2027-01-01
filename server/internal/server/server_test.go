@@ -543,6 +543,8 @@ func TestReadConfig(t *testing.T) {
 	if len(c.Allowed) != 0 || c.Issuer != "https://login.example/" || !slices.Equal(c.Scopes, []string{"openid", "profile"}) {
 		t.Fatalf("got %+v", c)
 	}
+	equal(t, c.Backend, "")
+	equal(t, c.MaxMachines, 10)
 	for name := range good {
 		env := maps.Clone(good)
 		delete(env, name)
@@ -555,6 +557,9 @@ func TestReadConfig(t *testing.T) {
 		{"HYPERSPANNER_PUBLIC_URL", "https://hyperspanner.example/path"},
 		{"HYPERSPANNER_OIDC_ISSUER", "http://login.example"},
 		{"HYPERSPANNER_OIDC_SCOPES", "profile"},
+		{"HYPERSPANNER_BACKEND", "/no/such/program"},
+		{"HYPERSPANNER_MAX_MACHINES", "-1"},
+		{"HYPERSPANNER_MAX_MACHINES", "many"},
 	} {
 		env := maps.Clone(good)
 		env[bad[0]] = bad[1]

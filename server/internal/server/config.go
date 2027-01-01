@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ainvil/hyperspanner/internal/wire"
@@ -25,9 +27,12 @@ type Config struct {
 	Scopes       []string
 
 	Allowed []string // the `sub`s of the people who can sign in
+
+	Backend     string // the program that creates and controls machines, or empty
+	MaxMachines int    // that the server makes
 }
 
-// ReadConfig reads the environment through lookup, and fails if a variable is missing.
+// ReadConfig reads the environment through lookup, and fails if a variable is missing, other than the two for the backend.
 func ReadConfig(lookup func(string) (string, bool)) (Config, error) {
 	var errs []error
 	get := func(name string) string {
@@ -79,6 +84,19 @@ func ReadConfig(lookup func(string) (string, bool)) (Config, error) {
 	for sub := range strings.SplitSeq(allowed, ",") {
 		if sub = strings.TrimSpace(sub); sub != "" {
 			c.Allowed = append(c.Allowed, sub)
+		}
+	}
+	if program, _ := lookup("HYPERSPANNER_BACKEND"); program != "" {
+		var err error
+		if c.Backend, err = exec.LookPath(program); err != nil {
+			errs = append(errs, fmt.Errorf("HYPERSPANNER_BACKEND: %w", err))
+		}
+	}
+	c.MaxMachines = 10
+	if most, _ := lookup("HYPERSPANNER_MAX_MACHINES"); most != "" {
+		var err error
+		if c.MaxMachines, err = strconv.Atoi(most); err != nil || c.MaxMachines < 0 {
+			errs = append(errs, errors.New("HYPERSPANNER_MAX_MACHINES has to be a number, and not below 0"))
 		}
 	}
 	return c, errors.Join(errs...)

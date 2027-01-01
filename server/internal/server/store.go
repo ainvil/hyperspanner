@@ -47,6 +47,8 @@ type Machine struct {
 	SameKey   bool    `json:"sameKey"`
 	Update    *Update `json:"update"` // nil if the runner has the server's version, or does not update itself
 
+	backendFields
+
 	owner string
 }
 
@@ -69,7 +71,7 @@ type signin struct {
 //go:embed schema/*.sql
 var schema embed.FS
 
-const schemaVersion = 5
+const schemaVersion = 6
 
 func openStore(ctx context.Context, url, issuer string) (*store, error) {
 	db, err := pgxpool.New(ctx, url)
@@ -238,11 +240,13 @@ func (s *store) removeApp(ctx context.Context, owner, id string) (App, error) {
 	return app, err
 }
 
-const machineColumns = `machines.id, machines.name, machines.created, coalesce(machines.token_expires > now(), false), machines.reaches_others, machines.owner`
+const machineColumns = `machines.id, machines.name, machines.created, coalesce(machines.token_expires > now(), false), machines.reaches_others, machines.owner,
+	machines.backend, machines.size, machines.wanted, machines.state, machines.error`
 
 // columns is where machineColumns go.
 func (m *Machine) columns() []any {
-	return []any{&m.ID, &m.Name, &m.Created, &m.UnusedToken, &m.ReachesOthers, &m.owner}
+	return []any{&m.ID, &m.Name, &m.Created, &m.UnusedToken, &m.ReachesOthers, &m.owner,
+		&m.Backend, &m.Size, &m.Wanted, &m.State, &m.Error}
 }
 
 func scanMachine(row pgx.CollectableRow) (Machine, error) {
@@ -265,6 +269,80 @@ func (s *store) addMachine(ctx context.Context, owner, name, token string) (Mach
 	return s.oneMachine(ctx, `
 		INSERT INTO machines (owner, name, token_hash, token_expires) VALUES ($1, $2, $3, now() + interval '10 minutes')
 		RETURNING `+machineColumns, owner, name, hash(token))
+}
+
+// createMachine makes an entry for a machine of a backend, if the server has made fewer than max.
+func (s *store) createMachine(ctx context.Context, owner, name, backend string, size Size, max int) (m Machine, err error) {
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		// Two requests at the same time must not both take the last place. The number is an arbitrary one.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(7203119)`); err != nil {
+			return err
+		}
+		var made int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM machines WHERE backend IS NOT NULL AND removed IS NULL`).Scan(&made); err != nil {
+			return err
+		}
+		if made >= max {
+			return refusedTooMany(max)
+		}
+		rows, _ := tx.Query(ctx, `
+			INSERT INTO machines (owner, name, backend, size, wanted, state) VALUES ($1, $2, $3, $4, 'running', 'creating')
+			RETURNING `+machineColumns, owner, name, backend, size)
+		m, err = pgx.CollectExactlyOneRow(rows, scanMachine)
+		return err
+	})
+	return m, err
+}
+
+// createdBy returns the machines of a backend, of all people.
+func (s *store) createdBy(ctx context.Context, backend string) ([]Machine, error) {
+	rows, _ := s.db.Query(ctx, `
+		SELECT `+machineColumns+` FROM machines WHERE backend = $1 AND removed IS NULL ORDER BY created, id`, backend)
+	return pgx.CollectRows(rows, scanMachine)
+}
+
+func (s *store) createdMachine(ctx context.Context, id string) (Machine, error) {
+	return s.oneMachine(ctx, `SELECT `+machineColumns+` FROM machines WHERE id = $1 AND removed IS NULL`, id)
+}
+
+// wantMachine also forgets the last error, so that the next one is of the new request.
+func (s *store) wantMachine(ctx context.Context, owner, id, wanted string) (Machine, error) {
+	return s.oneMachine(ctx, `
+		UPDATE machines SET wanted = $3, error = NULL
+		WHERE owner = $1 AND id = $2 AND removed IS NULL RETURNING `+machineColumns, owner, id, wanted)
+}
+
+// tokenForCreate gives a machine the token for its next create, unless it has joined.
+func (s *store) tokenForCreate(ctx context.Context, id, token string, works time.Duration) error {
+	_, err := s.oneMachine(ctx, `
+		UPDATE machines SET token_hash = $2, token_expires = now() + $3::interval
+		WHERE id = $1 AND state = 'creating' AND removed IS NULL RETURNING `+machineColumns, id, hash(token), works)
+	return err
+}
+
+// noteAction takes a machine from one state to the next, unless it has joined meanwhile.
+// A machine that joins after some tries keeps the last problem until then.
+func (s *store) noteAction(ctx context.Context, id, from, to, problem string) error {
+	_, err := s.db.Exec(ctx, `
+		UPDATE machines SET state = $3::text,
+			error = CASE WHEN $4::text <> '' THEN $4::text WHEN $3::text = 'joining' THEN error END
+		WHERE id = $1 AND state = $2 AND removed IS NULL`, id, from, to, problem)
+	return err
+}
+
+// noteListed takes over the state from the backend's list, or an empty one for a machine that is not in it.
+// A list says nothing about a create that has not worked. If a machine that has to join does not run, it needs another create.
+func (s *store) noteListed(ctx context.Context, id, state string) (Machine, error) {
+	return s.oneMachine(ctx, `
+		UPDATE machines SET
+			state = CASE
+				WHEN state = 'creating' THEN state
+				WHEN $2::text = '' THEN 'gone'
+				WHEN key_hash IS NOT NULL THEN $2::text
+				WHEN $2::text = 'running' THEN 'joining'
+				ELSE 'creating' END,
+			error = CASE WHEN key_hash IS NOT NULL AND $2::text = wanted THEN NULL ELSE error END
+		WHERE id = $1 AND removed IS NULL RETURNING `+machineColumns, id, state)
 }
 
 // renewToken gives a machine a new token in place of its last one. Its key works until a runner uses the token.
@@ -293,20 +371,35 @@ func (s *store) changeMachine(ctx context.Context, owner, id string, name *strin
 }
 
 // removeMachine also finds a machine that is removed already, as removeApp does.
+// It refuses one that the server has made and that may still exist, since nobody would find that again without its entry.
 // The mods that were linked there stay, as after unlinkMod.
 func (s *store) removeMachine(ctx context.Context, owner, id string) (Machine, error) {
-	return s.oneMachine(ctx, `
-		WITH unlinked AS (
-			UPDATE mods SET linked = false, error = NULL WHERE owner = $1 AND machine::text = $2)
-		UPDATE machines SET removed = coalesce(removed, now()), token_hash = NULL, token_expires = NULL
-		WHERE owner = $1 AND id::text = $2 RETURNING `+machineColumns, owner, id)
+	m, err := s.oneMachine(ctx, `
+		WITH ended AS (
+			UPDATE machines SET removed = coalesce(removed, now()), token_hash = NULL, token_expires = NULL
+			WHERE owner = $1 AND id::text = $2 AND (backend IS NULL OR state = 'gone' OR removed IS NOT NULL) RETURNING *
+		), unlinked AS (
+			UPDATE mods SET linked = false, error = NULL FROM ended WHERE mods.machine = ended.id)
+		SELECT `+machineColumns+` FROM ended AS machines`, owner, id)
+	if errors.Is(err, refusedNoMachine) {
+		if _, err := s.machine(ctx, owner, id); err != nil {
+			return Machine{}, err
+		}
+		err = refusedExists
+	}
+	return m, err
 }
 
 // takeToken uses up the token, and replaces the key of its machine.
 // The runner may be on another computer than the last one, and the person has not let that one reach the other machines.
+// Only the first runner of a machine that the server has made is where the person expects it.
 func (s *store) takeToken(ctx context.Context, token, key string, allowed []string) (Machine, error) {
 	m, err := s.oneMachine(ctx, `
-		UPDATE machines SET key_hash = $2, token_hash = NULL, token_expires = NULL, reaches_others = false FROM people
+		UPDATE machines SET key_hash = $2, token_hash = NULL, token_expires = NULL,
+			reaches_others = reaches_others AND backend IS NOT NULL AND key_hash IS NULL,
+			state = CASE WHEN state IN ('creating', 'joining') THEN 'running' ELSE state END,
+			error = CASE WHEN state IN ('creating', 'joining') THEN NULL ELSE error END
+		FROM people
 		WHERE token_hash = $1 AND token_expires > now() AND removed IS NULL
 			AND people.id = owner AND issuer = $3 AND sub = ANY($4)
 		RETURNING `+machineColumns, hash(token), hash(key), s.issuer, allowed)
