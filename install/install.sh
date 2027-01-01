@@ -69,7 +69,7 @@ If macOS says that it kept your terminal from changing apps, allow that in Syste
   settings="$HOME/Library/Application Support/Hyperspanner"
   mkdir -p "$settings"
   # An app that uses a server goes on with it.
-  if ! grep -qs '"server"' "$settings/settings.json"; then
+  if ! grep -qs '"server"[[:space:]]*:' "$settings/settings.json"; then
     printf '{"machine": "%s"}\n' "$machine" >"$settings/settings.json"
   fi
   open "$APP"

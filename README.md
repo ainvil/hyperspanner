@@ -39,7 +39,7 @@ The app can also reach the machine through a server of your own.
    The address starts with `https://`, except for a server on your own computer.
 3. Open the app, and sign in once in the browser.
 
-The app uses the first machine that was added on the server.
+The app uses the first machine that was added on the server, and stays with it until you quit the app.
 It cannot add one yet: [Run the server from the source](#run-the-server-from-the-source) says how a machine joins.
 If messages from the time with SSH were not sent yet, the app moves them aside and shows you the file.
 The command above still updates everything, and the app stays with the server.

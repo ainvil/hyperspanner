@@ -25,7 +25,7 @@ type Options = {
 };
 
 /**
- * The runner's records over a WebSocket of the server, which joins it to the first machine. A second one, the control
+ * The runner's records over a WebSocket of the server, which joins it to a machine. A second one, the control
  * connection, shows that the server speaks the app's version.
  *
  * The app's token opens all of the person's machines. It stays in here, in the file and in the headers of the requests:
@@ -34,8 +34,13 @@ type Options = {
 export class ServerLink implements Link {
   private options: Options;
   private events: LinkEvents;
-  /** Ends all connections and tries. Null while the app is not signed in. */
-  private connected: AbortController | null = null;
+  /** Ends the connections and the tries. Null while there are none. */
+  private connections: AbortController | null = null;
+  /**
+   * The ID of the machine that the app uses until it quits. Another one must not get the requests that wait for this
+   * one, nor the calls of its mods, whose code stays in the window.
+   */
+  private machine: string | undefined;
   private toRunner: ((data: string) => void) | null = null;
   private signingIn: SignIn | null = null;
 
@@ -51,8 +56,8 @@ export class ServerLink implements Link {
   }
 
   stop(): void {
-    this.connected?.abort();
-    this.connected = null;
+    this.connections?.abort();
+    this.connections = null;
     this.signingIn?.stop();
     this.signingIn = null;
   }
@@ -65,7 +70,7 @@ export class ServerLink implements Link {
 
   /** Opens the server's login page in the browser, and waits for the code that comes back from there. */
   async signIn(): Promise<void> {
-    if (this.connected) return;
+    if (this.connections) return;
     this.stop();
     const { server, name, openBrowser } = this.options;
     const signIn = new SignIn(server, {
@@ -114,9 +119,9 @@ export class ServerLink implements Link {
   // ---------------------------------------------------------------- the connections
 
   private connect(token: string): void {
-    const connected = new AbortController();
-    this.connected = connected;
-    const { signal } = connected;
+    const connections = new AbortController();
+    this.connections = connections;
+    const { signal } = connections;
     this.events.down({ state: "connecting", error: null });
     let reaching = false;
     const control = (works: () => void) =>
@@ -143,16 +148,19 @@ export class ServerLink implements Link {
     });
   }
 
-  /** Asks for the machines each time, since the person may have added or removed one. */
+  /** Asks for the machines each time, since the person may have added the first one. */
   private async reachMachine(token: string, signal: AbortSignal, works: () => void): Promise<never> {
     const list = await ask(this.address("http", "/api/machines"), { headers: bearer(token), signal });
-    const machine = (list as { machines?: { id: string }[] } | null)?.machines?.[0];
-    if (!machine) throw new Error("The server has no machine yet.");
+    const machines = (list as { machines?: { id: string }[] } | null)?.machines ?? [];
+    this.machine ??= machines[0]?.id;
+    if (!this.machine) throw new Error("The server has no machine yet.");
+    if (!machines.some((m) => m.id === this.machine))
+      throw new Error("The machine was removed on the server. To use another one, quit the app and open it again.");
     const framer = recordFramer((rec) => {
       works();
       if (!signal.aborted) this.events.record(rec); // one message can hold several, and the first can end the link
     });
-    const address = this.address("ws", `/api/machines/${encodeURIComponent(machine.id)}/connect`);
+    const address = this.address("ws", `/api/machines/${encodeURIComponent(this.machine)}/connect`);
     return holdOpen(address, token, signal, {
       open: (send) => {
         this.toRunner = send;

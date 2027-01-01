@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -66,10 +66,14 @@ test("installs an app that opens, and replaces it while it runs", async () => {
   const settings = join(homedir(), "Library/Application Support/Hyperspanner/settings.json");
   assert.deepEqual(JSON.parse(readFileSync(settings, "utf8")), { machine: "devbox" });
 
+  const server = '{"server": "http://127.0.0.1:9"}';
+  writeFileSync(settings, server);
   install();
   assert.notEqual(await opened(), first);
+  assert.equal(readFileSync(settings, "utf8"), server);
   execFileSync("pkill", ["-f", `^${PROGRAM}`]);
   while (running()) await wait(100);
+  writeFileSync(settings, '{"machine": "devbox"}');
 });
 
 test("the installed app reaches the runner through ssh", async () => {

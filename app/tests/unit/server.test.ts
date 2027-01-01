@@ -24,8 +24,8 @@ let opened: URL | null;
 class FakeServer {
   version = 1;
   machines = [{ id: "m1" }, { id: "m2" }];
-  /** An answer to all requests and WebSockets, in place of the usual one. */
-  refusal: { status: number; body: string; headers?: Record<string, string> } | null = null;
+  /** An answer to all requests and WebSockets, or to those at one path, in place of the usual one. */
+  refusal: { status: number; body: string; headers?: Record<string, string>; only?: string } | null = null;
   requests: { url: string; token: string | undefined }[] = [];
   /** The app's open connections to a machine. */
   toApp: WebSocket[] = [];
@@ -37,7 +37,8 @@ class FakeServer {
     this.http = createServer(async (req, res) => {
       this.note(req);
       const answer = (status: number, body: object) => res.writeHead(status).end(JSON.stringify(body));
-      if (this.refusal) res.writeHead(this.refusal.status, this.refusal.headers).end(this.refusal.body);
+      const refusal = this.refusalOf(req);
+      if (refusal) res.writeHead(refusal.status, refusal.headers).end(refusal.body);
       else if (req.url === "/api/machines") answer(200, { machines: this.machines });
       else if (req.url === "/login/token") {
         const { code, code_verifier } = JSON.parse(await text(req));
@@ -51,9 +52,12 @@ class FakeServer {
     const sockets = new WebSocketServer({ noServer: true });
     this.http.on("upgrade", (req, socket, head) => {
       this.note(req);
-      if (this.refusal) {
-        const { status, body } = this.refusal;
-        socket.end(`HTTP/1.1 ${status} No\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+      const refusal = this.refusalOf(req);
+      if (refusal) {
+        const { status, body, headers } = refusal;
+        const length = headers?.["X-Endless"] ? 1e9 : Buffer.byteLength(body);
+        const lines = Object.entries({ ...headers, "Content-Length": length });
+        socket.write(`HTTP/1.1 ${status} No\r\n${lines.map((h) => `${h.join(": ")}\r\n`).join("")}\r\n${body}`);
         return;
       }
       sockets.handleUpgrade(req, socket, head, (ws) => {
@@ -65,6 +69,8 @@ class FakeServer {
       });
     });
   }
+
+  private refusalOf = (req: IncomingMessage) => (this.refusal?.only ?? req.url) === req.url && this.refusal;
 
   private note(req: IncomingMessage): void {
     this.requests.push({ url: req.url ?? "", token: req.headers.authorization });
@@ -176,10 +182,10 @@ test("the token goes only to the server that gave it out", async () => {
   expect(fake.requests).toEqual([]);
 });
 
-test("the token does not follow a redirect", async () => {
+test.each(["/api/app/control", "/api/machines"])("the token does not follow a redirect of %s", async (path) => {
   const other = new FakeServer();
-  const location = await other.listen();
-  fake.refusal = { status: 307, body: "", headers: { Location: `${location}/api/machines` } };
+  const location = (await other.listen()) + path;
+  fake.refusal = { status: 307, body: "", headers: { Location: location }, only: path };
   save(address);
   open(address);
   await vi.waitFor(() => expect(lastEvent()).toEqual(down({ error: expect.stringContaining("status 307") })));
@@ -216,11 +222,29 @@ test("the app goes to the first machine, and looks again until there is one", as
   fake.machines = machines;
   await vi.waitFor(() => expect(fake.toApp).toHaveLength(1), 3000);
   expect(fake.requests.at(-1)).toEqual({ url: "/api/machines/m1/connect", token: `Bearer ${TOKEN}` });
-  // The person removes the machine.
-  fake.machines = machines.slice(1);
+});
+
+test("after its machine was removed, the app does not go on with another one until it opens again", async () => {
+  save(address);
+  open(address);
+  await vi.waitFor(() => expect(fake.toApp).toHaveLength(1));
+  fake.machines = fake.machines.slice(1);
   fake.toApp[0]?.close(4004);
-  await vi.waitFor(() => expect(fake.toApp).toHaveLength(2), 3000);
+  await vi.waitFor(() => expect(lastEvent()).toEqual(down({ error: expect.stringContaining("was removed") })), 3000);
+  expect(fake.toApp).toHaveLength(1);
+  link.stop();
+  open(address);
+  await vi.waitFor(() => expect(fake.toApp).toHaveLength(2));
   expect(fake.requests.at(-1)?.url).toBe("/api/machines/m2/connect");
+});
+
+test("a refusal that does not end does not hold up the next try", async () => {
+  fake.refusal = { status: 503, body: "x".repeat(5000), headers: { "X-Endless": "1" }, only: "/api/app/control" };
+  save(address);
+  open(address);
+  await vi.waitFor(() => expect(lastEvent()).toEqual(down({ error: expect.stringContaining("status 503") })));
+  fake.refusal = null;
+  await vi.waitFor(() => expect(fake.toApp).toHaveLength(1), 3000);
 });
 
 test("a server of another version is not used", async () => {

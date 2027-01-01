@@ -146,7 +146,7 @@ So a side that reads slowly stays connected.
 
 After any end but 4001 and 4004, the app and the runner connect again.
 After 4001, the app asks the server once more, since the refusal has the text for the person.
-After 4004, it looks for another machine.
+After 4004, it uses another machine only once the person has opened it again.
 The server ends a connection within half a second.
 A side that has not read everything by then does not get the code.
 

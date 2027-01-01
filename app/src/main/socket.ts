@@ -1,8 +1,7 @@
-// The requests and WebSockets of the app to the server (server/docs/protocol.md). Each carries the app's token in its
-// header, goes to the server's own address only, and follows no redirect.
+// The requests and WebSockets of the app to the server (server/docs/protocol.md). None follows a redirect, which could
+// take the app's token or the code of a sign-in to another address.
 
 import type { IncomingMessage } from "node:http";
-import { text } from "node:stream/consumers";
 import WebSocket from "ws";
 
 /** A side sends a ping this often, and gives up after hearing nothing at all for `SILENCE_MS`. */
@@ -11,6 +10,9 @@ const SILENCE_MS = 15_000;
 
 /** The server itself answers after ten seconds if the machine's runner does not. */
 const ANSWER_MS = 15_000;
+
+/** More than a refusal of the server has. */
+const MAX_REFUSAL = 4096;
 
 /** An answer of the server that is not the one asked for. */
 export class Refused extends Error {
@@ -25,7 +27,7 @@ export class Refused extends Error {
 function refusal(status: number | undefined, body: string): Error {
   try {
     const { code, error } = JSON.parse(body);
-    if (typeof code === "string" && typeof error === "string") return new Refused(code, error);
+    if (typeof code === "string" && typeof error === "string") return new Refused(code, error.slice(0, 500));
   } catch {
     // not the server's own answer
   }
@@ -68,7 +70,12 @@ type Events = {
 /** Holds a WebSocket open until `signal` ends it. The promise never resolves, and its error says why the connection ended. */
 export function holdOpen(address: string, token: string, signal: AbortSignal, events: Events): Promise<never> {
   signal.throwIfAborted(); // while the caller waited for something else
-  const ws = new WebSocket(address, { headers: bearer(token), handshakeTimeout: ANSWER_MS, perMessageDeflate: false });
+  const ws = new WebSocket(address, {
+    headers: bearer(token),
+    followRedirects: false,
+    handshakeTimeout: ANSWER_MS,
+    perMessageDeflate: false,
+  });
   let ping: NodeJS.Timeout | undefined;
   let silence: NodeJS.Timeout | undefined;
   let stop = () => {};
@@ -78,7 +85,15 @@ export function holdOpen(address: string, token: string, signal: AbortSignal, ev
     ws.on("error", reject);
     ws.on("close", (code) => reject(new Error(`The connection ended (${code}).`)));
     ws.on("unexpected-response", (_request, res: IncomingMessage) => {
-      text(res).then((body) => reject(refusal(res.statusCode, body)), reject);
+      // `handshakeTimeout` has ended with the headers.
+      silence = setTimeout(() => reject(new Error("The server does not answer.")), ANSWER_MS);
+      let body = "";
+      const done = () => reject(refusal(res.statusCode, body));
+      res.setEncoding("utf8").on("end", done).on("error", reject);
+      res.on("data", (piece) => {
+        body += piece;
+        if (body.length > MAX_REFUSAL) done();
+      });
     });
     ws.on("open", () => {
       ping = setInterval(() => ws.ping(), PING_MS);

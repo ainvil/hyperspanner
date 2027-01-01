@@ -33,7 +33,8 @@ export function App() {
           the protocol, and this app speaks version {connection.app}.{" "}
           {connection.part === "runner"
             ? "Run this in a terminal to install the newest version of both."
-            : "Update the server if its version is the lower one. Otherwise, run this in a terminal to install the newest app."}
+            : "If the server's version is the lower one, update the server, then quit the app and open it again. Otherwise, run this in a terminal to install the newest app."}
+          {connection.install.includes("<machine>") && " Put the machine's name for ssh in place of <machine>."}
         </p>
         <pre>{connection.install}</pre>
       </Setup>
