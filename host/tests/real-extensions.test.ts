@@ -7,21 +7,12 @@
 // PI_SUBAGENTS and PI_PROCESSES name. The tests start pi as real-pi.ts describes.
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { idle, sleep } from "./harness.ts";
-import { piMissing, start } from "./real-pi.ts";
+import { PROCESSES, packageMissing, piMissing, SUBAGENTS, start } from "./real-pi.ts";
 
-const globalRoot = () => spawnSync("npm", ["root", "--global"], { encoding: "utf8" }).stdout?.trim() ?? "";
-const SUBAGENTS = process.env.PI_SUBAGENTS ?? join(globalRoot(), "@tintinweb", "pi-subagents");
-const PROCESSES = process.env.PI_PROCESSES ?? join(globalRoot(), "@aliou", "pi-processes");
-
-// A machine without pi or without one of the packages skips these tests. In CI, they fail then.
-const missing = [SUBAGENTS, PROCESSES].find((dir) => !existsSync(join(dir, "package.json")));
 const opts = {
-  skip: piMissing() || (!process.env.CI && missing ? `no package at ${missing}` : false),
+  skip: piMissing() || packageMissing,
   timeout: 120_000,
 };
 

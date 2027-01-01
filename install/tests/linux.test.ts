@@ -169,6 +169,14 @@ class Machine {
     }
   }
 
+  /** From now on, a runner that starts waits for `release`. So an update takes as long as the test needs. */
+  holdRunner(): { release(): void } {
+    const service = "~/.config/systemd/user/hyperspanner.service.d";
+    const waits = "[Service]\nExecStartPre=/bin/sh -c 'while [ -e %h/hold ]; do sleep 0.1; done'\n";
+    this.must(`touch ~/hold && mkdir -p ${service} && cat >${service}/hold.conf`, waits);
+    return { release: () => this.must("rm ~/hold") };
+  }
+
   /** What the person does with "Try again". */
   async updateAgain(): Promise<void> {
     await this.server.ask(this.token, "POST", `/api/machines/${(await this.shown()).id}/update`);
@@ -382,15 +390,19 @@ test("a machine from phase 1 keeps its sessions, also while one works, and so do
   const { machines, stop } = machine.machines((event) => events.push(event));
   const session = appSessionId((await machine.shown()).id, "one");
   for (const version of ["v3", "v2"]) {
+    // The app learns of the update only if it tries to connect while the runner is away.
+    const held = version === "v3" ? machine.holdRunner() : null;
     await machine.updateServer(version);
     await machine.shows(`it updates itself to ${version}`, 15, (m) => m.update?.version === version);
-    if (version === "v3") {
+    if (held) {
       // A message that the person sends meanwhile arrives once.
       const updating = () =>
         events.some((e) => e.type === "machines" && e.machines[0]?.connection.state === "updating");
       for (const end = Date.now() + 15_000; !updating(); await wait(10))
         assert.ok(Date.now() < end, "the app does not show the update");
+      await machine.shows("the old runner has stopped", 15, (m) => !m.connected);
       machines.send(session, { text: "second", followUp: true });
+      held.release();
     }
     await machine.shows(`it runs ${version}`, 20, (m) => m.connected && m.update === null);
     app = machine.app();

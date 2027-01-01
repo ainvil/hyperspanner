@@ -394,6 +394,28 @@ The host refuses a `fromSession` without a name or a session.
   The host does not write down the ID of a message that it refuses for this, so the sender can send it again later with the same ID.
   Messages that wait in the queue already still run.
 
+### Worktrees
+
+With `--runner`, the agent can get a [Git worktree](../../runner/docs/protocol.md#worktrees) from the tool `create_worktree`.
+Pi then goes on without a restart, and the extension `host/extension/hyperspanner-worktrees.ts` does the following.
+It reads the runner's file `<state folder>/sessions/<chat>.json` when Pi starts, and again before and after each tool call.
+
+- **Variables:** it sets the `variables` in Pi's own environment.
+  So they reach the commands of Pi, of its subagents and of its background processes.
+- **Folder:** Pi's shell commands start in the newest worktree that is there, and in the chat's folder if there is none.
+  Pi's other tools, its subagents and its background processes stay in the chat's folder.
+  If another extension has a tool `bash` of its own, that one stays as it is.
+- **Guard:** it refuses `edit` and `write` for a file in the main checkout of a repo, if Git tracks the file or would track it.
+  The answer names the tool `create_worktree`, or the session's worktree of that repo.
+  The guard does not refuse a file that Git ignores, one in a repo without a commit, and one in the session's folder `.sessions/<session>/`.
+- **Check after each run:** Pi's shell commands and its subagents get past the guard.
+  So the extension compares each main checkout with how it was before the run, and a `notice` with the source `notify` names the files that changed.
+  Another program can have changed them too, or the person, if they did so between two runs while a background subagent worked.
+  If Git does not answer, the notice says that the check failed.
+  The extension looks at the main checkout of the chat's folder, at those of the session's worktrees, and at those in which the guard has refused an edit.
+- **Without the guard:** the person can turn it off [in a file](../../runner/docs/scripts.md#work-without-worktrees), or for one session with the runner's operation `set_guard`.
+  There is no check then either.
+
 ### Text for the composer
 
 Several clients can show one chat, and each has a composer of its own.

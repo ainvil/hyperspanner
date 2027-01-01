@@ -2,25 +2,12 @@
 // an agent's bash or another terminal changes it, with and without a run.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { ChatClient } from "../src/client.ts";
-import { Host, idle, sleep, startHost, tempDir } from "./harness.ts";
+import { git, Host, idle, sleep, startHost, tempDir } from "./harness.ts";
 
-const ID = [
-  "-c",
-  "user.name=Test",
-  "-c",
-  "user.email=test@example.com",
-  "-c",
-  "commit.gpgsign=false",
-  "-c",
-  "init.defaultBranch=main",
-];
-const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", [...ID, ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const tmp = () => realpathSync(tempDir("pich-git-"));
 
 function repo(dir: string): string {

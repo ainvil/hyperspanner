@@ -343,10 +343,10 @@ func TestReportsForAClosedSession(t *testing.T) {
 	s := newReportService(t)
 	a := s.connect()
 	a.start("a", "b", "c")
+	a.must("close", "a") // before the messages, since a report could be faster than the close
 	a.tell("a", "b", "m1", "work")
 	a.tell("a", "c", "m2", "ask")
 	a.tell("a", "b", "m3", "work")
-	a.must("close", "a")
 	s.eventually("both runs of b have ended", func() bool { return s.phase("b") == "idle" })
 	s.eventually("c has asked", func() bool { h, _ := s.readHost("c"); return h.Asks })
 	a.must("close", "c")
@@ -503,6 +503,13 @@ func TestSendMessageErrors(t *testing.T) {
 	a.must("close", "b")
 	path := s.hostFilePath("c")
 	s.eventually("c is idle", func() bool { return s.phase("c") == "idle" })
+	// The host would write the file again once it learns pi's version, so it stands still meanwhile.
+	c, _ := s.readHost("c")
+	syscall.Kill(c.Pid, syscall.SIGSTOP)
+	s.eventually("the host of c stands still", func() bool {
+		stat, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", c.Pid))
+		return strings.Contains(string(stat), ") T ")
+	})
 	b, _ := os.ReadFile(path)
 	write(t, path, strings.Replace(string(b), `"runsWithoutPerson"`, `"old"`, 1))
 	for _, test := range []struct{ from, to, text, want string }{
@@ -516,6 +523,7 @@ func TestSendMessageErrors(t *testing.T) {
 			t.Errorf("from %s to %s: %q, want %q", test.from, test.to, err, test.want)
 		}
 	}
+	syscall.Kill(c.Pid, syscall.SIGCONT)
 	s.settled()
 
 	// A wait that cannot be written down: writeFile cannot replace a folder.

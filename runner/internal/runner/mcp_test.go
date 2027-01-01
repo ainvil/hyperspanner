@@ -25,19 +25,25 @@ import (
 type agent struct {
 	s       *service
 	session *mcp.ClientSession
+	// progress gets the text of each progress notification, if it is set.
+	progress func(string)
 }
 
 func (s *service) agent(session, stateDir string) *agent {
 	s.t.Helper()
 	cmd := exec.Command(program, "mcp", "--session", session, "--state-dir", stateDir)
 	cmd.Stderr = os.Stderr
-	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	a := &agent{s: s}
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, &mcp.ClientOptions{
+		ProgressNotificationHandler: func(_ context.Context, r *mcp.ProgressNotificationClientRequest) { a.progress(r.Params.Message) },
+	})
 	cs, err := client.Connect(s.t.Context(), &mcp.CommandTransport{Command: cmd}, nil)
 	if err != nil {
 		s.t.Fatal(err)
 	}
 	s.t.Cleanup(func() { cs.Close() })
-	return &agent{s, cs}
+	a.session = cs
+	return a
 }
 
 type args = map[string]any
@@ -47,7 +53,11 @@ func (a *agent) call(tool string, in args) (string, bool) {
 	a.s.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	res, err := a.session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: in})
+	params := &mcp.CallToolParams{Name: tool, Arguments: in}
+	if a.progress != nil {
+		params.SetProgressToken("token")
+	}
+	res, err := a.session.CallTool(ctx, params)
 	if err != nil {
 		a.s.t.Fatalf("%s: %v", tool, err)
 	}
@@ -106,7 +116,7 @@ func TestTools(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	if want := []string{"close_session", "list_machines", "list_sessions", "read_session", "send_message", "start_session", "stop_run"}; !slices.Equal(names, want) {
+	if want := []string{"close_session", "create_worktree", "list_machines", "list_sessions", "read_session", "send_message", "start_session", "stop_run"}; !slices.Equal(names, want) {
 		t.Errorf("the tools are %q", names)
 	}
 	slices.Sort(readOnly)
@@ -168,7 +178,7 @@ func TestTools(t *testing.T) {
 	me.refused("not in the list", "read_session", args{"session": "none"})
 
 	me.must("close_session", args{"session": id})
-	if e := a.list()[id]; e.ID != id || e.Open {
+	if e := a.listNow()[id]; e.ID != id || e.Open {
 		t.Errorf("after close_session: %+v", e)
 	}
 	me.refused("this session is closed", "read_session", args{"session": id})
@@ -297,13 +307,13 @@ func repeatCalls(t *testing.T, answered bool) {
 	me := s.agent("me", c.stateDir)
 	for _, op := range []string{"start", "attach", "set_model", "set_name", "send_message"} {
 		message := "do " + op
-		before := len(a.list())
+		before := len(a.listNow())
 		in := args{"folder": folder, "message": message, "title": "T", "model": "local/tiny"}
 		c.op.Store(op)
 		me.refused("nothing is done twice", "start_session", in)
 		id := me.start(in)
 		s.reported("me", id, "has finished")
-		if n := len(a.list()) - before; n != 1 {
+		if n := len(a.listNow()) - before; n != 1 {
 			t.Errorf("a start that was cut off at %s made %d sessions", op, n)
 		}
 		if n := s.messages(id, message); n != 1 {
@@ -456,8 +466,41 @@ func TestTranscript(t *testing.T) {
 	}
 }
 
-// The real pi gets the tools from the host's extension, and the scripted model of the host's tests calls them.
-func TestToolsWithRealPi(t *testing.T) {
+func TestCreateWorktreeTool(t *testing.T) {
+	s := newService(t)
+	repo := s.repo("projects/x")
+	s.connect().must("start", "me", repo)
+	me := s.agent("me", s.StateDir)
+
+	s.script(s.home, `echo "no compiler" >&2; exit 3`)
+	in := args{"repo": repo, "branch": "b1"}
+	me.refused("no compiler", "create_worktree", in)
+	me.refused("not a git repository", "create_worktree", args{"repo": s.home, "branch": "b1"})
+
+	// It says that it still works, so that the client does not give up.
+	s.script(s.home, "sleep 7")
+	texts := make(chan string, 10)
+	me.progress = func(text string) { texts <- text }
+	var answer struct{ Path, Note string }
+	if err := json.Unmarshal([]byte(me.must("create_worktree", in)), &answer); err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(s.home, "projects/.sessions/me/worktrees/x"); answer.Path != want || !strings.Contains(answer.Note, repo) {
+		t.Errorf("the answer is %+v, and the worktree is %s", answer, want)
+	}
+	select {
+	case text := <-texts:
+		if !strings.Contains(text, "still work") {
+			t.Errorf("the progress is %q", text)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the client got no progress")
+	}
+}
+
+// realPi starts a runner whose hosts run the real pi with the scripted model of the host's tests.
+func realPi(t *testing.T) *service {
+	t.Helper()
 	pi := os.Getenv("PI_BIN")
 	if pi == "" {
 		if os.Getenv("CI") != "" {
@@ -477,6 +520,81 @@ func TestToolsWithRealPi(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.start()
+	return s
+}
+
+// The agent gets a worktree, and goes on in it.
+// The host's tests check the rest of what its extension does (host/tests/worktrees.test.ts).
+func TestWorktreeWithRealPi(t *testing.T) {
+	s := realPi(t)
+	repo := s.repo("projects/x")
+	s.script(s.home, `echo "LIB=$HYPERSPANNER_SESSION_DIR/library" >"$HYPERSPANNER_ENV_FILE"`)
+	a := s.connect()
+	a.must("start", "me", repo)
+	a.attach("me")
+	out := filepath.Join(s.home, "out")
+	const show = `echo "$PWD $LIB" >"$HOME/out"`
+	step := func(tool string, in args) string {
+		b, _ := json.Marshal(in)
+		return tool + " " + string(b)
+	}
+	shows := func(what, want string) {
+		t.Helper()
+		s.eventually(what, func() bool {
+			b, _ := os.ReadFile(out)
+			return string(b) == want+"\n" && s.phase("me") == "idle"
+		})
+	}
+	a.prompt("me", step("bash", args{"command": show}))
+	shows("the command runs in the main checkout", repo+" ")
+
+	tree := filepath.Join(s.home, "projects/.sessions/me/worktrees/x")
+	library := read(t, filepath.Join(s.home, ".hyperspanner/setup"))
+	s.script(s.home, `echo "no compiler" >&2; exit 3`)
+	a.prompt("me", step("mcp__hyperspanner__create_worktree", args{"repo": repo, "branch": "b1"}))
+	s.eventually("the agent has the output of the script", func() bool {
+		h, _ := s.readHost("me")
+		for line := range strings.Lines(read(t, *h.SessionFile)) {
+			if strings.Contains(line, `"toolResult"`) && strings.Contains(line, "no compiler") {
+				return s.phase("me") == "idle"
+			}
+		}
+		return false
+	})
+	write(t, filepath.Join(s.home, ".hyperspanner/setup"), library)
+	a.prompt("me", strings.Join([]string{
+		step("write", args{"path": "file", "content": "refused"}),
+		step("mcp__hyperspanner__create_worktree", args{"repo": repo, "branch": "b1"}),
+		step("write", args{"path": filepath.Join(tree, "file"), "content": "changed"}),
+		step("bash", args{"command": show}),
+	}, "\nthen {}\n"))
+	want := tree + " " + filepath.Join(s.home, "projects/.sessions/me/library")
+	shows("the command runs in the worktree, with the variable", want)
+	if read(t, filepath.Join(repo, "file")) != "first" || read(t, filepath.Join(tree, "file")) != "changed" {
+		t.Error("the agent changed the main checkout, or not its worktree")
+	}
+
+	os.Remove(out)
+	a.must("close", "me")
+	a.must("open", "me")
+	a.attach("me")
+	a.prompt("me", step("bash", args{"command": show}))
+	shows("a new host keeps both", want)
+
+	// The app turns the guard off.
+	a.must("close", "me")
+	if _, err := a.request(args{"op": "set_guard", "session": "me", "on": false}); err != "" {
+		t.Fatal(err)
+	}
+	a.must("open", "me")
+	a.attach("me")
+	a.prompt("me", step("write", args{"path": "file", "content": "allowed"}))
+	s.eventually("the agent changes the main checkout", func() bool { return read(t, filepath.Join(repo, "file")) == "allowed" })
+}
+
+// The real pi gets the tools from the host's extension, and the scripted model of the host's tests calls them.
+func TestToolsWithRealPi(t *testing.T) {
+	s := realPi(t)
 	a := s.connect()
 	a.start("me")
 	a.attach("me")
