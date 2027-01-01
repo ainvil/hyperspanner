@@ -59,6 +59,7 @@ func (s *server) addMachine(w http.ResponseWriter, r *http.Request, app App) {
 		fail(w, err)
 		return
 	}
+	s.changes.tell(app.owner)
 	slog.Info("machine added", "machine", m.ID, "name", m.Name, "by", app.ID)
 	answer(w, http.StatusOK, map[string]any{"machine": m, "token": token})
 }
@@ -87,6 +88,7 @@ func (s *server) renameMachine(w http.ResponseWriter, r *http.Request, app App) 
 		fail(w, err)
 		return
 	}
+	s.changes.tell(app.owner)
 	s.runners.describe(&m)
 	slog.Info("machine renamed", "machine", m.ID, "name", m.Name, "by", app.ID)
 	answer(w, http.StatusOK, map[string]any{"machine": m})
@@ -113,7 +115,7 @@ func (s *server) removeMachine(w http.ResponseWriter, r *http.Request, app App) 
 		return
 	}
 	s.conns.end(m.ID, closeRemoved)
-	s.changes.tell(app.owner) // its mods stay, and their links have ended
+	s.changes.tell(app.owner) // also of its mods, which stay, and whose links have ended
 	slog.Info("machine removed", "machine", m.ID, "name", m.Name, "by", app.ID)
 	w.WriteHeader(http.StatusNoContent)
 }

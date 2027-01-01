@@ -297,7 +297,7 @@ With 1001, the reason is `updating` if the runner restarts since it [updates its
 
 After any end but 4001 and 4004, the app and the runner connect again.
 After 4001, the app asks the server once more, since the refusal has the text for the person.
-After 4004, it uses another machine only once the person has opened it again.
+After 4004, the app tries again until the list of machines comes without this one.
 The server ends a connection within half a second.
 A side that has not read everything by then does not get the code.
 
@@ -318,11 +318,15 @@ The server sends the first record:
 - The `version` is the server's build.
   If the app is of another one, it shows the command that installs the server's.
 
-Then it sends the list of the person's [mods](#mods), now and after each change:
+Then it sends the lists of the person's [machines](#machines) and [mods](#mods), now and after each change:
 
 ```jsonc
+{ "t": "machines", "machines": [{ "id": "…", "name": "devbox" }, …] } // in the order in which they were added
 { "t": "mods", "mods": [Mod, …] }
 ```
+
+The app opens a [connection to the runner](#connection-from-an-app-to-a-runner) of each machine in the list, and ends the one to a machine that is not in it any more.
+The list does not say whether a machine is connected, which `GET /api/machines` does.
 
 An app does not send any records yet.
 

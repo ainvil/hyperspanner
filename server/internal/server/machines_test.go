@@ -357,6 +357,39 @@ func TestMachinesOfAPerson(t *testing.T) {
 	equal(t, refusedWith(err), "no_machine")
 }
 
+func TestAppFollowsTheMachines(t *testing.T) {
+	s := newServer(t, "ada,alan")
+	ada, alan := s.signIn("ada", "Mac"), s.signIn("alan", "Alan's Mac")
+	box := ada.addMachine("box")
+	conn, other := ada.welcomed(websocket.DialOptions{}), alan.welcomed(websocket.DialOptions{})
+	next := func(conn *websocket.Conn) string {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, record, err := conn.Read(ctx)
+		check(t, err)
+		_, _, err = conn.Read(ctx) // the mods
+		check(t, err)
+		return string(record)
+	}
+	named := func(machines ...string) string {
+		return `{"machines":[` + strings.Join(machines, ",") + `],"t":"machines"}`
+	}
+	first := `{"id":"` + box.id + `","name":"box"}`
+	equal(t, next(conn), named(first))
+	second := ada.addMachine("second")
+	equal(t, next(conn), named(first, `{"id":"`+second.id+`","name":"second"}`))
+	equal(t, ada.call("PATCH", "/api/machines/"+second.id, `{"name":"new"}`).StatusCode, http.StatusOK)
+	equal(t, next(conn), named(first, `{"id":"`+second.id+`","name":"new"}`))
+	equal(t, ada.call("DELETE", "/api/machines/"+box.id).StatusCode, http.StatusNoContent)
+	equal(t, next(conn), named(`{"id":"`+second.id+`","name":"new"}`))
+
+	// Another person hears only of their own.
+	equal(t, next(other), named())
+	own := alan.addMachine("own")
+	equal(t, next(other), named(`{"id":"`+own.id+`","name":"own"}`))
+}
+
 func TestJoinedConnection(t *testing.T) {
 	s := newServer(t, "ada")
 	app := s.signIn("ada", "Ada's Mac")
