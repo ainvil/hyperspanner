@@ -72,6 +72,7 @@ The panel opens once the app has built the mod, before the app's own panel “Ma
 
 A mod runs in the app's window.
 It cannot reach the network or read files, so it has pi do that.
+The functions `alert`, `confirm` and `prompt` of the browser do nothing, since a dialog of the system is for the app's own questions.
 
 ## What a mod can add
 

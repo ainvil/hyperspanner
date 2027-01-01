@@ -20,7 +20,11 @@ function openWindow(): void {
     height: 800,
     minWidth: 640,
     minHeight: 400,
-    webPreferences: { preload: join(import.meta.dirname, "../preload/index.cjs"), sandbox: true },
+    webPreferences: {
+      preload: join(import.meta.dirname, "../preload/index.cjs"),
+      sandbox: true,
+      disableDialogs: true, // a mod's `confirm()` would look like one of the questions that the app asks
+    },
   });
   window.on("closed", () => {
     window = null;

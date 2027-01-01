@@ -176,3 +176,23 @@ test("after a no, nothing changes, also when a mod made the call", async ({ mach
   expect(await state()).toEqual(before);
   expect(m.key()).toBe(key);
 });
+
+test("a mod cannot open a dialog of the system itself", async ({ machine }) => {
+  const m = machine(ECHO);
+  const page = await m.open();
+  // Otherwise Playwright would answer. Electron opens these dialogs with the function that stand-ins.cjs replaces.
+  page.on("dialog", () => {});
+  m.writeMod("ask", {
+    "mod.json": '{ "name": "Ask", "api": 1, "entry": "index.tsx" }',
+    "index.tsx": `import { useState } from "react";
+function Ask() {
+  const [answer, setAnswer] = useState("nothing");
+  const ask = () => { alert("Look"); setAnswer(String(confirm("Add the machine?"))); };
+  return <button onClick={ask}>Got {answer}</button>;
+}
+export default (app) => app.addPanel({ id: "ask", title: "Ask", Panel: Ask });`,
+  });
+  await page.getByRole("tabpanel").getByRole("button").click();
+  await expect(page.getByRole("tabpanel")).toHaveText("Got false");
+  expect(m.questions()).toEqual([]);
+});
