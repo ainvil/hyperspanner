@@ -103,7 +103,7 @@ export function Composer({ session }: { session: Session }) {
       return true;
     }
     if (e.key === "ArrowUp" && isEmpty(draft)) {
-      const last = queueRows(state?.queue).findLast((row) => row.removable);
+      const last = queueRows(state?.queue).findLast((row) => row.editable);
       if (last?.id) takeBack(id, last.id, "queue_edit");
       return !!last;
     }

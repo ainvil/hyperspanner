@@ -106,6 +106,7 @@ type ChatState = {
   conflict: { chat: string | null; terminal: string | null; pid: number } | null; // see One chat per session
   git: { name: string; detached: boolean } | null; // the branch of the folder, or the short commit; null outside a repo
   historyPending: boolean; // Pi is starting on a session whose history is not in the timeline yet
+  refusesSessions: boolean; // the limit of runs is reached: see Messages of other sessions
 };
 
 type Span = { text: string; fg?: string; bg?: string; bold?: true; dim?: true; italic?: true; underline?: true };
@@ -205,10 +206,18 @@ type ToolDetail =
   | { type: "edit"; path: string; diff: string | null } // a unified diff
   | { type: "write"; path: string; bytes?: number; content?: string } // bytes: the whole file's size; content: its start
   | { type: "search"; tool: string; query?: string; path?: string } // grep, find, ls
-  | { type: "generic"; server?: string; tool: string } // MCP tools and all others
+  | {
+      type: "generic"; // MCP tools and all others
+      server?: string;
+      tool: string;
+      session?: { machine: string; session: string }; // see Calls about sessions
+    }
   | { type: "question"; question: string; answer: string | null }; // a finished ask_user; null: the person skipped it
 ```
 
+- **Calls about sessions:** a call of the MCP server `hyperspanner` has the session that it names in `detail.session`, as a pair like [`fromSession`](#messages-of-other-sessions).
+  The host takes it from `session` and `machine` in the call's arguments.
+  For `start_session`, it takes the new session from the result, whose text is a JSON object with the same fields.
 - **Drawing:** the host does not draw code, diffs or diagrams.
   The app does that from `text`, `output` and `diff`.
 - **Colours:** the `output` of a `bash` tool keeps its colour codes (SGR escape sequences) and no other escape sequences.
@@ -355,7 +364,7 @@ The host refuses a `fromSession` without a name or a session.
 - **The text box:** such a message never goes back to a composer.
   If Pi does not take it, it is `lost`, and `queue_edit` refuses it.
 - **Limit:** after 100 runs in a row without a message of the person, the host refuses these messages until the person writes.
-  The registry has the count as `runsWithoutPerson`.
+  The registry has the count as `runsWithoutPerson`, and `state.refusesSessions` is true meanwhile.
   The host does not write down the ID of a message that it refuses for this, so the sender can send it again later with the same ID.
   Messages that wait in the queue already still run.
 

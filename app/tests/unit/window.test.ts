@@ -8,6 +8,7 @@ import { activeCommands, loadMod } from "../../src/renderer/mods/registry.ts";
 import { calledCommand, commandsOf, matching, typedCommand } from "../../src/renderer/session/commands.ts";
 import { EMPTY_DRAFT, withReturned } from "../../src/renderer/session/drafts.ts";
 import { tooMuch } from "../../src/renderer/session/pictures.ts";
+import { whyMissing } from "../../src/renderer/sessions/SessionLink.tsx";
 
 test("what the host gives back goes into the draft once, however often it comes", () => {
   let draft = { ...EMPTY_DRAFT, text: "mine" };
@@ -103,4 +104,15 @@ test("the server's address is https://, or one of this computer", () => {
     expect(read(bad), bad).toThrow("more than a host and a port");
   for (const bad of ["https://a$(b).example", "https://a'b.example", "https://a;b"])
     expect(read(bad), bad).toThrow("can only have letters");
+});
+
+test("a session counts as removed only if the app is connected to its machine, or if that one is gone", () => {
+  const machines = [
+    { id: "m1", name: "one", connection: { state: "connected" as const } },
+    { id: "m2", name: "two", connection: { state: "connecting" as const, error: null } },
+  ];
+  expect(whyMissing({ machines }, "m1/s")).toBe("removed");
+  expect(whyMissing({ machines }, "m2/s")).toBe("unreachable");
+  expect(whyMissing({ machines }, "m3/s")).toBe("removed");
+  expect(whyMissing({ machines: null }, "m1/s")).toBe("unreachable");
 });
