@@ -70,7 +70,7 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     const app = await electron.launch({
       args: [
         "-r",
-        join(import.meta.dirname, "catch-dialogs.cjs"),
+        join(import.meta.dirname, "stand-ins.cjs"),
         APP,
         "--no-sandbox",
         "--disable-gpu",
@@ -88,25 +88,31 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     return app.firstWindow();
   }
 
-  /** Has the app write down the addresses that it would open in the browser. Returns what reads them. */
-  async catchLinks(): Promise<() => Promise<string[]>> {
-    const app = this.apps.at(-1);
-    if (!app) throw new Error("The app is not open");
-    await app.evaluate(({ shell }) => {
-      const opened: string[] = [];
-      Object.assign(globalThis, { opened });
-      shell.openExternal = async (url) => void opened.push(url);
-    });
-    return () => app.evaluate(() => (globalThis as unknown as { opened: string[] }).opened);
+  /** The addresses that the app would have opened in the browser. */
+  links(): string[] {
+    return this.noted("links.jsonl");
+  }
+
+  /** The error boxes that the app would have shown. */
+  dialogs(): { title: string; text: string }[] {
+    return this.noted("dialogs.jsonl");
+  }
+
+  /** What stand-ins.cjs has written to this file. */
+  private noted<T>(name: string): T[] {
+    const file = join(this.home, name);
+    if (!existsSync(file)) return [];
+    const lines = readFileSync(file, "utf8").trim().split("\n");
+    return lines.map((line) => JSON.parse(line));
   }
 
   /** Signs the app in, from its button to the last page in the browser. */
   async signIn(page: Page): Promise<void> {
-    const links = await this.catchLinks();
+    const before = this.links().length;
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page.getByText("Go on in your browser")).toBeVisible();
-    await expect.poll(links).toHaveLength(1);
-    expect(await this.server?.signIn((await links())[0] ?? "")).toContain("You are signed in");
+    await expect.poll(() => this.links()).toHaveLength(before + 1);
+    expect(await this.server?.signIn(this.links()[before] ?? "")).toContain("You are signed in");
   }
 
   /** What the app has saved after the sign-in. */
@@ -123,14 +129,6 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     const join = spawn(runnerProgram(), args, { stdio: ["pipe", "ignore", "inherit"] });
     join.stdin.end((added as { token: string }).token);
     expect(await once(join, "exit")).toEqual([0, null]);
-  }
-
-  /** The error boxes that the app has shown. */
-  dialogs(): { title: string; text: string }[] {
-    const file = join(this.home, "dialogs.jsonl");
-    if (!existsSync(file)) return [];
-    const lines = readFileSync(file, "utf8").trim().split("\n");
-    return lines.map((line) => JSON.parse(line));
   }
 
   async quit(): Promise<void> {

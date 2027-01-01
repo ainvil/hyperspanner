@@ -25,6 +25,7 @@ test("a person signs in, starts a session and gets its answer through the server
   const page = await m.open();
   await screenshot(page, "signed-out");
   await page.getByRole("button", { name: "Sign in" }).click();
+  await expect.poll(() => m.links()).toHaveLength(1);
   await screenshot(page, "signing-in");
   await page.getByRole("button", { name: "Cancel" }).click();
   await m.signIn(page);

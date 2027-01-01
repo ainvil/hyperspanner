@@ -169,9 +169,8 @@ test("a long output, a long diff, a thought and a picture", async ({ machine }) 
   const link = page.getByRole("link", { name: "the docs" });
   // The address grows with the answer, and its end can show later than the status "Ready".
   await expect(link).toHaveAttribute("href", "https://example.com/a?b=1&c=2");
-  const opened = await m.catchLinks();
   await link.click();
-  await expect.poll(opened).toEqual(["https://example.com/a?b=1&c=2"]);
+  await expect.poll(() => m.links()).toEqual(["https://example.com/a?b=1&c=2"]);
   await expect(page.getByRole("link")).toHaveCount(1); // a path leads nowhere yet
 
   await page.getByText("Thought").click();
