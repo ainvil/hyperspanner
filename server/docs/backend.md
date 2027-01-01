@@ -1,0 +1,68 @@
+# Backends (version 1)
+
+A backend is a program that creates and controls machines on one infrastructure.
+The server will start it once for each action, and can use any program that keeps to this page.
+Hyperspanner ships one, `hyperspanner-proxmox`, for [Proxmox VE](deploy/proxmox.md).
+
+The program reads one JSON object from its input, and writes one to its output.
+It takes its settings from its environment, and writes its log to the error output.
+It ends with the code 0 if the action has worked, and else with another one.
+
+## Requests
+
+```json
+{
+  "version": 1,
+  "action": "create",
+  "id": "3f0c5a52-7d0e-4c0a-9a43-0a4b6f0f1c11",
+  "size": { "cpus": 4, "memoryMiB": 8192, "diskGiB": 40 },
+  "server": "https://hyperspanner.example.com",
+  "token": "<the machine's one-time token>"
+}
+```
+
+The `id` is the one that the machine has on the server.
+It holds up to 48 lower-case letters, digits and dashes.
+Each request has the `version`, and a program refuses one that it does not know.
+
+| Action   | Needs                           | What it does                                                                                                             |
+| -------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `create` | `id`, `size`, `server`, `token` | Makes the machine, starts it, and gives it the address and the token. The machine then installs the runner and joins     |
+| `start`  | `id`                            | Starts the machine                                                                                                       |
+| `stop`   | `id`                            | Shuts the machine down, and cuts its power if that takes longer than two minutes                                         |
+| `delete` | `id`                            | Cuts the machine's power, and deletes it with its disk                                                                   |
+| `list`   | nothing                         | Lists the machines that the program has made                                                                             |
+
+An action ends once it is done, which can take many minutes for a `create`.
+A `create` does not wait until the machine has joined, since only the server sees that.
+
+## Answers
+
+```json
+{ "version": 1, "machines": [{ "id": "3f0c5a52-7d0e-4c0a-9a43-0a4b6f0f1c11", "state": "running" }] }
+```
+
+Only the answer to `list` has `machines`. The `state` is `running` or `stopped`.
+A machine that is not in the list does not exist, and if the program cannot be sure of that, the action fails.
+
+If an action fails, the answer has the reason as a text for the person:
+
+```json
+{ "version": 1, "error": "could not start the machine: …" }
+```
+
+Neither an answer nor the log contains a token.
+
+## Repeating an action
+
+An action can fail or be cut off at any point, and the server then sends the same request again:
+
+- A `create` goes on with the machine of that ID if there is one, and never makes a second one.
+  It gives the new token to the machine, also if that runs already.
+- A `start` of a machine that runs, a `stop` of one that does not, and a `delete` of one that is gone succeed.
+- A `start` or a `stop` of a machine that does not exist fails.
+
+If a `create` has failed, only another `create` or a `delete` brings the machine to a known state: a `start` does not finish it.
+The server runs at most one action for the same machine at a time. Actions for different machines can run side by side.
+
+The program marks each machine that it makes, and leaves every other machine alone.

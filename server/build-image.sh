@@ -10,7 +10,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=$version" \
-  -o "$stage/hyperspanner-server" ./server/cmd/hyperspanner-server
+  -o "$stage" ./server/cmd/hyperspanner-server ./server/cmd/hyperspanner-proxmox
 mkdir "$stage/release"
 for file in install.sh install-runner.sh hyperspanner-linux-x64.tar.gz hyperspanner-mac-arm64.tar.gz; do
   cp "$release/$file" "$stage/release"

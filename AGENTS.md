@@ -22,6 +22,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
 - [`install/`](install/) holds what builds, installs and updates the other three.
   Its `install.sh` installs the app on a Mac, and its `install-runner.sh` installs the runner and the chat host on a machine and joins it.
   People get both from their server, which fills in its own address, and the two download from that server.
+  Its `proxmox-template.sh` builds the template for machines on Proxmox, and runs on the Proxmox host.
   The file `github/install.sh` is the last installer at the old address on GitHub, and only says where the installer is now.
 - [`server/`](server/) holds the server, in Go, with its data in PostgreSQL.
   It signs in people and their apps, and joins the apps to the runners of their machines, as [`server/docs/protocol.md`](server/docs/protocol.md) says.
@@ -31,6 +32,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   A change to the tables is a new file in `internal/server/schema/`: never change one that is on `main`.
   Each push to `main` that passes CI publishes it as a container image, which `build-image.sh` builds.
   The image holds the whole release: the server, the app, the runner and the chat host of one commit.
+  It also holds the [backend](server/docs/backend.md) for Proxmox, a program of its own (`cmd/hyperspanner-proxmox/`, `internal/proxmox/`) that creates and controls machines.
   The folder [`server/docs/deploy/`](server/docs/deploy/README.md) has the examples of how to deploy it.
 - [`internal/wire/`](internal/wire/) holds what the server and the runner share: the WebSockets between them, with their pings, the rules for a safe address, a name and a path, and the limits of a mod.
 

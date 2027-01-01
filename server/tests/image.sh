@@ -58,6 +58,9 @@ done
 user=$(docker top "$server" -o uid,pid | awk 'NR == 2 { print $1 }')
 [ "$user" = 65532 ] || fail "The server runs as the user $user."
 docker logs "$server" 2>&1 | grep -q "version=$version\$" || fail "The server does not have the version $version."
+# The program for Proxmox runs, and says what it lacks.
+docker exec "$server" /hyperspanner-proxmox </dev/null | grep -q "HYPERSPANNER_PROXMOX_URL is missing" ||
+  fail "The image does not have the program for Proxmox."
 for file in THIRD_PARTY.md LICENSE-go.txt etc/ssl/certs/ca-certificates.crt; do
   docker cp --quiet "$server:/$file" "$dir/file" || fail "The image does not have $file."
 done
