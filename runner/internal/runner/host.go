@@ -26,6 +26,9 @@ type hostFile struct {
 	Title  *string `json:"title"`
 	Phase  *string `json:"phase"`
 	Asks   bool    `json:"asks"`
+	// How many runs there were in a row without a message of the person.
+	// A host without it is too old for messages of other sessions.
+	RunsWithoutPerson *int `json:"runsWithoutPerson"`
 	// The agent's own file of the session.
 	// It changes if the agent goes on in another one.
 	SessionFile *string `json:"sessionFile"`
@@ -87,6 +90,9 @@ func (r *Runner) startHost(s session) error {
 	if err := r.stopScope(id); err != nil {
 		return err
 	}
+	r.mu.Lock()
+	delete(r.removed, id) // if the session was removed and another one has its ID, or its removal failed
+	r.mu.Unlock()
 	logs := filepath.Join(r.StateDir, "logs")
 	if err := os.MkdirAll(logs, 0o700); err != nil {
 		return err

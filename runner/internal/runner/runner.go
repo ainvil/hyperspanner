@@ -22,6 +22,9 @@ import (
 // That also finds a host that crashed, which writes nothing.
 const watchInterval = 500 * time.Millisecond
 
+// maxStartedSessions is how many sessions that other sessions started can be open at once.
+const maxStartedSessions = 8
+
 type Config struct {
 	StateDir string
 	Node     string // runs HostMain
@@ -36,11 +39,12 @@ type Config struct {
 // session is what the runner keeps about a session, in sessions/<id>.json.
 // The host's own file has the rest.
 type session struct {
-	ID      string    `json:"id"`
-	Folder  string    `json:"folder"`
-	Open    bool      `json:"open"`
-	Created time.Time `json:"created"`
-	File    string    `json:"file,omitempty"` // the agent's file, if the session began as a saved one
+	ID        string    `json:"id"`
+	Folder    string    `json:"folder"`
+	Open      bool      `json:"open"`
+	Created   time.Time `json:"created"`
+	File      string    `json:"file,omitempty"`      // the agent's file, if the session began as a saved one
+	StartedBy *ref      `json:"startedBy,omitempty"` // the session that started it, or nil if the person did
 }
 
 // entry is a session as the apps see it.
@@ -54,13 +58,21 @@ type entry struct {
 	File    *string `json:"file"`
 	Asks    bool    `json:"asks"`
 	// Created orders the sessions of several machines.
-	Created time.Time `json:"created"`
+	Created   time.Time `json:"created"`
+	StartedBy *ref      `json:"startedBy"`
 }
 
 type Runner struct {
 	Config
 
 	locks sync.Map // a *sync.Mutex per session ID: one operation at a time
+
+	starting sync.Mutex // held while the sessions that others started are counted and one is added
+
+	messages sync.Map // a messagesFile per session ID
+
+	reporting sync.Mutex         // guards outboxes and what is in them
+	outboxes  map[string]*outbox // by the session that gets the reports
 
 	joining sync.Mutex // guards leave
 	leave   func()     // ends the connections to the server, or nil if there is none
@@ -71,6 +83,8 @@ type Runner struct {
 
 	mu       sync.Mutex // guards what follows
 	sessions map[string]session
+	leaving  map[string]string             // stateClosed or stateRemoved, for each session that is being closed or removed
+	removed  map[string]map[string]message // what became of the messages of each session that was removed a moment ago
 	clients  map[*client]bool
 	list     []byte // the record `sessions`
 	version  int    // counts the changes of list
@@ -84,7 +98,7 @@ func socketPath(stateDir string) string {
 // Serve runs the runner of a state folder.
 // It returns only if it fails.
 func Serve(c Config) error {
-	r := &Runner{Config: c, sessions: map[string]session{}, clients: map[*client]bool{}}
+	r := &Runner{Config: c, sessions: map[string]session{}, leaving: map[string]string{}, removed: map[string]map[string]message{}, outboxes: map[string]*outbox{}, clients: map[*client]bool{}}
 	sockets := filepath.Dir(socketPath(c.StateDir))
 	if err := os.MkdirAll(sockets, 0o700); err != nil {
 		return err
@@ -105,6 +119,7 @@ func Serve(c Config) error {
 	if err := r.load(); err != nil {
 		return err
 	}
+	r.loadReports()
 	r.refresh()
 
 	// The last runner's socket.
@@ -189,7 +204,7 @@ func (r *Runner) refresh() {
 	entries := make([]entry, len(sessions))
 	for i, s := range sessions {
 		h, running := r.readHost(s.ID)
-		entries[i] = entry{ID: s.ID, Folder: s.Folder, Open: s.Open, Running: running, Title: h.Title, File: h.SessionFile, Created: s.Created}
+		entries[i] = entry{ID: s.ID, Folder: s.Folder, Open: s.Open, Running: running, Title: h.Title, File: h.SessionFile, Created: s.Created, StartedBy: s.StartedBy}
 		if h.SessionFile == nil && s.File != "" {
 			entries[i].File = &s.File
 		}
@@ -238,11 +253,16 @@ func (r *Runner) put(s session) error {
 }
 
 // forget deletes all that the state folder has of a session whose host has ended.
+// The sessions that wait for its messages still get their reports.
 // The runner's own file goes last: until then, a remove can be repeated.
 func (r *Runner) forget(id string) error {
+	if err := r.keepForReports(id); err != nil {
+		return err
+	}
 	if err := r.removeHostFiles(id); err != nil {
 		return err
 	}
+	r.messages.Delete(id)
 	if err := os.Remove(r.sessionPath(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -268,7 +288,11 @@ var validID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
 // A repeat makes no second session, and leaves a closed one closed.
 // It starts the host of an open one if none runs, since the first start may have been cut off by
 // the runner's end.
-func (r *Runner) start(id, folder, file string) error {
+// If by is not nil, another session starts it, and the runner refuses more than maxStartedSessions.
+func (r *Runner) start(id, folder, file string, by *ref) error {
+	if by != nil && by.Session == "" {
+		return errors.New("`by` has to name the session that starts this one")
+	}
 	folder, err := absFolder(folder)
 	if err != nil {
 		return err
@@ -294,14 +318,34 @@ func (r *Runner) start(id, folder, file string) error {
 	if _, err := os.Stat(r.hostFilePath(id)); err == nil {
 		return errors.New("the new session has the ID of a chat that the runner did not start")
 	}
-	s := session{ID: id, Folder: folder, Open: true, Created: time.Now().UTC(), File: file}
-	if err := r.put(s); err != nil {
+	s := session{ID: id, Folder: folder, Open: true, Created: time.Now().UTC(), File: file, StartedBy: by}
+	if err := r.add(s); err != nil {
 		return err
 	}
 	if err := r.startHost(s); err != nil {
 		return errors.Join(err, r.forget(id))
 	}
 	return nil
+}
+
+// add puts a new session on the list, unless another session starts it and too many of those are open.
+func (r *Runner) add(s session) error {
+	if s.StartedBy != nil {
+		r.starting.Lock()
+		defer r.starting.Unlock()
+		open := 0
+		r.mu.Lock()
+		for _, other := range r.sessions {
+			if other.Open && other.StartedBy != nil {
+				open++
+			}
+		}
+		r.mu.Unlock()
+		if open >= maxStartedSessions {
+			return fmt.Errorf("%d sessions that other sessions started are open on this machine, which is the limit. Close one of them first", open)
+		}
+	}
+	return r.put(s)
 }
 
 func (r *Runner) open(id string) error {
@@ -334,6 +378,7 @@ func (r *Runner) close(id string) error {
 	if !ok {
 		return errNoSession
 	}
+	defer r.markLeaving(id, stateClosed)()
 	if err := r.stopHost(id); err != nil {
 		return err
 	}
@@ -348,13 +393,30 @@ func (r *Runner) remove(id string) error {
 	if _, ok := r.get(id); !ok {
 		return nil // a repeat
 	}
+	defer r.markLeaving(id, stateRemoved)()
 	if err := r.stopHost(id); err != nil {
 		return err
 	}
 	return r.forget(id)
 }
 
-var errNoSession = errors.New("this session is not in the list")
+// markLeaving notes that a session is being closed or removed.
+// Its host ends the run first, and a report on that already has to say why.
+func (r *Runner) markLeaving(id, state string) (done func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.leaving[id] = state
+	return func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		delete(r.leaving, id)
+	}
+}
+
+var (
+	errNoSession = errors.New("this session is not in the list")
+	errNoHost    = errors.New("the chat host of this session does not run")
+)
 
 // absFolder resolves the folder that a person typed.
 func absFolder(folder string) (string, error) {

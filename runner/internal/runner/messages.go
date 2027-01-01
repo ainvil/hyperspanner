@@ -1,0 +1,242 @@
+package runner
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// hostProtocol is the version of the chat host's protocol that the runner speaks (host/docs/protocol.md).
+const hostProtocol = 2
+
+// ref names a session. The machine is empty for the runner's own.
+type ref struct {
+	Machine string `json:"machine"`
+	Session string `json:"session"`
+}
+
+// message is what became of a message (host/docs/protocol.md, "What became of a message").
+type message struct {
+	Questions []string `json:"questions,omitempty"`
+	End       string   `json:"end,omitempty"` // done, failed, stopped or lost
+	known     bool     // the host has written it down
+	taken     bool     // pi has it
+}
+
+// finish ends a message as the chat's next host would, for a host that does not run any more.
+func (m message) finish() message {
+	if m.End == "" {
+		m.End = "lost"
+		if m.taken {
+			m.End = "failed"
+		}
+	}
+	return m
+}
+
+// messagesFile is a host's file as the runner read it last.
+// A host only adds to its file, so one of the same size and time has not changed.
+type messagesFile struct {
+	size     int64
+	modified time.Time
+	messages map[string]message
+}
+
+// readMessages returns what became of each message that the session's hosts got. The caller must not change it.
+func (r *Runner) readMessages(id string) (map[string]message, error) {
+	path := filepath.Join(r.StateDir, "messages", id+".jsonl")
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if f, ok := r.messages.Load(id); ok {
+		if f := f.(messagesFile); f.size == info.Size() && f.modified.Equal(info.ModTime()) {
+			return f.messages, nil
+		}
+	}
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	messages := map[string]message{}
+	for line := range strings.Lines(string(b)) {
+		var l struct {
+			ID       string  `json:"id"`
+			Open     bool    `json:"open"`
+			Taken    bool    `json:"taken"`
+			Question *string `json:"question"`
+			End      string  `json:"end"`
+		}
+		if json.Unmarshal([]byte(line), &l) != nil || l.ID == "" {
+			continue // empty, or cut off
+		}
+		m := messages[l.ID]
+		m.known = m.known || l.Open
+		m.taken = m.taken || l.Taken
+		if l.Question != nil {
+			m.Questions = append(m.Questions, *l.Question)
+		}
+		if m.End == "" {
+			m.End = l.End
+		}
+		messages[l.ID] = m
+	}
+	// If the file has grown since the Stat, its size differs the next time.
+	r.messages.Store(id, messagesFile{info.Size(), info.ModTime(), messages})
+	return messages, nil
+}
+
+// What the answer to await_message calls the session of the message.
+const (
+	stateOpen    = "open"
+	stateClosed  = "closed"
+	stateRemoved = "removed"
+)
+
+// whatBecame returns what became of a message so far, and the state of its session.
+// A message has also ended if its host is gone: the host that was killed could not write that down, and the next one
+// may start much later or never.
+func (r *Runner) whatBecame(session, id string) (message, string, error) {
+	// A host that runs at neither time cannot have added anything to the file in between.
+	_, before := r.readHost(session)
+	messages, err := r.readMessages(session)
+	_, after := r.readHost(session)
+	r.mu.Lock()
+	s, listed := r.sessions[session]
+	removed, gone := r.removed[session]
+	leaving := r.leaving[session]
+	r.mu.Unlock()
+	if gone || !listed { // the file may have been deleted before it was read
+		return removed[id], stateRemoved, nil // empty if the runner does not know it any more
+	}
+	if err != nil {
+		return message{}, "", err
+	}
+	m := messages[id]
+	if !before && !after && (m.known || !s.Open) {
+		m = m.finish()
+	}
+	if leaving != "" {
+		return m, leaving, nil
+	}
+	if s.Open {
+		return m, stateOpen, nil
+	}
+	return m, stateClosed, nil
+}
+
+// awaitMessage answers once the message has ended, or its run has asked more questions than the client has seen.
+func (c *client) awaitMessage(q request) (any, error) {
+	if !validID.MatchString(q.Session) || q.Message == "" || q.Questions < 0 {
+		return nil, errors.New("await_message needs a session, a message and how many of its questions were seen")
+	}
+	for {
+		m, state, err := c.r.whatBecame(q.Session, q.Message)
+		if err != nil {
+			return nil, err
+		}
+		if m.End != "" || state == stateRemoved || len(m.Questions) > q.Questions {
+			unseen := append([]string{}, m.Questions[min(q.Questions, len(m.Questions)):]...)
+			data := map[string]any{"questions": unseen, "end": nil, "session": state}
+			if m.End != "" {
+				data["end"] = m.End
+			}
+			return data, nil
+		}
+		select {
+		case <-c.gone:
+			return nil, errors.New("the connection ended before the message did")
+		case <-time.After(watchInterval):
+		}
+	}
+}
+
+// refusal is an error that the host answered. After any other error, the host may have the request or not.
+type refusal string
+
+func (e refusal) Error() string { return string(e) }
+
+// askHost sends a request to a host on a connection of its own, and returns the answer's data.
+// It calls ready once the host listens to it, and sends nothing if that fails.
+func askHost(h hostFile, req map[string]any, ready func() error) (json.RawMessage, error) {
+	conn, err := net.Dial("unix", h.Socket)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	write := func(rec map[string]any) error {
+		b, err := json.Marshal(rec)
+		if err != nil {
+			return err
+		}
+		conn.SetWriteDeadline(time.Now().Add(hostWriteTimeout))
+		_, err = conn.Write(append(b, '\n'))
+		return err
+	}
+	in := bufio.NewReader(conn)
+	type reply struct {
+		T      string          `json:"t"`
+		ID     string          `json:"id"`
+		OK     bool            `json:"ok"`
+		Data   json.RawMessage `json:"data"`
+		Error  string          `json:"error"`
+		Reason string          `json:"reason"`
+	}
+	// The host also sends what happens in the chat.
+	next := func(kind string) (reply, error) {
+		for {
+			line, err := in.ReadBytes('\n')
+			if err != nil {
+				return reply{}, fmt.Errorf("the connection to the chat host ended: %w", err)
+			}
+			var rep reply
+			if json.Unmarshal(line, &rep) != nil {
+				continue // a snapshot, say, whose fields have other types
+			}
+			if rep.T == "refused" {
+				return reply{}, refusal(rep.Reason)
+			}
+			if rep.T == kind {
+				return rep, nil
+			}
+		}
+	}
+
+	if err := write(map[string]any{"t": "hello", "v": hostProtocol}); err != nil {
+		return nil, err
+	}
+	conn.SetReadDeadline(time.Now().Add(hostWriteTimeout))
+	if _, err := next("welcome"); err != nil {
+		return nil, err
+	}
+	conn.SetReadDeadline(time.Time{}) // the host answers a message once pi has it, however long that takes
+	if ready != nil {
+		if err := ready(); err != nil {
+			return nil, err
+		}
+	}
+	req["t"], req["id"] = "req", "1"
+	if err := write(req); err != nil {
+		return nil, err
+	}
+	rep, err := next("res")
+	if err != nil {
+		return nil, err
+	}
+	if !rep.OK {
+		return nil, refusal(rep.Error)
+	}
+	return rep.Data, nil
+}
