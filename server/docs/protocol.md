@@ -20,10 +20,12 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `DELETE /api/apps/<id>`                 | an app's token          | Removes one of them, and ends its connections. It answers 204                                            |
 | `GET /api/app/control`                  | an app's token          | Opens the app's [control connection](#control-connection-of-an-app)                                      |
 | `GET /api/machines`                     | an app's token          | Lists the person's [machines](#machines)                                                                 |
-| `POST /api/machines`                    | an app's token          | Adds a machine, and answers with a token for its runner                                                  |
+| `POST /api/machines`                    | an app's token          | Adds a machine and answers with a token, or [creates one](#machines-that-the-server-creates)             |
 | `PATCH /api/machines/<id>`              | an app's token          | Renames a machine, or changes whether it [reaches the others](#connection-from-a-machine-to-another-one) |
 | `DELETE /api/machines/<id>`             | an app's token          | Removes a machine, and ends its connections. It answers 204                                              |
 | `POST /api/machines/<id>/token`         | an app's token          | Answers with a new token for the machine's runner                                                        |
+| `POST /api/machines/<id>/start`         | an app's token          | Starts a machine that the server has created                                                             |
+| `POST /api/machines/<id>/stop`          | an app's token          | Shuts down a machine that the server has created                                                         |
 | `POST /api/machines/<id>/update`        | an app's token          | Has the runner try a failed [update](#updates-of-a-runner) again. It answers 204                         |
 | `GET /api/machines/<id>/connect`        | an app's token          | Opens a [connection to the machine's runner](#connection-from-an-app-to-a-runner)                        |
 | `GET /api/machines/<id>/sessions`       | an app's token          | Gives out the last [list of the machine's sessions](#lists-of-sessions)                                  |
@@ -77,7 +79,7 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 403    | `bad_code`      | The code was used already, is older than a minute, or has another verifier                                         |
 | 404    | `no_release`    | This server does not have a release, as one from the source                                                        |
 | 404    | `no_app`        | The person has no app with this ID                                                                                 |
-| 403    | `bad_token`     | The machine's token was used already, is older than ten minutes, or was replaced by a newer one                    |
+| 403    | `bad_token`     | The machine's token was used already, is too old, or was replaced by a newer one                                   |
 | 404    | `no_machine`    | The person has no machine with this ID                                                                             |
 | 404    | `no_sessions`   | The machine's runner has not sent a list of its sessions yet                                                       |
 | 503    | `not_connected` | The machine's runner is not connected                                                                              |
@@ -88,6 +90,12 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 403    | `no_permission` | The person does not allow this machine to reach their others                                                       |
 | 400    | `own_machine`   | A machine asked for a connection to itself                                                                         |
 | 503    | `old_runner`    | The machine's runner is too old for a connection from another machine                                              |
+| 409    | `no_backend`    | The server has no backend that could create, start or stop this machine                                            |
+| 400    | `bad_size`      | A machine cannot have this size                                                                                    |
+| 409    | `too_many`      | The server has created as many machines as its setting allows                                                      |
+| 409    | `creating`      | The machine gets its token from the backend, so there is none for the person                                       |
+| 409    | `gone`          | The backend does not have this machine any more                                                                    |
+| 409    | `exists`        | The server has created this machine, which may still exist, so it stays in the list                                |
 | 400    | `bad_name`      | The name of a machine is empty, too long or has invisible characters                                               |
 | 404    | `no_mod`        | The person has no mod with this ID, or it has another build. For a runner: the folder is not linked on its machine |
 | 400    | `bad_folder`    | The folder does not exist on the machine, or its path is not valid. The text says why                              |
@@ -142,7 +150,13 @@ The address `GET /api/machines` answers with `{"machines":[Machine, …]}`, in t
   "sameKey": false,
   "unusedToken": false,
   "reachesOthers": false,
-  "update": null // or { "version": "…", "error": "…" }
+  "update": null, // or { "version": "…", "error": "…" }
+  // These five are null for a machine that joined with a command.
+  "backend": "hyperspanner-proxmox", // the program that created it
+  "size": { "cpus": 4, "memoryMiB": 8192, "diskGiB": 40 },
+  "wanted": "running", // or "stopped"
+  "state": "running", // or "creating", "joining", "stopped" or "gone"
+  "error": null // or why the last action failed, as a text for the person
 }
 ```
 
@@ -164,6 +178,7 @@ The address `GET /api/machines` answers with `{"machines":[Machine, …]}`, in t
 - The machine keeps its ID and its name if a runner joins with a new token.
   The last key then stops working, and its connections end.
   Its `reachesOthers` becomes false, since the runner can be on another computer now.
+  Only the first runner of a machine that the server has created leaves it as it is.
 
 A runner joins in these steps:
 
@@ -173,6 +188,39 @@ A runner joins in these steps:
 3. The runner sends `{"token":"<token>"}` to `POST /api/runner/join`.
    The answer is `{"key":"<key>","machine":{"id":"…","name":"…"}}`.
 4. The runner saves the address and the key in its state folder, and opens its control connection.
+
+### Machines that the server creates
+
+If the server has a [backend](backend.md), it can create machines, and start and stop those.
+
+- **Creating:** `POST /api/machines` takes a `size` beside the name, as in `{"name":"devbox","size":{"cpus":8}}`.
+  What the size leaves out is 4 processors, 8192 MiB of memory and 40 GiB of disk, so `{}` is a size too.
+  The answer comes at once, as `{"machine":{…}}` without a token.
+  Without a `size`, the server adds a machine that joins with a command.
+- **Starting and stopping** change what is `wanted`, and answer at once with `{"machine":{…}}`.
+  Both also forget the last `error`, and have the server try at once what has failed.
+  A machine that is not ready yet stops once it has joined.
+- **Removing** works only once the machine is `gone`. The server cannot delete a machine yet.
+
+| `state`    | What it means                                           | What the server does                                                       |
+| ---------- | ------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `creating` | The backend's `create` has not worked yet               | It calls `create`, each time with a new token, which works for an hour     |
+| `joining`  | The machine has a token                                 | It waits. If the token ends, it notes that as the error, and creates again |
+| `running`  | The machine has joined, and runs                        | It calls `stop` if the machine is to be stopped                            |
+| `stopped`  | The machine has joined, and is off                      | It calls `start` if the machine is to run                                  |
+| `gone`     | The backend's `list` does not have the machine any more | Nothing, until the list has the machine again or the person removes it     |
+
+After a machine has joined, the server never calls `create` for it again.
+It repeats an action that has failed about once a minute, and goes on after a restart.
+The `error` stays until the machine is as wanted, so a machine that is `joining` can have one from an earlier try.
+
+About once a minute, the server calls `list` and takes over the states.
+So if somebody stops a machine in another way, and it is wanted as `running`, the server starts it again.
+It also stops one that somebody has started.
+It leaves alone what it does not know in the list, and the machines of another backend than its own.
+
+The server makes ten machines at most, of all people together, and a [setting](../../README.md#run-the-server-from-the-source) changes that number.
+One that is gone counts until the person removes it.
 
 ## Lists of sessions
 

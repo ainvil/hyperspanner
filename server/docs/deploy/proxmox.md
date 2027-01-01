@@ -2,7 +2,7 @@
 
 The server's image has a program, `/hyperspanner-proxmox`, that creates, starts, stops and deletes machines on Proxmox VE 9.
 It is the [backend](../backend.md) for Proxmox.
-The server does not call it yet.
+The server calls it if you [set it up](#set-up-the-server).
 
 The program, the script and the permissions below have been tried on a fresh Proxmox VE 9.3.1 in a container, but not yet on a Proxmox that someone uses.
 
@@ -71,6 +71,16 @@ To replace the template:
 | `VM.Config.CPU`, `VM.Config.Memory`, `VM.Config.Disk` | the pool     | Setting the size                                      |
 | `VM.PowerMgmt`                                        | the pool     | Starting and stopping                                 |
 | `VM.GuestAgent.FileWrite`                             | the pool     | Giving a new machine the server's address and a token |
+
+## Set up the server
+
+1. Set `HYPERSPANNER_BACKEND` to `/hyperspanner-proxmox`, the program in the image.
+2. Give the server the variables of the next section. It passes them on to the program.
+   The examples for [Docker Compose](compose.yaml) and [Kubernetes](kubernetes.yaml) show where they go.
+
+The server makes ten machines at most. The variable `HYPERSPANNER_MAX_MACHINES` changes that number.
+
+If you take the backend away again, the server leaves its machines as they are.
 
 ## Settings
 

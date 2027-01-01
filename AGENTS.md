@@ -29,12 +29,13 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
 - [`server/`](server/) holds the server, in Go, with its data in PostgreSQL.
   It signs in people and their apps, and joins the apps to the runners of their machines, as [`server/docs/protocol.md`](server/docs/protocol.md) says.
   It holds one build of each mod for all apps of a person (`mods.go`), and the last list of each machine's sessions (`sessions.go`).
+  It creates, starts and stops machines through a [backend](server/docs/backend.md), a program of its own (`backend.go`).
   It also gives out the installers and what they download, from the folder `release` beside its program (`release.go`).
   Its addresses are in `routes` in `internal/server/server.go`, and a test calls each of them without a token or key.
   A change to the tables is a new file in `internal/server/schema/`: never change one that is on `main`.
   Each push to `main` that passes CI publishes it as a container image, which `build-image.sh` builds.
   The image holds the whole release: the server, the app, the runner and the chat host of one commit.
-  It also holds the [backend](server/docs/backend.md) for Proxmox, a program of its own (`cmd/hyperspanner-proxmox/`, `internal/proxmox/`) that creates and controls machines.
+  It also holds the backend for Proxmox (`cmd/hyperspanner-proxmox/`, `internal/proxmox/`).
   The folder [`server/docs/deploy/`](server/docs/deploy/README.md) has the examples of how to deploy it.
 - [`internal/wire/`](internal/wire/) holds what the server and the runner share: the WebSockets between them, with their pings, the rules for a safe address, a name and a path, and the limits of a mod.
 
