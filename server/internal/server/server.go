@@ -49,7 +49,7 @@ func Serve(ctx context.Context, c Config) error {
 		return err
 	}
 	if c.Backend != "" {
-		if s.backend, err = newBackend(c, store); err != nil {
+		if s.backend, err = newBackend(c, store, &s.runners); err != nil {
 			return err
 		}
 		defer s.backend.stop()
@@ -106,6 +106,8 @@ func (s *server) routes() []route {
 		{pattern: "GET /api/apps", app: s.listApps},
 		{pattern: "DELETE /api/apps/{id}", app: s.removeApp},
 		{pattern: "GET /api/app/control", app: s.appControl},
+		{pattern: "GET /api/settings", app: s.settings},
+		{pattern: "PATCH /api/settings", app: s.changeSettings},
 		{pattern: "GET /api/machines", app: s.listMachines},
 		{pattern: "POST /api/machines", app: s.addMachine},
 		{pattern: "PATCH /api/machines/{id}", app: s.changeMachine},
@@ -242,6 +244,10 @@ var (
 	refusedCreating  = &refusal{http.StatusConflict, "creating", "The server is still creating this machine, which then joins by itself."}
 	refusedGone      = &refusal{http.StatusConflict, "gone", "This machine does not exist any more. You can only remove it from the list."}
 	refusedExists    = &refusal{http.StatusConflict, "exists", "The server has made this machine, and cannot delete it yet. Once the machine is gone, you can remove it from the list."}
+
+	refusedSleepTime = &refusal{http.StatusBadRequest, "bad_sleep_time", "A machine goes to sleep after a whole number of minutes, from 1 up to a year, or never."}
+	refusedAsleep    = &refusal{http.StatusServiceUnavailable, "asleep", "The machine is asleep. It starts again once something needs it."}
+	refusedWaking    = &refusal{http.StatusServiceUnavailable, "waking", "The machine is starting."}
 
 	refusedNoSessions = &refusal{http.StatusNotFound, "no_sessions", "The machine has not sent its list of sessions yet."}
 

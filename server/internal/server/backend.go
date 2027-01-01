@@ -26,6 +26,10 @@ type backendFields struct {
 	Wanted  *string `json:"wanted"` // stateRunning or stateStopped
 	State   *string `json:"state"`
 	Error   *string `json:"error"` // why the last action failed, until the machine is as wanted
+	// SleepAfter is the machine's own time. Nil stands for the person's setting.
+	SleepAfter *sleepTime `json:"sleepAfter"`
+	// Needs is what needs the machine now. The database does not have it, and nil means that the server does not know it.
+	Needs []need `json:"needs"`
 }
 
 // The states of a machine that the server has made.
@@ -82,6 +86,9 @@ type backend struct {
 	env     []string
 	server  string // the address that the machines join
 	pace    time.Duration
+	runners *runners
+
+	sleepers sleepers
 
 	ctx     context.Context // ends when the server stops
 	cancel  context.CancelFunc
@@ -97,12 +104,12 @@ type loop struct {
 	ended time.Time  // the end of the last action
 }
 
-func newBackend(c Config, store *store) (*backend, error) {
+func newBackend(c Config, store *store, runners *runners) (*backend, error) {
 	every, err := time.ParseDuration(pace)
 	if err != nil {
 		return nil, err
 	}
-	b := &backend{store: store, program: c.Backend, name: filepath.Base(c.Backend), server: c.Public.String(), pace: every, loops: map[string]*loop{}}
+	b := &backend{store: store, program: c.Backend, name: filepath.Base(c.Backend), server: c.Public.String(), pace: every, runners: runners, loops: map[string]*loop{}}
 	b.env = backendEnv(b.name, os.Environ())
 	b.ctx, b.cancel = context.WithCancel(context.Background())
 	return b, nil
@@ -134,6 +141,7 @@ func (b *backend) start(ctx context.Context) error {
 	for _, m := range machines {
 		b.keep(m.ID)
 	}
+	b.running.Go(b.watchUse)
 	b.running.Go(func() {
 		for {
 			b.look()
@@ -213,7 +221,14 @@ func (b *backend) settle(id string, l *loop) bool {
 		case m.is(stateStopped) && *m.Wanted == stateRunning:
 			err = b.act(m, l, "start", stateRunning)
 		case m.is(stateRunning) && *m.Wanted == stateStopped:
-			err = b.act(m, l, "stop", stateStopped)
+			var still bool
+			if still, err = b.beginStop(id); err == nil && !still {
+				continue // somebody has woken it
+			}
+			if err == nil {
+				err = b.act(m, l, "stop", stateStopped)
+				b.endStop(id)
+			}
 		default:
 			return true
 		}
@@ -236,6 +251,12 @@ func (b *backend) act(m Machine, l *loop, action, to string) error {
 			return nil // it has joined with the last one
 		} else if err != nil {
 			slog.Error("could not give a machine a token", "machine", m.ID, "error", err)
+			return err
+		}
+	}
+	if action == "start" {
+		if err := b.store.noteStart(b.ctx, m.ID); err != nil {
+			slog.Error("could not note the start of a machine", "machine", m.ID, "error", err)
 			return err
 		}
 	}
@@ -306,7 +327,12 @@ func (b *backend) note(m Machine, state string) {
 	}
 	if err != nil {
 		slog.Error("could not note the state of a machine", "machine", m.ID, "error", err)
-	} else if !now.is(*m.State) {
+		return
+	}
+	if *now.Wanted == stateRunning && *m.Wanted == stateStopped {
+		b.started(m.ID)
+	}
+	if !now.is(*m.State) {
 		slog.Info("the backend's list has another state", "machine", m.ID, "name", m.Name, "before", *m.State, "now", *now.State)
 	}
 }
@@ -426,21 +452,24 @@ func (s *server) createMachine(w http.ResponseWriter, r *http.Request, app App, 
 func (s *server) want(state string) func(http.ResponseWriter, *http.Request, App) {
 	return func(w http.ResponseWriter, r *http.Request, app App) {
 		m, err := s.store.machine(r.Context(), app.owner, r.PathValue("id"))
-		if err == nil && (s.backend == nil || m.Backend == nil || *m.Backend != s.backend.name) {
+		if err == nil && !s.backend.has(m) {
 			err = refusedNoBackend
 		}
 		if err == nil && m.is(stateGone) {
 			err = refusedGone
 		}
 		if err == nil {
-			m, err = s.store.wantMachine(r.Context(), app.owner, m.ID, state)
+			if state == stateRunning {
+				m, err = s.backend.wake(r.Context(), app.owner, m.ID)
+			} else {
+				m, err = s.backend.letSleep(r.Context(), app.owner, m.ID)
+			}
 		}
 		if err != nil {
 			fail(w, err)
 			return
 		}
-		s.backend.keep(m.ID)
-		s.runners.describe(&m)
+		s.describe(&m)
 		slog.Info("machine has a new wanted state", "machine", m.ID, "name", m.Name, "wanted", state, "by", app.ID)
 		answer(w, http.StatusOK, map[string]any{"machine": m})
 	}

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -294,6 +295,28 @@ func TestSlowFailureOfABackend(t *testing.T) {
 	equal(t, app.reaches(id, stateRunning).Error == nil, true)
 }
 
+// A start whose answer is lost is not somebody else's, whose machine the server would let run.
+func TestStopAfterAStartWithoutAnswer(t *testing.T) {
+	s, app, f := newBackendServer(t)
+	id := app.created(f, "box").id
+	app.must(id, "stop")
+	app.reaches(id, stateStopped)
+	f.write("fault", "start done hang")
+	app.must(id, "start")
+	f.hangs("done")
+	app.must(id, "stop")
+	s.stop()
+	s.start()
+	eventually(t, 10*time.Second, "the machine is stopped", func() bool { return f.power(id) == stateStopped })
+	f.rounds(3)
+	equal(t, *app.machine(id).Wanted, stateStopped)
+
+	f.setPower(id, stateRunning)
+	app.reaches(id, stateRunning)
+	f.rounds(3)
+	equal(t, *app.machine(id).Wanted, stateRunning)
+}
+
 // A machine can join before the backend's answer has come.
 func TestMachineJoinsBeforeTheCreateEnds(t *testing.T) {
 	s, app, f := newBackendServer(t)
@@ -421,7 +444,7 @@ func TestMachinesWithoutABackend(t *testing.T) {
 	s, app, f := newBackendServer(t)
 	joined := app.addMachine("box").join().id
 	made := app.created(f, "made").id
-	equal(t, app.machine(joined).backendFields, backendFields{})
+	equal(t, reflect.DeepEqual(app.machine(joined).backendFields, backendFields{}), true)
 	refuse := func(ids ...string) {
 		t.Helper()
 		for _, id := range ids {
@@ -476,6 +499,7 @@ func TestRandomOrdersForMachines(t *testing.T) {
 		case 5:
 			if f.power(id) != "" {
 				f.setPower(id, pick(stateRunning, stateStopped))
+				wanted[id] = "" // a machine that somebody has started goes on, so it depends on what the server saw
 			}
 		case 6:
 			if random.IntN(3) == 0 {
@@ -492,6 +516,11 @@ func TestRandomOrdersForMachines(t *testing.T) {
 	}
 	os.Remove(filepath.Join(f.dir, "fault"))
 	for _, id := range ids {
+		if wanted[id] == "" {
+			f.rounds(3) // it takes over what somebody has done before the last order
+			wanted[id] = pick(stateRunning, stateStopped)
+			app.must(id, map[string]string{stateRunning: "start", stateStopped: "stop"}[wanted[id]])
+		}
 		for !joined[id] {
 			app.reaches(id, stateJoining)
 			_, token, _ := strings.Cut(f.read(id+".token"), "\n")

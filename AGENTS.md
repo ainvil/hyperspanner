@@ -5,7 +5,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
 
 - [`runner/`](runner/) holds the runner, in Go.
   It runs once on each machine, starts and stops the chat hosts, and passes records between them and the apps, as [`runner/docs/protocol.md`](runner/docs/protocol.md) says.
-  It sends the server the list of its sessions (`list.go`).
+  It sends the server the list of its sessions (`list.go`), and what needs the machine, so that it does not sleep (`sleep.go`).
   It makes the Git worktrees of a session (`worktree.go`), archives and restores sessions (`archive.go`), and runs the person's scripts for both (`script.go`), as [`runner/docs/scripts.md`](runner/docs/scripts.md) says.
   Tests run the examples of these scripts in `runner/docs/examples/`.
   It also builds the mods whose folders are linked on its machine, and sends the builds to the server (`mods.go`).
@@ -30,6 +30,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It signs in people and their apps, and joins the apps to the runners of their machines, as [`server/docs/protocol.md`](server/docs/protocol.md) says.
   It holds one build of each mod for all apps of a person (`mods.go`), and the last list of each machine's sessions (`sessions.go`).
   It creates, starts and stops machines through a [backend](server/docs/backend.md), a program of its own (`backend.go`).
+  It stops one that nothing needs, and starts it again once something does (`sleep.go`).
   It also gives out the installers and what they download, from the folder `release` beside its program (`release.go`).
   Its addresses are in `routes` in `internal/server/server.go`, and a test calls each of them without a token or key.
   A change to the tables is a new file in `internal/server/schema/`: never change one that is on `main`.

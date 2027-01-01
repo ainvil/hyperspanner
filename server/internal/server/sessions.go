@@ -47,9 +47,20 @@ func (s *server) saveSessions(w http.ResponseWriter, r *http.Request, m Machine)
 	// This ends if the runner goes away, so that it does not replace a newer list. The runner then sends the list again.
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	if err := s.store.saveSessions(ctx, m.ID, secretOf(r), body); err != nil {
+	backend := ""
+	if s.backend != nil {
+		backend = s.backend.name
+	}
+	waiting, err := s.store.saveSessions(ctx, m.ID, secretOf(r), body, backend)
+	if err != nil {
 		fail(w, err)
 		return
+	}
+	for _, id := range waiting {
+		// Also if the request ends: one that is about to go to sleep must not.
+		if _, err := s.backend.wake(s.backend.ctx, m.owner, id); err != nil && !errors.Is(err, refusedNoMachine) {
+			slog.Error("could not wake a machine for a report", "machine", id, "error", err)
+		}
 	}
 	s.changes.tell(sessionsKey(m.owner))
 	w.WriteHeader(http.StatusNoContent)
