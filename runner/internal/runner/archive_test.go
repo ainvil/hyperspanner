@@ -719,6 +719,20 @@ func TestReportOnAnArchivedSession(t *testing.T) {
 	a.archive("b", false)
 	a.must("open", "a")
 	s.reported("a", "to-b", "was stopped. The session was archived.")
+
+	// The sender hears once that a message with an open question has ended, also after the session is back.
+	a.start("c")
+	a.tell("a", "c", "to-c", "ask")
+	s.reported("a", "to-c", "Delete it?")
+	a.archive("c", false)
+	s.reported("a", "to-c", "Delete it?", "was stopped")
+	a.must("restore", "c")
+	a.must("open", "c")
+	a.attach("c")
+	a.toHost("c", map[string]any{"t": "req", "id": "x", "op": "abort"}) // the question is back too
+	a.tell("a", "c", "again", "work")
+	s.reported("a", "again", "has finished")
+	s.reported("a", "to-c", "Delete it?", "was stopped")
 }
 
 func TestArchiveTool(t *testing.T) {

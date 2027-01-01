@@ -245,6 +245,10 @@ The session is closed after that, and the program opens it with `open`.
 
 The operations `open` and `remove` refuse an archived session.
 For a sender that waits for one of its messages, an archived session is a `removed` one.
+So if the session has an open question, the message ends as `stopped`. Restoring brings the question back for the person, but the sender gets no further report.
+
+**From another machine,** a program can archive and restore sessions as it can close and remove them, if the person lets that machine [reach this one](#sessions-on-other-machines).
+For an agent's tool, the own runner passes on `archive`, but never `lose` or `restore`.
 
 The `data` of `archived_sessions` is this:
 
