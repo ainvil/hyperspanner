@@ -20,6 +20,8 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It signs in people and their apps, and holds the control connection of each app, as [`server/docs/protocol.md`](server/docs/protocol.md) says.
   Its addresses are in `routes` in `internal/server/server.go`, and a test calls each of them without a token.
   A change to the tables is a new file in `internal/server/schema/`: never change one that is on `main`.
+  Each push to `main` that passes CI publishes it as a container image, which `build-image.sh` builds.
+  The folder [`server/docs/deploy/`](server/docs/deploy/README.md) has the examples of how to deploy it.
   The app and the runner do not use the server yet.
 
 ## Checks
@@ -47,6 +49,15 @@ So do the Playwright tests in `app/tests/e2e/`, which also build the runner.
 
 The tests of `server/` need Docker, in which they start a PostgreSQL.
 They sign in through [`server/tests/fake-login/`](server/tests/fake-login/main.go), a login provider that believes everybody.
+
+The test of the server's image starts the example for Docker Compose, without the internet and without a port on your computer:
+
+```sh
+server/build-image.sh test hyperspanner-server:test
+server/tests/image.sh test hyperspanner-server:test
+```
+
+CI also checks the example for Kubernetes against the schemas, as the job `image` in [`ci.yml`](.github/workflows/ci.yml) shows.
 
 The test of the installer needs Docker, since it installs the runner and the host in a container, over SSH:
 

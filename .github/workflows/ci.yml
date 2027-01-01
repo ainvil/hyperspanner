@@ -168,17 +168,59 @@ jobs:
       - name: Install, update and open the app
         run: RELEASE="$PWD/release" npm run test:mac --workspace @hyperspanner/install
 
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Name the image
+        run: |
+          version=$(git rev-parse --short=12 HEAD)
+          echo "VERSION=$version" >>"$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/ainvil/hyperspanner-server:$version" >>"$GITHUB_ENV"
+
+      - name: Build
+        run: server/build-image.sh "$VERSION" "$IMAGE"
+
+      - name: Start the example for Docker Compose with the image
+        run: server/tests/image.sh "$VERSION" "$IMAGE"
+
+      # The second address has the schemas of Traefik's own resources.
+      - name: Check the example for Kubernetes
+        run: |
+          docker run --rm --interactive ghcr.io/yannh/kubeconform:v0.8.0 -strict -summary -kubernetes-version 1.34.0 \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/30883252474b5f2f5eba6a187d7bdc40da0678da/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            <server/docs/deploy/kubernetes.yaml
+
+      - name: Save the image
+        run: docker save --output server-image.tar "$IMAGE"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-image
+          path: server-image.tar
+
   publish:
-    needs: [go, app, node, install, mac]
+    needs: [go, app, node, install, mac, image]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    concurrency: publish
+    concurrency:
+      group: publish
+      queue: max # otherwise a third merge cancels the second one's job, and its commit gets no image
     permissions:
       contents: write
+      packages: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      IMAGE: ghcr.io/ainvil/hyperspanner-server
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -186,13 +228,40 @@ jobs:
           path: release
           merge-multiple: true
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-image
+
+      - name: Publish the image with the commit as its tag
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker load --input server-image.tar
+          docker push "$IMAGE:${GITHUB_SHA::12}"
+
+      # A job that someone runs again must not replace the builds of a newer commit.
+      - name: Compare with the commit that is published as the newest
+        id: newest
+        run: |
+          if ! status=$(gh api "repos/$GH_REPO/compare/rolling...$GITHUB_SHA" --jq .status 2>&1); then
+            echo "$status"
+            case $status in *"HTTP 404"*) ;; *) exit 1 ;; esac # without a tag `rolling`, this is the first one
+          fi
+          if [ "$status" = behind ]; then
+            echo "A newer commit is already published."
+          else
+            echo "replace=true" >>"$GITHUB_OUTPUT"
+          fi
+
       # The files have the version in their names, so an install.sh never gets the files of another version.
       - name: Replace the pre-release
+        if: steps.newest.outputs.replace
         run: |
-          if [ "$(gh api "repos/$GH_REPO/compare/rolling...$GITHUB_SHA" --jq .status)" = behind ]; then
-            echo "A newer commit is already published."
-            exit 0
-          fi
           if gh release view rolling >/dev/null; then gh release delete rolling --cleanup-tag --yes; fi
           gh release create rolling release/* --prerelease --target "$GITHUB_SHA" --title "Newest build of main" \
             --notes "Built from $GITHUB_SHA. The README says how to install and update. The next merge to \`main\` replaces this pre-release."
+
+      - name: Move the image's tag `rolling`
+        if: steps.newest.outputs.replace
+        run: |
+          docker tag "$IMAGE:${GITHUB_SHA::12}" "$IMAGE:rolling"
+          docker push "$IMAGE:rolling"

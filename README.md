@@ -98,6 +98,8 @@ The server speaks plain HTTP, so put something in front of it that adds TLS.
 Limit the rate of requests to `/login` there, since anybody can make the server ask the login provider.
 Run one server for each database.
 
+To run it for real, use its container image: [Deploy the server](server/docs/deploy/README.md) has an example for Docker Compose and one for Kubernetes.
+
 The [protocol of the server](server/docs/protocol.md) has its addresses and the steps of the sign-in.
 
 ## Change the app with a mod
