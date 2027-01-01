@@ -8,6 +8,7 @@ import { Question } from "./Question.tsx";
 import { Queue } from "./Queue.tsx";
 import { RunLimit } from "./RunLimit.tsx";
 import { SessionHeader } from "./SessionHeader.tsx";
+import { SessionNote } from "./SessionNote.tsx";
 import { StatusLine } from "./StatusLine.tsx";
 import { OtherVersion, Stopped } from "./Stopped.tsx";
 import { Widgets } from "./Widgets.tsx";
@@ -34,6 +35,7 @@ export function SessionView({ session }: { session: Session }) {
   return (
     <section className="chat" aria-label="Chat">
       <SessionHeader session={session} />
+      <SessionNote session={session.id} />
       {session.running && chat.refused ? (
         <OtherVersion session={session} />
       ) : (

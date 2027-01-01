@@ -6,7 +6,9 @@ import { PROTOCOL_VERSION as HOST_VERSION } from "../../../host/src/version.ts";
 import type {
   Api,
   AppEvent,
+  ArchivedSession,
   HostRecord,
+  LostWork,
   MachineConnection,
   Message,
   Picture,
@@ -40,6 +42,18 @@ export const namesMachine = (session: string) => session.includes("/");
 /** A request got no answer, and can get one on the next connection. */
 class ConnectionLost extends Error {}
 
+/** The runner has refused a request. */
+class Refused extends Error {
+  readonly data: unknown;
+  constructor({ error, data }: Answer) {
+    super(error);
+    this.data = data;
+  }
+}
+
+/** What became of a request to archive a session. With `lost`, the runner has refused it, since this work would be lost. */
+export type Archiving = { warnings: string[]; lost?: LostWork[] };
+
 type Answer = { ok: boolean; data?: unknown; error?: string };
 type RunnerSession = Omit<Session, "machine" | "startedBy"> & { startedBy?: SessionRef | null };
 type RunnerRecord =
@@ -47,7 +61,7 @@ type RunnerRecord =
   | { t: "sessions"; sessions: RunnerSession[] }
   | ({ t: "res"; id: string } & Answer)
   | { t: "detached"; session: string };
-type Request = { rec: object; repeat: boolean; answer: (a: Answer) => void };
+type Request = { rec: Record<string, unknown>; repeat: boolean; answer: (a: Answer) => void };
 type HostRequest = { session: string; rec: { op: string }; resolve(data: unknown): void; reject(e: Error): void };
 
 /**
@@ -166,9 +180,38 @@ export class Client {
     return session;
   }
 
-  async sessionOp(op: SessionOp, session: string): Promise<void> {
-    await this.ask({ op, session }, true);
+  async sessionOp(op: SessionOp, session: string): Promise<string[]> {
+    const data = (await this.ask({ op, session }, true)) as { warnings?: string[] } | undefined;
     if (op === "remove") this.shared.outbox.remove((m) => m.session === session);
+    return data?.warnings ?? [];
+  }
+
+  /**
+   * `lose`: the person has just said yes to losing what the last answer named. That yes does not hold for work from
+   * later on, so the app only sends it at once. A request that goes out on a later connection is without it, and the
+   * runner can refuse again.
+   */
+  async archive(session: string, lose: boolean): Promise<Archiving> {
+    const now = lose && this.connection.state === "connected";
+    try {
+      return (await this.ask({ op: "archive", session, ...(now && { lose: true }) }, true)) as Archiving;
+    } catch (e) {
+      const data = e instanceof Refused ? (e.data as Archiving | undefined) : undefined;
+      if (!data?.lost) throw e;
+      return data;
+    }
+  }
+
+  async archivedSessions(): Promise<ArchivedSession[]> {
+    const { sessions } = (await this.ask({ op: "archived_sessions" }, true)) as { sessions: ArchivedSession[] };
+    return sessions.map(({ id, folder, title, archived, worktrees }) => ({
+      ...{ id: appSessionId(this.machine, id), machine: this.machine },
+      ...{ folder, title, archived, worktrees },
+    }));
+  }
+
+  async setGuard(session: string, on: boolean): Promise<void> {
+    await this.ask({ op: "set_guard", session, on }, true);
   }
 
   savedSessions(query: string, refresh: boolean): Promise<SavedList> {
@@ -259,7 +302,9 @@ export class Client {
   private down(connection: MachineConnection): void {
     this.setConnection(connection);
     this.attachments.clear();
-    for (const [id, request] of this.requests) if (!request.repeat) this.requests.delete(id);
+    for (const [id, request] of this.requests)
+      if (!request.repeat) this.requests.delete(id);
+      else delete request.rec.lose; // see `archive`
     this.failHostRequests();
   }
 
@@ -269,7 +314,7 @@ export class Client {
     const { session } = request;
     const rec = { t: "req", id, ...request, ...(session && { session: this.runnerSessionId(session) }) };
     return new Promise((resolve, reject) => {
-      const answer = (a: Answer) => (a.ok ? resolve(a.data) : reject(new Error(a.error)));
+      const answer = (a: Answer) => (a.ok ? resolve(a.data) : reject(new Refused(a)));
       this.requests.set(id, { rec, repeat, answer });
       if (this.connection.state === "connected") this.link.send({ rec });
     });

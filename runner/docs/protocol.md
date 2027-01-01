@@ -52,6 +52,13 @@ type Session = {
   created: string; // when it was made, as an ISO time. A program can order the sessions of several machines by it
   startedBy: SessionRef | null; // the session that started it, or null if the person did
   guard: boolean; // whether the host keeps the agent from editing files in a main checkout
+  worktrees: Worktree[]; // those that are there, oldest first
+};
+
+type Worktree = {
+  checkout: string; // the repo's main checkout
+  path: string;
+  branch: string; // the one that it is on now, or empty if it is on none
 };
 
 type SessionRef = {
@@ -145,7 +152,8 @@ An agent can get a Git worktree of its own, so that two sessions can change the 
 ```
 
 The runner makes the worktree and runs the person's script [`setup`](scripts.md).
-The `data` is then `{"path":"<the worktree>"}`.
+The `data` is then `{"path":"<the worktree>","output":"…"}`.
+The `output` is the end of what `setup` has printed, and empty if it did not run.
 
 - **Branch:** if the repo has a local branch of this name, the runner checks it out, and ignores the `base`.
   Git refuses this if another worktree has the branch.

@@ -37,7 +37,13 @@ export type State = {
   toasts: Toast[];
   /** Whether the list of all of pi's sessions is open. */
   resuming: boolean;
+  /** What the app does with a session, by its ID. It can take many minutes, and the session's other operations wait. */
+  busy: Record<string, "archiving" | "restoring">;
+  /** What the person has to know about a session since an operation on it, by its ID, until they have read it. */
+  notes: Record<string, Note>;
 };
+
+export type Note = { level: "warning" | "error"; text: string };
 
 const state = createState<State>({
   connection: { state: "connecting", error: null },
@@ -49,6 +55,8 @@ const state = createState<State>({
   selected: null,
   toasts: [],
   resuming: false,
+  busy: {},
+  notes: {},
 });
 
 const set = (patch: Partial<State>) => state.set({ ...state.get(), ...patch });
@@ -181,6 +189,71 @@ export function toast(level: Toast["level"], text: string): void {
 /** Shows why something that the person asked for did not work. */
 export function report(e: unknown): void {
   toast("error", e instanceof Error ? e.message : String(e));
+}
+
+/** Without a note, the session has none any more. */
+export function setNote(session: string, note?: Note): void {
+  const { [session]: _, ...others } = state.get().notes;
+  set({ notes: note ? { ...others, [session]: note } : others });
+}
+
+async function whileBusy<T>(session: string, what: State["busy"][string], run: () => Promise<T>): Promise<T> {
+  set({ busy: { ...state.get().busy, [session]: what } });
+  try {
+    return await run();
+  } finally {
+    const { [session]: _, ...others } = state.get().busy;
+    set({ busy: others });
+  }
+}
+
+/** Starts the session's host. `before`: warnings that the person has to see too. */
+export async function openSession(session: string, before: string[] = []): Promise<void> {
+  const warnings = [...new Set([...before, ...(await window.hyperspanner.sessionOp("open", session))])];
+  setNote(session, warnings.length ? { level: "warning", text: warnings.join("\n\n") } : undefined);
+}
+
+type Named = Pick<Session, "id" | "title">;
+
+/** `what`: what did not work. The whole error stays at the session, since it can have the output of a script. */
+function keepError({ id, title }: Named, what: string, e: unknown, warnings: string[] = []): void {
+  setNote(id, { level: "error", text: [e instanceof Error ? e.message : String(e), ...warnings].join("\n\n") });
+  toast("error", `“${title ?? "New session"}” ${what}.`);
+}
+
+export async function archiveSession(session: Named): Promise<void> {
+  const { id } = session;
+  if (state.get().busy[id]) return;
+  setNote(id);
+  try {
+    const warnings = await whileBusy(id, "archiving", () => window.hyperspanner.archiveSession(id));
+    if (!warnings?.length) return;
+    setNote(id, { level: "warning", text: warnings.join("\n\n") }); // it shows in the list of archived sessions
+    toast(
+      "warning",
+      `“${session.title ?? "New session"}” is archived, with a warning in the list of archived sessions.`,
+    );
+  } catch (e) {
+    keepError(session, "is not archived", e);
+  }
+}
+
+/** Restores an archived session, and opens it. `wanted`: whether the person still waits for it. Then it also shows it. */
+export async function restoreSession(session: Named, wanted: () => boolean): Promise<void> {
+  const { id } = session;
+  if (state.get().busy[id]) return;
+  setNote(id);
+  let warnings: string[] | null = null;
+  try {
+    await whileBusy(id, "restoring", async () => {
+      warnings = await window.hyperspanner.sessionOp("restore", id);
+      if (wanted()) select(id);
+      else toast("info", `“${session.title ?? "New session"}” is back in the list.`);
+      await openSession(id, warnings);
+    });
+  } catch (e) {
+    keepError(session, warnings ? "is back in the list, but did not open" : "is not restored", e, warnings ?? []);
+  }
 }
 
 const loading = new Set<string>();

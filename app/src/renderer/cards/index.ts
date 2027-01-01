@@ -7,6 +7,7 @@ import { Read } from "./Read.tsx";
 import { Search } from "./Search.tsx";
 import { SESSION_TOOLS, SessionCall } from "./Sessions.tsx";
 import { Shell } from "./Shell.tsx";
+import { WORKTREE_TOOL, Worktree } from "./Worktree.tsx";
 import { Write } from "./Write.tsx";
 
 export default function cards(app: Hyperspanner): void {
@@ -17,5 +18,6 @@ export default function cards(app: Hyperspanner): void {
   app.addToolCard({ tool: "read", Card: Read });
   app.addToolCard({ tool: "write", Card: Write });
   for (const tool of SESSION_TOOLS) app.addToolCard({ tool, Card: SessionCall });
+  app.addToolCard({ tool: WORKTREE_TOOL, Card: Worktree });
   app.addToolCard({ tool: "*", Card: General });
 }

@@ -83,10 +83,10 @@ test("a started session names its starter, and a message its sender, until they 
 
   await m.askRunner({ op: "remove", session: "parent" });
   for (const place of [child, header]) {
-    await expect(place).toContainText("Started by a removed session");
+    await expect(place).toContainText("Started by an archived or removed session");
     await expect(place.locator(".session-link")).toHaveCount(0);
   }
-  await expect(card(page)).toContainText("From Plan the release (removed)");
+  await expect(card(page)).toContainText("From Plan the release (archived or removed)");
   await expect(card(page).getByRole("button")).toHaveCount(0);
   await screenshot(page, "starter-removed");
 });
@@ -125,7 +125,7 @@ test("the cards of the tools for sessions open the session that the call names",
   await send(page, "delegate");
   await expect(page.getByText("Delegated.")).toBeVisible();
   const tool = (name: string) => page.locator(".card").filter({ hasText: name });
-  await expect(tool("Close session")).toContainText("a removed session");
+  await expect(tool("Close session")).toContainText("an archived or removed session");
   await screenshot(page, "session-cards");
   for (const name of ["Start session", "Message session"]) {
     await open(page, "delegate");

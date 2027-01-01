@@ -105,7 +105,7 @@ func (t *tools) server(version string) *mcp.Server {
 		"Makes a Git worktree of a repo for your session, and sets it up with the person's script. "+
 			"Call it before you first change a file of a repo, so that you work neither in the repo's main checkout nor in the files of another session. "+
 			"Do not call it if you only read, or if your folder is a worktree of the repo already. "+
-			"It answers with the worktree's path once all is ready, which can take minutes. "+
+			"It answers with the worktree's path and the end of the script's output once all is ready, which can take minutes. "+
 			"If the script fails, you get the end of its output: the worktree is there, and the same call runs the script again. "+
 			"A session can have worktrees of several repos, and of several branches of one.")
 	add(s, "list_machines", reads, t.listMachines,
@@ -207,15 +207,16 @@ func (t *tools) createWorktree(ctx context.Context, in worktreeArgs) (string, er
 	if err != nil {
 		return "", err
 	}
-	var data struct{ Path string }
+	var data struct{ Path, Output string }
 	if err := json.Unmarshal(b, &data); err != nil {
 		return "", err
 	}
 	return jsonLine(struct {
-		Path string `json:"path"`
-		Note string `json:"note"`
+		Path  string `json:"path"`
+		Note  string `json:"note"`
+		Setup string `json:"setup,omitempty"` // for the person, whose app shows it
 	}{data.Path, fmt.Sprintf("Change the repo's files in this worktree only. From now on, your shell commands start in your newest worktree. "+
-		"All other tools still take a relative path from %s, and subagents and background processes start there. So use full paths, and give subagents the worktree's path.", me.Folder)})
+		"All other tools still take a relative path from %s, and subagents and background processes start there. So use full paths, and give subagents the worktree's path.", me.Folder), data.Output})
 }
 
 func (t *tools) listMachines(ctx context.Context, _ noArgs) (string, error) {

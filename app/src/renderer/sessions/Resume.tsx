@@ -3,7 +3,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { useEffect, useRef, useState } from "react";
 import type { SavedList, SavedSession } from "../../shared/api.ts";
 import { machineProblem } from "../ConnectionBar.tsx";
-import { report, select, setResuming, startSession, useApp } from "../store.ts";
+import { openSession, report, select, setResuming, startSession, useApp } from "../store.ts";
 import { MachineSelect, useChosenMachine } from "./MachineSelect.tsx";
 import { folderName, savedTime } from "./names.ts";
 
@@ -74,7 +74,7 @@ function SavedSessions({ onResumed }: { onResumed: () => void }) {
     const wanted = () => shown.current && asked.current === machine.id;
     try {
       if (!known) await startSession(saved.cwd ?? "", machine.id, saved.path, wanted);
-      else if (!known.running) await window.hyperspanner.sessionOp("open", known.id);
+      else if (!known.running) await openSession(known.id);
       if (!wanted()) return; // the person went on with something else
       if (known) select(known.id);
       onResumed();

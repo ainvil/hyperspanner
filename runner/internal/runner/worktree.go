@@ -34,6 +34,47 @@ type worktree struct {
 	OwnBranch bool `json:"ownBranch,omitempty"`
 }
 
+// listedWorktree is a worktree as the apps see it.
+type listedWorktree struct {
+	Checkout string `json:"checkout"`
+	Path     string `json:"path"`
+	Branch   string `json:"branch"` // the one that it is on now, or empty if it is on none
+}
+
+func (s session) listedWorktrees() []listedWorktree {
+	list := []listedWorktree{}
+	for _, w := range s.Worktrees {
+		if branch, err := w.branchNow(); err == nil && w.Made {
+			list = append(list, listedWorktree{w.Checkout, w.Path, branch})
+		}
+	}
+	return list
+}
+
+// branchNow reads Git's own files, since the list is made anew each second, which is too often to run git.
+func (w worktree) branchNow() (string, error) {
+	b, err := os.ReadFile(filepath.Join(w.Path, ".git"))
+	if err != nil {
+		return "", err
+	}
+	folder := strings.TrimSpace(strings.TrimPrefix(string(b), "gitdir: "))
+	if !filepath.IsAbs(folder) { // with Git's setting worktree.useRelativePaths
+		folder = filepath.Join(w.Path, folder)
+	}
+	head, err := os.ReadFile(filepath.Join(folder, "HEAD"))
+	if err != nil {
+		return "", err
+	}
+	branch, ok := strings.CutPrefix(strings.TrimSpace(string(head)), "ref: refs/heads/")
+	if !ok { // a commit
+		return "", nil
+	}
+	if branch == ".invalid" { // the repo has Git's format reftable, which keeps the branch elsewhere
+		return w.Branch, nil
+	}
+	return branch, nil
+}
+
 // worktreeCreation is a create_worktree that runs.
 type worktreeCreation struct {
 	cancel context.CancelCauseFunc
@@ -68,12 +109,13 @@ func (r *Runner) createWorktree(q request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	output := ""
 	if !w.SetUp {
-		if err := r.setUp(ctx, env, q.Session, w); err != nil {
+		if output, err = r.setUp(ctx, env, q.Session, w); err != nil {
 			return nil, fmt.Errorf("the worktree %s is there, but it is not set up: %w", w.Path, err)
 		}
 	}
-	return map[string]any{"path": w.Path}, nil
+	return map[string]any{"path": w.Path, "output": output}, nil
 }
 
 // startWorktreeCreation lets close and remove end what follows, until done is called.
@@ -490,33 +532,35 @@ func copyFile(to *os.Root, from, path string) error {
 }
 
 // setUp runs the script setup for a worktree, if there is one, and keeps the variables that it writes.
-func (r *Runner) setUp(ctx context.Context, env []string, id string, w worktree) error {
+// It returns the end of the script's output.
+func (r *Runner) setUp(ctx context.Context, env []string, id string, w worktree) (output string, err error) {
 	// From the main checkout, so that an agent's unfinished change to the script does not run.
 	path, err := findScript(w.Checkout, "setup")
 	if err != nil {
-		return err
+		return "", err
 	}
 	var variables map[string]string
 	if path != "" {
 		s, _ := r.get(id)
 		file := filepath.Join(r.StateDir, "setup", id+".env")
 		if err := writeFile(file, nil); err != nil {
-			return err
+			return "", err
 		}
 		defer os.Remove(file)
 		env = append(scriptEnv(env, s, w), "HYPERSPANNER_ENV_FILE="+file)
 		if err := r.runScript(ctx, id, path, w.Path, env); err != nil {
-			return err
+			return "", err
 		}
+		output = fileTail(r.scriptOutput(id, path))
 		b, err := os.ReadFile(file)
 		if err == nil {
 			variables, err = parseVariables(b)
 		}
 		if err != nil {
-			return fmt.Errorf("the script %s failed: %w", path, err)
+			return "", fmt.Errorf("the script %s failed: %w", path, err)
 		}
 	}
-	return r.change(id, func(s *session) {
+	return output, r.change(id, func(s *session) {
 		s.Worktrees = slices.Clone(s.Worktrees)
 		for i := range s.Worktrees {
 			if s.Worktrees[i].Path == w.Path {
