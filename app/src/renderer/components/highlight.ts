@@ -35,7 +35,12 @@ export class Highlighted {
   private last: Line = [];
 
   constructor(highlighter: DiffsHighlighter, language: string) {
-    this.tokenizer = highlighter.createStreamTokenizer({ theme: THEME, lang: language, tokenizeMaxLineLength: 1000 });
+    this.tokenizer = highlighter.createStreamTokenizer({
+      theme: THEME,
+      lang: language,
+      tokenizeMaxLineLength: 1000,
+      tokenizeTimeLimit: 0, // with a limit, a slow machine colours only the start of a line
+    });
   }
 
   read(code: string): Line[] {
