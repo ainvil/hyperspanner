@@ -51,7 +51,7 @@ func Install(version, stateDir string) error {
 	unpacked := filepath.Dir(self)
 	root, err := filepath.EvalSymlinks(filepath.Join(home, ".local", "share", "hyperspanner"))
 	if err != nil || filepath.Dir(unpacked) != root {
-		return errors.New("only install.sh runs this command, from the folder that it unpacks a release in")
+		return errors.New("only install-runner.sh runs this command, from the folder that it unpacks a release in")
 	}
 	lock, err := os.OpenFile(filepath.Join(root, ".lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -196,7 +196,7 @@ func removeUnused(root, current string) error {
 	var errs []error
 	for _, e := range entries {
 		dir := filepath.Join(root, e.Name())
-		// A name with a dot in front is the lock, or what another install.sh is unpacking.
+		// A name with a dot in front is the lock, or what another install-runner.sh is unpacking.
 		if e.Name() == current || strings.HasPrefix(e.Name(), ".") || inUse(dir) {
 			continue
 		}

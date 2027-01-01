@@ -163,7 +163,7 @@ afterEach(() => {
 function setUp(machine = new Machine()) {
   const events: AppEvent[] = [];
   const file = join(dir, "outbox.json");
-  const client = new Client(file, machine.link, (e) => events.push(e), "the install command");
+  const client = new Client(file, machine.link, (e) => events.push(e), "https://hs.example");
   const outbox = (): Message[] => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : []);
   /** Until nothing is on its way, and no timer brings anything new. */
   const settle = async () => {
@@ -287,7 +287,14 @@ test("a runner of another version gets nothing", async () => {
   await settle();
   expect(events).toContainEqual({
     type: "connection",
-    connection: { state: "wrong-version", part: "runner", version: 2, app: 1, install: "the install command" },
+    connection: {
+      state: "wrong-version",
+      part: "runner",
+      version: 2,
+      app: 1,
+      appInstallCommand: "curl -fsSL 'https://hs.example/install.sh' | sh",
+      runnerInstallCommand: "curl -fsSL 'https://hs.example/install-runner.sh' | sh",
+    },
   });
   expect(machine.got.one).toEqual([]);
 });

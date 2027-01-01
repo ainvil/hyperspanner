@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"html"
 	"io"
 	"maps"
 	"net/http"
@@ -99,11 +100,15 @@ func TestWithoutToken(t *testing.T) {
 	runner := app.addMachine("box").join()
 	// What anybody gets. Add an address here only if it gives out nothing but the login, a health check or an installer.
 	open := map[string]int{
-		"GET /health":         http.StatusOK,
-		"GET /login":          http.StatusBadRequest,
-		"GET /login/callback": http.StatusForbidden,
-		"POST /login/confirm": http.StatusForbidden,
-		"POST /login/token":   http.StatusBadRequest,
+		"GET /health":                  http.StatusOK,
+		"GET /install.sh":              http.StatusOK,
+		"GET /install-runner.sh":       http.StatusOK,
+		"GET /release/" + linuxArchive: http.StatusOK,
+		"GET /release/" + macArchive:   http.StatusOK,
+		"GET /login":                   http.StatusBadRequest,
+		"GET /login/callback":          http.StatusForbidden,
+		"POST /login/confirm":          http.StatusForbidden,
+		"POST /login/token":            http.StatusBadRequest,
 		// It gives out a key, but only for a token that an app got.
 		"POST /api/runner/join": http.StatusBadRequest,
 	}
@@ -384,6 +389,9 @@ func TestLoginRefusesRequest(t *testing.T) {
 			res := get(t, browser(t), s.url+"/login?"+q.Encode())
 			if res.StatusCode != http.StatusBadRequest || res.Header.Get("Set-Cookie") != "" {
 				t.Errorf("%s=%q answers %d", name, value, res.StatusCode)
+			}
+			if command := html.EscapeString("curl -fsSL '" + s.url + "/install.sh' | sh"); name == "port" && !strings.Contains(res.body, command) {
+				t.Errorf("the page for an old app does not say how to update it:\n%s", res.body)
 			}
 		}
 	}

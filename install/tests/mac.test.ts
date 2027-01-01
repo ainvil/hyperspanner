@@ -1,34 +1,35 @@
-// Installs the app with install.sh on a Mac, and opens it. A program in the place of ssh stands for the other machine:
-// it only takes the archive, and joins the app to a runner on this Mac, which cannot start a chat host.
-// RELEASE names the folder with install.sh and both archives. The test replaces /Applications/Hyperspanner.app.
+// Installs the app on a Mac with the command from the README, and opens it. This Mac has no Docker for a real server, so
+// one of the test's own gives out the release. RELEASE names the folder with install.sh and the app's archive.
+// The test replaces /Applications/Hyperspanner.app.
 
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { after, before, test } from "node:test";
+import { promisify } from "node:util";
 import { _electron as electron } from "@playwright/test";
-import { localInstaller, stubSsh } from "./stand-ins.ts";
+import { appInstallCommand } from "../../app/src/main/settings.ts";
 
 const APP = "/Applications/Hyperspanner.app";
 const PROGRAM = `${APP}/Contents/MacOS/Hyperspanner`;
 const RELEASE = process.env.RELEASE ?? "";
+const SETTINGS = join(homedir(), "Library/Application Support/Hyperspanner");
 
-const dir = mkdtempSync("/tmp/hs-"); // a socket's path has little room
-const runner = join(dir, "hyperspanner-runner");
-let serving: ReturnType<typeof spawn> | undefined;
+let server: Server;
+let address = "";
+/** The codes of sign-ins that the server got. */
+const codes: string[] = [];
 
 /** The process of the installed app, without its helpers. */
 const running = () => spawnSync("pgrep", ["-f", `^${PROGRAM}`], { encoding: "utf8" }).stdout.trim();
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-function install(): void {
-  execFileSync("sh", [join(dir, "install.sh"), "devbox"], { stdio: "inherit" });
-}
+/** Not with execFileSync, since the server is in this process. */
+const install = () => promisify(execFile)("sh", ["-c", appInstallCommand(address)]);
 
 async function opened(): Promise<string> {
   for (const end = Date.now() + 30_000; !running(); await wait(200))
@@ -39,75 +40,53 @@ async function opened(): Promise<string> {
   return pid;
 }
 
-before(() => {
+before(async () => {
   assert.ok(process.env.CI, "this test replaces the installed app, so it only runs in CI");
-  execFileSync("go", ["build", "-o", runner, "./runner/cmd/hyperspanner-runner"], {
-    cwd: join(import.meta.dirname, "../.."),
-    stdio: "inherit",
+  server = createServer(async (req, res) => {
+    if (req.url === "/install.sh")
+      res.end(readFileSync(join(RELEASE, "install.sh"), "utf8").replaceAll("@SERVER@", address));
+    else if (req.url === "/release/hyperspanner-mac-arm64.tar.gz")
+      createReadStream(join(RELEASE, "hyperspanner-mac-arm64.tar.gz")).pipe(res);
+    else {
+      if (req.url === "/login/token") codes.push(JSON.parse(await text(req)).code);
+      res.writeHead(403).end('{"code":"bad_code","error":"The server got the code."}');
+    }
   });
-  localInstaller(RELEASE, join(dir, "install.sh"));
-  serving = spawn(runner, ["serve", "--state-dir", join(dir, "state")], { stdio: "inherit" });
-  stubSsh(
-    dir,
-    `case "$*" in
-*hyperspanner-runner\\ connect) exec '${runner}' connect --state-dir '${dir}/state' ;;
-*) tar -tzf - | grep -q hyperspanner-runner ;;
-esac`,
-  );
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 
 after(() => {
-  serving?.kill();
-  rmSync(dir, { recursive: true, force: true });
+  server?.close();
 });
 
-test("installs an app that opens, and replaces it while it runs", async () => {
+test("the command installs an app that opens and knows its server, and replaces it while it runs", async () => {
   assert.ok(!existsSync(APP));
-  install();
+  mkdirSync(SETTINGS, { recursive: true });
+  writeFileSync(join(SETTINGS, "settings.json"), '{"machine": "devbox"}\n'); // from phase 1
+  await install();
   const first = await opened();
   execFileSync("codesign", ["--verify", "--deep", "--strict", APP], { stdio: "inherit" });
-  const settings = join(homedir(), "Library/Application Support/Hyperspanner/settings.json");
-  assert.deepEqual(JSON.parse(readFileSync(settings, "utf8")), { machine: "devbox" });
+  assert.deepEqual(JSON.parse(readFileSync(join(SETTINGS, "settings.json"), "utf8")), { server: address });
 
-  const server = '{"server": "http://127.0.0.1:9"}';
-  writeFileSync(settings, server);
-  install();
+  await install();
   assert.notEqual(await opened(), first);
-  assert.equal(readFileSync(settings, "utf8"), server);
   execFileSync("pkill", ["-f", `^${PROGRAM}`]);
   while (running()) await wait(100);
-  writeFileSync(settings, '{"machine": "devbox"}');
 });
 
-test("the installed app reaches the runner through ssh", async () => {
+test("the installed app signs in to that server, and macOS hands it the code", async () => {
   const app = await electron.launch({ executablePath: PROGRAM });
-  const page = await app.firstWindow();
-  await page.getByText("Start a session to chat with pi in a folder.").waitFor();
-  await app.close();
-});
-
-test("macOS hands the code of a sign-in to the installed app", async () => {
-  const codes: string[] = [];
-  const server = createServer(async (req, res) => {
-    if (req.url === "/login/token") codes.push(JSON.parse(await text(req)).code);
-    res.writeHead(403).end('{"code":"bad_code","error":"The server got the code."}');
-  });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const app = await electron.launch({
-    executablePath: PROGRAM,
-    env: { ...(process.env as Record<string, string>), HYPERSPANNER_SERVER: address },
-  });
   // In place of the browser.
   await app.evaluate(({ shell }) => {
     shell.openExternal = async () => {};
   });
   const page = await app.firstWindow();
+  await page.getByText(address).waitFor();
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByText("Go on in your browser").waitFor();
   execFileSync("open", ["hyperspanner://signin?code=the-code"]);
   await page.getByText("The server got the code.").waitFor();
   assert.deepEqual(codes, ["the-code"]);
   await app.close();
-  server.close();
 });

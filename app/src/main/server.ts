@@ -2,7 +2,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
 import { writePrivate } from "./files.ts";
 import { type Link, type LinkEvents, RETRY_MS, recordFramer } from "./link.ts";
-import { INSTALL_APP } from "./settings.ts";
+import { appInstallCommand } from "./settings.ts";
 import { codeIn, SignIn } from "./signin.ts";
 import { ask, bearer, explain, holdOpen, Refused } from "./socket.ts";
 
@@ -69,7 +69,7 @@ export class ServerLink implements Link {
     this.toRunner?.(`${JSON.stringify(rec)}\n`);
   }
 
-  /** The server's address, as the person gives it to the command that joins a machine. */
+  /** The server's address, which also gives out the installers. */
   get server(): string {
     return this.options.server;
   }
@@ -161,7 +161,8 @@ export class ServerLink implements Link {
           if (rec.v !== SERVER_VERSION) {
             const versions = { version: Number(rec.v), app: SERVER_VERSION };
             this.stop();
-            this.events.down({ state: "wrong-version", part: "server", ...versions, install: INSTALL_APP });
+            const install = appInstallCommand(this.options.server);
+            this.events.down({ state: "wrong-version", part: "server", ...versions, appInstallCommand: install });
             return;
           }
           works();

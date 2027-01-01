@@ -1,64 +1,87 @@
 # Hyperspanner
 
 Hyperspanner is one place to manage coding projects, the machines they run on and the agent sessions that work on them.
-It is at its very start: so far, there are a runner that starts and lists sessions, a host that runs one chat with [Pi](https://pi.dev), an app that shows the sessions and the chat, and a server through which the app can reach the machine without SSH.
+It is at its very start: so far, there are a runner that starts and lists sessions, a host that runs one chat with [Pi](https://pi.dev), an app that shows the sessions and the chat, and a server that stands between the app and the machines.
 
 The plan is the [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on this repo's wiki.
 
 ## Install and update
 
-Run this on a Mac with Apple silicon, with the name of the machine that runs Pi in place of `devbox`:
+You need a server of your own, which the app and the machines connect to: [Deploy the server](server/docs/deploy/README.md) says how to run one.
+The server gives out everything else, so the commands below have its address in them.
+
+### Install the app
+
+Run this on a Mac with Apple silicon, with your server's address in place of `hyperspanner.example`:
 
 ```sh
-curl -fsSL https://github.com/ainvil/hyperspanner/releases/download/rolling/install.sh | sh -s devbox
+curl -fsSL https://hyperspanner.example/install.sh | sh
 ```
 
-It installs the app in `/Applications` and the runner and the chat host on `devbox`, and then opens the app.
-The same command updates all three to the newest build of `main`.
-An update does not stop a session: its chat host goes on in the version that it started with, until you close the session and open it again.
-It does restart the app, which loses text that you have typed and not sent.
+It installs the app in `/Applications`, puts the server's address into the app's settings, and opens the app.
+Then sign in once in the browser.
 
-These conditions must hold:
+### Add a machine
 
-- The command `ssh devbox` works without a question, such as one for a password.
-- The machine runs Linux on x86-64, with systemd.
+These conditions must hold for the machine:
+
+- It runs Linux on x86-64, with systemd, and has `curl`.
 - Its login shell finds Node 24 or newer and `pi`.
   The runner reads the environment of that shell each time it starts a chat host.
+- It reaches the server. It does not need an open port.
+
+The panel “Machines and apps” in the app lists your machines and your signed-in apps.
+⌘J opens the panels to the right of the chat, and so does the button at the top right.
+
+1. In the panel, give the machine a name and choose “Add…”.
+   A dialog of the system asks whether to add it.
+2. Run the command that the app shows on the machine.
+   It installs the runner and the chat host from the server, and joins the machine to it.
+   The command works once, and for ten minutes.
 
 The runner is a systemd user service, `hyperspanner.service`.
 The installer turns on lingering for your user, so that systemd does not end the service and the sessions when you log out.
 The program's files are in `~/.local/share/hyperspanner`, in one folder for each version that is in use.
 
-### Use a server in place of SSH
-
-The app can also reach the machine through a server of your own.
-[Deploy the server](server/docs/deploy/README.md) says how to run one.
-
-1. Quit the app.
-2. Put the server's address into the file `~/Library/Application Support/Hyperspanner/settings.json` in place of the machine, as in `{"server": "https://hyperspanner.example"}`.
-   The address starts with `https://`, except for a server on your own computer.
-3. Open the app, and sign in once in the browser.
-
-The app uses the first machine that was added on the server, and stays with it until you quit the app.
-[Add a machine](#add-a-machine) says how to add one.
-If messages from the time with SSH were not sent yet, the app moves them aside and shows you the file.
-The command above still updates everything, and the app stays with the server.
-
-### Add a machine
-
-The panel “Machines and apps” lists your machines and your signed-in apps.
-⌘J opens the panels to the right of the chat, and so does the button at the top right.
-
-1. Install the runner on the machine, as above.
-2. In the panel, give the machine a name and choose “Add…”.
-   A dialog of the system asks whether to add it.
-3. Run the command that the app shows on the machine, and paste the token when the command asks for it.
-   The token works once, and for ten minutes.
-
 If you set the machine up anew, choose “New command…” there, and run that one.
 The machine keeps its place and its name in the app.
 A machine or an app that you remove loses its connection at once.
-If you remove the machine that the app uses, the app uses another one only after you have quit it and opened it again.
+
+The app uses the first machine that was added on the server, and stays with it until you quit the app.
+If you remove that machine, the app uses another one only after you have quit it and opened it again.
+
+### Update
+
+The server's image holds the app, the runner and the chat host of the same commit.
+
+1. [Update the server](server/docs/deploy/README.md).
+2. Run the command from [Install the app](#install-the-app) again.
+   It restarts the app, which loses text that you have typed and not sent.
+3. Run this on each machine. Without a token, the machine stays joined as it is:
+
+   ```sh
+   curl -fsSL https://hyperspanner.example/install-runner.sh | sh
+   ```
+
+An update does not stop a session: its chat host goes on in the version that it started with, until you close the session and open it again.
+
+### Move from SSH to a server
+
+Before it had a server, the app reached one machine over SSH, and a script on GitHub installed everything.
+An app and a runner from that time go on as they are until you move them:
+
+1. Deploy the server.
+2. Install the app from the server, as above, and sign in.
+   It replaces the old app and its settings.
+   If messages were not sent yet, the app moves them aside and shows you the file.
+3. Add the machine, and run the command that the app shows on it.
+   The machine keeps its sessions, also those that run.
+
+### If the server is down
+
+The app does not reach your machines then, but the sessions on them go on.
+To work meanwhile, log in to a machine with `ssh` and run `pi` there.
+The app and the runners connect again by themselves once the server is back.
 
 ### The app and macOS
 
@@ -74,31 +97,34 @@ go build ./runner/cmd/hyperspanner-runner
 ./hyperspanner-runner serve --host host/src/main.ts
 ```
 
-In another terminal, `connect` joins its input and output to the running runner:
+It listens on a Unix socket, and a program sends it one record per line:
 
 ```sh
-./hyperspanner-runner connect
+nc -U ~/.local/state/hyperspanner/sockets/runner.sock
 {"rec":{"t":"req","id":"1","op":"start","session":"demo","folder":"~"}}
 {"rec":{"t":"req","id":"2","op":"remove","session":"demo"}}
+```
+
+To use it in an app, add a machine in the app, and give the runner the token from the command that the app shows:
+
+```sh
+./hyperspanner-runner join https://hyperspanner.example
 ```
 
 The [protocol of the runner](runner/docs/protocol.md) lists its records.
 
 ## Run the app from the source
 
-The app needs Node 24 or newer, and a runner that runs.
+The app needs Node 24 or newer, and a server.
 
 ```sh
 npm ci --ignore-scripts
 npm run build --workspace @hyperspanner/app
-HYPERSPANNER_CONNECT="$PWD/hyperspanner-runner connect" npm start --workspace @hyperspanner/app
+HYPERSPANNER_SERVER=https://hyperspanner.example npm start --workspace @hyperspanner/app
 ```
 
-Without `HYPERSPANNER_CONNECT`, the app starts `~/.local/bin/hyperspanner-runner connect` on another machine through `ssh`.
-The file `settings.json` in the app's folder names that machine, as in `{"machine": "devbox"}`, or a server, as in `{"server": "https://hyperspanner.example"}`.
-The variable `HYPERSPANNER_SERVER` names a server in place of the file.
+Without `HYPERSPANNER_SERVER`, the app takes the server from the file `settings.json` in its folder, as in `{"server": "https://hyperspanner.example"}`.
 The folder is `~/Library/Application Support/Hyperspanner` on a Mac, and `~/.config/Hyperspanner` on Linux.
-The app cannot answer a question of `ssh`, so `ssh devbox` has to work without a password.
 
 A sign-in to a server ends with an address that only an installed app gets.
 To sign in an app from the source, copy the address of the link "Open the app" from the last page in the browser.
@@ -135,6 +161,7 @@ go build ./server/cmd/hyperspanner-server
 ```
 
 To learn your `sub`, start the server with an empty `HYPERSPANNER_ALLOWED_SUBS` and sign in: the page that refuses you shows it.
+A server from the source does not have the installers, unless the folder `release` beside its program holds [what the image gets](server/build-image.sh).
 The server speaks plain HTTP, so put something in front of it that adds TLS.
 Limit the rate of requests to `/login` there, since anybody can make the server ask the login provider.
 Run one server for each database.

@@ -21,7 +21,7 @@ const ProtocolVersion = 1
 // Until then, that host holds up the client's other sessions.
 const hostWriteTimeout = 10 * time.Second
 
-// client is one connected program: an app, through the command connect or the server.
+// client is one connected program: an app that came through the server, or a command on this machine.
 type client struct {
 	r       *Runner
 	local   bool          // it came over the Unix socket, and not through the server

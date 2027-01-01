@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -212,12 +213,18 @@ func (c *Conn) Close() error {
 	return nil
 }
 
+var plainHost = regexp.MustCompile(`^[A-Za-z0-9._:\[\]-]+$`)
+
 // ParseAddress takes only an address to which a secret can go: https://, or http:// on this computer.
 func ParseAddress(value string) (*url.URL, error) {
 	u, err := url.Parse(value)
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
 		u.Scheme != "https" && !(u.Scheme == "http" && isLoopback(u.Hostname())) {
 		return nil, errors.New("it has to be an https:// address, or an http:// one of this computer")
+	}
+	// The address stands in commands for a shell, and a URL could have characters there that a shell acts on.
+	if !plainHost.MatchString(u.Host) {
+		return nil, errors.New("its host can only have letters, digits, dots, - and _")
 	}
 	return u, nil
 }

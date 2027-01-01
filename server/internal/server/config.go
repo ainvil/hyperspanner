@@ -13,6 +13,7 @@ import (
 // Config is what the person who runs the server sets. The README lists the variables.
 type Config struct {
 	Version string
+	Release string // the folder with the installers and their archives
 
 	Listen      string   // the address and port to listen on
 	Public      *url.URL // where browsers and apps reach the server

@@ -21,12 +21,10 @@ const usage = `hyperspanner-runner serve [--host <main.ts>] [--node <path>] [--p
   Runs until it is stopped. The chat hosts go on without it.
   --host names the chat host's program, and --node and --pi the programs that run it and that it runs.
   By default, the host is host/src/main.ts next to this program, and node and pi come from the PATH of the login shell.
-hyperspanner-runner connect [--state-dir <dir>]
-  Joins its input and output to the running runner.
 hyperspanner-runner join <address> [--state-dir <dir>]
   Connects the running runner to the server at this address. It reads the machine's token, which the server gave out, from its input.
 hyperspanner-runner install
-  Makes this version the one that runs as the user's service (install/install.sh).
+  Makes this version the one that runs as the user's service (install/install-runner.sh).
 The default state folder is ~/.local/state/hyperspanner.
 `
 
@@ -62,9 +60,6 @@ func main() {
 			setRuntimeDir()
 			err = runner.Serve(c)
 		}
-	case "connect":
-		flags.Parse(os.Args[2:])
-		err = runner.Connect(stateFolder(*stateDir), os.Stdin, os.Stdout)
 	case "join":
 		if len(os.Args) < 3 || strings.HasPrefix(os.Args[2], "-") {
 			flags.Usage()

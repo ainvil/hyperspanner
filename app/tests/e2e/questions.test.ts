@@ -181,7 +181,11 @@ test("the list names a session that asks, and what the person typed stays while 
   await expect(status(page)).toHaveText("Asks a question");
   await expect(page.getByPlaceholder("a name")).toHaveValue("Ada");
   await expect(page.getByPlaceholder("a name")).toBeFocused();
-  await page.keyboard.press("Enter");
+  // The app may still be connecting to the session again. It then refuses the answer, and keeps what the person typed.
+  await expect(async () => {
+    await page.keyboard.press("Enter");
+    await expect(question(page)).toHaveCount(0, { timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
   await expectTimeline(page, ["user: input", "assistant: Ada"]);
   await expect(row).toContainText("Ready");
 });

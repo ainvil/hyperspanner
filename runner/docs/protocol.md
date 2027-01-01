@@ -1,8 +1,9 @@
 # Protocol of the runner (version 1)
 
 The contract between the runner and a program that connects to it, such as the app.
-The program starts `hyperspanner-runner connect`, on another machine through `ssh`, and uses its input and output.
-It can also reach the runner through the server, with the same records, as the [protocol of the server](../../server/docs/protocol.md#connection-from-an-app-to-a-runner) describes.
+The app reaches the runner through the server, as the [protocol of the server](../../server/docs/protocol.md#connection-from-an-app-to-a-runner) describes.
+A program on the same machine can also connect to the Unix socket `sockets/runner.sock` in the state folder, as `hyperspanner-runner join` does.
+The records are the same on both ways.
 Both sides send JSON records in UTF-8, one per line, split on `\n` only.
 
 A record has one of two forms:

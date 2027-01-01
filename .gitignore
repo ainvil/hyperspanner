@@ -5,3 +5,4 @@ node_modules/
 /host/tests/artifacts/
 /app/out/
 /app/tests/results/
+/release/

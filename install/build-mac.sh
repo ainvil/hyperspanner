@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the archive with the app, on a Mac: build-mac.sh <version> <folder for the results>
+# Builds install.sh and the archive with the app, on a Mac: build-mac.sh <version> <folder for the results>
 set -eu
 version=$1
 mkdir -p "$2"
@@ -30,4 +30,5 @@ codesign --force --deep --sign - "$built/Hyperspanner.app"
 codesign --verify --deep --strict "$built/Hyperspanner.app"
 
 cp THIRD_PARTY.md "$built"
-COPYFILE_DISABLE=1 tar -czf "$out/hyperspanner-$version-mac-arm64.tar.gz" -C "$built" .
+COPYFILE_DISABLE=1 tar -czf "$out/hyperspanner-mac-arm64.tar.gz" -C "$built" .
+cp install/install.sh "$out"

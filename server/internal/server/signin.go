@@ -42,8 +42,9 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	if q.Has("port") {
 		slog.Warn("refused a sign-in", "why", "the app is from before the hyperspanner:// address")
 		showPage(w, http.StatusBadRequest, page{
-			Title: "This app is too old",
-			Text:  "This server needs a newer version of the app. Update the app, and then start the sign-in again.",
+			Title:   "This app is too old",
+			Text:    "This server needs a newer version of the app. Run this command in a terminal to update the app, and then start the sign-in again.",
+			Command: s.appInstallCommand(),
 		})
 		return
 	}

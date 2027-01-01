@@ -1,9 +1,10 @@
 #!/bin/sh
-# Checks an image of the server, and starts the example for Docker Compose with it: image.sh <version> <name of the image>
+# Checks an image of the server, and starts the example for Docker Compose with it: image.sh <version> <name of the image> <folder with the release>
 # It opens no port on this computer, and cannot reach the internet: it calls the proxy at its address in Docker's network.
 set -eu
 version=$1
 image=$2
+release=$(cd "$3" && pwd)
 cd "$(dirname "$0")/../docs/deploy"
 dir=$(mktemp -d)
 
@@ -45,7 +46,7 @@ proxy=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress
 
 # The proxy has a certificate of its own here, since it cannot reach Let's Encrypt.
 ask() {
-  curl --silent --insecure --max-time 5 --resolve "hyperspanner.example.com:443:$proxy" "$@"
+  curl --silent --insecure --max-time 20 --resolve "hyperspanner.example.com:443:$proxy" "$@"
 }
 for _ in $(seq 30); do
   health=$(ask https://hyperspanner.example.com/health) || true
@@ -59,6 +60,16 @@ user=$(docker top "$server" -o uid,pid | awk 'NR == 2 { print $1 }')
 docker logs "$server" 2>&1 | grep -q "version=$version\$" || fail "The server does not have the version $version."
 for file in THIRD_PARTY.md LICENSE-go.txt etc/ssl/certs/ca-certificates.crt; do
   docker cp --quiet "$server:/$file" "$dir/file" || fail "The image does not have $file."
+done
+
+# What the installers download, and the installers with the server's address.
+for file in hyperspanner-linux-x64.tar.gz hyperspanner-mac-arm64.tar.gz; do
+  ask --output "$dir/download" "https://hyperspanner.example.com/release/$file"
+  cmp "$dir/download" "$release/$file" || fail "The server does not give out $file."
+done
+for file in install.sh install-runner.sh; do
+  ask --output "$dir/download" "https://hyperspanner.example.com/$file"
+  sed 's|@SERVER@|https://hyperspanner.example.com|' "$release/$file" | cmp - "$dir/download" || fail "The server does not give out $file."
 done
 
 first=

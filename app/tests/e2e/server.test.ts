@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { statSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -153,24 +153,21 @@ test("an app that was removed says so, and the person can sign in again", async 
 
 test("messages that waited for SSH are moved aside, and the app names their file", async ({ machine, server }) => {
   const m = machine(ECHO);
-  let page = await m.open();
-  await startSession(page);
-  m.cutNetwork();
-  await expect(page.getByText("No connection to the machine")).toBeVisible();
-  await send(page, "hello");
-  await expect(page.locator('[data-kind="pending"]')).toBeVisible();
-  await m.quit();
+  mkdirSync(join(m.home, "app"));
+  const waiting = [{ id: "1", session: "one", text: "hello", state: "waiting" }];
+  writeFileSync(join(m.home, "app/outbox.json"), JSON.stringify(waiting));
   await server(m);
-  page = await m.open();
+  const page = await m.open();
   await m.signIn(page);
   await m.join();
-  await expect(status(page)).toHaveText("Ready");
-  await expect(page.locator('[data-kind="pending"]')).toHaveCount(0);
+  await startSession(page);
   expect(m.dialogs()).toEqual([
     {
       title: "Some messages may not have been sent",
       text: expect.stringContaining(join(m.home, "app", "outbox.json.")),
     },
   ]);
-  expect(m.prompts()).toEqual([]);
+  const aside = readdirSync(join(m.home, "app")).filter((name) => name.startsWith("outbox.json"));
+  expect(aside).toEqual([expect.stringMatching(/\.not-sent$/)]);
+  expect(JSON.parse(readFileSync(join(m.home, "app", aside[0] ?? ""), "utf8"))).toEqual(waiting);
 });

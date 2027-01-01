@@ -9,6 +9,9 @@ An app and a runner accept only an `https://` address, except for one of their o
 | Address                          | Needs                   | What it does                                                                      |
 | -------------------------------- | ----------------------- | --------------------------------------------------------------------------------- |
 | `GET /health`                    | nothing                 | Answers 200 if the server reaches its database, and else 503                      |
+| `GET /install.sh`                | nothing                 | Gives out the app's installer                                                     |
+| `GET /install-runner.sh`         | nothing                 | Gives out the runner's installer                                                  |
+| `GET /release/<archive>`         | nothing                 | Gives out an [archive of the release](#the-release)                               |
 | `GET /login`                     | nothing                 | Starts the [sign-in](#sign-in) in the browser                                     |
 | `GET /login/callback`            | the browser's cookie    | Takes the person back from the login provider                                     |
 | `POST /login/confirm`            | the cookie and a secret | Takes the person's yes                                                            |
@@ -59,6 +62,7 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 401    | `no_key`        | The header has no key                                                                           |
 | 401    | `unknown_key`   | No machine has this key, or a runner has joined with a newer token                              |
 | 403    | `bad_code`      | The code was used already, is older than a minute, or has another verifier                      |
+| 404    | `no_release`    | This server does not have a release, as one from the source                                     |
 | 404    | `no_app`        | The person has no app with this ID                                                              |
 | 403    | `bad_token`     | The machine's token was used already, is older than ten minutes, or was replaced by a newer one |
 | 404    | `no_machine`    | The person has no machine with this ID                                                          |
@@ -134,11 +138,29 @@ The address `GET /api/machines` answers with `{"machines":[Machine, …]}`, in t
 
 A runner joins in these steps:
 
-1. The person runs `hyperspanner-runner join <address>` on the machine, and gives it the token on its input.
+1. The person runs the command from the app on the machine.
+   The runner's installer then starts `hyperspanner-runner join <address>`, and gives it the token on its input.
 2. The command passes both to the running runner, over its Unix socket.
 3. The runner sends `{"token":"<token>"}` to `POST /api/runner/join`.
    The answer is `{"key":"<key>","machine":{"id":"…","name":"…"}}`.
 4. The runner saves the address and the key in its state folder, and opens its control connection.
+
+## The release
+
+The server gives out the app, the runner and the chat host of its own commit, to anybody.
+Two archives hold them:
+
+- The app for Macs with Apple silicon is in `hyperspanner-mac-arm64.tar.gz`, as `Hyperspanner.app`.
+- The runner and the chat host for Linux on x86-64 are in `hyperspanner-linux-x64.tar.gz`, with the program `hyperspanner-runner` at the top.
+  Unpacked into a folder of `~/.local/share/hyperspanner`, its command `install` makes it the version that runs.
+
+The two installers are shell scripts, in which the server has filled in its public address.
+Each downloads its archive from that address, and follows no redirect.
+
+- The app's installer also writes the address into the app's settings.
+- The runner's installer takes a machine's token from the variable `HYPERSPANNER_TOKEN`, and then joins the machine.
+  The token is not an argument, since other users of the machine can see those.
+  Without a token, it updates the runner of a machine that has joined before, and leaves everything else as it is.
 
 ## Connections
 

@@ -17,6 +17,7 @@ import type {
 import { hostId, type PictureRef } from "../shared/pictures.ts";
 import type { Link, LinkEvents } from "./link.ts";
 import { Outbox, type PictureData } from "./outbox.ts";
+import { appInstallCommand, runnerInstallCommand } from "./settings.ts";
 
 /** `ProtocolVersion` in runner/internal/runner/client.go. */
 export const RUNNER_VERSION = 1;
@@ -81,17 +82,17 @@ export class Client {
   /** The pictures read last, by their reference, the newest at the end. */
   private pictures = new Map<string, Promise<PictureData>>();
 
-  private install: string;
+  private server: string;
 
-  /** `install`: the command that installs the newest version of the app and the runner. */
+  /** `server`: the address that gives out the installers. */
   constructor(
     outboxFile: string,
     connect: (events: LinkEvents) => Link,
     emit: (event: AppEvent) => void,
-    install: string,
+    server: string,
   ) {
     this.emit = emit;
-    this.install = install;
+    this.server = server;
     this.outbox = new Outbox(outboxFile, () => this.emitMessages());
     this.link = connect({ record: (rec) => this.receive(rec), down: (connection) => this.down(connection) });
     this.link.start();
@@ -197,7 +198,8 @@ export class Client {
             part: "runner",
             version: rec.v,
             app: RUNNER_VERSION,
-            install: this.install,
+            appInstallCommand: appInstallCommand(this.server),
+            runnerInstallCommand: runnerInstallCommand(this.server),
           });
           return;
         }

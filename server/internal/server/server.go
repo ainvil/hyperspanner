@@ -73,6 +73,10 @@ type route struct {
 func (s *server) routes() []route {
 	return []route{
 		{pattern: "GET /health", open: s.health},
+		{pattern: "GET /install.sh", open: s.installer("install.sh")},
+		{pattern: "GET /install-runner.sh", open: s.installer("install-runner.sh")},
+		{pattern: "GET /release/" + linuxArchive, open: s.archive(linuxArchive)},
+		{pattern: "GET /release/" + macArchive, open: s.archive(macArchive)},
 		{pattern: "GET /login", open: s.login},
 		{pattern: "GET /login/callback", open: s.callback},
 		{pattern: "POST /login/confirm", open: s.confirm},
@@ -191,6 +195,8 @@ var (
 	refusedNoAnswer       = &refusal{http.StatusGatewayTimeout, "no_answer", "The machine did not answer."}
 	refusedSameKey        = &refusal{http.StatusConflict, "same_key", "Another runner with the same key is connected."}
 	refusedNoCall         = &refusal{http.StatusNotFound, "no_call", "No app waits for this connection."}
+
+	refusedNoRelease = &refusal{http.StatusNotFound, "no_release", "This server does not have a release, as one from the source."}
 
 	refusedStop = &refusal{http.StatusServiceUnavailable, "stopping", "The server is stopping."}
 )

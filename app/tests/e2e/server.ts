@@ -6,6 +6,7 @@ import { once } from "node:events";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
+import { codeIn, SignIn } from "../../src/main/signin.ts";
 import { Network } from "./proxy.ts";
 
 export class TestServer {
@@ -17,12 +18,15 @@ export class TestServer {
   readonly address: string;
   /** The same for the runner. */
   readonly runnerAddress: string;
+  /** The port on which the server itself listens, without a network in between. */
+  readonly port: number;
 
   private constructor(port: number, toApp: Network, toRunner: Network, address: string, runnerAddress: string) {
     this.toApp = toApp;
     this.toRunner = toRunner;
     this.address = address;
     this.runnerAddress = runnerAddress;
+    this.port = port;
     const database = `test_${randomUUID().replaceAll("-", "")}`;
     const container = process.env.POSTGRES_CONTAINER ?? "";
     execFileSync("docker", ["exec", container, "createdb", "--username", "postgres", database]);
@@ -100,6 +104,13 @@ export class TestServer {
     // The server does not send the browser on. If it did, the code would go to whoever listens there.
     const last = confirmed.next ? await go(confirmed.next) : confirmed;
     return /href="(hyperspanner:[^"]+)"/.exec(last.page)?.[1] ?? "";
+  }
+
+  /** Signs in an app without a window, and returns its token. */
+  async signInApp(): Promise<string> {
+    const signIn = new SignIn(this.address);
+    const code = codeIn(await this.signIn(signIn.address("Ada's Mac")));
+    return ((await signIn.exchange(code ?? "")) as { token: string }).token;
   }
 
   /** Sends a request with the app's token. */

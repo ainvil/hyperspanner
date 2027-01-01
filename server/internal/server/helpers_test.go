@@ -42,6 +42,14 @@ var (
 	postgres      string // the URL of the PostgreSQL, without a database
 )
 
+// releaseFiles stand in for the release that the server gives out.
+var releaseFiles = map[string]string{
+	"install.sh":        "SERVER='@SERVER@' # the app\n",
+	"install-runner.sh": "SERVER='@SERVER@' # the runner\n",
+	linuxArchive:        "the runner and the chat host",
+	macArchive:          strings.Repeat("the app ", 8<<20), // more than waits in the buffers of a connection
+}
+
 func TestMain(m *testing.M) {
 	code, err := runTests(m)
 	if err != nil {
@@ -64,6 +72,16 @@ func runTests(m *testing.M) (int, error) {
 	} {
 		if text, err := exec.Command("go", "build", "-o", out, source).CombinedOutput(); err != nil {
 			return 0, fmt.Errorf("go build %s: %w\n%s", source, err, text)
+		}
+	}
+
+	release := filepath.Join(dir, "release")
+	if err := os.Mkdir(release, 0o700); err != nil {
+		return 0, err
+	}
+	for name, text := range releaseFiles {
+		if err := os.WriteFile(filepath.Join(release, name), []byte(text), 0o600); err != nil {
+			return 0, err
 		}
 	}
 

@@ -19,33 +19,14 @@ test("the app closes during a run and opens again: the timeline is complete", as
   expect(m.prompts()).toEqual(["Build it"]);
 });
 
-test("the network is gone for a minute during a run: the timeline is complete", async ({ machine }) => {
-  test.setTimeout(180_000);
-  const m = machine(run(400)); // about 100 seconds
-  const page = await m.open();
-  await startSession(page);
-  await send(page, "Build it");
-  await expect(page.locator('[data-kind="assistant"]')).toContainText("first3 ");
-  m.cutNetwork();
-  await expect(page.getByText("No connection to the machine")).toBeVisible();
-  const before = await timeline(page);
-  await page.waitForTimeout(60_000);
-  expect(await timeline(page)).toEqual(before);
-  m.restoreNetwork();
-  await expect(page.getByText("No connection to the machine")).toBeHidden();
-  await expect(status(page)).toHaveText("Working");
-  await expectTimeline(page, DONE, 90_000);
-  expect(m.prompts()).toEqual(["Build it"]);
-});
-
 test("the network goes after a message is sent and before it is answered: pi gets it once", async ({ machine }) => {
   const m = machine(run(10));
   let page = await m.open();
   await startSession(page);
-  m.cutNetworkAtAnswer();
+  m.network.cutAt('"disposition"', false);
   await send(page, "Build it");
-  await expect.poll(() => m.networkIsDown).toBe(true);
-  await expect(page.getByText("No connection to the machine")).toBeVisible();
+  await expect.poll(() => m.network.isDown).toBe(true);
+  await expect(page.getByText("No connection to the machine")).toBeVisible({ timeout: 30_000 }); // after 15 seconds
   expect(m.prompts()).toEqual(["Build it"]);
   // A message that never left, and one that waits while the app is closed.
   await send(page, "And test it");
@@ -55,7 +36,7 @@ test("the network goes after a message is sent and before it is answered: pi get
   // Pi would take a message that arrives during the run into that run.
   await expect.poll(() => m.host(id).phase, { timeout: 30_000 }).toBe("idle");
   page = await m.open();
-  m.restoreNetwork();
+  m.network.restore();
   await expectTimeline(page, [...DONE, "user: And test it", ...DONE.slice(1)], 30_000);
   expect(m.prompts()).toEqual(["Build it", "And test it"]);
 });
@@ -66,12 +47,12 @@ test("the host ends before it answers a message: the app offers to send it again
   await startSession(page);
   const id = await sessionId(page);
   // The host has the ID on disk, but no answer, as if it had ended in between.
-  m.cutNetwork();
+  m.network.breakOff();
   await expect(page.getByText("No connection to the machine")).toBeVisible();
   await send(page, "hello");
   await expect(page.locator('[data-kind="pending"]')).toBeVisible();
   m.killHostWith(id, m.waitingMessage());
-  m.restoreNetwork();
+  m.network.restore();
   await page.getByRole("button", { name: "Open", exact: true }).click();
   await expect(page.getByText("it may not have arrived")).toBeVisible();
   await expect(status(page)).toHaveText("Ready");

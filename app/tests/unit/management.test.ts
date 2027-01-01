@@ -31,8 +31,8 @@ test("the person answers one question at a time, and only a yes sends the reques
   expect(questions).toMatchObject([{ message: "Get a new command for “devbox”?" }]);
   expect(requests.filter((r) => !r.startsWith("GET"))).toEqual([]);
   answer(true);
-  const command = "hyperspanner-runner join https://hyperspanner.example";
-  expect(await first).toEqual({ machine: "m1", command, token: "secret" });
+  const command = "curl -fsSL 'https://hyperspanner.example/install-runner.sh' | HYPERSPANNER_TOKEN=secret sh";
+  expect(await first).toEqual({ machine: "m1", command });
   expect(requests.at(-1)).toBe("POST /api/machines/m1/token");
 
   // The next question is possible again, and a no sends nothing.
@@ -57,7 +57,7 @@ test("a caller cannot write lines into the question, nor ask about what is not t
 test("without a server, nothing asks the person", async () => {
   questions.length = 0;
   const all = management(null, confirm);
-  await expect(all.addMachine("box")).rejects.toThrow("over SSH");
-  await expect(all.listMachines()).rejects.toThrow("over SSH");
+  await expect(all.addMachine("box")).rejects.toThrow("needs a server");
+  await expect(all.listMachines()).rejects.toThrow("needs a server");
   expect(questions).toEqual([]);
 });

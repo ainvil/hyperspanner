@@ -134,7 +134,7 @@ test("a follow-up with a picture outlives a cut and a restart of the app", async
   await startSession(page);
   await send(page, "watch it");
   await expect(status(page)).toHaveText("Working");
-  m.cutNetwork();
+  m.network.breakOff();
   await expect(page.getByText("No connection to the machine")).toBeVisible();
   const shot = noisePng(500, 400);
   await give(page, "paste", "shot.png", "image/png", shot);
@@ -144,7 +144,7 @@ test("a follow-up with a picture outlives a cut and a restart of the app", async
   await expect.poll(() => widths(page.locator('[data-kind="pending"] img'))).toEqual([500]);
   await m.quit();
   page = await m.open();
-  m.restoreNetwork();
+  m.network.restore();
   await expect(queue(page)).toContainText("After the runlook at this 1 picture");
   await expect(page.locator('[data-kind="pending"]')).toHaveCount(0);
   await queue(page).getByRole("button", { name: "Edit" }).click();
@@ -226,17 +226,18 @@ test("a streamed answer goes on while a large picture arrives", async ({ machine
   });
   const page = await m.open();
   await startSession(page);
-  m.slowNetwork();
+  m.network.isSlow = true;
   await send(page, "Read it");
   // How long the answer is, each 100 ms until the picture is there: 4 MB take four seconds.
   const lengths: number[] = [];
+  const began = Date.now();
   for (let loaded = false; !loaded; await page.waitForTimeout(100)) {
     const text = await page.locator('[data-kind="assistant"]').allTextContents();
     lengths.push(text.join("").length);
     loaded = ((await widths(inTimeline(page)))[0] ?? 0) > 0;
   }
   const grown = lengths.filter((n, i) => i > 0 && n > (lengths[i - 1] ?? 0)).length;
-  expect(lengths.length).toBeGreaterThan(20);
+  expect(Date.now() - began).toBeGreaterThan(3000);
   expect(grown).toBeGreaterThan(5);
   await expect(page.locator('[data-kind="assistant"]').last()).toContainText("word399", { timeout: 30_000 });
 });
