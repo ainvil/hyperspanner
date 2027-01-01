@@ -78,6 +78,8 @@ The `error` of a failed one is a text for the person.
 | `open`                 | Starts the host of a session that has none running, on the same pi session                                        |
 | `close`                | Stops the host and all that it started. The session stays in the list                                             |
 | `remove`               | Does the same, then takes the session off the list and deletes its files in the state folder. Pi's own file stays |
+| `archive`              | Keeps the session's files, and removes its worktrees and all that it started, see [Archiving](#archiving)         |
+| `restore`              | Brings an archived session back into the list, as a closed one                                                    |
 | `create_worktree`      | Makes a Git worktree for the session and sets it up, see [Worktrees](#worktrees)                                  |
 | `set_guard`            | Turns the [guard of the main checkouts](../../host/docs/protocol.md#worktrees) `on` (true or false)               |
 | `attach`               | Connects this program to the session's host. It fails if the host does not run                                    |
@@ -85,6 +87,7 @@ The `error` of a failed one is a text for the person.
 | `send_message`         | Sends a message of one session to another, see [Messages between sessions](#messages-between-sessions)            |
 | `await_message`        | Answers once something has become of such a message                                                               |
 | `stop_run`             | Stops the run of the session for another one                                                                      |
+| `archived_sessions`    | Lists the archived sessions, the one that was archived last first                                                 |
 | `saved_sessions`       | Lists all saved sessions of the agent, newest first, or searches them for the words of `query`                    |
 | `close_saved_sessions` | Ends the process that `saved_sessions` started                                                                    |
 | `list_machines`        | Lists the person's machines, see [Sessions on other machines](#sessions-on-other-machines)                        |
@@ -112,6 +115,8 @@ The `error` of a failed one is a text for the person.
   The process keeps what it read, so end it with `close_saved_sessions` when the person closes the list.
   It also ends with the program's connection.
   Send `refresh: true` when the person opens the list.
+- **Warnings:** the `data` of `open`, `archive` and `restore` is `{"warnings":["…"]}`, with texts for the person.
+  The list is mostly empty.
 - **Order:** the runner works on several requests at once, but on one at a time for each session.
   Wait for the answer before you send what depends on it.
   Only `create_worktree` does not hold up the other operations of its session.
@@ -165,7 +170,101 @@ The `data` is then `{"path":"<the worktree>"}`.
   It takes effect at once, and is for the app: the agent has no tool for it.
 - **End of the session:** `close` and `remove` end a `create_worktree` that runs, and its script.
   The worktrees stay, also after `remove`, since they can hold work.
-  To delete one after that, use `git worktree remove` in the main checkout.
+  To delete them with the session, use [`archive`](#archiving) instead.
+  To delete one after a `remove`, use `git worktree remove` in the main checkout.
+
+## Archiving
+
+The request `{"op":"archive","session":"<id>"}` does this:
+
+1. The runner looks for work that would be lost: changes that are not committed, and commits that no remote has.
+   It fetches first, and asks each remote which commits it has now.
+   If it finds any, it refuses, and the session goes on.
+2. It ends the chat host and all that it started, and looks again, since the agent could still work until now.
+   From here on, the session is closed.
+3. It copies the session's files into the folder `archive/<id>/` in the state folder, and runs the person's script [`archive`](scripts.md#what-the-scripts-archive-and-restore-get).
+4. It runs the script `teardown` for each worktree, and looks for work a last time.
+5. It deletes the worktrees and the folder `.sessions/<session>/`.
+6. It deletes the files where they came from, also pi's own file, so the list of saved sessions does not show the session any more.
+   The session is then archived, and not in the record `sessions`.
+
+- **Work that would be lost:** the answer names it in its `error`, and also in its `data`:
+
+  ```jsonc
+  {
+    "t": "res",
+    "id": "r1",
+    "ok": false,
+    "error": "the session is not archived, since this work would be lost: …",
+    "data": {
+      "lost": [
+        {
+          "path": "/home/me/projects/.sessions/<id>/worktrees/x",
+          "changes": ["?? new.ts", " M old.ts"], // as `git status --porcelain` names them
+          "commits": ["1a2b3c4 Fix y"], // newest first
+          "problem": "" // why the runner could not look into this worktree, if it could not
+        }
+      ],
+      "warnings": [] // such as that a remote did not answer
+    }
+  }
+  ```
+
+  Each list ends with a text such as `and 7 more` after twenty entries.
+  With `"lose":true`, the request goes on in spite of such work.
+  Only the person can say that, so the runner refuses it together with `by`.
+  In a repo without a remote, all commits count.
+
+- **Not named:** files that Git ignores, and all files in `.sessions/<session>/` outside the worktrees, such as those in `scratch/`.
+  Archiving deletes them.
+- **If a remote does not answer,** the runner compares with what it last knew, and says so in the `warnings`.
+- **Branches:** the runner deletes the branch of a worktree only if it has made that branch itself and a remote has all its commits.
+  Otherwise the branch stays in the repo, also after `"lose":true`.
+- **Other sessions:** the runner refuses if another open session works in `.sessions/<session>/`, or if another session or program has the same transcript.
+- **If a step fails,** the `error` says why, and for a script it has the end of its output.
+  The session is in the list, as a closed one.
+  The next `archive` goes on at the step that failed, so a script that has succeeded does not run again, unless the transcript has changed since.
+  An `open` instead brings back what is missing, as `restore` does, and the session goes on.
+  Both also work after the runner has ended at any step.
+- **Time:** each script can take ten minutes, and the work with Git five in each step.
+  The other operations of the session wait until then.
+
+The request `{"op":"restore","session":"<id>"}` runs the script `restore` and puts the files back at their old place.
+It then makes each worktree again, and runs `setup` in it.
+The session is closed after that, and the program opens it with `open`.
+
+- **Worktrees:** each one is at its branch, which is the one in the repo, or else the remote's.
+  If neither has the branch, the runner makes it again at the commit that the worktree had.
+  If another worktree has the branch, the new worktree is at the commit, without a branch.
+- **If neither the repo nor a remote has the commit any more,** a warning says so, and the session goes on without that worktree.
+- **If a worktree does not come back for another reason,** such as a remote that does not answer, a warning says so too.
+  Another `restore` tries it again, also while the session is open.
+  So does the next `open` after a `close`.
+- **If `setup` fails,** that is a warning, and the tool `create_worktree` runs it again.
+- **If the script `restore` fails,** or a file is missing or not as it was archived, the session stays archived.
+
+The operations `open` and `remove` refuse an archived session.
+For a sender that waits for one of its messages, an archived session is a `removed` one.
+So if the session has an open question, the message ends as `stopped`. Restoring brings the question back for the person, but the sender gets no further report.
+
+**From another machine,** a program can archive and restore sessions as it can close and remove them, if the person lets that machine [reach this one](#sessions-on-other-machines).
+For an agent's tool, the own runner passes on `archive`, but never `lose` or `restore`.
+
+The `data` of `archived_sessions` is this:
+
+```ts
+type Archived = {
+  sessions: {
+    id: string;
+    folder: string;
+    title: string | null;
+    created: string;
+    archived: string; // when archiving began, as an ISO time
+    startedBy: SessionRef | null;
+    worktrees: { checkout: string; branch: string; commit: string }[]; // oldest first. The branch is empty if it was on none
+  }[];
+};
+```
 
 ## Messages between sessions
 
@@ -252,7 +351,7 @@ An app, or another machine, cannot get further from here.
   After its `res`, this connection is one to the runner of that machine, which begins with its `welcome` and its `sessions`.
   The own runner then only passes on what either side sends.
   If the `res` has an error, the connection stays one to the own runner.
-- **With a `machine`:** the operations `send_message`, `stop_run` and `close` take the ID of another machine, on which the `session` is.
+- **With a `machine`:** the operations `send_message`, `stop_run`, `close` and `archive` take the ID of another machine, on which the `session` is.
   They go to the own runner, since that one keeps the messages that its sessions wait for.
   It passes them on to the other runner, with the sender's title as `from`, for the note that the other agent sees.
 - **`unsure`:** a `res` with `"ok":false,"unsure":true` says that the other machine may have done what was asked.
@@ -286,6 +385,7 @@ A server with the name `hyperspanner` in the person's `mcp.json` takes its place
 | `send_message`    | `session`, `message`, `machine?`, `after_run?`, `report?`      | `send_message`, with the mode `followUp` for `after_run`                                     |
 | `stop_run`        | `session`, `machine?`                                          | `stop_run`                                                                                   |
 | `close_session`   | `session`, `machine?`                                          | `close`                                                                                      |
+| `archive_session` | `session`, `machine?`                                          | `archive`, without `lose`                                                                    |
 
 - **Another machine:** with a `machine`, the tools work on the sessions of that one, as [above](#sessions-on-other-machines).
   Without it, or with the ID of the agent's own machine, they work on this one.
@@ -293,11 +393,11 @@ A server with the name `hyperspanner` in the person's `mcp.json` takes its place
   The tool `create_worktree` does not take one, and makes worktrees only on the agent's own machine.
 - **The new worktree:** the answer of `create_worktree` is a JSON object, `{"path":"<the worktree>","note":"…"}`.
   If `setup` fails, the answer is the error, with the end of the script's output.
-- **Time:** the answer of `create_worktree` can take many minutes.
+- **Time:** the answers of `create_worktree` and `archive_session` can take many minutes.
   Until then, the server sends MCP's progress notifications every five seconds, since pi gives up after three minutes without one.
-- **Only what an agent started:** the tools `stop_run` and `close_session` refuse a session whose `startedBy` is null.
+- **Only what an agent started:** the tools `stop_run`, `close_session` and `archive_session` refuse a session whose `startedBy` is null.
   This protects against mistakes, and not against an attack: the runner does the operations for everybody.
-- **The agent's own session:** these two and `send_message` refuse it.
+- **The agent's own session:** these three and `send_message` refuse it.
 - **A long list:** if `list_sessions` would have more than 20 KB, it leaves out the oldest closed sessions, and says how many.
 - **The new session's ID:** the answer of `start_session` is a JSON object, `{"session":"<id>","machine":"<id>","note":"…"}`, so that a card can read the IDs from it.
   The `machine` is missing if it is the agent's own.
@@ -327,7 +427,8 @@ If the session has worktrees, the file also has the folder `dir` that holds them
       "branch": "fix-y", // the one in the request
       "path": "/home/me/projects/.sessions/<id>/worktrees/x",
       "made": true, // false while Git makes it
-      "setUp": true // `setup` has succeeded, or there is none
+      "setUp": true, // `setup` has succeeded, or there is none
+      "ownBranch": true // the runner has made the branch. Missing if the branch was there before
     }
   ],
   "variables": { "R_LIBS": "/home/me/projects/.sessions/<id>/library" },
@@ -336,7 +437,31 @@ If the session has worktrees, the file also has the folder `dir` that holds them
 ```
 
 The chat host reads this file for [what it does with the worktrees](../../host/docs/protocol.md#worktrees).
-The output of the last `setup` is in `logs/<id>.setup.out`, and the variables that it writes are in `setup/<id>.env` while it runs.
+If the session is archived, or archiving or restoring it has begun and is not complete, the file also has `archive`:
+
+```jsonc
+{
+  "step": "archived", // or "archive", "teardown", "remove", "files" or "setup" on the way there and back
+  "time": "2026-12-24T12:00:00Z",
+  "files": { "transcript.jsonl": "…", "attachments/a.png": "…" }, // what `restore` has to bring back, with the SHA-256 of each
+  "worktrees": [
+    // how to make each again
+    {
+      "checkout": "/home/me/projects/x",
+      "path": "/home/me/projects/.sessions/<id>/worktrees/x",
+      "remote": "git@github.com:me/x.git",
+      "branch": "fix-y", // the one that it was on
+      "commit": "…",
+      "pushed": true, // a remote has the commit
+      "tornDown": true // `teardown` has succeeded, or there is none
+    }
+  ]
+}
+```
+
+The session's files are in `archive/<id>/` then, unless the script `archive` has moved them.
+The host's own file `chats/<id>.json` stays, with the title and the path of pi's file.
+The output of each script's last run is in `logs/<id>.<script>.out`, and the variables that `setup` writes are in `setup/<id>.env` while it runs.
 The chat host writes the [files of its own](../../host/docs/protocol.md#files-in-the-state-folder), which the runner reads twice a second while a program is connected.
 The file `reports.json` has the messages that each session waits for, and the report that is on its way to it.
 For a message on another machine, it also has what that machine has said so far.

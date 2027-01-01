@@ -3,9 +3,11 @@
 package runner
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -50,6 +52,8 @@ type session struct {
 	Worktrees []worktree        `json:"worktrees,omitempty"` // oldest first
 	Variables map[string]string `json:"variables,omitempty"` // what the script setup has set for the session's commands
 	GuardOff  bool              `json:"guardOff,omitempty"`  // the session's agent may edit files in a main checkout
+
+	Archive *archive `json:"archive,omitempty"` // nil unless the session is archived, or one of archiving and restoring has begun and not ended
 }
 
 // entry is a session as the apps see it.
@@ -134,6 +138,7 @@ func Serve(c Config) error {
 	if err := r.load(); err != nil {
 		return err
 	}
+	r.finishArchives()
 	r.loadReports()
 	r.refresh()
 
@@ -207,7 +212,9 @@ func (r *Runner) refresh() {
 	r.mu.Lock()
 	sessions := make([]session, 0, len(r.sessions))
 	for _, s := range r.sessions {
-		sessions = append(sessions, s)
+		if !s.archived() {
+			sessions = append(sessions, s)
+		}
 	}
 	r.mu.Unlock()
 	slices.SortFunc(sessions, func(a, b session) int {
@@ -284,7 +291,7 @@ func (r *Runner) change(id string, f func(*session)) error {
 // The sessions that wait for its messages still get their reports.
 // The runner's own file goes last: until then, a remove can be repeated.
 func (r *Runner) forget(id string) error {
-	if err := r.keepForReports(id); err != nil {
+	if err := r.keepForReports(id, false); err != nil {
 		return err
 	}
 	if err := r.removeSessionFiles(id); err != nil {
@@ -376,20 +383,30 @@ func (r *Runner) add(s session) error {
 	return r.put(s)
 }
 
-func (r *Runner) open(id string) error {
+// open starts the host of a session.
+// If archiving the session was cut off, or a worktree could not be restored, it first brings back those that are missing.
+func (r *Runner) open(id string) (warnings []string, err error) {
 	defer r.lock(id)()
 	s, ok := r.get(id)
 	if !ok {
-		return errNoSession
+		return nil, errNoSession
+	}
+	if s.archived() {
+		return nil, errArchived
+	}
+	if s.Archive != nil && !s.Open { // an open session can have a create_worktree that runs
+		if warnings, err = r.bringBackWorktrees(id); err != nil {
+			return nil, err
+		}
 	}
 	wasOpen := s.Open
 	if err := r.change(id, func(s *session) { s.Open = true }); err != nil {
-		return err
+		return nil, err
 	}
 	if err := r.ensureHost(s); err != nil {
-		return errors.Join(err, r.change(id, func(s *session) { s.Open = wasOpen }))
+		return nil, errors.Join(err, r.change(id, func(s *session) { s.Open = wasOpen }))
 	}
-	return nil
+	return warnings, nil
 }
 
 // setGuard turns the guard of the main checkouts on or off for a session.
@@ -428,8 +445,12 @@ func (r *Runner) close(id string) error {
 // Pi's own session file stays, and so do the session's worktrees, which can hold work.
 func (r *Runner) remove(id string) error {
 	defer r.lock(id)()
-	if _, ok := r.get(id); !ok {
+	s, ok := r.get(id)
+	if !ok {
 		return nil // a repeat
+	}
+	if s.archived() {
+		return errArchived // its files can be the only ones
 	}
 	defer r.markLeaving(id, stateRemoved)()
 	if err := r.stopHost(id); err != nil {
@@ -455,9 +476,11 @@ func (r *Runner) markLeaving(id, state string) (done func()) {
 }
 
 var (
+	errBadID     = errors.New("a session's ID has 1 to 40 letters, digits, - and _")
 	errNoSession = errors.New("this session is not in the list")
 	errClosed    = errors.New("this session is closed")
 	errNoHost    = errors.New("the chat host of this session does not run")
+	errArchived  = errors.New("this session is archived: restore it first")
 )
 
 // absFolder resolves the folder that a person typed.
@@ -476,7 +499,10 @@ func absFolder(folder string) (string, error) {
 }
 
 // writeFile replaces a file in one step, so that it is never half written.
-func writeFile(path string, b []byte) error {
+func writeFile(path string, b []byte) error { return writeFrom(path, bytes.NewReader(b)) }
+
+// writeFrom does the same with what it reads.
+func writeFrom(path string, from io.Reader) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -485,7 +511,7 @@ func writeFile(path string, b []byte) error {
 		return err
 	}
 	defer os.Remove(f.Name()) // fails once the file has its name
-	_, err = f.Write(b)
+	_, err = io.Copy(f, from)
 	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return err
 	}

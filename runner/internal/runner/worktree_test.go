@@ -55,7 +55,12 @@ func (s *service) commit(checkout, file, text string) {
 // script writes the script setup into the folder's .hyperspanner.
 func (s *service) script(folder, text string) {
 	s.t.Helper()
-	path := filepath.Join(folder, ".hyperspanner", "setup")
+	s.scriptNamed(folder, "setup", text)
+}
+
+func (s *service) scriptNamed(folder, name, text string) {
+	s.t.Helper()
+	path := filepath.Join(folder, ".hyperspanner", name)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		s.t.Fatal(err)
 	}

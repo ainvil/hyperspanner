@@ -105,6 +105,9 @@ const (
 	stateRemoved = "removed"
 )
 
+// stateArchived is only for the text of a report. For await_message, such a session is removed.
+const stateArchived = "archived"
+
 // whatBecame returns what became of a message so far, and the state of its session.
 // A message has also ended if its host is gone: the host that was killed could not write that down, and the next one
 // may start much later or never.
@@ -119,7 +122,7 @@ func (r *Runner) whatBecame(session, id string) (message, string, error) {
 	removed, gone := r.removed[session]
 	leaving := r.leaving[session]
 	r.mu.Unlock()
-	if gone || !listed { // the file may have been deleted before it was read
+	if gone || !listed || s.archived() { // the file may have been deleted before it was read
 		return removed.messages[id], stateRemoved, nil // empty if the runner does not know it any more
 	}
 	if err != nil {
@@ -155,7 +158,8 @@ func (c *client) awaitMessage(q request) (any, error) {
 		return nil, errors.New("await_message needs a session, a message and how many of its questions were seen")
 	}
 	for since := time.Now(); ; {
-		_, listed := c.r.get(q.Session) // one that is being removed still is, and its host can yet write down the end
+		s, listed := c.r.get(q.Session) // one that is being removed still is, and its host can yet write down the end
+		listed = listed && !s.archived()
 		m, state, err := c.r.whatBecame(q.Session, q.Message)
 		if err != nil {
 			return nil, err

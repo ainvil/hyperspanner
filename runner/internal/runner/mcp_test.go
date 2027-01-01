@@ -116,7 +116,7 @@ func TestTools(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	if want := []string{"close_session", "create_worktree", "list_machines", "list_sessions", "read_session", "send_message", "start_session", "stop_run"}; !slices.Equal(names, want) {
+	if want := []string{"archive_session", "close_session", "create_worktree", "list_machines", "list_sessions", "read_session", "send_message", "start_session", "stop_run"}; !slices.Equal(names, want) {
 		t.Errorf("the tools are %q", names)
 	}
 	slices.Sort(readOnly)
