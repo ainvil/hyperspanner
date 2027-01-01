@@ -25,7 +25,7 @@ export default async function setUp(): Promise<() => void> {
       "./server/cmd/hyperspanner-server",
       "./server/tests/fake-login",
     ];
-    execFileSync("go", ["build", "-o", `${dir}/`, ...sources], {
+    execFileSync("go", ["build", "-ldflags", "-X main.version=test", "-o", `${dir}/`, ...sources], {
       cwd: join(import.meta.dirname, "../../.."),
       stdio: "inherit",
     });

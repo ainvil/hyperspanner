@@ -23,8 +23,9 @@ const usage = `hyperspanner-runner serve [--host <main.ts>] [--node <path>] [--p
   By default, the host is host/src/main.ts next to this program, and node and pi come from the PATH of the login shell.
 hyperspanner-runner join <address> [--state-dir <dir>]
   Connects the running runner to the server at this address. It reads the machine's token, which the server gave out, from its input.
-hyperspanner-runner install
+hyperspanner-runner install [--update=<version>]
   Makes this version the one that runs as the user's service (install/install-runner.sh).
+  With --update, as a runner calls it that updates itself to this version of its server, the old version runs again if the new one does not reach the server.
 The default state folder is ~/.local/state/hyperspanner.
 `
 
@@ -58,6 +59,9 @@ func main() {
 		if c.HostMain, err = filepath.Abs(c.HostMain); err == nil {
 			c.StateDir = stateFolder(*stateDir)
 			setRuntimeDir()
+			if *stateDir == "" { // the one of the service
+				c.Releases = runner.Releases()
+			}
 			err = runner.Serve(c)
 		}
 	case "join":
@@ -74,9 +78,14 @@ func main() {
 			fmt.Printf("This machine has joined the server as %q.\n", machine)
 		}
 	case "install":
+		update := flags.String("update", "", "")
 		flags.Parse(os.Args[2:])
 		setRuntimeDir()
-		err = runner.Install(version, stateFolder(""))
+		if *update != "" {
+			err = runner.Update(version, *update, stateFolder(""))
+		} else {
+			err = runner.Install(version, stateFolder(""))
+		}
 	default:
 		flags.Usage()
 		os.Exit(2)

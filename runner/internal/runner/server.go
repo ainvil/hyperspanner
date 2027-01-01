@@ -42,6 +42,18 @@ type savedServer struct {
 	Key     string `json:"key"`
 }
 
+// serverState is how the runner stands with its server, for a program on this machine.
+type serverState struct {
+	Reached bool   `json:"reached"`         // at least once since the runner's start
+	Error   string `json:"error,omitempty"` // why the last try failed or the last connection ended
+}
+
+func (r *Runner) noteServer(change func(*serverState)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	change(&r.server)
+}
+
 func (r *Runner) serverPath() string { return filepath.Join(r.StateDir, "server.json") }
 
 // Join has the running runner of the state folder join the server, with the token in the first line of in.
@@ -183,6 +195,7 @@ func (r *Runner) stayConnected(ctx context.Context, s savedServer) {
 		if ctx.Err() != nil {
 			return
 		}
+		r.noteServer(func(s *serverState) { s.Error = err.Error() })
 		if connected {
 			wait, last = retryFirst, ""
 		}
@@ -233,18 +246,17 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 	if err != nil {
 		return false, err
 	}
+	whileOpen, end := context.WithCancel(ctx)
+	defer end()
 	defer keep(ctx, conn)()
-	building, stop := context.WithCancel(ctx)
-	defer stop()
-	lists := make(chan []wire.LinkedMod, 1)
-	go buildMods(building, s, lists)
+	changed := make(chan struct{}, 1)
+	go buildMods(whileOpen, s, changed)
 	if err := conn.WriteRecord(map[string]any{"t": "hello", "v": controlVersion, "version": r.Version}); err != nil {
 		return false, err
 	}
 	for {
 		var q struct {
-			T, ID, App, Folder string
-			Mods               []wire.LinkedMod
+			T, ID, App, Folder, Version, SHA256 string
 		}
 		if err := conn.ReadRecord(context.Background(), &q); err != nil {
 			return connected, err
@@ -253,14 +265,17 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 		case "welcome":
 			connected = true
 			log.Printf("connected to the server %s", s.Address)
+			r.noteServer(func(s *serverState) { *s = serverState{Reached: true} })
+			r.offered(&offer{ctx: whileOpen, conn: conn, server: s.Address, version: q.Version, sha256: q.SHA256})
+		case "update":
+			r.updateAgain()
 		case "connect":
 			go r.serveApp(ctx, s, q.ID, q.App)
 		case "mods":
 			select {
-			case <-lists: // an older one, which buildMods has yet to take
-			default:
+			case changed <- struct{}{}:
+			default: // buildMods has yet to take the last one, and then reads the newest list
 			}
-			lists <- q.Mods
 		case "folder":
 			go answerFolder(conn, q.ID, q.Folder)
 		}

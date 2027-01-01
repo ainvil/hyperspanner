@@ -356,7 +356,7 @@ func TestModsInAnyOrder(t *testing.T) {
 	}
 }
 
-// TestManyMods has lists that are longer than what one record of the library takes.
+// TestManyMods has lists that are longer than what a runner takes in one record.
 func TestManyMods(t *testing.T) {
 	s := newServer(t, "ada")
 	app := s.signIn("ada", "Mac")

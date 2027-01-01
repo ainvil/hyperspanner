@@ -174,7 +174,7 @@ func (s *server) appControl(w http.ResponseWriter, r *http.Request, app App) {
 	if err := l.conn.WriteRecord(s.welcome()); err != nil {
 		l.end(err)
 	}
-	go sendMods(s, l, app.owner, s.store.mods)
+	go s.sendMods(l, app.owner)
 	l.ignoreRecords() // an app sends none yet
 	slog.Info("app lost", "app", app.ID, "name", app.Name, "why", context.Cause(l.ctx))
 }

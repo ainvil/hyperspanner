@@ -6,14 +6,17 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { isDeepStrictEqual, promisify } from "node:util";
+import { Client } from "../../app/src/main/client.ts";
+import type { LinkEvents } from "../../app/src/main/link.ts";
 import { management } from "../../app/src/main/management.ts";
 import { ServerLink } from "../../app/src/main/server.ts";
 import { runnerInstallCommand } from "../../app/src/main/settings.ts";
+import type { AppEvent } from "../../app/src/shared/api.ts";
 import { TestServer } from "../../app/tests/e2e/server.ts";
 import setUpServers from "../../app/tests/e2e/setup.ts";
 import { PROTOCOL_VERSION } from "../../host/src/version.ts";
@@ -21,7 +24,7 @@ import { PROTOCOL_VERSION } from "../../host/src/version.ts";
 const REPO = join(import.meta.dirname, "../..");
 const FORWARD = join(import.meta.dirname, "forward.mjs");
 const IMAGE = "hyperspanner-install-test";
-/** The fake pi's answer, which takes it about 25 seconds: longer than two updates. */
+/** The fake pi's answer, which takes it about 35 seconds: longer than three updates. */
 const WORDS = Array.from({ length: 500 }, (_, i) => `word${String(i).padStart(3, "0")}`).join(" ");
 const VERSIONS = "/home/tester/.local/share/hyperspanner";
 
@@ -33,11 +36,29 @@ const run = promisify(execFile);
 const docker = (...args: string[]) => execFileSync("docker", args, { encoding: "utf8" }).trim();
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** The server gives out this version from now on. */
+/** Each server that starts from now on is the one of this release, and gives it out. */
 function release(version: string): void {
-  const folder = join(process.env.PROGRAMS ?? "", "release");
-  rmSync(folder, { force: true });
-  symlinkSync(join(dir, version), folder);
+  const program = join(process.env.PROGRAMS ?? "", "hyperspanner-server");
+  rmSync(program, { force: true });
+  symlinkSync(join(dir, version, "hyperspanner-server"), program); // with the folder `release` beside it
+}
+
+/** Builds a release as the image of the server holds it. The `overlay` of Go replaces files of the source. */
+async function build(version: string, overlay = ""): Promise<void> {
+  const env = { ...process.env, ...(overlay && { GOFLAGS: `-overlay=${overlay}` }) };
+  await run("sh", [join(REPO, "install/build-linux.sh"), version, join(dir, version, "release")], { env });
+  const program = ["-o", join(dir, version, "hyperspanner-server"), "./server/cmd/hyperspanner-server"];
+  await run("go", ["build", "-ldflags", `-X main.version=${version}`, ...program], { cwd: REPO });
+}
+
+/** A release whose runner asks for an address that the server does not have, and so never reaches it. */
+async function buildBroken(): Promise<void> {
+  const source = join(REPO, "runner/internal/runner/server.go");
+  const broken = readFileSync(source, "utf8").replace("/api/runner/control", "/api/runner/nowhere");
+  assert.notEqual(broken, readFileSync(source, "utf8"));
+  writeFileSync(join(dir, "broken.go"), broken);
+  writeFileSync(join(dir, "overlay.json"), JSON.stringify({ Replace: { [source]: join(dir, "broken.go") } }));
+  await build("broken", join(dir, "overlay.json"));
 }
 
 /** A container with a server of its own, and the app of its person. */
@@ -125,12 +146,55 @@ class Machine {
     return added?.command ?? assert.fail();
   }
 
-  /** What the app shows about its machines. */
-  async connected(): Promise<boolean[]> {
-    const { machines } = (await this.server.ask(this.token, "GET", "/api/machines")) as {
-      machines: { connected: boolean }[];
-    };
-    return machines.map((m) => m.connected);
+  /** The server is updated to this version, or goes back to it. */
+  async updateServer(version: string): Promise<void> {
+    await this.server.stop();
+    release(version);
+    await this.server.start();
+  }
+
+  /** The machine as the app shows it. */
+  async shown(): Promise<ShownMachine> {
+    const { machines } = (await this.server.ask(this.token, "GET", "/api/machines")) as { machines: ShownMachine[] };
+    return machines[0] ?? assert.fail();
+  }
+
+  /** Waits until the app shows the machine like this. */
+  async shows(what: string, seconds: number, ok: (machine: ShownMachine) => boolean): Promise<ShownMachine> {
+    for (const end = Date.now() + seconds * 1000; ; await wait(100)) {
+      const now = await this.shown();
+      if (ok(now)) return now;
+      assert.ok(Date.now() < end, `not within ${seconds} seconds: ${what}, but ${JSON.stringify(now)}`);
+    }
+  }
+
+  /** What the person does with "Try again". */
+  async updateAgain(): Promise<void> {
+    await this.server.ask(this.token, "POST", `/api/machines/${(await this.shown()).id}/update`);
+  }
+
+  /** How many updates the runner has begun by itself or for the person. */
+  updates(): number {
+    const log = this.type(`export XDG_RUNTIME_DIR=/run/user/$(id -u)
+      journalctl --user --no-pager --output=cat --unit=hyperspanner.service`).output;
+    return log.match(/updates itself from/g)?.length ?? 0;
+  }
+
+  /** The version of the runner that an app reaches now. */
+  async version(): Promise<unknown> {
+    const app = this.app();
+    const version = await app.version();
+    app.end();
+    return version;
+  }
+
+  /** The app's own client, which keeps what the person sends until the host has it. */
+  client(emit: (event: AppEvent) => void): Client {
+    const options = { server: this.server.address, tokenFile: join(this.folder, "token.json"), ...NO_SIGN_IN };
+    const link = (events: LinkEvents) => new ServerLink(options, events);
+    const client = new Client(join(this.folder, "outbox.json"), link, emit, this.server.address);
+    ends.push(() => client.stop());
+    return client;
   }
 
   app(): App {
@@ -146,6 +210,9 @@ class Machine {
   }
 }
 
+type ShownMachine = { id: string; connected: boolean; update: { version: string; error?: string } | null };
+const NO_SIGN_IN = { name: "", version: "dev", openBrowser: async () => {}, modsChanged: () => {} };
+
 type Rec = Record<string, unknown> & { t: string };
 
 /** Connects as the app does. */
@@ -156,8 +223,12 @@ class App {
 
   constructor(server: string, tokenFile: string) {
     this.link = new ServerLink(
-      { server, tokenFile, name: "", openBrowser: async () => {}, modsChanged: () => {} },
-      { record: (record) => this.records.push(record as { session?: string; rec: Rec }), down: () => {} },
+      { server, tokenFile, ...NO_SIGN_IN },
+      {
+        record: (record) => this.records.push(record as { session?: string; rec: Rec }),
+        down: () => {},
+        appUpdate: () => {},
+      },
     );
     this.link.start();
   }
@@ -195,7 +266,7 @@ class App {
 
   /** Attaches until the session is idle with these messages. */
   async idleWith(session: string, texts: string[]): Promise<{ pid: number }> {
-    for (const end = Date.now() + 60_000; ; await wait(500)) {
+    for (const end = Date.now() + 120_000; ; await wait(500)) {
       const now = await this.attach(session);
       if (now.phase === "idle" && isDeepStrictEqual(now.texts, texts)) return now;
       const lengths = now.texts.map((text) => text.length);
@@ -213,12 +284,16 @@ class App {
 }
 
 before(async () => {
-  const build = (version: string) => run("sh", [join(REPO, "install/build-linux.sh"), version, join(dir, version)]);
   const image = ["--tag", IMAGE, "--file", join(import.meta.dirname, "machine.Dockerfile"), REPO];
   const servers = setUpServers();
   ends.push(async () => (await servers)());
-  await Promise.all([servers, ...["v1", "v2", "v3"].map(build), run("docker", ["build", "--quiet", ...image])]);
-  const scenario = { default: [{ assistant: { text: WORDS, chunk: 8, every: 50 } }] };
+  await Promise.all([
+    servers,
+    ...["v1", "v2", "v3"].map((version) => build(version)),
+    buildBroken(),
+    run("docker", ["build", "--quiet", ...image]),
+  ]);
+  const scenario = { default: [{ assistant: { text: WORDS, chunk: 8, every: 70 } }] };
   writeFileSync(join(dir, "scenario.json"), JSON.stringify(scenario));
 });
 
@@ -228,8 +303,8 @@ after(async () => {
 });
 
 test("the command that the app shows installs the runner on a new machine, which then appears on the server", async () => {
-  const machine = await Machine.create("new");
   release("v1");
+  const machine = await Machine.create("new");
   const command = await machine.command();
 
   // A machine that lacks something says what, keeps what it has, and can use the same command again.
@@ -250,13 +325,13 @@ test("the command that the app shows installs the runner on a new machine, which
   const tokenless = machine.type(runnerInstallCommand(machine.server.address));
   assert.ok(!tokenless.ok);
   assert.match(tokenless.output, /this machine has not joined a server yet/);
-  assert.deepEqual(await machine.connected(), [false]);
+  assert.equal((await machine.shown()).connected, false);
 
   assert.match(machine.must(command), /joined the server as "box"/);
   assert.equal(machine.asRoot("loginctl show-user tester --property=Linger --value"), "yes");
   let app = machine.app();
   assert.equal(await app.version(), "v1");
-  assert.deepEqual(await machine.connected(), [true]);
+  assert.equal((await machine.shown()).connected, true);
   app.end();
 
   docker("restart", machine.container);
@@ -273,9 +348,10 @@ socket.end(require("fs").readFileSync(0));
 socket.pipe(process.stdout);`;
 
 test("a machine from phase 1 keeps its sessions, also while one works, and so does each update", async () => {
+  release("v2");
   const machine = await Machine.create("old");
   // What the installer of phase 1 did over SSH.
-  docker("cp", join(dir, "v1/hyperspanner-linux-x64.tar.gz"), `${machine.container}:/opt/v1.tar.gz`);
+  docker("cp", join(dir, "v1/release/hyperspanner-linux-x64.tar.gz"), `${machine.container}:/opt/v1.tar.gz`);
   machine.must(`mkdir -p ${VERSIONS}/.new && tar -xzf /opt/v1.tar.gz -C ${VERSIONS}/.new`);
   machine.must(`${VERSIONS}/.new/hyperspanner-runner install`);
   const start = { rec: { t: "req", id: "1", op: "start", session: "one", folder: "~" } };
@@ -283,27 +359,39 @@ test("a machine from phase 1 keeps its sessions, also while one works, and so do
   assert.match(answers, /"id":"1","ok":true/);
   machine.must(`node ${VERSIONS}/v1/host/src/main.ts send --chat one hello`);
 
-  release("v2");
   machine.must(await machine.command());
   let app = machine.app();
   assert.equal(await app.version(), "v2");
   const { pid, phase } = await app.attach("one");
   assert.equal(phase, "working", "the run was over before the machine joined");
   assert.deepEqual(machine.versions(), ["v1", "v2"]); // the host runs from the first
+  app.end();
 
+  // The runner updates itself after each update of the server, and also goes back with it.
+  const events: AppEvent[] = [];
+  const client = machine.client((event) => events.push(event));
   for (const version of ["v3", "v2"]) {
-    release(version);
-    machine.must(runnerInstallCommand(machine.server.address));
-    app.end();
+    await machine.updateServer(version);
+    await machine.shows(`it updates itself to ${version}`, 15, (m) => m.update?.version === version);
+    if (version === "v3") {
+      // A message that the person sends meanwhile arrives once.
+      const updating = () => events.some((e) => e.type === "connection" && e.connection.state === "updating");
+      for (const end = Date.now() + 15_000; !updating(); await wait(10))
+        assert.ok(Date.now() < end, "the app does not show the update");
+      client.send("one", { text: "second", followUp: true });
+    }
+    await machine.shows(`it runs ${version}`, 20, (m) => m.connected && m.update === null);
     app = machine.app();
     assert.equal(await app.version(), version);
     const now = await app.attach("one");
+    app.end();
     assert.equal(now.pid, pid);
     assert.equal(now.phase, "working", "the run was over before the update");
-    assert.deepEqual(machine.versions(), ["v1", version]);
   }
-
-  assert.equal((await app.idleWith("one", ["hello", WORDS])).pid, pid);
+  app = machine.app();
+  assert.equal((await app.idleWith("one", ["hello", WORDS, "second", WORDS])).pid, pid);
+  client.stop();
+  assert.deepEqual(machine.versions(), ["v1", "v2"]);
 
   await app.ask("close", "one");
   machine.must(runnerInstallCommand(machine.server.address)); // the same version once more
@@ -311,6 +399,59 @@ test("a machine from phase 1 keeps its sessions, also while one works, and so do
   app.end();
   app = machine.app();
   await app.ask("open", "one");
-  await app.idleWith("one", ["hello", WORDS]);
+  await app.idleWith("one", ["hello", WORDS, "second", WORDS]);
   app.end();
+});
+
+test("a machine goes back to its old runner if the new one fails, and tries again only if the person asks", async () => {
+  release("v1");
+  const machine = await Machine.create("back");
+  machine.must(await machine.command());
+
+  // The new version finds no pi, and the old runner goes on.
+  machine.asRoot("mv /usr/local/bin/pi /usr/local/bin/pi.away");
+  await machine.updateServer("v2");
+  const without = await machine.shows("the update fails", 30, (m) => !!m.update?.error);
+  assert.equal(without.update?.version, "v2");
+  assert.match(without.update?.error ?? "", /pi does not run in your login shell/);
+  assert.equal(await machine.version(), "v1");
+  assert.deepEqual(machine.versions(), ["v1"]);
+  machine.asRoot("mv /usr/local/bin/pi.away /usr/local/bin/pi");
+  await machine.updateAgain();
+  await machine.shows("it runs v2", 30, (m) => m.connected && m.update === null);
+  assert.equal(await machine.version(), "v2");
+
+  // The new runner starts, and never reaches the server.
+  await machine.updateServer("broken");
+  await machine.shows("it updates itself", 15, (m) => m.update?.version === "broken" && !m.update.error);
+  await machine.shows("the old runner has stopped", 30, (m) => !m.connected);
+  const stopped = Date.now();
+  await machine.shows(
+    "the update still shows as one that runs",
+    1,
+    (m) => m.update?.version === "broken" && !m.update.error,
+  );
+  const back = await machine.shows("the old runner is back", 90, (m) => m.connected);
+  const seconds = (Date.now() - stopped) / 1000;
+  assert.ok(seconds > 55, `the new runner had ${seconds} seconds`);
+  const failed = await machine.shows("the error", 5, (m) => !!m.update?.error);
+  assert.equal(back.id, failed.id);
+  assert.equal(failed.update?.version, "broken");
+  assert.match(failed.update?.error ?? "", /did not reach the server within a minute: .*404/);
+  assert.equal(await machine.version(), "v2");
+  assert.deepEqual(machine.versions(), ["v2"]);
+
+  // Neither a new connection nor a restart makes it try again.
+  const before = machine.updates();
+  await machine.updateServer("broken");
+  await machine.shows("it is connected again", 30, (m) => m.connected && m.update?.error === failed.update?.error);
+  docker("restart", machine.container);
+  await machine.booted();
+  await machine.shows("it has started again", 30, (m) => m.connected && m.update?.error === failed.update?.error);
+  await wait(5000);
+  assert.equal((await machine.shown()).update?.error, failed.update?.error);
+  assert.equal(machine.updates(), before);
+  await machine.updateAgain();
+  await machine.shows("it tries again", 5, (m) => m.update?.version === "broken" && !m.update.error);
+  assert.equal(machine.updates(), before + 1);
 });

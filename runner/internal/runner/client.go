@@ -80,7 +80,13 @@ func record(rec any) []byte {
 // It is local if it came over the Unix socket. Otherwise app is the name that the server gave for it.
 func (r *Runner) serveClient(conn io.ReadWriteCloser, local bool, app string) {
 	c := &client{r: r, local: local, app: app, conn: conn, changed: make(chan struct{}, 1), hosts: map[string]*hostConn{}}
-	c.send(record(map[string]any{"t": "welcome", "v": ProtocolVersion, "version": r.Version}))
+	welcome := map[string]any{"t": "welcome", "v": ProtocolVersion, "version": r.Version}
+	if local {
+		r.mu.Lock()
+		welcome["server"] = r.server
+		r.mu.Unlock()
+	}
+	c.send(record(welcome))
 	r.mu.Lock()
 	r.clients[c] = true
 	r.mu.Unlock()

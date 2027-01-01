@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -68,8 +67,11 @@ type build struct {
 	Code []byte
 }
 
-// buildMods builds the mods of the newest list that came, after each saved change, until ctx ends.
-func buildMods(ctx context.Context, s savedServer, lists <-chan []wire.LinkedMod) {
+// buildMods builds the mods whose folders are linked, after each saved change, until ctx ends.
+// It reads the list of them from the server each time changed has a value.
+func buildMods(ctx context.Context, s savedServer, changed <-chan struct{}) {
+	lists := make(chan []wire.LinkedMod)
+	go readLists(ctx, s, changed, lists)
 	var all []*mod
 	sent := make(chan func()) // what a request that has ended changes in its mod
 	tick := time.NewTicker(modsInterval)
@@ -89,6 +91,51 @@ func buildMods(ctx context.Context, s savedServer, lists <-chan []wire.LinkedMod
 			}
 		}
 	}
+}
+
+func readLists(ctx context.Context, s savedServer, changed <-chan struct{}, lists chan<- []wire.LinkedMod) {
+	for {
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return
+		}
+		for wait := retryFirst; ; wait = min(2*wait, retryMost) {
+			list, err := readList(ctx, s)
+			if err == nil {
+				select {
+				case lists <- list:
+				case <-ctx.Done():
+				}
+				break
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			log.Printf("could not read the list of mods: %v", err)
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+				return
+			}
+		}
+	}
+}
+
+func readList(ctx context.Context, s savedServer) ([]wire.LinkedMod, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	res, err := ask(ctx, s, http.MethodGet, "", "", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, wire.ReadRefusal(res)
+	}
+	var q struct{ Mods []wire.LinkedMod }
+	err = json.NewDecoder(res.Body).Decode(&q)
+	return q.Mods, err
 }
 
 // withList returns the mods of a new list, which keep what the runner has found in their folders.
@@ -199,34 +246,24 @@ func (m *mod) end(files string, b *build, problem string, err error) {
 
 // put sends a build, or the problem if there is none.
 func put(ctx context.Context, s savedServer, id, folder, name string, b *build, problem string) error {
-	address := s.Address + "/api/runner/mods/" + url.PathEscape(id)
+	path := "/" + url.PathEscape(id)
 	var kind string
 	var body []byte
 	if b != nil {
 		query := url.Values{"folder": {folder}, "name": {name}, "api": {strconv.Itoa(b.API)}, "hash": {b.Hash}}
-		address += "/build?" + query.Encode()
+		path += "/build?" + query.Encode()
 		kind, body = "text/javascript", b.Code
 	} else {
 		var err error
 		if body, err = json.Marshal(map[string]string{"folder": folder, "name": name, "error": problem}); err != nil {
 			return err
 		}
-		address += "/error"
+		path += "/error"
 		kind = "application/json"
 	}
 	ctx, cancel := context.WithTimeout(ctx, wire.UploadTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, address, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+s.Key)
-	req.Header.Set("Content-Type", kind)
-	res, err := (&http.Client{CheckRedirect: wire.NoRedirect}).Do(req)
-	var failed *url.Error
-	if errors.As(err, &failed) {
-		return failed.Err // without the long address
-	}
+	res, err := ask(ctx, s, http.MethodPut, path, kind, body)
 	if err != nil {
 		return err
 	}
@@ -234,8 +271,25 @@ func put(ctx context.Context, s savedServer, id, folder, name string, b *build, 
 	if res.StatusCode != http.StatusNoContent {
 		return wire.ReadRefusal(res)
 	}
-	io.Copy(io.Discard, res.Body)
 	return nil
+}
+
+// ask sends a request about the machine's mods, with its key.
+func ask(ctx context.Context, s savedServer, method, path, kind string, body []byte) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, s.Address+"/api/runner/mods"+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+s.Key)
+	if kind != "" {
+		req.Header.Set("Content-Type", kind)
+	}
+	res, err := (&http.Client{CheckRedirect: wire.NoRedirect}).Do(req)
+	var failed *url.Error
+	if errors.As(err, &failed) {
+		err = failed.Err // without the long address
+	}
+	return res, err
 }
 
 // findFolder returns the full path of a folder that a person typed.

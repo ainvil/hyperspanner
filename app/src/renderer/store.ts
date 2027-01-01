@@ -1,6 +1,6 @@
 // What the window shows. The main process sends the changes, and the functions here ask it for more.
 
-import type { Api, AppEvent, Connection, Item, Message, Mod, Session } from "../shared/api.ts";
+import type { Api, AppEvent, AppUpdate, Connection, Item, Message, Mod, Session } from "../shared/api.ts";
 import { addOlder, applyRecord, type Chat, EMPTY } from "./chat.ts";
 import { ModLoader } from "./mods/loader.ts";
 import { createState } from "./state.ts";
@@ -17,6 +17,8 @@ export type State = {
   connection: Connection;
   /** Null until the runner has sent its list. */
   sessions: Session[] | null;
+  /** The command that installs the server's version of the app, or null if this is that version. */
+  appUpdate: AppUpdate | null;
   messages: Message[];
   chats: Record<string, Chat>;
   selected: string | null;
@@ -28,6 +30,7 @@ export type State = {
 const state = createState<State>({
   connection: { state: "connecting", error: null },
   sessions: null,
+  appUpdate: null,
   messages: [],
   chats: {},
   selected: null,
@@ -80,6 +83,9 @@ function receive(event: AppEvent): void {
   switch (event.type) {
     case "connection":
       set({ connection: event.connection });
+      break;
+    case "app-update":
+      set({ appUpdate: event.update });
       break;
     case "messages":
       set({ messages: event.messages });

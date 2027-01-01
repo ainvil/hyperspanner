@@ -10,6 +10,9 @@ import { PAGE, registerPageScheme, servePage } from "./page.ts";
 import { ServerLink } from "./server.ts";
 import { readSettings } from "./settings.ts";
 
+/** The build sets it (electron.vite.config.ts). */
+declare const APP_VERSION: string;
+
 let window: BrowserWindow | null = null;
 let server: ServerLink | null = null;
 
@@ -119,6 +122,7 @@ else {
         server: address,
         tokenFile: join(folder, "token.json"),
         name: appName(),
+        version: APP_VERSION,
         openBrowser: (address: string) => shell.openExternal(address),
         modsChanged: (mods: Mod[]) => emit({ type: "mods", mods }),
       };

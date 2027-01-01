@@ -24,11 +24,7 @@ import (
 
 const pingEvery = 5 * time.Second
 
-const (
-	pieceBytes = 32 << 10
-	// maxRecord is the largest record that an end takes. A list with many mods has more than the library's 32 KiB.
-	maxRecord = 4 << 20
-)
+const pieceBytes = 32 << 10
 
 // CloseRefused is the close code for a token or a key that does not work any more. The reason is the refusal's code.
 const CloseRefused = 4001
@@ -48,7 +44,7 @@ func Accept(w http.ResponseWriter, r *http.Request) (*Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newConn(ws, h.conn), nil
+	return &Conn{ws: ws, net: h.conn}, nil
 }
 
 // hijacker gives the WebSocket library a netConn in place of the request's connection.
@@ -103,12 +99,7 @@ func Dial(ctx context.Context, address, secret string) (*Conn, error) {
 		}
 		return nil, err
 	}
-	return newConn(ws, conn), nil
-}
-
-func newConn(ws *websocket.Conn, net *netConn) *Conn {
-	ws.SetReadLimit(maxRecord)
-	return &Conn{ws: ws, net: net}
+	return &Conn{ws: ws, net: conn}, nil
 }
 
 // NoRedirect keeps a secret from following a redirect to another address.
@@ -131,12 +122,12 @@ func ReadRefusal(res *http.Response) error {
 	return &why
 }
 
-// WriteRecord does not wait for the other end.
+// WriteRecord does not wait for the other end. ReadRecord takes at most 32 KiB, as every build of the runner does.
 func (c *Conn) WriteRecord(record any) error {
 	return wsjson.Write(context.Background(), c.ws, record)
 }
 
-// WriteLongRecord writes a record of any length, as fast as the other end reads.
+// WriteLongRecord writes a record of any length, as fast as the other end reads. Only an app takes more than 32 KiB.
 // Until then, other records wait, but pings and pongs do not.
 func (c *Conn) WriteLongRecord(record any) error {
 	rest, err := json.Marshal(record)

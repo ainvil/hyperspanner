@@ -34,7 +34,7 @@ func saveMod(t *testing.T, folder string, files map[string]string) {
 // modServer takes the builds and errors, as the real server does.
 type modServer struct {
 	savedServer
-	lists chan []wire.LinkedMod
+	changed chan struct{}
 
 	mu     sync.Mutex
 	mods   []wire.LinkedMod
@@ -53,22 +53,23 @@ func serveMods(t *testing.T, folders ...string) *modServer {
 
 func serveModsOn(t *testing.T, s *modServer, folders ...string) *modServer {
 	t.Helper()
-	s.lists, s.code = make(chan []wire.LinkedMod, 1), map[string]string{}
+	s.changed, s.code = make(chan struct{}, 1), map[string]string{}
 	for i, folder := range folders {
 		s.mods = append(s.mods, wire.LinkedMod{ID: fmt.Sprint(i), Folder: folder})
 	}
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
 	s.savedServer = savedServer{Address: server.URL, Key: "the-key"}
-	go buildMods(t.Context(), s.savedServer, s.lists)
+	go buildMods(t.Context(), s.savedServer, s.changed)
 	s.sendList()
 	return s
 }
 
 func (s *modServer) sendList() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.lists <- append([]wire.LinkedMod{}, s.mods...)
+	select {
+	case s.changed <- struct{}{}:
+	default:
+	}
 }
 
 func (s *modServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -78,6 +79,14 @@ func (s *modServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if r.Method == http.MethodGet && !s.broken {
+		json.NewEncoder(w).Encode(map[string]any{"mods": s.mods})
+		return
+	}
+	if r.Method == http.MethodGet {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	s.got++
 	parts := strings.Split(r.URL.Path, "/") // /api/runner/mods/<id>/<build or error>
 	var i int

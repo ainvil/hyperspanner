@@ -67,10 +67,12 @@ func runTests(m *testing.M) (int, error) {
 	program = filepath.Join(dir, "hyperspanner-server")
 	fakeLogin := filepath.Join(dir, "fake-login")
 	runnerProgram = filepath.Join(dir, "hyperspanner-runner")
+	versions := map[string]string{program: "dev", runnerProgram: "another"}
 	for out, source := range map[string]string{
 		program: "../../cmd/hyperspanner-server", fakeLogin: "../../tests/fake-login", runnerProgram: "../../../runner/cmd/hyperspanner-runner",
 	} {
-		if text, err := exec.Command("go", "build", "-o", out, source).CombinedOutput(); err != nil {
+		// A runner of another version than the server's, which does not update itself, since it is not installed.
+		if text, err := exec.Command("go", "build", "-ldflags", "-X main.version="+versions[out], "-o", out, source).CombinedOutput(); err != nil {
 			return 0, fmt.Errorf("go build %s: %w\n%s", source, err, text)
 		}
 	}

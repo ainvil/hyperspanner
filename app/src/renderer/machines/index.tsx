@@ -14,6 +14,7 @@ import {
   removeMachine,
   renameMachine,
   type SignedInApp,
+  updateMachine,
 } from "hyperspanner";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Mods } from "./mods.tsx";
@@ -116,6 +117,7 @@ function MachinesAndApps() {
                 onClose={() => setOffer(null)}
                 onRename={(name) => run(() => renameMachine(machine.id, name))}
                 onNewCommand={() => run(async () => take(await newJoinCommand(machine.id)))}
+                onUpdate={() => run(() => updateMachine(machine.id))}
                 onRemove={() => run(() => removeMachine(machine.id))}
               />
             ))}
@@ -149,15 +151,17 @@ type RowProps = {
   onClose(): void;
   onRename(name: string): Promise<boolean>;
   onNewCommand(): void;
+  onUpdate(): void;
   onRemove(): void;
 };
 
-function MachineRow({ machine, offer, onClose, onRename, onNewCommand, onRemove }: RowProps) {
+function MachineRow({ machine, offer, onClose, onRename, onNewCommand, onUpdate, onRemove }: RowProps) {
   const [name, setName] = useState<string | null>(null);
   const rename = async (e: FormEvent) => {
     e.preventDefault();
     if (name?.trim() && (await onRename(name.trim()))) setName(null);
   };
+  const updating = machine.update && !machine.update.error ? `Updating to version ${machine.update.version}` : null;
   return (
     <li>
       {name === null ? (
@@ -179,7 +183,21 @@ function MachineRow({ machine, offer, onClose, onRename, onNewCommand, onRemove 
           </button>
         </form>
       )}
-      <p className="machines-quiet">{machine.connected ? "Connected" : "Not connected"}</p>
+      <p className="machines-quiet">{updating ?? (machine.connected ? "Connected" : "Not connected")}</p>
+      {machine.update?.error && (
+        <div className="machines-update">
+          <p className="machines-warning">
+            The runner could not update itself to version {machine.update.version} of your server, and goes on in its
+            old version.
+          </p>
+          <Code code={machine.update.error} />
+          <div className="machines-buttons">
+            <button type="button" onClick={onUpdate}>
+              Try again
+            </button>
+          </div>
+        </div>
+      )}
       {machine.sameKey && (
         <p className="machines-warning">
           The server refused a second computer with the key of this machine. It may be a clone. To use both, add the

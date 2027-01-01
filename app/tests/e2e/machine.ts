@@ -1,7 +1,7 @@
 // The machine that the app connects to: a real runner as a systemd user service, with the real chat host and the fake
 // pi of the host's tests. Each test has one with a home folder of its own, and never sees the user's sessions.
 
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -207,6 +207,10 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     expect(await once(command, "exit")).toEqual([0, null]);
   }
 
+  stopRunner(): void {
+    execFileSync("systemctl", ["--user", "stop", this.unit]);
+  }
+
   async quit(): Promise<void> {
     await this.apps.pop()?.close();
   }
@@ -258,7 +262,8 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     await this.server?.end();
     // The scopes of this runner's hosts (`scope` in runner/internal/runner/host.go).
     const hash = createHash("sha256").update(this.state).digest("hex").slice(0, 8);
-    execFileSync("systemctl", ["--user", "stop", this.unit, `hyperspanner-${hash}-*.scope`]);
+    // A unit that has stopped is gone, and systemctl then fails.
+    spawnSync("systemctl", ["--user", "stop", this.unit, `hyperspanner-${hash}-*.scope`]);
     rmSync(this.home, { recursive: true, force: true });
   }
 }

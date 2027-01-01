@@ -13,6 +13,9 @@ The image holds the whole release, so it also gives out the app, the runner and 
 It takes about 200 MB on the disk.
 The server reads those files from the image each time, and does not need more memory for them.
 
+Each machine installs the runner that its server gives out, after every update of the server.
+So whoever controls the server or its image can run programs on all of your machines.
+
 Three things hold for every deployment:
 
 - **One server for each database.** Stop the old one before the new one starts.

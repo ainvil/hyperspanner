@@ -1,7 +1,7 @@
 // The person's machines, signed-in apps and mods on the server. Mods can call all of this, so the person has to say yes
 // in a dialog of the system before one is added or removed, before a machine gets a new command, which can replace its
-// runner, and before a folder is linked, whose code then runs in all of the person's apps. A dialog names what the ID stands for on the server. A mod can have renamed a machine before, so the dialog
-// also says when it was added.
+// runner, and before a folder is linked, whose code then runs in all of the person's apps. A dialog names what the ID
+// stands for on the server. A mod can have renamed a machine before, so the dialog also says when it was added.
 
 import type { Api, JoinCommand, Machine, Mod, SignedInApp } from "../shared/api.ts";
 import type { ServerLink } from "./server.ts";
@@ -16,6 +16,7 @@ type Management = Pick<
   | "addMachine"
   | "renameMachine"
   | "newJoinCommand"
+  | "updateMachine"
   | "removeMachine"
   | "listApps"
   | "removeApp"
@@ -122,6 +123,10 @@ export function management(
         detail: `You added this machine on ${day(created)}. The computer that runs the command first takes its place, and the one before loses its connection.`,
       });
       return yes ? joinCommand(`${pathOf(id)}/token`) : null;
+    },
+    // Without a question, since the runner does this by itself after each update of the server.
+    updateMachine: async (id) => {
+      await need().request("POST", `${pathOf(id)}/update`);
     },
     removeMachine: async (id) => {
       const { name, created } = one(await listMachines(), id, "machine");

@@ -102,12 +102,28 @@ type testRunner struct {
 	id   string
 	key  string
 	conn *wire.Conn
-	apps chan connectRecord
-	lost chan error
-	mods atomic.Pointer[[]wire.LinkedMod] // the newest list
+	// welcome is the server's answer to the hello.
+	welcome struct{ T, Version, SHA256 string }
+	apps    chan connectRecord
+	lost    chan error
+	mods    atomic.Pointer[[]wire.LinkedMod] // the newest list
 }
 
 type connectRecord struct{ T, ID, App string }
+
+func (r *testRunner) readMods() {
+	req, _ := http.NewRequest("GET", r.s.url+"/api/runner/mods", nil)
+	req.Header.Set("Authorization", "Bearer "+r.key)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return
+	}
+	defer res.Body.Close()
+	var q struct{ Mods []wire.LinkedMod }
+	if json.NewDecoder(res.Body).Decode(&q) == nil && res.StatusCode == http.StatusOK {
+		r.mods.Store(&q.Mods)
+	}
+}
 
 // findFolder answers as a runner on a machine with every folder but /none.
 func findFolder(folder string) map[string]any {
@@ -138,8 +154,7 @@ func (r *testRunner) tryConnect() error {
 	if err := conn.WriteRecord(map[string]any{"t": "hello", "v": 1, "version": "test"}); err != nil {
 		return err
 	}
-	var welcome struct{ T string }
-	if err := conn.ReadRecord(context.Background(), &welcome); err != nil {
+	if err := conn.ReadRecord(context.Background(), &r.welcome); err != nil {
 		return err
 	}
 	apps, lost := make(chan connectRecord, 100), make(chan error, 1)
@@ -149,7 +164,6 @@ func (r *testRunner) tryConnect() error {
 			var q struct {
 				connectRecord
 				Folder string
-				Mods   []wire.LinkedMod
 			}
 			if err := conn.ReadRecord(context.Background(), &q); err != nil {
 				lost <- err
@@ -157,7 +171,7 @@ func (r *testRunner) tryConnect() error {
 			}
 			switch q.T {
 			case "mods":
-				r.mods.Store(&q.Mods)
+				r.readMods()
 			case "folder":
 				answer := findFolder(q.Folder)
 				answer["t"], answer["id"] = "folder", q.ID
@@ -531,6 +545,79 @@ func TestSameKeyEndsWithTheRetries(t *testing.T) {
 		m := Machine{ID: id}
 		rs.describe(&m)
 		equal(t, m.SameKey, want)
+	}
+}
+
+func (r *testRunner) says(record string) {
+	r.s.t.Helper()
+	check(r.s.t, r.conn.WriteRecord(json.RawMessage(record)))
+}
+
+func TestUpdateOfARunner(t *testing.T) {
+	s := newServer(t, "ada, alan")
+	app := s.signIn("ada", "Mac")
+	r := app.addMachine("box").join().connect()
+	equal(t, r.welcome.Version, "dev")
+	equal(t, r.welcome.SHA256, fmt.Sprintf("%x", sha256.Sum256([]byte(releaseFiles[linuxArchive]))))
+	equal(t, app.machines()[0].Update, nil)
+	shows := func(what string, want Update) {
+		t.Helper()
+		eventually(t, time.Second, what, func() bool {
+			got := app.machines()[0].Update
+			return got != nil && *got == want
+		})
+	}
+
+	// While the runner restarts, an app hears that it updates itself.
+	atApp, atRunner := r.joined(app)
+	r.says(`{"t":"of a later version"}`)
+	r.says(`{"t":"update","version":"two"}`)
+	shows("the update runs", Update{Version: "two"})
+	r.conn.End(nil)
+	atRunner.End(nil)
+	err := within(t, time.Second, "the app loses the machine", func() error {
+		_, err := io.ReadAll(atApp)
+		return err
+	})
+	check(t, err)
+	eventually(t, time.Second, "the machine is not connected", func() bool { return !app.machines()[0].Connected })
+	shows("the update still runs", Update{Version: "two"})
+	_, err = app.reach(r.id)
+	equal(t, refusedWith(err), "updating")
+	equal(t, app.call("POST", "/api/machines/"+r.id+"/update").refusedWith(), "updating")
+
+	// It comes back, and tells how it went.
+	r.connect()
+	equal(t, app.machines()[0].Update, nil)
+	r.says(`{"t":"update","version":"two","error":"no luck"}`)
+	shows("the update has failed", Update{"two", "no luck"})
+
+	// Only its person can have it try again.
+	equal(t, s.signIn("alan", "Mac").call("POST", "/api/machines/"+r.id+"/update").refusedWith(), "no_machine")
+	equal(t, len(r.apps), 0)
+	equal(t, app.call("POST", "/api/machines/"+r.id+"/update").StatusCode, http.StatusNoContent)
+	equal(t, within(t, time.Second, "the runner hears it", func() connectRecord { return <-r.apps }).T, "update")
+
+	// A machine that is off still shows the error.
+	r.conn.End(nil)
+	eventually(t, time.Second, "the machine is not connected", func() bool { return !app.machines()[0].Connected })
+	shows("the error", Update{"two", "no luck"})
+	_, err = app.reach(r.id)
+	equal(t, refusedWith(err), "not_connected")
+}
+
+func TestUpdateEndsIfTheRunnerStaysAway(t *testing.T) {
+	now := time.Now()
+	rs := runners{updates: map[string]runnerUpdate{
+		"connected": {Update{Version: "two"}, time.Time{}},
+		"away":      {Update{Version: "two"}, now.Add(-90 * time.Second)},
+		"gone":      {Update{Version: "two"}, now.Add(-3 * time.Minute)},
+	}}
+	for id, want := range map[string]bool{"connected": true, "away": true, "gone": false, "never": false} {
+		m := Machine{ID: id}
+		rs.describe(&m)
+		equal(t, m.Update != nil, want)
+		equal(t, rs.updating(id), want)
 	}
 }
 

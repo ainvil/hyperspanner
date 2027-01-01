@@ -58,20 +58,35 @@ func (c *changes) tell(ids ...string) {
 	}
 }
 
-// sendMods sends the list that read returns, now and after each change, until the link ends.
-func sendMods[T any](s *server, l *link, id string, read func(context.Context, string) ([]T, error)) {
+// sendMods sends the app the list of its person's mods, now and after each change, until the link ends.
+func (s *server) sendMods(l *link, owner string) {
+	s.afterChanges(l, owner, func() error {
+		ctx, cancel := context.WithTimeout(l.ctx, 5*time.Second)
+		defer cancel()
+		list, err := s.store.mods(ctx, owner)
+		if err != nil {
+			if l.ctx.Err() == nil {
+				slog.Error("could not read the mods", "error", err)
+			}
+			return err
+		}
+		return l.conn.WriteLongRecord(map[string]any{"t": "mods", "mods": list})
+	})
+}
+
+// tellMods has the runner read the list of its mods, at the same times.
+// The list itself can be longer than the records that a runner takes.
+func (s *server) tellMods(l *link, machine string) {
+	s.afterChanges(l, machine, func() error {
+		return l.conn.WriteRecord(map[string]any{"t": "mods"})
+	})
+}
+
+func (s *server) afterChanges(l *link, id string, tell func() error) {
 	changed, leave := s.changes.follow(id)
 	defer leave()
 	for {
-		ctx, cancel := context.WithTimeout(l.ctx, 5*time.Second)
-		list, err := read(ctx, id)
-		cancel()
-		if err == nil {
-			err = l.conn.WriteLongRecord(map[string]any{"t": "mods", "mods": list})
-		} else if l.ctx.Err() == nil {
-			slog.Error("could not read the mods", "error", err)
-		}
-		if err != nil {
+		if err := tell(); err != nil {
 			l.end(err) // the other end connects again, and then gets the list
 			return
 		}
@@ -81,6 +96,16 @@ func sendMods[T any](s *server, l *link, id string, read func(context.Context, s
 			return
 		}
 	}
+}
+
+// runnerMods lists the mods whose folders are linked on the machine.
+func (s *server) runnerMods(w http.ResponseWriter, r *http.Request, m Machine) {
+	list, err := s.store.linkedMods(r.Context(), m.ID)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	answer(w, http.StatusOK, map[string]any{"mods": list})
 }
 
 // place is a folder on a machine, as an app names it.
@@ -101,7 +126,7 @@ func (s *server) readPlace(w http.ResponseWriter, r *http.Request, app App) (Mac
 	}
 	c := s.runners.get(m.ID)
 	if c == nil {
-		return Machine{}, "", refusedNotConnected
+		return Machine{}, "", s.notConnected(m)
 	}
 	folder, err := c.findFolder(r.Context(), q.Folder)
 	return m, folder, err
@@ -133,26 +158,6 @@ func (c *runnerLink) findFolder(ctx context.Context, folder string) (string, err
 		return "", refusedNotConnected
 	case <-ctx.Done():
 		return "", refusedRequest // nobody is there to read it
-	}
-}
-
-// readAnswers takes in the runner's answers until the link ends.
-func (c *runnerLink) readAnswers() {
-	for {
-		var q struct {
-			T, ID string
-			found
-		}
-		if err := c.conn.ReadRecord(context.Background(), &q); err != nil {
-			c.end(err)
-			return
-		}
-		if q.T != "folder" {
-			continue
-		}
-		if answer, ok := c.asked.LoadAndDelete(q.ID); ok {
-			answer.(chan found) <- q.found
-		}
 	}
 }
 

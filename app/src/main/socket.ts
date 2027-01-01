@@ -11,6 +11,9 @@ const SILENCE_MS = 15_000;
 /** The server itself answers after ten seconds if the machine's runner does not. */
 const ANSWER_MS = 15_000;
 
+/** The code of a refusal, and the reason for the end of a connection, while the machine's runner updates itself. */
+export const UPDATING = "updating";
+
 /** More than a refusal of the server has. */
 const MAX_REFUSAL = 4096;
 
@@ -90,7 +93,10 @@ export function holdOpen(address: string, token: string, signal: AbortSignal, ev
     stop = () => reject(signal.reason);
     signal.addEventListener("abort", stop);
     ws.on("error", reject);
-    ws.on("close", (code) => reject(new Error(`The connection ended (${code}).`)));
+    // The server says with this reason that the machine's runner restarts for an update.
+    ws.on("close", (code, reason) =>
+      reject(String(reason) === UPDATING ? new Refused(UPDATING, "") : new Error(`The connection ended (${code}).`)),
+    );
     ws.on("unexpected-response", (_request, res: IncomingMessage) => {
       // `handshakeTimeout` has ended with the headers.
       silence = setTimeout(() => reject(new Error("The server does not answer.")), ANSWER_MS);
