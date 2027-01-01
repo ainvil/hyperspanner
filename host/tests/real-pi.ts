@@ -3,7 +3,7 @@
 // CI installs the version of pi that tests/real-pi/package.json names.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Host, type HostOptions, ROOT } from "./harness.ts";
@@ -24,6 +24,13 @@ export function piMissing(): string | false {
   const version = spawnSync(PI, ["--version"], { env: { ...process.env, ...piEnv(tmpdir()) }, encoding: "utf8" });
   return version.status === 0 ? false : `pi doesn't run here: ${version.error?.message ?? version.stderr.trim()}`;
 }
+
+const globalRoot = () => spawnSync("npm", ["root", "--global"], { encoding: "utf8" }).stdout?.trim() ?? "";
+export const SUBAGENTS = process.env.PI_SUBAGENTS ?? join(globalRoot(), "@tintinweb", "pi-subagents");
+export const PROCESSES = process.env.PI_PROCESSES ?? join(globalRoot(), "@aliou", "pi-processes");
+const noPackage = [SUBAGENTS, PROCESSES].find((dir) => !existsSync(join(dir, "package.json")));
+/** Why a test that needs these two packages can't run here, or false if it can. In CI, the tests run anyway, and fail. */
+export const packageMissing = !process.env.CI && noPackage ? `no package at ${noPackage}` : false;
 
 export const extension = (...path: string[]) => ["-e", join(ROOT, ...path)];
 export const PI_ARGS = [

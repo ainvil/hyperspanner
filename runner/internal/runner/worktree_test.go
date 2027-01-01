@@ -568,3 +568,35 @@ with zipfile.ZipFile(f"{name}-1.0-py3-none-any.whl", "w") as z:
 		}
 	}
 }
+
+func TestGuard(t *testing.T) {
+	s := newService(t)
+	a := s.connect()
+	a.must("start", "one", s.home)
+	set := func(session string, on any) string {
+		_, err := a.request(map[string]any{"op": "set_guard", "session": session, "on": on})
+		return err
+	}
+	if !a.list()["one"].Guard {
+		t.Error("the guard of a new session is off")
+	}
+	for _, on := range []bool{false, false, true, false} {
+		if err := set("one", on); err != "" {
+			t.Fatal(err)
+		}
+		if a.list()["one"].Guard != on || s.sessionFile("one").GuardOff == on {
+			t.Errorf("after %v, the list says %v", on, a.list()["one"].Guard)
+		}
+	}
+	a.must("close", "one")
+	s.stop()
+	s.start()
+	a = s.connect()
+	s.eventually("a new runner keeps it", func() bool { e, ok := a.list()["one"]; return ok && !e.Guard })
+	if err := set("one", nil); !strings.Contains(err, "`on`") {
+		t.Errorf("without `on`, the error is %q", err)
+	}
+	if err := set("two", true); err == "" {
+		t.Error("it works for a session that is not there")
+	}
+}

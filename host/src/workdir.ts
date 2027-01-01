@@ -5,6 +5,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { git } from "./git.ts";
 
 async function repoTop(dir: string): Promise<string | null> {
@@ -12,11 +13,11 @@ async function repoTop(dir: string): Promise<string | null> {
   return (await git(dir, ["rev-parse", "--show-toplevel"])) || null;
 }
 
-/** A path as Pi reads it (its resolveToCwd): `@` dropped, `~` expanded, relative to the chat's folder. */
+/** A path as Pi reads it (its resolveToCwd): `@` dropped, `~` and `file://` expanded, relative to the chat's folder. */
 export function agentPath(cwd: string, path: string): string {
   const p = path.startsWith("@") ? path.slice(1) : path;
   const t = p === "~" ? homedir() : p.startsWith("~/") ? homedir() + p.slice(1) : p;
-  return resolve(cwd, t);
+  return resolve(cwd, t.startsWith("file://") ? fileURLToPath(t) : t);
 }
 
 export class WorkDir {

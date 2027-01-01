@@ -46,6 +46,18 @@ The script itself does not get the kept ones.
 
 A name that starts with `HYPERSPANNER_` is an error, and so are `HERDR_CHAT_HOST`, `PI_CHAT_ID` and `PI_CHAT_STATE_DIR`, which Hyperspanner sets itself.
 
+## Work without worktrees
+
+An agent may not edit the files of a main checkout, and has to call the tool `create_worktree` first.
+To turn that off for a repo, or for all repos in a folder, put a file `settings.json` into a folder `.hyperspanner/` there:
+
+```json
+{ "worktrees": false }
+```
+
+As with a script, the nearest file counts, and one that belongs to another user does not.
+The agent still has the tool.
+
 ## Rules for a script
 
 - **It can run again in the same folder:** for a second repo of the session, when a session is restored, after it has failed, and after the runner ended meanwhile.
