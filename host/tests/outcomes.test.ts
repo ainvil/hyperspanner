@@ -390,9 +390,12 @@ test("a message is removed from Pi's queue also if Pi refuses to take back the o
 });
 
 test("a queued message of another session keeps its sender and its ID if it is moved, and can't be edited", async () => {
-  await chat("move-sender", async (h, c) => {
-    await c.req("send", { text: "work" });
-    await c.waitFor(running, 5000);
+  // The run waits for the answer, so that it lasts until the message has moved.
+  const question = { dialog: { method: "confirm", title: "Go on?" } };
+  const scenario = { prompts: [{ match: "start", steps: [question, ...tool("work", { duration: 50 })] }] };
+  const run = async (h: Host, c: ChatClient) => {
+    await c.req("send", { text: "start" });
+    await c.waitFor((x) => x.state.dialog !== null, 5000);
     await c.req("send", { text: "theirs", mode: "followUp", message: "m1", ...OTHER });
     await c.req("send", { text: "gone", mode: "followUp", message: "m2", ...OTHER });
     await c.waitFor((x) => x.state.queue.followUp.length === 2, 5000);
@@ -400,12 +403,14 @@ test("a queued message of another session keeps its sender and its ID if it is m
     await assert.rejects(c.req("queue_edit", { message: id }), /Another session sent this message/);
     await c.req("queue_remove", { message: gone });
     await c.req("queue_move", { message: id, to: "steer" });
+    await c.req("dialog_answer", { dialog: c.state.dialog!.id, confirmed: true });
     await c.waitFor((x) => idle(x) && h.items("user").length === 2, 10_000);
     const { text, from, fromSession, message } = h.items("user")[1];
     assert.deepEqual({ text, from, fromSession, message }, { text: "theirs", ...OTHER, message: "m1" });
     assert.deepEqual([became(h, "m1"), became(h, "m2")], [["taken", "done"], ["lost"]]);
     assert.equal(c.state.editorText, null);
-  });
+  };
+  await chat("move-sender", run, scenario);
 });
 
 test("the next host ends what a killed one left open, and leaves the messages of an older host alone", async () => {
