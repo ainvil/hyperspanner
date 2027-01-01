@@ -40,6 +40,15 @@ export function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+/** The records of a file with one JSON object per line: none if the file doesn't exist. */
+export function jsonLines(path: string): Record<string, any>[] {
+  if (!existsSync(path)) return [];
+  return readFileSync(path, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => JSON.parse(l));
+}
+
 /** This process's environment without the variables of a chat or a terminal app that the tests may run in. */
 function cleanEnv(): Record<string, string> {
   const env: Record<string, string> = {};
@@ -172,11 +181,7 @@ export class Host {
 
   /** Commands the host sent to fake-pi. */
   piCommands(): any[] {
-    if (!existsSync(this.piLog)) return [];
-    return readFileSync(this.piLog, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((l) => JSON.parse(l));
+    return jsonLines(this.piLog);
   }
 
   /** The fake Pis' starts (`_start`) and exits (`_exit`), in order. They alternate if each Pi exited by itself before the next one started. */
@@ -321,6 +326,14 @@ export const phases = (c: ChatClient): string[] =>
   c.records.map((r) => r.state?.phase).filter((p, i, all) => p && p !== all.slice(0, i).findLast(Boolean));
 
 export const idle = (c: ChatClient) => c.state.phase === "idle";
+/** A tool of the run is running. */
+export const running = (c: ChatClient) => c.items.some((i) => i.kind === "tool" && i.status === "running");
+/** The messages that the host sent to fake-pi. */
+export const prompts = (h: Host) =>
+  h
+    .piCommands()
+    .filter((x) => x.type === "prompt")
+    .map((x) => x.message);
 
 export { piSession, text } from "./pi-session.ts";
 

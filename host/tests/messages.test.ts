@@ -4,13 +4,8 @@ import assert from "node:assert/strict";
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { type Host, idle, startHost } from "./harness.ts";
+import { type Host, idle, prompts, startHost } from "./harness.ts";
 
-const prompts = (h: Host) =>
-  h
-    .piCommands()
-    .filter((x) => x.type === "prompt")
-    .map((x) => x.message);
 const sendAgain = (h: Host, message: string) => h.client.req("send", { text: "hello", message });
 
 test("a repeat gets the first answer, on another connection and from the chat's next host too", async () => {
@@ -37,12 +32,10 @@ test("a repeat gets the first answer, on another connection and from the chat's 
     assert.equal((await sendAgain(next, "m2")).disposition, "started", "its ID was never written down");
     await next.client.waitFor((c) => idle(c) && c.items.length === 4, 10_000);
     assert.deepEqual(prompts(next), ["hello", "hello"]);
-    assert.equal(
-      readFileSync(file, "utf8")
-        .split("\n")
-        .filter((l) => l.startsWith('{"id":"m2"')).length,
-      2,
-    );
+    const m2 = readFileSync(file, "utf8")
+      .split("\n")
+      .filter((l) => l.startsWith('{"id":"m2"'));
+    assert.deepEqual(m2.map((l) => Object.keys(JSON.parse(l))[1]).sort(), ["data", "end", "open", "taken"]);
   } finally {
     await h.stop();
     await next?.stop();

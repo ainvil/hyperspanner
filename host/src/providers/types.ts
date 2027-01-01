@@ -75,6 +75,8 @@ export type NormalizedEvent = Common &
     | { type: "run_started" }
     /** The run is over: nothing is running or queued. */
     | { type: "run_settled"; aborted: boolean }
+    /** The agent will never echo these messages of the host (`prompt`'s `id`s), such as one whose run was stopped first. */
+    | { type: "messages_dropped"; ids: string[] }
     /** Why an autonomous run started ("Started by …"); shown once per run. */
     | { type: "run_cause"; text: string }
     /** One model turn inside the run ended (the core refreshes usage). */
@@ -99,6 +101,8 @@ export type NormalizedEvent = Common &
      * (`prompt`'s `id`) when it is the echo of one the host sent: the core
      * confirms that message's item. Without `clientId` or `source` an extension
      * sent it: `from` says so ("an extension": a card, not the person's).
+     * With both, the echo was too large to read: the core only learns that
+     * the agent has taken the message.
      * `skills`: the skills it invokes, in order, when the adapter knows them;
      * `text` is then only what the person wrote after them. Without them the
      * core checks `text` itself.

@@ -304,18 +304,22 @@ function historyEvents(messages: Rec[]): NormalizedEvent[] {
   return out;
 }
 
+/** Whether `text` is the message `u`, as Pi has it in its queue and in its echo: with its skills expanded. */
+const isText = (u: { text: string; lead?: SkillLead }, text: string): boolean =>
+  u.text === text || (!!u.lead && text.startsWith("<skill ") && text.endsWith(u.lead.rest));
+
 export class PiAdapter {
   private opts: AdapterOptions;
   private proc: PiProcess | null = null;
   private host: AdapterHost | null = null;
   private activity = 0;
   private probeTimer: NodeJS.Timeout | null = null;
-  /** Resolves once the last Pi that `dispose` stopped is gone. */
-  private stopped: Promise<void> = Promise.resolve();
+  /** Resolves once the last Pi that `dispose` stopped is gone, with the host's messages that this Pi still took. */
+  private stopped: Promise<string[]> = Promise.resolve([]);
   /**
    * The host's messages Pi hasn't echoed yet, oldest first. Pi has no message
-   * ids, so its echoes are matched in the order it delivers them: a prompt at
-   * once, then steers, then follow-ups (Pi drains the steers before a follow-up).
+   * ids, so its echoes are matched by their text, and else in the order it delivers them: a
+   * prompt at once, then steers, then follow-ups (Pi drains the steers before a follow-up).
    */
   private unechoed: {
     id: string;
@@ -323,7 +327,13 @@ export class PiAdapter {
     text: string;
     lead?: SkillLead;
     images: ImageBlock[];
+    /** Pi has answered the `prompt`. It does so before it starts the message's run. */
+    answered?: boolean;
   }[] = [];
+  /** How many messages wait in Pi's queue, by its last queue_update, without those known to be an extension's. */
+  private queued = { steer: 0, followUp: 0 };
+  /** The texts that an extension put into Pi's queue, until Pi echoes them. */
+  private extensions = new Set<string>();
   /** Every entry of Pi's last queue_update is one of ours: a steer can be taken back (clear, re-add the others). */
   private queueOurs = false;
   /** Removals run one at a time (each clears Pi's queue and re-adds). */
@@ -371,6 +381,8 @@ export class PiAdapter {
   async start(session: string | null, host: AdapterHost): Promise<StartInfo> {
     this.host = host;
     this.unechoed = [];
+    this.queued = { steer: 0, followUp: 0 };
+    this.extensions.clear();
     this.queueOurs = false;
     // They come from the host's own install, so they always fit this adapter.
     const extension = (file: string) => ["-e", join(import.meta.dirname, "../../../extension", file)];
@@ -490,16 +502,26 @@ export class PiAdapter {
     });
   }
 
-  /** Close stdin, wait, then kill the process tree. No `exited` event follows. Waits too for a Pi that an earlier call stopped. */
-  async dispose(): Promise<void> {
+  /**
+   * Close stdin, wait, then kill the process tree. No event follows, nor `exited`. Waits too for a Pi that an earlier call
+   * stopped. Returns the ids of the host's messages that Pi took without an event.
+   */
+  async dispose(): Promise<string[]> {
     const pi = this.proc;
     if (pi) {
       this.proc = null;
+      // Its echoes can still be on their way, or it takes a message from its queue before it ends.
+      const taken: string[] = [];
+      pi.onEvent = (rec: Rec) => {
+        if (rec.type !== "message_start" || rec.message?.role !== "user") return;
+        const id = this.takeEchoed(echoText(rec.message.content));
+        if (id) taken.push(id);
+      };
       if (this.probeTimer) clearTimeout(this.probeTimer);
       this.probeTimer = null;
-      this.stopped = pi.stop();
+      this.stopped = pi.stop().then(() => taken);
     }
-    await this.stopped;
+    return this.stopped;
   }
 
   /** Synchronous last resort (process exit handlers). */
@@ -529,8 +551,7 @@ export class PiAdapter {
       case "agent_settled":
         if (this.probeTimer) clearTimeout(this.probeTimer);
         this.probeTimer = null;
-        // A prompt's echo comes inside its run.
-        this.unechoed = this.unechoed.filter((u) => u.kind !== "prompt");
+        this.dropUnechoed();
         this.emit({ type: "run_settled", aborted: ev.aborted === true });
         this.refreshAfterExtensions();
         return;
@@ -541,7 +562,7 @@ export class PiAdapter {
         const m: Rec = ev.message ?? {};
         if (m.role === "user") {
           // Not one the chat sent: in RPC mode only an extension's sendUserMessage sends one.
-          const clientId = this.takeEchoed();
+          const clientId = this.takeEchoed(echoText(m.content));
           this.emit({
             type: "user_message",
             ...userText(echoText(m.content)),
@@ -598,14 +619,25 @@ export class PiAdapter {
       case "queue_update": {
         const steering = (ev.steering ?? []).map(String);
         const followUp = (ev.followUp ?? []).map(String);
-        // Ours, in order, when Pi's queue holds only ours.
-        const ids = (kind: "steer" | "followUp", texts: string[]) => {
+        this.queueOurs = true;
+        const ids = (kind: "steer" | "followUp", texts: string[]): (string | null)[] => {
           const mine = this.unechoed.filter((u) => u.kind === kind);
-          return mine.length === texts.length ? mine.map((u) => u.id) : texts.map(() => null);
+          const left = [...mine];
+          // From the newest on: Pi may have taken an older one with the same text, whose echo still comes.
+          const byText = texts.map(() => null as string | null);
+          for (let i = texts.length - 1; i >= 0; i--) {
+            const at = left.findLastIndex((u) => isText(u, texts[i]!));
+            if (at >= 0) byText[i] = left.splice(at, 1)[0]!.id;
+          }
+          // With each of ours found, the others are an extension's. Else Pi may have changed a text of ours.
+          const others = left.length ? [] : texts.filter((_, i) => !byText[i]);
+          for (const text of others) this.extensions.add(text);
+          this.queued[kind] = texts.length - others.length;
+          if (mine.length !== texts.length) this.queueOurs = false;
+          return mine.length === texts.length ? mine.map((u) => u.id) : byText;
         };
         const steeringIds = ids("steer", steering);
         const followUpIds = ids("followUp", followUp);
-        this.queueOurs = [...steeringIds, ...followUpIds].every(Boolean);
         this.emit({ type: "queue_changed", steering, followUp, steeringIds, followUpIds });
         return;
       }
@@ -839,8 +871,10 @@ export class PiAdapter {
       this.emit({ type: "assistant_end", content: [] });
     } else if (type === "message_start" && /"role":"user"/.test(o.head.slice(0, 64))) {
       // Whose it was is in the part dropped: no sender.
+      const clientId = this.takeEchoed();
       this.emit({
         type: "user_message",
+        ...(clientId ? { clientId } : {}),
         text: `[message too large to show: ${mb} MiB]`,
         images: 0,
         source: "external",
@@ -888,7 +922,7 @@ export class PiAdapter {
       return r;
     }
     if (st.sessionId === before) return r;
-    this.unechoed = this.unechoed.filter((u) => !unechoed.has(u));
+    this.forgetUnechoed((u) => unechoed.has(u));
     return { ...r, sessionChanged: true, streaming: st.isStreaming === true };
   }
 
@@ -917,6 +951,7 @@ export class PiAdapter {
     // An extension's command can start a run as it ends, and Pi sends that run's events right after its answer.
     // The adapter handles the answer before them, so the echo and the chat don't take the run for this message's.
     const onReply = (d: unknown) => {
+      entry.answered = true;
       if ((d as Rec)?.disposition !== "handled") return;
       forget(); // an extension command: no message
       p.onHandled?.();
@@ -943,25 +978,60 @@ export class PiAdapter {
     return { disposition };
   }
 
-  /** The host's message a user echo is, in Pi's delivery order. */
-  private takeEchoed(): string | undefined {
-    const next =
-      this.unechoed.find((u) => u.kind === "prompt") ??
-      this.unechoed.find((u) => u.kind === "steer") ??
-      this.unechoed.find((u) => u.kind === "followUp");
+  /** The host will see no echo of these messages. One that Pi hasn't answered yet gets its end from the answer. */
+  private forgetUnechoed(gone: (u: (typeof this.unechoed)[number]) => boolean): void {
+    const ids = this.unechoed.filter((u) => gone(u) && u.answered).map((u) => u.id);
+    this.unechoed = this.unechoed.filter((u) => !gone(u));
+    if (ids.length) this.emit({ type: "messages_dropped", ids });
+  }
+
+  /**
+   * Pi has settled. A message's echo comes inside its run, so Pi won't echo one that it has answered, unless the message
+   * still waits in Pi's queue. One without an answer belongs to a later run.
+   */
+  private dropUnechoed(): void {
+    const answered = this.unechoed.filter((u) => u.answered);
+    const waiting = (["steer", "followUp"] as const).flatMap((kind) => {
+      const mine = answered.filter((u) => u.kind === kind);
+      return mine.slice(Math.max(0, mine.length - this.queued[kind])); // Pi delivers its oldest first
+    });
+    this.forgetUnechoed((u) => !!u.answered && !waiting.includes(u));
+  }
+
+  /**
+   * The host's message a user echo is: the oldest one with the echo's text. Pi can change a text (a template, an
+   * extension), so if none has it, the echo is the next one in Pi's delivery order, unless it is an extension's message.
+   */
+  private takeEchoed(text?: string): string | undefined {
+    const of = (kind: (typeof this.unechoed)[number]["kind"]) => this.unechoed.filter((u) => u.kind === kind);
+    const inOrder = [...of("prompt").filter((u) => u.answered), ...of("steer"), ...of("followUp")];
+    const exact = inOrder.find((u) => text !== undefined && isText(u, text));
+    if (!exact && text !== undefined && this.extensions.delete(text)) return undefined;
+    const next = exact ?? inOrder[0];
     if (!next) return undefined;
     this.unechoed.splice(this.unechoed.indexOf(next), 1);
     return next.id;
   }
 
-  /** Drops queued messages and returns their text (for the composer). Called before `abort`. */
-  async clearQueue(): Promise<string[]> {
+  /** Drops queued messages and returns them (for the composer), each with the host's id if it is the host's. Called before `abort`. */
+  async clearQueue(): Promise<{ text: string; id: string | null }[]> {
     const pi = this.proc;
     if (!pi) return [];
     try {
       const q = (await pi.request("clear_queue", {}, 5_000)) as Rec;
-      this.unechoed = this.unechoed.filter((u) => u.kind === "prompt");
-      return [...(q?.steering ?? []), ...(q?.followUp ?? [])].map(String);
+      // Pi may have taken some of them meanwhile, whose echoes still come. So each text is matched from the newest on.
+      const mine = (texts: unknown[], kind: "steer" | "followUp") =>
+        texts
+          .map(String)
+          .reverse()
+          .map((text) => {
+            const left = this.unechoed.filter((u) => u.kind === kind);
+            const u = left.findLast((u) => isText(u, text)) ?? left.findLast((u) => !u.lead && u.text.startsWith("/"));
+            if (u) this.unechoed.splice(this.unechoed.indexOf(u), 1);
+            return { text, id: u?.id ?? null };
+          })
+          .reverse();
+      return [...mine(q?.steering ?? [], "steer"), ...mine(q?.followUp ?? [], "followUp")];
     } catch {
       return [];
     }
@@ -996,8 +1066,9 @@ export class PiAdapter {
     const found = ours.has(id);
     const busy = this.host?.running ?? true;
     if (back.length === steering.length) {
-      for (const u of back)
-        if (u.id !== id)
+      for (const [i, u] of back.entries()) {
+        if (u.id === id) continue;
+        try {
           await this.prompt({
             id: u.id,
             text: u.text,
@@ -1006,6 +1077,11 @@ export class PiAdapter {
             mode: "steer",
             busy,
           });
+        } catch (e) {
+          this.emit({ type: "messages_dropped", ids: back.slice(i).map((b) => b.id) });
+          throw e;
+        }
+      }
     } else {
       // Not all ours after all (an extension queued one meanwhile): put back what Pi returned, as text.
       for (const text of steering) await pi.request("prompt", { message: text, streamingBehavior: "steer" }, 0);

@@ -10,7 +10,7 @@ import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import type { ChatClient } from "../src/client.ts";
 import { PIECE_BYTES } from "../src/imagelimits.ts";
-import { dice, Host, idle, startHost } from "./harness.ts";
+import { dice, Host, idle, running, startHost } from "./harness.ts";
 
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
@@ -31,7 +31,6 @@ const SCENARIO = {
   ],
 };
 
-const running = (x: any) => x.items.some((i: any) => i.kind === "tool" && i.status === "running");
 const answered = (text: string) => (x: any) =>
   idle(x) && x.items.some((i: any) => i.kind === "assistant" && i.text === text && !i.streaming);
 

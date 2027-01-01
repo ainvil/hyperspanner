@@ -101,6 +101,7 @@ async function serve(a: Args): Promise<void> {
     phase: null,
     asks: false,
     lastMessageAt: 0,
+    runsWithoutPerson: previous?.runsWithoutPerson ?? 0,
   };
   // Only the chat's claim holder writes the registry: none after the claim is released.
   let holding = true;
@@ -130,12 +131,14 @@ async function serve(a: Args): Promise<void> {
     log,
     imageDir: join(stateDir, "images", chatId),
     attachments,
-    messages: new Messages(join(stateDir, "messages", `${chatId}.jsonl`)),
+    messages: new Messages(join(stateDir, "messages", `${chatId}.jsonl`), log),
     onSessionFile: (f) => {
       if (f && f !== entry.sessionFile) save({ sessionFile: f });
     },
     onVersion: (v) => save({ agentVersion: v }),
     onOwnMessage: () => save({ lastMessageAt: Date.now() }),
+    runsWithoutPerson: entry.runsWithoutPerson,
+    onRunsWithoutPerson: (runsWithoutPerson) => save({ runsWithoutPerson }),
     onShutdown: () => void exit(0),
   });
   const server = new ChatServer(chat, socket, log);

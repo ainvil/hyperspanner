@@ -27,6 +27,8 @@ export type RegistryEntry = {
   asks: boolean;
   /** When the person last sent a message from this chat, in ms, or 0 if they haven't since the host started. For extension/pi-chat-subagents-processes.ts. */
   lastMessageAt: number;
+  /** How many runs there were in a row without a message of the person (chat.ts). An older host doesn't write it. */
+  runsWithoutPerson?: number;
 };
 
 export function registryPath(stateDir: string, chat: string): string {

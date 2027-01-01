@@ -108,7 +108,10 @@ export function describeSession(path: string): SessionContent | null {
       count++;
       let text = textOf(e.message.content);
       if (e.message.role === "user") {
-        const u = userText(parseHcEnvelope(text).text);
+        // Another session's skills stand in front of its envelope.
+        const lead = userText(text);
+        const message = parseHcEnvelope(lead.text).text;
+        const u = lead.skills ? { text: message, skills: lead.skills } : userText(message);
         text = fileArgsAsTyped(typedText(u.text, u.skills));
         first ||= text.slice(0, 200);
       }

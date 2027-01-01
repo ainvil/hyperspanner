@@ -129,7 +129,7 @@ test("a confirmation that arrives together with new text: the host sends the new
     log: () => {},
     adapter: new PiAdapter({ cwd, command: FAKE_PI, args: [], registry: { chat: "c-a", stateDir: cwd } }),
     attachments: new Attachments(cwd),
-    messages: new Messages(join(cwd, "messages.jsonl")),
+    messages: new Messages(join(cwd, "messages.jsonl"), () => {}),
   });
   const sent: (string | null)[] = [];
   chat.sinks.push({

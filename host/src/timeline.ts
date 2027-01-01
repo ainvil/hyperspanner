@@ -5,7 +5,7 @@ import type { Span } from "./ansi.ts";
 import { keepSgr, sgrTail, stripAnsi, toSpans } from "./ansi.ts";
 import { type ImageFile, type ImageSize, imageSize } from "./imagesize.ts";
 import type { AssistantBlock, EventOf, ImageBlock, NormalizedEvent, SkillRef } from "./providers/types.ts";
-import { senderOf } from "./sender.ts";
+import { type SessionRef, senderOf } from "./sender.ts";
 import { applyResult, presentTool, prettyArgs } from "./tools.ts";
 
 export type { ImageBlock, SkillRef };
@@ -33,6 +33,7 @@ export type ToolDetail =
 /**
  * `skills`: the skills the message invokes, in order, and `text` is then what the person wrote after them.
  * `from`: who sent it, when not the person (sender.ts): the name that a `send` request or an envelope gives, or "an extension".
+ * `fromSession`: the session that sent it, if one did.
  * `message`: the ID that its `send` request gave.
  */
 export type UserItem = {
@@ -44,6 +45,7 @@ export type UserItem = {
   imageFiles?: ImageFile[];
   source: UserSource;
   from?: string;
+  fromSession?: SessionRef;
   message?: string;
   skills?: SkillRef[];
 };
@@ -216,7 +218,7 @@ export class Timeline {
     skills?: SkillRef[],
   ): UserItem {
     this.carry = {};
-    const { text, from } = senderOf(raw, source, sender);
+    const { text, from, fromSession } = senderOf(raw, source, sender);
     const item = this.add<UserItem>({
       id: newId("u"),
       kind: "user",
@@ -225,6 +227,7 @@ export class Timeline {
       images: Math.max(images, blocks.length),
       source,
       ...(from ? { from } : {}),
+      ...(fromSession ? { fromSession } : {}),
       ...(skills?.length ? { skills } : {}),
     });
     this.attachImages(item, blocks);
