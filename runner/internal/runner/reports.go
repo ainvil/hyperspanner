@@ -44,7 +44,8 @@ type wait struct {
 }
 
 type removedMessage struct {
-	Title string `json:"title"`
+	Title    string `json:"title"`
+	Archived bool   `json:"archived,omitempty"` // the session was not removed, but archived
 	message
 }
 
@@ -314,9 +315,9 @@ func (r *Runner) stoppedBy(by *ref, id string, stop func() error) error {
 	return nil
 }
 
-// keepForReports keeps what became of a session's messages, before its files are deleted.
+// keepForReports keeps what became of a session's messages, before its files are deleted or archived.
 // Its host has ended.
-func (r *Runner) keepForReports(id string) error {
+func (r *Runner) keepForReports(id string, archived bool) error {
 	messages, err := r.readMessages(id)
 	if err != nil {
 		return err
@@ -332,7 +333,7 @@ func (r *Runner) keepForReports(id string) error {
 	for _, o := range r.outboxes {
 		for i, w := range o.Waits {
 			if m, ok := ended[w.Message]; ok && w.Session == id && w.Removed == nil {
-				o.Waits[i].Removed = &removedMessage{title, m}
+				o.Waits[i].Removed = &removedMessage{title, archived, m}
 				changed = true
 			}
 		}
@@ -474,6 +475,9 @@ func (r *Runner) nextReport(o *outbox) *report {
 		var state string
 		if w.Removed != nil {
 			m, state = w.Removed.message, stateRemoved
+			if w.Removed.Archived {
+				state = stateArchived
+			}
 		} else {
 			var err error
 			if m, state, err = r.whatBecame(w.Session, w.Message); err != nil {
@@ -553,6 +557,8 @@ func describe(session string, w wait, m message, state string) (lines []string) 
 		line += " The session is closed."
 	case stateRemoved:
 		line += " The session was removed."
+	case stateArchived:
+		line += " The session was archived."
 	}
 	return append(lines, line)
 }

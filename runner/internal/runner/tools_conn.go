@@ -162,6 +162,18 @@ func (c *toolConn) session(id string) (entry, error) {
 	return entry{}, errNoSession
 }
 
+// startedByAgent returns an error if the person started the session: a tool must not end such a session.
+func (c *toolConn) startedByAgent(id string) error {
+	e, err := c.session(id)
+	if err != nil {
+		return err
+	}
+	if e.StartedBy == nil {
+		return refusal("the person started this session, so only the person can stop, close or archive it")
+	}
+	return nil
+}
+
 // attach connects to the session's host and returns its timeline, once pi has loaded that, and when the host started.
 func (c *toolConn) attach(id string) (host int64, s snapshot, err error) {
 	for {

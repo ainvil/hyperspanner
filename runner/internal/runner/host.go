@@ -195,7 +195,11 @@ func (r *Runner) removeSessionFiles(id string) error {
 		filepath.Join("logs", id+".log"),
 		filepath.Join("logs", id+".out"),
 		filepath.Join("logs", id+".setup.out"),
+		filepath.Join("logs", id+".teardown.out"),
+		filepath.Join("logs", id+".archive.out"),
+		filepath.Join("logs", id+".restore.out"),
 		filepath.Join("setup", id+".env"),
+		filepath.Join("archive", id),
 		filepath.Join("chats", id+".lock"),
 		filepath.Join("chats", id+".json"),
 	} {

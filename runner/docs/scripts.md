@@ -1,15 +1,30 @@
-# Scripts for the worktrees of a session
+# Scripts for a session
 
 If a session changes code, the runner makes a Git [worktree](protocol.md#worktrees) for it.
 A worktree is often not enough: an R package also needs a library of its own, and a Python project a virtual environment.
 Your script `setup` makes these.
+Three more scripts run when you [archive](protocol.md#archiving) a session or restore it:
+
+| Script     | When it runs                                                          | What it is for                                                                   |
+| ---------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `setup`    | After the runner has made a worktree, also when a session is restored | Make a package library or a virtual environment, install packages                |
+| `archive`  | When a session is archived, before anything is deleted                | Take the session's files somewhere, such as to S3                                |
+| `teardown` | When a session is archived, after `archive`, for each worktree        | Undo what `setup` has made outside the session's folder, such as a test database |
+| `restore`  | When a session is restored, before anything else                      | Bring back the files that `archive` has taken                                    |
+
+You need none of them.
+Without `archive`, the files of an archived session stay on the machine.
 
 ## Add a script
 
-Put a program with the name `setup` into a folder `.hyperspanner/`, and make it executable with `chmod +x`.
+Put a program with the script's name into a folder `.hyperspanner/`, and make it executable with `chmod +x`.
 The runner looks for `.hyperspanner/setup` in the repo's main checkout first, then in each folder above, and takes the first one.
 So one script can be for a single repo, for all repos in a folder, or for all in your home folder.
-Without a script, the worktree is ready as Git made it.
+Without a script `setup`, the worktree is ready as Git made it.
+
+It finds `teardown` in the same way.
+The scripts `archive` and `restore` run once for the whole session, so the runner looks from the main checkout of the session's oldest worktree.
+For a session without a worktree, it looks from the folder in which the session was started.
 
 The runner does not look in the worktree.
 An agent's change to a script in its branch therefore has no effect before it is in the main checkout.
@@ -20,21 +35,46 @@ These examples run in our tests. Copy one and change it:
 - [R](examples/r/setup): a library with links to the packages of your own one
 - [Python](examples/python/setup): a virtual environment with the packages of `requirements.txt`
 - [Node](examples/node/setup): the packages of `package.json`
+- S3: [`archive`](examples/s3/archive) moves the files of an archived session to a bucket, and [`restore`](examples/s3/restore) brings them back
 
-## What the script gets
+## What the scripts setup and teardown get
 
-It runs in the worktree, with the environment of your login shell and these variables:
+They run in the worktree, with the environment of your login shell and these variables:
 
-| Variable                   | What it holds                                                                  |
-| -------------------------- | ------------------------------------------------------------------------------ |
-| `HYPERSPANNER_SESSION_ID`  | The session's ID                                                               |
-| `HYPERSPANNER_SESSION_DIR` | The folder `.sessions/<session>/`, which all worktrees of the session share    |
-| `HYPERSPANNER_CHECKOUT`    | The repo's main checkout                                                       |
-| `HYPERSPANNER_WORKTREE`    | The worktree                                                                   |
-| `HYPERSPANNER_BRANCH`      | The worktree's branch                                                          |
-| `HYPERSPANNER_ENV_FILE`    | An empty file, in which the script writes variables for the session's commands |
+| Variable                   | What it holds                                                                                    |
+| -------------------------- | ------------------------------------------------------------------------------------------------ |
+| `HYPERSPANNER_SESSION_ID`  | The session's ID                                                                                 |
+| `HYPERSPANNER_SESSION_DIR` | The folder `.sessions/<session>/`, which all worktrees of the session share                      |
+| `HYPERSPANNER_CHECKOUT`    | The repo's main checkout                                                                         |
+| `HYPERSPANNER_WORKTREE`    | The worktree                                                                                     |
+| `HYPERSPANNER_BRANCH`      | The worktree's branch                                                                            |
+| `HYPERSPANNER_ENV_FILE`    | Only for `setup`: an empty file, in which the script writes variables for the session's commands |
 
 Put a library or a virtual environment into `HYPERSPANNER_SESSION_DIR`, so that the session's repos share it and no other session sees it.
+The runner deletes this folder when it archives the session, so `teardown` does not have to.
+If somebody has deleted the worktree, `teardown` runs in `HYPERSPANNER_SESSION_DIR`.
+
+## What the scripts archive and restore get
+
+They run in the folder that `HYPERSPANNER_ARCHIVE_DIR` names, with the environment of your login shell.
+They also get `HYPERSPANNER_SESSION_ID`, and `HYPERSPANNER_SESSION_DIR` if the session has had a worktree.
+
+The folder holds these files when `archive` runs:
+
+| File               | What it holds                                                                                                                                                                   |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session.json`     | The session's `id`, `title`, `folder` and `machine`, the times `created` and `archived`, and in `worktrees` the `checkout`, the `remote`, the `branch` and the `commit` of each |
+| `transcript.jsonl` | The transcript, which is pi's own file. It is missing if pi has not written one yet                                                                                             |
+| `messages.jsonl`   | What became of the session's messages. It can be missing                                                                                                                        |
+| `attachments/`     | The images that you gave the agent. It can be missing                                                                                                                           |
+
+- The script may delete these files once they are elsewhere.
+  The script `restore` then has to bring all of them back under the same names, except `session.json`.
+  If one is missing after `restore`, the session stays archived.
+- The folder `HYPERSPANNER_SESSION_DIR` with its worktrees and `scratch/` is still there when `archive` runs.
+  The runner deletes it afterwards, so `archive` is the last chance to take files from `scratch/`.
+  Restoring does not bring those back.
+- If `archive` fails, nothing has been deleted, and the session can go on.
 
 ## Variables for the session
 
@@ -62,9 +102,10 @@ The agent still has the tool.
 
 - **It can run again in the same folder:** for a second repo of the session, when a session is restored, after it has failed, and after the runner ended meanwhile.
   So it must cope with what an earlier run has left.
+  A session can also be archived several times.
 - **It has ten minutes.**
-  After that, the runner ends it, and the setup has failed.
+  After that, the runner ends it, and it has failed.
 - **All that it starts ends with it.**
   To start a database that stays, use a service, such as one of `systemd-run --user` or Docker.
 - **It fails with an exit code other than 0.**
-  The agent then gets the end of the output, and can try again.
+  Whoever asked for it then gets the end of the output, and can try again.

@@ -63,6 +63,7 @@ type request struct {
 	Branch string `json:"branch"`
 	Base   string `json:"base"`
 	On     *bool  `json:"on"`
+	Lose   bool   `json:"lose"`
 
 	By        *ref   `json:"by"` // the session that asks, or nil if the person does
 	Message   string `json:"message"`
@@ -174,7 +175,10 @@ func (c *client) request(q request) {
 	if err != nil {
 		log.Printf("%s %q%s: %v", q.Op, q.Session, c.by(), err)
 		res = map[string]any{"t": "res", "id": q.ID, "ok": false, "error": err.Error()}
-	} else if slices.Contains([]string{"start", "open", "close", "remove", "create_worktree", "set_guard", "send_message", "stop_run"}, q.Op) {
+		if lost, ok := errors.AsType[lostWorkError](err); ok {
+			res["data"] = map[string]any{"lost": lost}
+		}
+	} else if slices.Contains([]string{"start", "open", "close", "remove", "archive", "restore", "create_worktree", "set_guard", "send_message", "stop_run"}, q.Op) {
 		log.Printf("%s %q%s", q.Op, q.Session, c.by())
 	}
 	// As with a host, the client has an operation's effects before its answer.
@@ -210,6 +214,10 @@ func (c *client) do(q request) (any, error) {
 		return map[string]any{"machine": machine}, err
 	case "create_worktree":
 		return c.r.createWorktree(q)
+	case "open", "archive", "restore":
+		return c.r.openOrArchive(q)
+	case "archived_sessions":
+		return map[string]any{"sessions": c.r.archivedSessions()}, nil
 	case "send_message":
 		return c.r.sendMessage(q)
 	case "await_message":
@@ -220,13 +228,11 @@ func (c *client) do(q request) (any, error) {
 
 func (c *client) doWithSession(q request) error {
 	if !validID.MatchString(q.Session) {
-		return errors.New("a session's ID has 1 to 40 letters, digits, - and _")
+		return errBadID
 	}
 	switch q.Op {
 	case "start":
 		return c.r.start(q.Session, q.Folder, q.File, q.By)
-	case "open":
-		return c.r.open(q.Session)
 	case "close":
 		if q.By == nil {
 			return c.r.close(q.Session)

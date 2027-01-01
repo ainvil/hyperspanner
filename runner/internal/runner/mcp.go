@@ -32,7 +32,7 @@ type tools struct {
 // The agent cannot know whether a call without an answer had one, so it repeats the call, which goes on with the same attempt.
 type attempt struct {
 	id      string // names the new session and its first message, or the message
-	sending bool   // of start_session: all that comes before the message is done
+	sending bool   // all that comes before the message of start_session, or before the request of archive_session, is done
 }
 
 // ServeMCP answers the agent of a session over stdin and stdout, until stdin ends.
@@ -119,6 +119,11 @@ func (t *tools) server(version string) *mcp.Server {
 	add(s, "close_session", nil, t.closeSession,
 		"Closes a session, and ends its agent and all that it started. It works only for a session that an agent started. "+
 			"The session stays in the person's list, and only the person can open it again, so read what you need first. You get no report about a run that this ends.")
+	add(s, "archive_session", nil, t.archiveSession,
+		"Archives a session whose work is done: it ends its agent and all that it started, keeps the transcript, and deletes the session's worktrees, its folder scratch/ and what the script setup has made. "+
+			"It works only for a session that an agent started. "+
+			"If a worktree has uncommitted changes, or commits that no remote has, it refuses and names them: only the person can archive such a session. "+
+			"Only the person can restore the session, so read what you need first. You get no report about a run that this ends. It can take minutes.")
 	return s
 }
 
@@ -411,15 +416,41 @@ func (t *tools) end(ctx context.Context, op, session string) error {
 		return err
 	}
 	defer c.close()
-	e, err := c.session(session)
-	if err != nil {
+	if err := c.startedByAgent(session); err != nil {
 		return err
-	}
-	if e.StartedBy == nil {
-		return errors.New("the person started this session, so only the person can stop or close it")
 	}
 	_, err = c.ask(map[string]any{"op": op, "session": session, "by": t.me()})
 	return err
+}
+
+func (t *tools) archiveSession(ctx context.Context, in sessionArgs) (string, error) {
+	// A repeat does not find the session in the list if the first call has archived it.
+	return t.once("archive_session", in, func(a *attempt) (string, error) {
+		if in.Session == t.self {
+			return "", errOwnSession
+		}
+		c, err := t.reach(ctx)
+		if err != nil {
+			return "", err
+		}
+		defer c.close()
+		if !a.sending {
+			if err := c.startedByAgent(in.Session); err != nil {
+				return "", err
+			}
+			a.sending = true
+		}
+		defer showProgress(ctx, "Git and the person's scripts still work.")()
+		b, err := c.ask(map[string]any{"op": "archive", "session": in.Session, "by": t.me()})
+		if err != nil {
+			return "", err
+		}
+		var data struct{ Warnings []string }
+		if err := json.Unmarshal(b, &data); err != nil {
+			return "", err
+		}
+		return strings.Join(append([]string{"The session is archived."}, data.Warnings...), "\n"), nil
+	})
 }
 
 var errOwnSession = errors.New("this is your own session")

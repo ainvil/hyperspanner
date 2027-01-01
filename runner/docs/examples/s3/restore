@@ -1,0 +1,5 @@
+#!/bin/sh
+# Brings back the files that the script archive has moved to S3. The copies there stay.
+set -eu
+
+aws s3 cp --recursive --only-show-errors "s3://$ARCHIVE_BUCKET/$HYPERSPANNER_SESSION_ID/" "$HYPERSPANNER_ARCHIVE_DIR"
