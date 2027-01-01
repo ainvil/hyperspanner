@@ -1,6 +1,6 @@
-import type { Message } from "../../shared/api.ts";
+import type { Message, Session } from "../../shared/api.ts";
 import { attachmentUrl, pictureUrl } from "../../shared/pictures.ts";
-import { report, useApp } from "../store.ts";
+import { isConnected, report, useApp } from "../store.ts";
 
 /** What the person reads about the message. `running`: its session's host runs. */
 function stateText(message: Message, connected: boolean, running: boolean): string {
@@ -16,8 +16,9 @@ function stateText(message: Message, connected: boolean, running: boolean): stri
 }
 
 /** A message that the chat host has not answered, or has refused. */
-export function PendingMessage({ message, running }: { message: Message; running: boolean }) {
-  const connected = useApp((s) => s.connection.state === "connected");
+export function PendingMessage({ message, session }: { message: Message; session: Session }) {
+  const connected = useApp((s) => isConnected(s, session.machine));
+  const { running } = session;
   const sending = message.state === "waiting" && connected && running;
   return (
     <article className="item" data-kind="pending" data-state={message.state}>

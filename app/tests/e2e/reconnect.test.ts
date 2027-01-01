@@ -1,7 +1,7 @@
 import { expect } from "@playwright/test";
 import { test } from "./machine.ts";
 import { DONE, run } from "./run.ts";
-import { expectTimeline, send, sessionId, startSession, status, timeline } from "./window.ts";
+import { expectTimeline, noConnection, send, sessionId, startSession, status, timeline } from "./window.ts";
 
 test("the app closes during a run and opens again: the timeline is complete", async ({ machine }) => {
   const m = machine(run(60));
@@ -26,7 +26,7 @@ test("the network goes after a message is sent and before it is answered: pi get
   m.network.cutAt('"disposition"', false);
   await send(page, "Build it");
   await expect.poll(() => m.network.isDown).toBe(true);
-  await expect(page.getByText("No connection to the machine")).toBeVisible({ timeout: 30_000 }); // after 15 seconds
+  await expect(noConnection(page)).toBeVisible({ timeout: 30_000 }); // after 15 seconds
   expect(m.prompts()).toEqual(["Build it"]);
   // A message that never left, and one that waits while the app is closed.
   await send(page, "And test it");
@@ -48,7 +48,7 @@ test("the host ends before it answers a message: the app offers to send it again
   const id = await sessionId(page);
   // The host has the ID on disk, but no answer, as if it had ended in between.
   m.network.breakOff();
-  await expect(page.getByText("No connection to the machine")).toBeVisible();
+  await expect(noConnection(page)).toBeVisible();
   await send(page, "hello");
   await expect(page.locator('[data-kind="pending"]')).toBeVisible();
   m.killHostWith(id, m.waitingMessage());

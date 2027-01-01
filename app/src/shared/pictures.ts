@@ -4,12 +4,15 @@ export const PAGE_ORIGIN = "app://hyperspanner";
 export const PICTURE_PATH = "/picture";
 
 export type PictureRef =
+  | SessionPictureRef
+  /** A picture of a message in the outbox. */
+  | { file: string };
+
+export type SessionPictureRef =
   /** The picture at `index` of a timeline's item. `host`: the process whose item it is (`hostId`). */
   | { session: string; host: string; item: string; index: string }
   /** An attachment that the host has, by the name of its file. */
-  | { session: string; attachment: string }
-  /** A picture of a message in the outbox. */
-  | { file: string };
+  | { session: string; attachment: string };
 
 export function pictureUrl(ref: PictureRef): string {
   return `${PAGE_ORIGIN}${PICTURE_PATH}?${new URLSearchParams(ref)}`;

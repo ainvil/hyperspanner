@@ -1,4 +1,5 @@
 import type { Session } from "../../shared/api.ts";
+import { isConnected, machineOf, useApp } from "../store.ts";
 
 export function folderName(folder: string): string {
   return folder.split("/").findLast(Boolean) ?? folder;
@@ -6,6 +7,11 @@ export function folderName(folder: string): string {
 
 export function sessionTitle(session: Session): string {
   return session.title ?? "New session";
+}
+
+/** What follows the folder of a session if the person has more than one machine. */
+export function useMachineLabel(session: Session): string {
+  return useApp((s) => (s.machines && s.machines.length > 1 ? ` on ${machineOf(s, session.machine)?.name}` : ""));
 }
 
 /** When a saved session last changed: the time if that was today, else the day. */
@@ -27,8 +33,12 @@ const PHASES: Record<string, string> = {
   conflict: "Open in another program",
 };
 
-/** What the session does, in a word or a few. */
-export function sessionStatus(session: Session): string {
+/** What the session does, in a word or a few. The app does not know it while it is not connected to the machine. */
+export function useSessionStatus(session: Session): string {
+  return useApp((s) => (isConnected(s, session.machine) ? sessionStatus(session) : "Not connected"));
+}
+
+function sessionStatus(session: Session): string {
   if (!session.running) return session.open ? "Not running" : "Closed";
   if (session.asks) return "Asks a question";
   return PHASES[session.phase ?? "starting"] ?? session.phase ?? "";

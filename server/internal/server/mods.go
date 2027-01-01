@@ -17,7 +17,7 @@ import (
 	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
-// changes tells the open control connections that the mods of their person or machine have changed.
+// changes tells the open control connections that the mods of their person or machine have changed, or the list of the person's machines.
 type changes struct {
 	mu        sync.Mutex
 	followers map[string]map[chan struct{}]struct{} // by the ID of the person or machine
@@ -58,20 +58,38 @@ func (c *changes) tell(ids ...string) {
 	}
 }
 
-// sendMods sends the app the list of its person's mods, now and after each change, until the link ends.
-func (s *server) sendMods(l *link, owner string) {
+// sendLists sends the app the lists of its person's machines and mods, now and after each change, until the link ends.
+func (s *server) sendLists(l *link, owner string) {
 	s.afterChanges(l, owner, func() error {
 		ctx, cancel := context.WithTimeout(l.ctx, 5*time.Second)
 		defer cancel()
-		list, err := s.store.mods(ctx, owner)
+		machines, err := s.store.machines(ctx, owner)
+		var mods []Mod
+		if err == nil {
+			mods, err = s.store.mods(ctx, owner)
+		}
 		if err != nil {
 			if l.ctx.Err() == nil {
-				slog.Error("could not read the mods", "error", err)
+				slog.Error("could not read the machines and mods", "error", err)
 			}
 			return err
 		}
-		return l.conn.WriteLongRecord(map[string]any{"t": "mods", "mods": list})
+		// Not whether each is connected: nothing tells the changes of that.
+		named := make([]namedMachine, len(machines))
+		for i, m := range machines {
+			named[i] = namedMachine{m.ID, m.Name}
+		}
+		if err := l.conn.WriteLongRecord(map[string]any{"t": "machines", "machines": named}); err != nil {
+			return err
+		}
+		return l.conn.WriteLongRecord(map[string]any{"t": "mods", "mods": mods})
 	})
+}
+
+// namedMachine is a machine in the record `machines`.
+type namedMachine struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // tellMods has the runner read the list of its mods, at the same times.

@@ -77,3 +77,33 @@
 .session[data-asks] .session-status {
   color: var(--amber);
 }
+
+/* Each machine that the app is not connected to, below the sessions. */
+.lost-machines {
+  display: grid;
+  gap: 8px;
+  max-height: 40%;
+  padding: 10px 10px 0 16px;
+  overflow: auto;
+  font-size: 12px;
+  color: var(--amber);
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+
+.lost-machines p {
+  overflow-wrap: anywhere;
+}
+
+.lost-machines .button {
+  margin-top: 4px;
+  color: var(--ink);
+}
+
+.lost-machine-error {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--quiet);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}

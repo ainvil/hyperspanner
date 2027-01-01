@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { expect } from "@playwright/test";
 import { signedIn, test } from "./machine.ts";
 import { DONE, run } from "./run.ts";
-import { expectTimeline, screenshot, send, startSession, status, timeline } from "./window.ts";
+import { expectTimeline, noConnection, screenshot, send, startSession, status, timeline } from "./window.ts";
 
 const ECHO = { default: [{ assistant: { text: "Fine." } }] };
 
@@ -24,7 +24,7 @@ test("a person signs in, starts a session and gets its answer through the server
   await screenshot(page, "signing-in");
   await page.getByRole("button", { name: "Cancel" }).click();
   await m.signIn(page);
-  await expect(page.getByText("The server has no machine yet.")).toBeVisible();
+  await expect(page.getByText("To start, add a machine in the panel")).toBeVisible();
   await screenshot(page, "no-machine");
   await m.join();
   await startSession(page);
@@ -89,12 +89,12 @@ test("the server restarts during a run: the timeline is complete", async ({ mach
   await send(page, "Build it");
   await expect(page.locator('[data-kind="assistant"]')).toContainText("first3 ");
   await s.stop();
-  await expect(page.getByText("No connection to the machine")).toBeVisible();
+  await expect(noConnection(page)).toBeVisible();
   const before = await timeline(page);
   await page.waitForTimeout(3000);
   expect(await timeline(page)).toEqual(before);
   await s.start();
-  await expect(page.getByText("No connection to the machine")).toBeHidden(NOTICED);
+  await expect(noConnection(page)).toBeHidden(NOTICED);
   await expect(status(page)).toHaveText("Working");
   await expectTimeline(page, DONE, 60_000);
   expect(m.prompts()).toEqual(["Build it"]);
@@ -117,11 +117,11 @@ for (const side of ["app", "runner"] as const)
     await send(page, "Build it");
     await expect.poll(() => network.isDown).toBe(true);
     const restored = page.waitForTimeout(60_000).then(() => network.restore());
-    await expect(page.getByText("No connection to the machine")).toBeVisible(NOTICED);
+    await expect(noConnection(page)).toBeVisible(NOTICED);
     expect(m.waitingMessage()).toBeTruthy(); // the app will send it again
     expect(m.prompts()).toEqual(["Build it"]);
     await restored;
-    await expect(page.getByText("No connection to the machine")).toBeHidden(NOTICED);
+    await expect(noConnection(page)).toBeHidden(NOTICED);
     await expect(status(page)).toHaveText("Working");
     await expectTimeline(page, DONE, 90_000);
     expect(m.prompts()).toEqual(["Build it"]);

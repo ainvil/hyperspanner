@@ -1,17 +1,22 @@
 import type { Session } from "../../shared/api.ts";
 import { PanelButton } from "../panel/PanelButton.tsx";
-import { sessionStatus, sessionTitle } from "../sessions/names.ts";
+import { sessionTitle, useMachineLabel, useSessionStatus } from "../sessions/names.ts";
 import { SessionMenu } from "./SessionMenu.tsx";
 
 export function SessionHeader({ session }: { session: Session }) {
+  const machineLabel = useMachineLabel(session);
+  const status = useSessionStatus(session);
   return (
     <header className="chat-header">
       <div className="chat-names">
         <h1 className="chat-title">{sessionTitle(session)}</h1>
-        <span className="chat-folder">{session.folder}</span>
+        <span className="chat-folder">
+          {session.folder}
+          {machineLabel}
+        </span>
       </div>
       <span className="chat-status" role="status">
-        {sessionStatus(session)}
+        {status}
       </span>
       <PanelButton />
       <SessionMenu session={session} />

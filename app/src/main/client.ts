@@ -5,18 +5,17 @@ import { PROTOCOL_VERSION as HOST_VERSION } from "../../../host/src/version.ts";
 import type {
   Api,
   AppEvent,
-  AppUpdate,
-  Connection,
   HostRecord,
+  MachineConnection,
   Message,
   Picture,
   SavedList,
   Session,
   SessionOp,
 } from "../shared/api.ts";
-import { hostId, type PictureRef } from "../shared/pictures.ts";
+import { hostId, type SessionPictureRef } from "../shared/pictures.ts";
 import type { Link, LinkEvents } from "./link.ts";
-import { Outbox, type PictureData } from "./outbox.ts";
+import type { Outbox, PictureData } from "./outbox.ts";
 import { appInstallCommand, runnerInstallCommand } from "./settings.ts";
 
 /** `ProtocolVersion` in runner/internal/runner/client.go. */
@@ -28,8 +27,14 @@ const ATTACH_AGAIN_MS = 1000;
 /** The host drops a larger record, and room for the rest of the request is needed too. */
 const MAX_TEXT_BYTES = MAX_RECORD_BYTES - 1024;
 
-/** The bytes of the pictures that the app keeps, so that one that the person scrolls back to is there at once. */
-const MAX_KEPT_BYTES = 100 * 1024 * 1024;
+/**
+ * A session's ID in the app is the ID of its machine, a slash and the runner's ID, which has none. Two machines can have
+ * sessions with the same IDs, as after a VM was cloned.
+ */
+export const appSessionId = (machine: string, session: string) => `${machine}/${session}`;
+
+/** False for an ID from before the app had sessions of several machines. */
+export const namesMachine = (session: string) => session.includes("/");
 
 /** A request got no answer, and can get one on the next connection. */
 class ConnectionLost extends Error {}
@@ -37,7 +42,7 @@ class ConnectionLost extends Error {}
 type Answer = { ok: boolean; data?: unknown; error?: string };
 type RunnerRecord =
   | { t: "welcome"; v: number }
-  | { t: "sessions"; sessions: Session[] }
+  | { t: "sessions"; sessions: Omit<Session, "machine">[] }
   | ({ t: "res"; id: string } & Answer)
   | { t: "detached"; session: string };
 type Request = { rec: object; repeat: boolean; answer: (a: Answer) => void };
@@ -50,23 +55,34 @@ type HostRequest = { session: string; rec: object; resolve(data: unknown): void;
  */
 type Attachment = "attaching" | "greeting" | "live" | "detaching" | "refused";
 
+/** What the clients of all machines share. */
+export type Shared = {
+  outbox: Outbox;
+  /** The session on screen, of whichever machine. */
+  selected: string | null;
+  /** The address that gives out the installers. */
+  server: string;
+  emit(event: AppEvent): void;
+  /** The client has another `connection`, or other `sessions`. */
+  connectionChanged(): void;
+  sessionsChanged(): void;
+};
+
 /**
- * Speaks with the runner and the chat hosts (runner/docs/protocol.md, host/docs/protocol.md). It outlives the
- * connection: requests that can be repeated and messages without an answer go out again on the next one.
+ * Speaks with the runner and the chat hosts of one machine (runner/docs/protocol.md, host/docs/protocol.md). It outlives
+ * the connection: requests that can be repeated and messages without an answer go out again on the next one.
+ * Only what goes to the machine and comes from it has the runner's IDs. All else here has those of `appSessionId`.
  */
 export class Client {
+  private machine: string;
   private link: Link;
-  private emit: (event: AppEvent) => void;
-  readonly outbox: Outbox;
+  private shared: Shared;
   /** Under this name, a host knows the app again after a reconnect. */
   private view = randomUUID();
 
-  private connection: Connection = { state: "connecting", error: null };
+  connection: MachineConnection = { state: "connecting", error: null };
   /** Null until the runner has sent its list. */
-  private sessions: Session[] | null = null;
-  /** The last `app-update`. */
-  private appUpdate: AppUpdate | null = null;
-  private selected: string | null = null;
+  sessions: Session[] | null = null;
   private attachments = new Map<string, Attachment>();
   private attachAgain = new Map<string, NodeJS.Timeout>();
   private nextId = 0;
@@ -80,58 +96,62 @@ export class Client {
   private delivering = new Set<string>();
   /** Ends when the last piece of a picture has its answer. */
   private lastPiece: Promise<unknown> = Promise.resolve();
-  /** The pictures read last, by their reference, the newest at the end. */
-  private pictures = new Map<string, Promise<PictureData>>();
 
-  private server: string;
-
-  /** `server`: the address that gives out the installers. */
-  constructor(
-    outboxFile: string,
-    connect: (events: LinkEvents) => Link,
-    emit: (event: AppEvent) => void,
-    server: string,
-  ) {
-    this.emit = emit;
-    this.server = server;
-    this.outbox = new Outbox(outboxFile, () => this.emitMessages());
+  constructor(machine: string, connect: (events: LinkEvents) => Link, shared: Shared) {
+    this.machine = machine;
+    this.shared = shared;
     this.link = connect({
       record: (rec) => this.receive(rec),
       down: (connection) => this.down(connection),
-      appUpdate: (update) => {
-        this.appUpdate = update;
-        this.emit({ type: "app-update", update });
-      },
     });
+  }
+
+  start(): void {
     this.link.start();
+  }
+
+  /** The machine is gone, and nothing gets an answer from it any more. */
+  stop(): void {
+    this.link.stop();
+    this.connection = { state: "connecting", error: null };
+    this.attachments.clear();
+    for (const timer of this.attachAgain.values()) clearTimeout(timer);
+    for (const { answer } of this.requests.values()) answer({ ok: false, error: "The machine was removed." });
+    this.requests.clear();
+    this.failHostRequests();
+  }
+
+  owns(session: string): boolean {
+    return session.startsWith(`${this.machine}/`);
+  }
+
+  private runnerSessionId(session: string): string {
+    return session.slice(this.machine.length + 1);
   }
 
   // ---------------------------------------------------------------- the window
 
-  /** A window that has just loaded knows nothing: it gets all of the state, and the snapshot of what it selects. */
+  /** A window that has just loaded gets the snapshot of what it selects again. */
   windowReady(): void {
-    this.emit({ type: "connection", connection: this.connection });
-    this.emit({ type: "app-update", update: this.appUpdate });
-    if (this.sessions) this.emit({ type: "sessions", sessions: this.sessions });
-    this.emitMessages();
-    this.selected = null;
     for (const [session, attachment] of this.attachments)
       if (attachment === "refused") this.attachments.delete(session);
       else this.resync(session);
-  }
-
-  select(session: string | null): void {
-    this.selected = session;
-    this.settle();
   }
 
   resync(session: string): void {
     if (this.attachments.get(session) === "live") this.detach(session);
   }
 
-  async sessionOp(op: SessionOp, session: string, folder?: string, file?: string): Promise<void> {
-    await this.ask({ op, session, folder, file }, true);
-    if (op === "remove") this.outbox.remove((m) => m.session === session);
+  async startSession(folder: string, file?: string): Promise<string> {
+    // With an ID of the app's own, a start that goes out twice makes one session.
+    const session = appSessionId(this.machine, randomUUID());
+    await this.ask({ op: "start", session, folder, file }, true);
+    return session;
+  }
+
+  async sessionOp(op: SessionOp, session: string): Promise<void> {
+    await this.ask({ op, session }, true);
+    if (op === "remove") this.shared.outbox.remove((m) => m.session === session);
   }
 
   savedSessions(query: string, refresh: boolean): Promise<SavedList> {
@@ -146,7 +166,7 @@ export class Client {
     if (op === "send") throw new Error("A message goes through the outbox");
     const attachment = this.attachments.get(session);
     // The app attaches to the selected session again, also if it is still letting go of it.
-    const waits = session === this.selected && attachment !== undefined && attachment !== "refused";
+    const waits = session === this.shared.selected && attachment !== undefined && attachment !== "refused";
     if (attachment !== "live" && !waits) throw new ConnectionLost("This session is not connected");
     const id = `h${++this.nextId}`;
     const rec = { ...args, t: "req", id, op };
@@ -159,46 +179,32 @@ export class Client {
   send(session: string, message: Parameters<Api["send"]>[1]): void {
     if (Buffer.byteLength(JSON.stringify(message.text)) > MAX_TEXT_BYTES)
       throw new Error("This message is too large to send.");
-    this.outbox.add(session, message);
+    this.shared.outbox.add(session, message);
     void this.deliver(session);
-    this.settle();
-  }
-
-  sendAgain(id: string): void {
-    const message = this.outbox.renew(id);
-    if (message) void this.deliver(message.session);
-    this.settle();
-  }
-
-  discard(id: string): void {
-    this.outbox.remove((m) => m.id === id);
-    this.settle();
-  }
-
-  stop(): void {
-    this.link.stop();
   }
 
   // ---------------------------------------------------------------- the runner
 
   private receive(envelope: unknown): void {
     if (typeof envelope !== "object" || envelope === null || !("rec" in envelope)) return;
-    if ("session" in envelope) this.fromHost(String(envelope.session), envelope.rec as HostRecord);
-    else this.fromRunner(envelope.rec as RunnerRecord);
+    const rec = envelope.rec as RunnerRecord;
+    // The app keeps the connection to a runner of another version, which ends once that runner has updated itself.
+    if (this.connection.state === "wrong-version" && rec.t !== "welcome") return;
+    if ("session" in envelope)
+      this.fromHost(appSessionId(this.machine, String(envelope.session)), envelope.rec as HostRecord);
+    else this.fromRunner(rec);
   }
 
   private fromRunner(rec: RunnerRecord): void {
     switch (rec.t) {
       case "welcome":
         if (rec.v !== RUNNER_VERSION) {
-          this.link.stop();
           this.setConnection({
             state: "wrong-version",
-            part: "runner",
             version: rec.v,
             app: RUNNER_VERSION,
-            appInstallCommand: appInstallCommand(this.server),
-            runnerInstallCommand: runnerInstallCommand(this.server),
+            appInstallCommand: appInstallCommand(this.shared.server),
+            runnerInstallCommand: runnerInstallCommand(this.shared.server),
           });
           return;
         }
@@ -206,8 +212,12 @@ export class Client {
         for (const { rec: request } of this.requests.values()) this.link.send({ rec: request });
         return;
       case "sessions":
-        this.sessions = rec.sessions;
-        this.emit({ type: "sessions", sessions: rec.sessions });
+        this.sessions = rec.sessions.map((s) => ({
+          ...s,
+          id: appSessionId(this.machine, s.id),
+          machine: this.machine,
+        }));
+        this.shared.sessionsChanged();
         // Another host may speak the app's version.
         for (const [session, attachment] of this.attachments)
           if (attachment === "refused" && !this.running(session)) this.attachments.delete(session);
@@ -221,13 +231,14 @@ export class Client {
       }
       case "detached": {
         // While the app attaches, this is about the connection before.
-        const attachment = this.attachments.get(rec.session);
-        if (attachment === "greeting" || attachment === "live") this.lost(rec.session);
+        const session = appSessionId(this.machine, rec.session);
+        const attachment = this.attachments.get(session);
+        if (attachment === "greeting" || attachment === "live") this.lost(session);
       }
     }
   }
 
-  private down(connection: Connection): void {
+  private down(connection: MachineConnection): void {
     this.setConnection(connection);
     this.attachments.clear();
     for (const [id, request] of this.requests) if (!request.repeat) this.requests.delete(id);
@@ -235,9 +246,10 @@ export class Client {
   }
 
   /** `repeat`: a request that gets no answer goes out again on the next connection. */
-  private ask(request: Record<string, unknown>, repeat: boolean): Promise<unknown> {
+  private ask(request: { op: string; session?: string } & Record<string, unknown>, repeat: boolean): Promise<unknown> {
     const id = `r${++this.nextId}`;
-    const rec = { t: "req", id, ...request };
+    const { session } = request;
+    const rec = { t: "req", id, ...request, ...(session && { session: this.runnerSessionId(session) }) };
     return new Promise((resolve, reject) => {
       const answer = (a: Answer) => (a.ok ? resolve(a.data) : reject(new Error(a.error)));
       this.requests.set(id, { rec, repeat, answer });
@@ -248,11 +260,12 @@ export class Client {
   // ---------------------------------------------------------------- the chat hosts
 
   /** Attaches to the sessions that need it, and lets the others go. */
-  private settle(): void {
+  settle(): void {
     if (this.connection.state !== "connected") return;
     for (const { id } of this.sessions ?? []) {
       const attachment = this.attachments.get(id);
-      const needed = id === this.selected || this.outbox.waiting(id).length > 0 || this.requestsTo(id).length > 0;
+      const needed =
+        id === this.shared.selected || this.shared.outbox.waiting(id).length > 0 || this.requestsTo(id).length > 0;
       if (needed && !attachment && this.running(id) && !this.attachAgain.has(id)) this.attach(id);
       if (!needed && attachment === "live") this.detach(id);
     }
@@ -270,7 +283,7 @@ export class Client {
         this.toHost(session, { t: "hello", v: HOST_VERSION, deltas: true, view: this.view });
       },
       (e: Error) => {
-        this.emit({ type: "unreachable", session, error: e.message });
+        this.shared.emit({ type: "unreachable", session, error: e.message });
         this.lost(session);
       },
     );
@@ -300,7 +313,7 @@ export class Client {
   }
 
   private toHost(session: string, rec: object): void {
-    this.link.send({ session, rec });
+    this.link.send({ session: this.runnerSessionId(session), rec });
   }
 
   private fromHost(session: string, rec: HostRecord | ({ t: "res"; id: string } & Answer)): void {
@@ -310,7 +323,7 @@ export class Client {
       const request = this.hostRequests.get(rec.id);
       this.hostRequests.delete(rec.id);
       if (!request) {
-        this.outbox.answered(rec.id, rec);
+        this.shared.outbox.answered(rec.id, rec);
         void this.deliver(session); // the next message may have waited for this one
       } else if (rec.ok) request.resolve(rec.data);
       else request.reject(new Error(rec.error));
@@ -321,7 +334,10 @@ export class Client {
       this.attachments.set(session, "refused");
       this.failHostRequests(session);
     }
-    this.emit({ type: "host", session, rec });
+    // The other program that has the session open can be another of the machine's sessions.
+    const conflict = rec.t === "snapshot" || rec.t === "patch" ? rec.state.conflict : null;
+    if (conflict?.chat) conflict.chat = appSessionId(this.machine, conflict.chat);
+    this.shared.emit({ type: "host", session, rec });
     if (rec.t !== "welcome") return;
     this.attachments.set(session, "live");
     this.hosts.set(session, hostId(rec.host));
@@ -333,9 +349,9 @@ export class Client {
 
   /**
    * Sends the session's messages in their order, each after its pictures. The host's answer has the message's ID. It
-   * answers a message that it has seen without a second look at it.
+   * answers a message that it has seen without a second look at it. Then the app lets go of the session if nothing needs it.
    */
-  private async deliver(session: string): Promise<void> {
+  async deliver(session: string): Promise<void> {
     if (this.delivering.has(session)) return;
     this.delivering.add(session);
     while (this.attachments.get(session) === "live") {
@@ -346,12 +362,12 @@ export class Client {
         const images: string[] = [];
         for (const picture of pictures ?? []) images.push(await this.upload(session, picture));
         // Meanwhile, the connection may have ended, or the person may have discarded the message.
-        if (this.attachments.get(session) !== "live" || !this.outbox.messages.includes(message)) continue;
+        if (this.attachments.get(session) !== "live" || !this.shared.outbox.messages.includes(message)) continue;
         this.sent.get(session)?.add(id);
         const mode = followUp ? { mode: "followUp" } : {};
         this.toHost(session, { t: "req", id, op: "send", message: id, text, ...mode, images });
       } catch (e) {
-        if (!(e instanceof ConnectionLost)) this.outbox.answered(id, { ok: false, error: (e as Error).message });
+        if (!(e instanceof ConnectionLost)) this.shared.outbox.answered(id, { ok: false, error: (e as Error).message });
       }
     }
     this.delivering.delete(session);
@@ -361,7 +377,7 @@ export class Client {
   /** While the host reads the pictures of a message, one behind it could overtake it. So that one waits for the answer. */
   private nextMessage(session: string): Message | undefined {
     const sent = this.sent.get(session);
-    for (const message of this.outbox.waiting(session)) {
+    for (const message of this.shared.outbox.waiting(session)) {
       if (!sent?.has(message.id)) return message;
       if (message.pictures?.length) return;
     }
@@ -383,7 +399,7 @@ export class Client {
   private async upload(session: string, picture: Picture): Promise<string> {
     if ("path" in picture) return picture.path;
     const image = picture.file;
-    const { bytes: all } = this.outbox.picture(image);
+    const { bytes: all } = this.shared.outbox.picture(image);
     let offset = 0;
     for (;;) {
       const data = all.toString("base64", offset, offset + PIECE_BYTES);
@@ -394,31 +410,8 @@ export class Client {
     }
   }
 
-  /** Fails if the app has not kept the picture, and is not connected to the host that has it. */
-  picture(ref: PictureRef): Promise<PictureData> {
-    const key = JSON.stringify(ref);
-    const known = this.pictures.get(key);
-    const data = known ?? this.readPicture(ref);
-    this.pictures.delete(key);
-    this.pictures.set(key, data);
-    if (!known)
-      data.then(
-        () => this.forgetPictures(),
-        () => this.pictures.delete(key),
-      );
-    return data;
-  }
-
-  private async forgetPictures(): Promise<void> {
-    let bytes = 0;
-    for (const [key, data] of [...this.pictures].reverse()) {
-      bytes += (await data.catch(() => null))?.bytes.length ?? 0;
-      if (bytes > MAX_KEPT_BYTES) this.pictures.delete(key);
-    }
-  }
-
-  private async readPicture(ref: PictureRef): Promise<PictureData> {
-    if ("file" in ref) return this.outbox.picture(ref.file);
+  /** Fails if the app is not connected to the host that has the picture. */
+  async readPicture(ref: SessionPictureRef): Promise<PictureData> {
     const which = "item" in ref ? { item: ref.item, index: Number(ref.index) } : { attachment: ref.attachment };
     const parts: Buffer[] = [];
     let offset = 0;
@@ -446,12 +439,8 @@ export class Client {
     }
   }
 
-  private emitMessages(): void {
-    this.emit({ type: "messages", messages: this.outbox.messages });
-  }
-
-  private setConnection(connection: Connection): void {
+  private setConnection(connection: MachineConnection): void {
     this.connection = connection;
-    this.emit({ type: "connection", connection });
+    this.shared.connectionChanged();
   }
 }

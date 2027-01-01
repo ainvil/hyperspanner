@@ -1,7 +1,8 @@
 import type { Session } from "../../shared/api.ts";
-import { select, useApp } from "../store.ts";
+import { isConnected, select, useApp } from "../store.ts";
+import { LostMachines } from "./LostMachines.tsx";
 import { NewSession } from "./NewSession.tsx";
-import { folderName, sessionStatus, sessionTitle } from "./names.ts";
+import { folderName, sessionTitle, useMachineLabel, useSessionStatus } from "./names.ts";
 import { Resume } from "./Resume.tsx";
 
 export function Sidebar() {
@@ -18,26 +19,31 @@ export function Sidebar() {
           <SessionRow key={s.id} session={s} selected={s.id === selected} />
         ))}
       </ul>
+      <LostMachines />
     </nav>
   );
 }
 
 function SessionRow({ session, selected }: { session: Session; selected: boolean }) {
+  const machineLabel = useMachineLabel(session);
+  const status = useSessionStatus(session);
+  const connected = useApp((s) => isConnected(s, session.machine));
   return (
     <li>
       <button
         type="button"
         className="session"
         aria-current={selected || undefined}
-        data-phase={session.running ? session.phase : "stopped"}
-        data-asks={session.asks || undefined}
+        data-phase={connected && session.running ? session.phase : "stopped"}
+        data-asks={(connected && session.asks) || undefined}
         onClick={() => select(session.id)}
       >
         <span className="session-title">{sessionTitle(session)}</span>
         <span className="session-folder" title={session.folder}>
           {folderName(session.folder)}
+          {machineLabel}
         </span>
-        <span className="session-status">{sessionStatus(session)}</span>
+        <span className="session-status">{status}</span>
       </button>
     </li>
   );

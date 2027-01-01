@@ -62,11 +62,7 @@ export function Timeline({ session, chat }: { session: Session; chat: Chat }) {
       extraData={session.running}
       keyExtractor={(row) => row.key}
       renderItem={({ item: row }) =>
-        "item" in row ? (
-          <ItemView item={row.item} />
-        ) : (
-          <PendingMessage message={row.message} running={session.running} />
-        )
+        "item" in row ? <ItemView item={row.item} /> : <PendingMessage message={row.message} session={session} />
       }
       estimatedItemSize={90}
       initialScrollAtEnd

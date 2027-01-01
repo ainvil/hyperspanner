@@ -434,6 +434,10 @@ func TestSessionLifecycle(t *testing.T) {
 	}
 
 	a.must("start", "one", "~/project")
+	created := a.list()["one"].Created
+	if age := time.Since(created); age < 0 || age > time.Minute {
+		t.Errorf("the session is from %v", created)
+	}
 	if e := a.list()["one"]; e.Folder != folder || !e.Open || !e.Running {
 		t.Errorf("after start: %+v", e)
 	}
@@ -454,7 +458,7 @@ func TestSessionLifecycle(t *testing.T) {
 	})
 
 	a.must("close", "one")
-	if e := a.list()["one"]; e.Open || e.Running || e.Phase != nil || *e.Title != "hello" {
+	if e := a.list()["one"]; e.Open || e.Running || e.Phase != nil || *e.Title != "hello" || !e.Created.Equal(created) {
 		t.Errorf("after close: %+v", e)
 	}
 	s.eventually("the app hears that the host is gone", func() bool { return a.detached("one") == 1 })

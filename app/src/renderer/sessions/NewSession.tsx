@@ -1,7 +1,8 @@
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { Dialog } from "@base-ui/react/dialog";
 import { useEffect, useRef, useState } from "react";
-import { startSession, useApp } from "../store.ts";
+import { report, startSession, useApp } from "../store.ts";
+import { MachineSelect, useChosenMachine } from "./MachineSelect.tsx";
 
 export function NewSession() {
   const [open, setOpen] = useState(false);
@@ -21,31 +22,44 @@ export function NewSession() {
 
 function FolderForm({ onStarted }: { onStarted: () => void }) {
   const sessions = useApp((s) => s.sessions);
-  const folders = [...new Set(sessions?.toReversed().map((s) => s.folder))];
-  const [folder, setFolder] = useState(folders[0] ?? "~/");
+  const [machine, setMachine] = useChosenMachine();
+  const there = sessions?.filter((s) => s.machine === machine?.id) ?? [];
+  const folders = [...new Set(there.toReversed().map((s) => s.folder))];
+  const [typed, setTyped] = useState<string | null>(null);
+  const folder = typed ?? folders[0] ?? "~/";
   const matches = folders.filter((f) => f !== folder && f.toLowerCase().includes(folder.toLowerCase()));
   const [suggesting, setSuggesting] = useState(false);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const connected = useApp((s) => s.connection.state === "connected");
-  const shown = useRef(true);
-  useEffect(() => {
-    shown.current = true;
-    return () => {
-      shown.current = false;
-    };
-  }, []);
+  const connected = machine?.connection.state === "connected";
+  /** Counts up with each start, and once the person goes on with another machine or without the dialog. */
+  const attempt = useRef(0);
+  useEffect(
+    () => () => {
+      attempt.current++;
+    },
+    [],
+  );
+  const choose = (machine: string) => {
+    setMachine(machine);
+    attempt.current++;
+    setStarting(false);
+    setError(null);
+  };
 
   const start = async (e: React.FormEvent) => {
     e.preventDefault();
     if (starting || !connected) return;
     setStarting(true);
     setError(null);
+    const mine = ++attempt.current;
+    const wanted = () => attempt.current === mine;
     try {
-      await startSession(folder.trim(), () => shown.current);
-      if (shown.current) onStarted();
+      await startSession(folder.trim(), machine.id, undefined, wanted);
+      if (wanted()) onStarted();
     } catch (e) {
+      if (!wanted()) return report(e);
       setError((e as Error).message);
       setStarting(false);
     }
@@ -53,11 +67,12 @@ function FolderForm({ onStarted }: { onStarted: () => void }) {
 
   return (
     <form onSubmit={start}>
+      <MachineSelect machine={machine} onChoose={choose} />
       <Autocomplete.Root
         items={folders}
         filteredItems={matches}
         value={folder}
-        onValueChange={setFolder}
+        onValueChange={setTyped}
         open={suggesting && matches.length > 0}
         onOpenChange={setSuggesting}
         openOnInputClick

@@ -7,8 +7,9 @@ import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { type WebSocket, WebSocketServer } from "ws";
-import { ServerLink } from "../../src/main/server.ts";
-import type { AppUpdate } from "../../src/shared/api.ts";
+import type { Link } from "../../src/main/link.ts";
+import { type NamedMachine, ServerLink } from "../../src/main/server.ts";
+import type { AppUpdate, Connection } from "../../src/shared/api.ts";
 import { random } from "./random.ts";
 
 const TOKEN = "the-secret-token";
@@ -16,6 +17,9 @@ const TOKEN = "the-secret-token";
 let dir: string;
 let fake: FakeServer;
 let link: ServerLink;
+/** The links to the machines, as the rest of the app opens them from the list. */
+let links: Map<string, Link>;
+let machines: NamedMachine[];
 /** All that the link tells the rest of the app. */
 let events: unknown[];
 /** The commands for an update of the app that the link has told it. */
@@ -29,7 +33,7 @@ let hashes: (string | null | undefined)[];
 class FakeServer {
   version = 1;
   build = "one";
-  machines = [{ id: "m1" }, { id: "m2" }];
+  machines = [{ id: "m1", name: "devbox" }];
   /** An answer to all requests and WebSockets, or to those at one path, in place of the usual one. */
   refusal: { status: number; body: string; headers?: Record<string, string>; only?: string } | null = null;
   requests: { url: string; token: string | undefined }[] = [];
@@ -48,7 +52,6 @@ class FakeServer {
       const answer = (status: number, body: object) => res.writeHead(status).end(JSON.stringify(body));
       const refusal = this.refusalOf(req);
       if (refusal) res.writeHead(refusal.status, refusal.headers).end(refusal.body);
-      else if (req.url === "/api/machines") answer(200, { machines: this.machines });
       else if (req.url === `/api/mods/c1/${this.hash}`) res.end(`code of ${this.hash}`);
       else if (req.url?.startsWith("/api/mods/")) answer(404, { code: "no_mod", error: "There is no such mod." });
       else if (req.url === "/login/token") {
@@ -75,6 +78,7 @@ class FakeServer {
         if (req.url === "/api/app/control") {
           ws.send(JSON.stringify({ t: "welcome", v: this.version, version: this.build }));
           this.control = ws;
+          this.sendMachines();
           return this.sendMods();
         }
         this.toApp.push(ws);
@@ -83,6 +87,15 @@ class FakeServer {
         });
       });
     });
+  }
+
+  sendMachines(): void {
+    this.control?.send(JSON.stringify({ t: "machines", machines: this.machines }));
+  }
+
+  /** How often the app has tried to reach this machine. */
+  tries(machine: string): number {
+    return this.requests.filter((r) => r.url === `/api/machines/${machine}/connect`).length;
   }
 
   sendMods(): void {
@@ -110,10 +123,13 @@ class FakeServer {
 
 const tokenFile = () => join(dir, "token.json");
 const save = (server: string) => writeFileSync(tokenFile(), JSON.stringify({ server, token: TOKEN }));
-const down = (connection: object) => ({ down: expect.objectContaining(connection) });
-const lastEvent = () => events.at(-1);
+/** An event about the connection to the server, or to one machine. */
+const server = (connection: object) => ({ server: expect.objectContaining(connection) });
+const down = (connection: object, machine = "m1") => ({ machine, down: expect.objectContaining(connection) });
+const lastOf = (kind: "server" | "down") => events.findLast((e) => kind in (e as object));
 
 function open(server: string): void {
+  links = new Map();
   link = new ServerLink(
     {
       server,
@@ -124,12 +140,23 @@ function open(server: string): void {
         opened = new URL(address);
         fake.challenge = opened.searchParams.get("code_challenge") ?? "";
       },
-      modsChanged: (mods) => hashes.push(mods[0]?.hash),
     },
     {
-      record: (record) => events.push({ record }),
-      down: (connection) => events.push({ down: connection }),
+      connection: (server: Connection) => events.push({ server }),
       appUpdate: (update) => appUpdates.push(update),
+      mods: (mods) => hashes.push(mods[0]?.hash),
+      machines: (list) => {
+        machines = list;
+        for (const { id: machine } of list) {
+          if (links.has(machine)) continue;
+          const to = link.linkTo(machine, {
+            record: (record) => events.push({ machine, record }),
+            down: (down) => events.push({ machine, down }),
+          });
+          links.set(machine, to);
+          to.start();
+        }
+      },
     },
   );
   link.start();
@@ -158,9 +185,9 @@ afterEach(() => {
 
 test("the app signs in with its own verifier, and only a good code ends the waiting", async () => {
   open(address);
-  expect(lastEvent()).toEqual(down({ state: "signed-out", signingIn: false, problem: null }));
+  expect(lastOf("server")).toEqual(server({ state: "signed-out", signingIn: false, problem: null }));
   await link.signIn();
-  expect(lastEvent()).toEqual(down({ state: "signed-out", signingIn: true, problem: null }));
+  expect(lastOf("server")).toEqual(server({ state: "signed-out", signingIn: true, problem: null }));
   expect(opened?.pathname).toBe("/login");
   expect(Object.fromEntries(opened?.searchParams ?? [])).toEqual({
     name: "Ada's Mac",
@@ -173,11 +200,13 @@ test("the app signs in with its own verifier, and only a good code ends the wait
   expect(fake.requests).toEqual([]);
 
   await comeBack("bad");
-  expect(lastEvent()).toEqual(down({ signingIn: true, problem: "This sign-in has ended." }));
+  expect(lastOf("server")).toEqual(server({ signingIn: true, problem: "This sign-in has ended." }));
   // An error about an answer that is cut off must not quote it.
   for (const code of ["broken", "odd"]) {
     await comeBack(code);
-    expect(lastEvent()).toEqual(down({ signingIn: true, problem: expect.stringContaining("does not answer like") }));
+    expect(lastOf("server")).toEqual(
+      server({ signingIn: true, problem: expect.stringContaining("does not answer like") }),
+    );
   }
 
   await comeBack("good");
@@ -198,27 +227,32 @@ test("a code that comes while the app does not wait for one is used up, and does
   await comeBack("good");
   expect(fake.requests.map((r) => r.url)).toEqual(["/login/token"]);
   expect(events).toHaveLength(before);
-  expect(lastEvent()).toEqual(down({ state: "signed-out", signingIn: false, problem: null }));
+  expect(lastOf("server")).toEqual(server({ state: "signed-out", signingIn: false, problem: null }));
   expect(() => statSync(tokenFile())).toThrow();
 });
 
 test("the token goes only to the server that gave it out", async () => {
   save("https://other.example");
   open(address);
-  expect(lastEvent()).toEqual(down({ state: "signed-out" }));
+  expect(lastOf("server")).toEqual(server({ state: "signed-out" }));
   expect(fake.requests).toEqual([]);
 });
 
-test.each(["/api/app/control", "/api/machines"])("the token does not follow a redirect of %s", async (path) => {
-  const other = new FakeServer();
-  const location = (await other.listen()) + path;
-  fake.refusal = { status: 307, body: "", headers: { Location: location }, only: path };
-  save(address);
-  open(address);
-  await vi.waitFor(() => expect(lastEvent()).toEqual(down({ error: expect.stringContaining("status 307") })));
-  expect(other.requests).toEqual([]);
-  other.close();
-});
+test.each(["/api/app/control", "/api/machines/m1/connect"])(
+  "the token does not follow a redirect of %s",
+  async (path) => {
+    const other = new FakeServer();
+    const location = (await other.listen()) + path;
+    fake.refusal = { status: 307, body: "", headers: { Location: location }, only: path };
+    save(address);
+    open(address);
+    const last = () => lastOf(path === "/api/app/control" ? "server" : "down");
+    const error = expect.stringContaining("status 307");
+    await vi.waitFor(() => expect(last()).toEqual(path === "/api/app/control" ? server({ error }) : down({ error })));
+    expect(other.requests).toEqual([]);
+    other.close();
+  },
+);
 
 test.each([
   ["unknown_token", true],
@@ -232,7 +266,7 @@ test.each([
   save(address);
   open(address);
   const state = dead ? { state: "signed-out", problem: "The reason." } : { state: "connecting", error: "The reason." };
-  await vi.waitFor(() => expect(lastEvent()).toEqual(down(state)));
+  await vi.waitFor(() => expect(lastOf("server")).toEqual(server(state)));
   if (dead) expect(() => statSync(tokenFile())).toThrow();
   else {
     fake.refusal = null;
@@ -240,38 +274,58 @@ test.each([
   }
 });
 
-test("the app goes to the first machine, and looks again until there is one", async () => {
-  const machines = fake.machines;
+test("each machine has a connection of its own, and the app hears of a new one while it runs", async () => {
   fake.machines = [];
   save(address);
   open(address);
-  await vi.waitFor(() =>
-    expect(lastEvent()).toEqual(down({ error: expect.stringContaining("The server has no machine yet.") })),
-  );
-  fake.machines = machines;
-  await vi.waitFor(() => expect(fake.toApp).toHaveLength(1), 3000);
-  expect(fake.requests.at(-1)).toEqual({ url: "/api/machines/m1/connect", token: `Bearer ${TOKEN}` });
+  await vi.waitFor(() => expect(machines).toEqual([]));
+  expect(lastOf("server")).toEqual(server({ state: "connected" }));
+  const off = JSON.stringify({ code: "not_connected", error: "The machine is not connected." });
+  fake.refusal = { status: 503, body: off, only: "/api/machines/m1/connect" };
+  fake.machines = [
+    { id: "m1", name: "devbox" },
+    { id: "m2", name: "second" },
+  ];
+  fake.sendMachines();
+  await vi.waitFor(() => expect(fake.toApp).toHaveLength(1));
+  await vi.waitFor(() => expect(lastOf("down")).toEqual(down({ error: "The machine is not connected." })));
+  expect(events).not.toContainEqual(down({ error: expect.any(String) }, "m2"));
+  expect(fake.requests.at(-1)?.token).toBe(`Bearer ${TOKEN}`);
+  fake.refusal = null;
+  await vi.waitFor(() => expect(fake.toApp).toHaveLength(2), 3000);
+
+  // A link that the app has stopped does not come back, and the other one stays.
+  links.get("m2")?.stop();
+  await vi.waitFor(() => expect(fake.toApp[0]?.readyState).toBe(3));
+  await new Promise((r) => setTimeout(r, 1200));
+  expect([fake.tries("m2"), fake.toApp.length, fake.toApp[1]?.readyState]).toEqual([1, 2, 1]);
 });
 
-test("after its machine was removed, the app does not go on with another one until it opens again", async () => {
+test("the machines are reached again after a new sign-in, and not while the app is signed out", async () => {
   save(address);
   open(address);
   await vi.waitFor(() => expect(fake.toApp).toHaveLength(1));
-  fake.machines = fake.machines.slice(1);
-  fake.toApp[0]?.close(4004);
-  await vi.waitFor(() => expect(lastEvent()).toEqual(down({ error: expect.stringContaining("was removed") })), 3000);
-  expect(fake.toApp).toHaveLength(1);
-  link.stop();
-  open(address);
+  const removed = JSON.stringify({ code: "removed", error: "This app was removed." });
+  fake.refusal = { status: 401, body: removed };
+  fake.toApp[0]?.close(4001, "removed");
+  fake.control?.close(4001, "removed");
+  await vi.waitFor(() => expect(lastOf("server")).toEqual(server({ problem: "This app was removed." })), 3000);
+  await vi.waitFor(() => expect(lastOf("down")).toEqual(down({ state: "connecting", error: null })));
+  fake.refusal = null;
+  fake.requests = [];
+  await new Promise((r) => setTimeout(r, 1200));
+  expect(fake.requests).toEqual([]);
+  await link.signIn();
+  await comeBack("good");
   await vi.waitFor(() => expect(fake.toApp).toHaveLength(2));
-  expect(fake.requests.at(-1)?.url).toBe("/api/machines/m2/connect");
+  expect(fake.tries("m1")).toBe(1);
 });
 
 test("a refusal that does not end does not hold up the next try", async () => {
   fake.refusal = { status: 503, body: "x".repeat(5000), headers: { "X-Endless": "1" }, only: "/api/app/control" };
   save(address);
   open(address);
-  await vi.waitFor(() => expect(lastEvent()).toEqual(down({ error: expect.stringContaining("status 503") })));
+  await vi.waitFor(() => expect(lastOf("server")).toEqual(server({ error: expect.stringContaining("status 503") })));
   fake.refusal = null;
   await vi.waitFor(() => expect(fake.toApp).toHaveLength(1), 3000);
 });
@@ -280,9 +334,7 @@ test("a server of another version is not used", async () => {
   fake.version = 2;
   save(address);
   open(address);
-  await vi.waitFor(() =>
-    expect(lastEvent()).toEqual(down({ state: "wrong-version", part: "server", version: 2, app: 1 })),
-  );
+  await vi.waitFor(() => expect(lastOf("server")).toEqual(server({ state: "wrong-version", version: 2, app: 1 })));
   expect(fake.toApp).toEqual([]);
 });
 
@@ -307,12 +359,12 @@ test("a machine whose runner updates itself is no error", async () => {
   fake.refusal = { status: 503, body, only: "/api/machines/m1/connect" };
   events = [];
   fake.toApp[0]?.close(1001, "updating");
-  const updating = { down: { state: "updating" } };
+  const updating = { machine: "m1", down: { state: "updating" } };
   await vi.waitFor(() => expect(events).toEqual([updating, updating]), 3000);
   fake.refusal = null;
   await vi.waitFor(() => expect(fake.toApp).toHaveLength(2), 3000);
   fake.toApp[1]?.close(1001, "the other side has ended");
-  await vi.waitFor(() => expect(lastEvent()).toEqual(down({ error: expect.stringContaining("1001") })), 3000);
+  await vi.waitFor(() => expect(lastOf("down")).toEqual(down({ error: expect.stringContaining("1001") })), 3000);
 });
 
 test("records arrive whole, wherever the messages split them", async () => {
@@ -328,8 +380,8 @@ test("records arrive whole, wherever the messages split them", async () => {
     at += size;
   }
   await vi.waitFor(() => expect(events.filter((e) => "record" in (e as object))).toHaveLength(sent.length));
-  expect(events.slice(-sent.length)).toEqual(sent.map((record) => ({ record })));
-  link.send({ t: "grün" });
+  expect(events.slice(-sent.length)).toEqual(sent.map((record) => ({ machine: "m1", record })));
+  links.get("m1")?.send({ t: "grün" });
   await vi.waitFor(() => expect(fake.fromApp).toBe('{"t":"grün"}\n'));
 });
 

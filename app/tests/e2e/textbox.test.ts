@@ -1,7 +1,17 @@
 import { expect, type Page } from "@playwright/test";
 import { test } from "./machine.ts";
 import { noisePng } from "./png.ts";
-import { expectTimeline, give, send, sessionId, startSession, status, timeline, widths } from "./window.ts";
+import {
+  expectTimeline,
+  give,
+  noConnection,
+  send,
+  sessionId,
+  startSession,
+  status,
+  timeline,
+  widths,
+} from "./window.ts";
 
 const box = (page: Page) => page.getByRole("textbox", { name: "Message" });
 const queue = (page: Page) => page.getByRole("list", { name: "Queued messages" }).getByRole("listitem");
@@ -135,7 +145,7 @@ test("a follow-up with a picture outlives a cut and a restart of the app", async
   await send(page, "watch it");
   await expect(status(page)).toHaveText("Working");
   m.network.breakOff();
-  await expect(page.getByText("No connection to the machine")).toBeVisible();
+  await expect(noConnection(page)).toBeVisible();
   const shot = noisePng(500, 400);
   await give(page, "paste", "shot.png", "image/png", shot);
   await expect(inTextBox(page)).toHaveCount(1);

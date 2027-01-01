@@ -4,8 +4,9 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
 
-export async function startSession(page: Page, folder = "~/project"): Promise<void> {
+export async function startSession(page: Page, folder = "~/project", machine?: string): Promise<void> {
   await page.getByRole("button", { name: "New session" }).click();
+  if (machine) await page.getByRole("dialog").getByLabel("Machine", { exact: true }).selectOption({ label: machine });
   await page.getByLabel("Folder on the machine").fill(folder);
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await expect(status(page)).toHaveText("Ready");
@@ -14,8 +15,12 @@ export async function startSession(page: Page, folder = "~/project"): Promise<vo
 /** The state of the open session, in its header. */
 export const status = (page: Page) => page.locator(".chat-status");
 
-/** The ID of the open session. */
-export const sessionId = (page: Page) => page.evaluate(() => localStorage.getItem("selected session") ?? "");
+/** The ID that the open session has on its machine. */
+export const sessionId = (page: Page) =>
+  page.evaluate(() => localStorage.getItem("selected session")?.split("/")[1] ?? "");
+
+/** Above the chat, while the app cannot reach the server, or the machine of the session on screen. */
+export const noConnection = (page: Page) => page.locator(".connection").getByText("No connection to");
 
 export async function send(page: Page, text: string): Promise<void> {
   await page.getByRole("textbox", { name: "Message" }).fill(text);

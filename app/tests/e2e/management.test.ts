@@ -32,7 +32,7 @@ test("the person adds a machine, and renames it, and gives it a new command", as
   const s = await server(m);
   const page = await m.open();
   await m.signIn(page);
-  await expect(page.getByText("The server has no machine yet. Add one in the panel.")).toBeVisible();
+  await expect(page.getByText("To start, add a machine in the panel “Machines and apps”.")).toBeVisible();
   await openPanel(page);
   await expect(page.getByText("You have not added a machine yet.")).toBeVisible();
 
@@ -88,10 +88,9 @@ test("a machine that the person removes is lost at once, and cannot connect agai
   await openPanel(page);
   m.answer("Remove");
   await rows(page, "Machines").getByRole("button", { name: "Remove…" }).click();
-  await expect(page.getByText("No connection to the machine")).toBeVisible(AT_ONCE);
+  await expect(page.getByText("To start, add a machine in the panel “Machines and apps”.")).toBeVisible(AT_ONCE);
   await expect(page.getByText("You have not added a machine yet.")).toBeVisible();
   expect(await refusal(s, m.key())).toBe("removed");
-  await expect(page.getByText("The machine was removed on the server.")).toBeVisible();
 });
 
 test("an app that the person removes is signed out at once, and cannot connect again", async ({ machine, server }) => {
@@ -145,8 +144,8 @@ test("the app shows that a runner updates itself, and why it could not", async (
   first.runner.send(JSON.stringify({ t: "update", version }));
   await expect(row).toContainText(`Updating to version ${version}`);
   first.runner.close();
-  await expect(page.getByText("The machine is updating its runner. Its sessions go on.")).toBeVisible();
-  await expect(page.getByText("No connection to the machine")).toHaveCount(0);
+  await expect(page.getByText("“devbox” is updating its runner. Its sessions go on.")).toBeVisible();
+  await expect(page.getByText("No connection to")).toHaveCount(0);
   await expect(row).toContainText(`Updating to version ${version}`);
   await screenshot(page, "runner-updates");
 

@@ -54,6 +54,15 @@
   border-radius: 5px;
 }
 
+.machine-select {
+  display: block;
+  margin-bottom: 12px;
+}
+
+.resume .machine-select {
+  margin-bottom: 0;
+}
+
 .backdrop {
   position: fixed;
   inset: 0;
@@ -91,6 +100,17 @@
   margin-top: 10px;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+/* A command that the person runs. */
+.dialog .code pre {
+  padding-right: 68px; /* the copy button */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.dialog .copy {
+  opacity: 1;
 }
 
 .popup {
