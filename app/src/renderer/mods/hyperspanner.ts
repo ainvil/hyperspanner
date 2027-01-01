@@ -18,6 +18,7 @@ export {
   renameMachine,
   updateMachine,
 } from "./machines.ts";
+export { linkMod, moveMod, removeMod, unlinkMod, useMods } from "./mods.ts";
 export {
   openSavedSessions,
   request,

@@ -17,8 +17,11 @@ import {
 } from "./api.ts";
 import { parseKey } from "./keys.ts";
 
-/** `folder`: the mod's folder on the machine, which is empty for the app's own mods. */
-export type Added<T> = { mod: string; folder: string; value: T };
+/** The mod's ID, which is empty for the app's own mods, and the time at which it was installed. */
+export type Origin = { id: string; installed: number };
+
+/** `mod`: its name. */
+export type Added<T> = Origin & { mod: string; value: T };
 
 type Places = {
   toolCards: Added<ToolCard>[];
@@ -29,7 +32,7 @@ type Places = {
   composerButtons: Added<ComposerButton>[];
 };
 
-/** Each list is in the order of the folders' names, so that a mod keeps its place when it is loaded again. */
+/** Each list is in the order in which the mods were installed, so that a mod keeps its place when it is loaded again. */
 const places = createState<Places>({
   toolCards: [],
   panels: [],
@@ -39,7 +42,9 @@ const places = createState<Places>({
   composerButtons: [],
 });
 
-const byFolder = (a: Added<unknown>, b: Added<unknown>) => (a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : 0);
+const inPlace = (a: Origin, b: Origin) => a.installed - b.installed || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+const OWN: Origin = { id: "", installed: 0 };
 
 /** Throws if the mod is for another version of the API. */
 export function checkApi({ name, api }: Pick<Manifest, "name" | "api">): void {
@@ -62,7 +67,7 @@ function needColors(theme: Theme): void {
 }
 
 /** Runs a mod's entry function. Returns what removes the mod again. An error names the mod, and nothing of it stays. */
-export function loadMod(mod: Pick<Manifest, "name" | "api">, entry: Entry, folder = ""): () => void {
+export function loadMod(mod: Pick<Manifest, "name" | "api">, entry: Entry, origin = OWN): () => void {
   checkApi(mod);
   const { name } = mod;
   let loaded = true;
@@ -71,9 +76,9 @@ export function loadMod(mod: Pick<Manifest, "name" | "api">, entry: Entry, folde
     <P extends keyof Places>(place: P) =>
     (value: Places[P][number]["value"]) => {
       if (!loaded) return; // such as from a timer that the mod did not clean up
-      const added = { mod: name, folder, value };
+      const added = { ...origin, mod: name, value };
       mine.add(added);
-      places.set({ ...places.get(), [place]: [...places.get()[place], added].sort(byFolder) });
+      places.set({ ...places.get(), [place]: [...places.get()[place], added].sort(inPlace) });
     };
   const needNoOther = <T>(all: Added<T>[], same: (value: T) => boolean, what: string) => {
     if (loaded && all.some((added) => mine.has(added) && same(added.value))) throw new Error(`it has two ${what}`);
@@ -159,7 +164,7 @@ export function usePanels(): Added<Panel>[] {
 
 export const allPanels = (): Added<Panel>[] => inOrder(places.get().panels);
 
-const inOrder = (panels: Added<Panel>[]) => [...panels.filter((p) => p.folder), ...panels.filter((p) => !p.folder)];
+const inOrder = (panels: Added<Panel>[]) => [...panels.filter((p) => p.id), ...panels.filter((p) => !p.id)];
 
 /** Whether the mod that added this still runs, in the same version. */
 export function isLoaded(added: Added<unknown>): boolean {

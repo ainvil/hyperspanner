@@ -9,7 +9,11 @@ import type { Mod } from "../../src/shared/api.ts";
 import { modUrl, parseModUrl } from "../../src/shared/modules.ts";
 import { random } from "./random.ts";
 
-const mod = (id: string, hash: string | null): Mod => ({ id, name: id, api: 1, hash, error: null });
+const created = "2027-01-01T12:00:00Z";
+const mod = (id: string, hash: string | null): Mod => ({
+  ...{ id, name: id, api: 1, hash, changed: null, error: null, created },
+  ...{ machine: "m1", folder: `/${id}`, linked: true },
+});
 
 test("whatever order the builds arrive in, the newest of each mod runs, once and after the cleanup of the last", async () => {
   for (let run = 0; run < 100; run++) {
@@ -46,19 +50,19 @@ test("whatever order the builds arrive in, the newest of each mod runs, once and
   }
 });
 
-test("a mod without a build keeps the version that the app has", async () => {
+test("a mod whose next build fails keeps the version that the app has", async () => {
   const loader = new ModLoader(async () => ({
     default: (app: Hyperspanner) => app.addToolCard({ tool: "x", Card: () => null }),
   }));
   loader.update([mod("a", "1")]);
   await new Promise(setImmediate);
-  loader.update([{ ...mod("a", null), error: "broken" }]);
+  loader.update([{ ...mod("a", "1"), error: "broken" }]);
   expect(toolCard("x")?.mod).toBe("a");
   loader.update([]);
   expect(toolCard("x")).toBeUndefined();
 });
 
-test("a mod's address holds any folder name", () => {
+test("a mod's address holds any ID", () => {
   for (const id of ["clock", "my mod (2)", "a/b?c#d%20", "é:日本"])
     expect(parseModUrl(modUrl(id, "12ab", 3))).toEqual({ id, hash: "12ab" });
   expect(parseModUrl("app://hyperspanner/index.html")).toBeNull();

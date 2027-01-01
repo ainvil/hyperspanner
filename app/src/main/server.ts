@@ -1,10 +1,11 @@
 import { readFileSync, rmSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
+import type { Mod } from "../shared/api.ts";
 import { writePrivate } from "./files.ts";
 import { type Link, type LinkEvents, RETRY_MS, recordFramer } from "./link.ts";
 import { appInstallCommand } from "./settings.ts";
 import { codeIn, SignIn } from "./signin.ts";
-import { ask, bearer, explain, holdOpen, Refused, UPDATING } from "./socket.ts";
+import { ask, bearer, explain, fetchBytes, holdOpen, Refused, UPDATING } from "./socket.ts";
 
 /** `ProtocolVersion` in server/internal/server/control.go. */
 const SERVER_VERSION = 1;
@@ -24,11 +25,13 @@ type Options = {
   /** The app's own build, or `dev` for one from the source. */
   version: string;
   openBrowser(address: string): Promise<void>;
+  /** Gets the list of mods, now and after each change. */
+  modsChanged(mods: Mod[]): void;
 };
 
 /**
  * The runner's records over a WebSocket of the server, which joins it to a machine. A second one, the control
- * connection, shows that the server speaks the app's version.
+ * connection, shows that the server speaks the app's version, and brings the list of mods.
  *
  * The app's token opens all of the person's machines. It stays in here, in the file and in the headers of the requests:
  * no event and no error has it.
@@ -47,6 +50,10 @@ export class ServerLink implements Link {
   private machine: string | undefined;
   private toRunner: ((data: string) => void) | null = null;
   private signingIn: SignIn | null = null;
+  /** The newest list of mods, or null until the server has sent one. */
+  mods: Mod[] | null = null;
+  /** Ends with the control connection, and the requests that would otherwise wait for a lost network end too. */
+  private control: AbortSignal = AbortSignal.abort();
 
   constructor(options: Options, events: LinkEvents) {
     this.options = options;
@@ -81,6 +88,24 @@ export class ServerLink implements Link {
     if (!this.token) throw new Error("The app is not signed in.");
     const headers = { ...bearer(this.token), "Content-Type": "application/json" };
     return ask(this.address("http", path), { method, headers, ...(body && { body: JSON.stringify(body) }) });
+  }
+
+  /**
+   * The code of a mod's build. It tries again after each failure, since the page asks only once for each build, and
+   * gives up once the list has another build.
+   */
+  async modCode(mod: string, hash: string): Promise<Buffer> {
+    for (let failures = 0; ; failures++) {
+      if (!this.mods?.some((m) => m.id === mod && m.hash === hash)) throw new Error("the mod has changed or is gone");
+      try {
+        if (!this.token) throw new Error("The app is not signed in.");
+        const address = this.address("http", `/api/mods/${encodeURIComponent(mod)}/${hash}`);
+        return await fetchBytes(address, { headers: bearer(this.token), signal: this.control });
+      } catch (e) {
+        console.error(`The code of the mod ${mod} did not come:`, explain(e as Error));
+      }
+      await wait(RETRY_MS[Math.min(failures, RETRY_MS.length - 1)]);
+    }
   }
 
   // ---------------------------------------------------------------- the sign-in
@@ -155,10 +180,16 @@ export class ServerLink implements Link {
     const { signal } = connections;
     this.events.down({ state: "connecting", error: null });
     let reaching = false;
-    const control = (works: () => void) =>
-      holdOpen(this.address("ws", "/api/app/control"), token, signal, {
+    const control = (works: () => void) => {
+      const open = new AbortController();
+      this.control = open.signal;
+      return holdOpen(this.address("ws", "/api/app/control"), token, signal, {
         message: (data) => {
           const rec = parse(data.toString());
+          if (rec?.t === "mods") {
+            this.mods = rec.mods as Mod[];
+            this.options.modsChanged(this.mods);
+          }
           if (rec?.t !== "welcome") return;
           if (rec.v !== SERVER_VERSION) {
             const versions = { version: Number(rec.v), app: SERVER_VERSION };
@@ -177,7 +208,8 @@ export class ServerLink implements Link {
           reaching = true;
           void this.keepTrying(signal, (works) => this.reachMachine(token, signal, works), failed);
         },
-      });
+      }).finally(() => open.abort());
+    };
     const failed = (e: Error) => {
       const updating = e instanceof Refused && e.code === UPDATING;
       this.events.down(updating ? { state: "updating" } : { state: "connecting", error: explain(e) });
@@ -244,7 +276,7 @@ export class ServerLink implements Link {
   }
 }
 
-function parse(text: string): { t?: unknown; v?: unknown; version?: unknown } | null {
+function parse(text: string): { t?: unknown; v?: unknown; version?: unknown; mods?: unknown } | null {
   try {
     return JSON.parse(text);
   } catch {

@@ -21,11 +21,25 @@ export type Session = {
   asks: boolean;
 };
 
-/**
- * A mod in the runner's list. `id`: its folder's name. `hash`: names the last build that worked, and `error` says why
- * there is none of the files as they are now.
- */
-export type Mod = { id: string; name: string; api: number; hash: string | null; error: string | null };
+/** An installed mod in the server's list (server/docs/protocol.md), which has the mod that was installed last at its end. */
+export type Mod = {
+  id: string;
+  name: string;
+  api: number;
+  /** Names the last build that worked. */
+  hash: string | null;
+  /** When that build came, as an ISO time. */
+  changed: string | null;
+  /** Why there is no build of the files as they are now. */
+  error: string | null;
+  /** When the mod was installed, as an ISO time. */
+  created: string;
+  /** The ID of the machine and the folder there, of the last link. */
+  machine: string;
+  folder: string;
+  /** The link has not ended: the machine builds the folder after each saved change. */
+  linked: boolean;
+};
 
 /** The server has the app in another `version`, which the command installs. */
 export type AppUpdate = { version: string; command: string };
@@ -152,4 +166,13 @@ export type Api = {
   listApps(): Promise<SignedInApp[]>;
   /** Asks the person. */
   removeApp(app: string): Promise<boolean>;
+
+  // The mods on the server. The list comes as an event. The person has to say yes to each of these in a dialog of the system.
+  /** Installs the mod in a folder of a connected machine, or links its folder again. */
+  linkMod(machine: string, folder: string): Promise<boolean>;
+  /** Links the mod to another folder. Its last build stays until that folder has one. */
+  moveMod(mod: string, machine: string, folder: string): Promise<boolean>;
+  /** Ends the link. The mod stays as it was last built. */
+  unlinkMod(mod: string): Promise<boolean>;
+  removeMod(mod: string): Promise<boolean>;
 };

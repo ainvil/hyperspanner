@@ -1,6 +1,6 @@
 // What the window shows. The main process sends the changes, and the functions here ask it for more.
 
-import type { Api, AppEvent, AppUpdate, Connection, Item, Message, Session } from "../shared/api.ts";
+import type { Api, AppEvent, AppUpdate, Connection, Item, Message, Mod, Session } from "../shared/api.ts";
 import { addOlder, applyRecord, type Chat, EMPTY } from "./chat.ts";
 import { ModLoader } from "./mods/loader.ts";
 import { createState } from "./state.ts";
@@ -67,6 +67,8 @@ export async function startSession(folder: string, wanted = () => true): Promise
 
 const SELECTED = "selected session";
 
+/** The newest list of the installed mods, or null until the server has sent one. */
+export const installed = createState<Mod[] | null>(null);
 const mods = new ModLoader((url) => import(/* @vite-ignore */ url));
 
 export function listen(): void {
@@ -89,6 +91,7 @@ function receive(event: AppEvent): void {
       set({ messages: event.messages });
       break;
     case "mods":
+      installed.set(event.mods);
       mods.update(event.mods);
       break;
     case "sessions":

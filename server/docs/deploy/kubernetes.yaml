@@ -68,7 +68,7 @@ spec:
       targetPort: http
 ---
 # The ingress adds TLS, with the certificate in the secret hyperspanner-tls.
-# Traefik lets WebSockets and requests of any size through, without a setting.
+# Traefik lets WebSockets and requests of any size through. README.md names its one setting for slow uploads.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

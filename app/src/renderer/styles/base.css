@@ -120,6 +120,10 @@ pre {
   color: var(--amber);
 }
 
+.no-mods .mod-problem-head {
+  color: var(--quiet);
+}
+
 .mod-problem-head p,
 .app-update-head p {
   flex: 1;

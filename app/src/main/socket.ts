@@ -46,21 +46,27 @@ export function explain(e: Error): string {
 /** Sends a request and returns the JSON of its answer. An error never quotes the answer, which can hold a token. */
 export async function ask(address: string, init: RequestInit): Promise<unknown> {
   const signal = AbortSignal.any([...(init.signal ? [init.signal] : []), AbortSignal.timeout(ANSWER_MS)]);
-  let res: Response;
-  let body: string;
+  const body = await fetchBytes(address, { ...init, signal });
+  if (!body.length) return null;
   try {
-    res = await fetch(address, { ...init, signal, redirect: "manual" });
-    body = await res.text();
-  } catch (e) {
-    throw new Error(explain(e as Error));
-  }
-  if (!res.ok) throw refusal(res.status, body);
-  if (res.status === 204) return null;
-  try {
-    return JSON.parse(body);
+    return JSON.parse(body.toString());
   } catch {
     throw new Error("The address does not answer like a server of Hyperspanner.");
   }
+}
+
+/** Sends a request and returns the body of its answer. */
+export async function fetchBytes(address: string, init: RequestInit): Promise<Buffer> {
+  let res: Response;
+  let body: Buffer;
+  try {
+    res = await fetch(address, { ...init, redirect: "manual" });
+    body = Buffer.from(await res.arrayBuffer());
+  } catch (e) {
+    throw new Error(explain(e as Error));
+  }
+  if (!res.ok) throw refusal(res.status, body.toString());
+  return body;
 }
 
 export const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });

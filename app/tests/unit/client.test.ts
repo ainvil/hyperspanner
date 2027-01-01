@@ -18,7 +18,7 @@ class Machine {
   /** What pi got, by session. */
   got: Record<string, string[]> = { one: [], two: [] };
   running: Record<string, boolean> = { one: true, two: true };
-  version = 1;
+  version = 2;
   hostVersion = PROTOCOL_VERSION;
   up = false;
   private events: LinkEvents | undefined;
@@ -288,7 +288,7 @@ test("a host of another version is named once, until it has ended", async () => 
 
 test("a runner of another version gets nothing", async () => {
   const { machine, client, events, settle } = setUp();
-  machine.version = 2;
+  machine.version = 1;
   client.send("one", { text: "hello" });
   machine.connect();
   await settle();
@@ -297,8 +297,8 @@ test("a runner of another version gets nothing", async () => {
     connection: {
       state: "wrong-version",
       part: "runner",
-      version: 2,
-      app: 1,
+      version: 1,
+      app: 2,
       appInstallCommand: "curl -fsSL 'https://hs.example/install.sh' | sh",
       runnerInstallCommand: "curl -fsSL 'https://hs.example/install-runner.sh' | sh",
     },

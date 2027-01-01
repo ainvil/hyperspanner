@@ -4,7 +4,7 @@ import { dismissProblem, type Problem, useProblems } from "./mods/problems.ts";
 /** What is wrong with the mods. A problem goes by itself once a saved change has mended it. */
 export function ModProblems() {
   const problems = useProblems();
-  return problems.map((p) => !p.dismissed && <ModProblem key={`${p.kind} ${p.folder}`} problem={p} />);
+  return problems.map((p) => !p.dismissed && <ModProblem key={`${p.kind} ${p.mod}`} problem={p} />);
 }
 
 function ModProblem({ problem }: { problem: Problem }) {

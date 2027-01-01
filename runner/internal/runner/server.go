@@ -239,7 +239,7 @@ func dial(ctx context.Context, s savedServer, path string) (*wire.Conn, error) {
 	return wire.Dial(ctx, s.Address+path, s.Key)
 }
 
-// control opens the control connection, and serves the apps that the server names there until it ends.
+// control opens the control connection, and serves the apps and builds the mods that the server names there, until it ends.
 // The error says why it ended.
 func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, err error) {
 	conn, err := dial(ctx, s, "/api/runner/control")
@@ -249,11 +249,15 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 	whileOpen, end := context.WithCancel(ctx)
 	defer end()
 	defer keep(ctx, conn)()
+	changed := make(chan struct{}, 1)
+	go buildMods(whileOpen, s, changed)
 	if err := conn.WriteRecord(map[string]any{"t": "hello", "v": controlVersion, "version": r.Version}); err != nil {
 		return false, err
 	}
 	for {
-		var q struct{ T, ID, App, Version, SHA256 string }
+		var q struct {
+			T, ID, App, Folder, Version, SHA256 string
+		}
 		if err := conn.ReadRecord(context.Background(), &q); err != nil {
 			return connected, err
 		}
@@ -267,7 +271,27 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 			r.updateAgain()
 		case "connect":
 			go r.serveApp(ctx, s, q.ID, q.App)
+		case "mods":
+			select {
+			case changed <- struct{}{}:
+			default: // buildMods has yet to take the last one, and then reads the newest list
+			}
+		case "folder":
+			go answerFolder(conn, q.ID, q.Folder)
 		}
+	}
+}
+
+// answerFolder tells the server the full path of a folder, or why the runner cannot use it.
+func answerFolder(conn *wire.Conn, id, folder string) {
+	answer := map[string]any{"t": "folder", "id": id}
+	if path, err := findFolder(folder); err != nil {
+		answer["error"] = err.Error()
+	} else {
+		answer["folder"] = path
+	}
+	if err := conn.WriteRecord(answer); err != nil {
+		log.Printf("could not answer about the folder %q: %v", folder, err)
 	}
 }
 

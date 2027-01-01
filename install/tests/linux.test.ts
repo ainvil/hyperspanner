@@ -139,6 +139,7 @@ class Machine {
   async command(): Promise<string> {
     const app = {
       server: this.server.address,
+      mods: null,
       request: (method: string, path: string, body?: object) => this.server.ask(this.token, method, path, body),
     };
     const added = await management(app, async () => true).addMachine("box");
@@ -210,7 +211,7 @@ class Machine {
 }
 
 type ShownMachine = { id: string; connected: boolean; update: { version: string; error?: string } | null };
-const NO_SIGN_IN = { name: "", version: "dev", openBrowser: async () => {} };
+const NO_SIGN_IN = { name: "", version: "dev", openBrowser: async () => {}, modsChanged: () => {} };
 
 type Rec = Record<string, unknown> & { t: string };
 

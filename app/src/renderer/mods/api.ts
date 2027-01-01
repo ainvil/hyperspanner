@@ -1,9 +1,9 @@
 // The types of the mod API. A mod imports them from the module `hyperspanner`.
 
 import type { ComponentType } from "react";
-import type { ClientState, Item, ItemOf, JoinCommand, Machine, Session, SignedInApp } from "../../shared/api.ts";
+import type { ClientState, Item, ItemOf, JoinCommand, Machine, Mod, Session, SignedInApp } from "../../shared/api.ts";
 
-export type { Item, JoinCommand, Machine, Session, SignedInApp };
+export type { Item, JoinCommand, Machine, Mod, Session, SignedInApp };
 /** What the session's chat host says about it, such as its phase, its model and its queue (host/docs/protocol.md). */
 export type SessionState = ClientState;
 export type ToolItem = ItemOf<"tool">;
@@ -30,7 +30,7 @@ export type Hyperspanner = {
 
 /**
  * Draws the calls of one of pi's tools.
- * A mod's card wins over the app's own for the same tool. Of two mods, the one whose folder's name comes last wins.
+ * A mod's card wins over the app's own for the same tool. Of two mods, the one that was installed last wins.
  */
 export type ToolCard = {
   /** The tool's name, in any case, such as `bash` or `mcp__figma__get_file`. `*`: each tool that no card names. */
@@ -47,8 +47,8 @@ export type Panel = { id: string; title: string; Panel: ComponentType };
 
 /**
  * Runs from the slash menu, or with its key.
- * Of two commands with one name or one key, a mod's wins over the app's own and pi's. Of two mods, the one whose
- * folder's name comes last wins.
+ * Of two commands with one name or one key, a mod's wins over the app's own and pi's. Of two mods, the one that
+ * was installed last wins.
  */
 export type Command = {
   /** Without the slash, and without a space. */

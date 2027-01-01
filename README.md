@@ -59,6 +59,9 @@ The server's image holds the app, the runner and the chat host of the same commi
    It restarts the app, which loses text that you have typed and not sent.
 
 The app shows that command while the server has another version than the app.
+If the machine's runner already speaks another version of the protocol than the app, the app shows a page with the command in place of your sessions.
+The sessions go on meanwhile, and are back once you have installed the app.
+If instead the machine is the one that is behind, as after it was off, wait a minute, then quit the app and open it again.
 
 Each machine updates itself once it is connected to the updated server, or as soon as it is on again.
 If you go back to an older server, the machines go back with it.
@@ -186,8 +189,11 @@ The [protocol of the server](server/docs/protocol.md) has its addresses and the 
 
 ## Change the app with a mod
 
-A mod is a folder in `~/.config/hyperspanner/mods/` on the machine that runs pi.
+A mod is a folder on one of your machines.
 It can add a panel to the right of the chat, and draw the calls of a tool in its own way.
+In the app's panel “Mods”, you link the folder once.
+The machine then builds the mod after each saved change, and your server gives the build to all your apps.
+Before, the app took the mods from `~/.config/hyperspanner/mods/` by itself: link each folder there once.
 [Write a mod](app/docs/mods.md) has an example.
 
 ## Run a chat without the runner

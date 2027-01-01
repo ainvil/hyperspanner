@@ -97,7 +97,7 @@ func readName(w http.ResponseWriter, r *http.Request) (string, error) {
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q); err != nil {
 		return "", refusedRequest
 	}
-	if !validName(q.Name) {
+	if !wire.ValidName(q.Name) {
 		return "", refusedName
 	}
 	return q.Name, nil
@@ -113,6 +113,7 @@ func (s *server) removeMachine(w http.ResponseWriter, r *http.Request, app App) 
 		return
 	}
 	s.conns.end(m.ID, closeRemoved)
+	s.changes.tell(app.owner) // its mods stay, and their links have ended
 	slog.Info("machine removed", "machine", m.ID, "name", m.Name, "by", app.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -142,6 +143,7 @@ func (s *server) joinRunner(w http.ResponseWriter, r *http.Request) {
 type runnerLink struct {
 	*link
 	ready chan struct{} // closed once the runner has said hello
+	asked sync.Map      // a chan found for each question about a folder, by its ID
 }
 
 // answers says whether the runner is there.
@@ -281,7 +283,7 @@ func (s *server) runnerControl(w http.ResponseWriter, r *http.Request, m Machine
 		return
 	}
 	defer l.close()
-	c := &runnerLink{l, make(chan struct{})}
+	c := &runnerLink{link: l, ready: make(chan struct{})}
 	if err := s.runners.claim(m.ID, c); err != nil {
 		slog.Warn("a second runner has the machine's key", "machine", m.ID, "name", m.Name)
 		fail(w, err)
@@ -316,6 +318,7 @@ func (s *server) runnerControl(w http.ResponseWriter, r *http.Request, m Machine
 	}
 	close(c.ready)
 	slog.Info("machine connected", "machine", m.ID, "name", m.Name, "protocol", hello.V, "version", hello.Version)
+	go s.tellMods(l, m.ID)
 	s.readRunner(c, m)
 	slog.Info("machine lost", "machine", m.ID, "name", m.Name, "why", context.Cause(l.ctx))
 }
@@ -323,10 +326,15 @@ func (s *server) runnerControl(w http.ResponseWriter, r *http.Request, m Machine
 // readRunner takes up what the runner says, until its connection ends.
 func (s *server) readRunner(c *runnerLink, m Machine) {
 	for {
-		var q struct{ T, Version, Error string }
+		var q struct{ T, Version, ID, Folder, Error string }
 		if err := c.conn.ReadRecord(context.Background(), &q); err != nil {
 			c.end(err)
 			return
+		}
+		if q.T == "folder" {
+			if answer, ok := c.asked.LoadAndDelete(q.ID); ok {
+				answer.(chan found) <- found{q.Folder, q.Error}
+			}
 		}
 		if q.T != "update" {
 			continue

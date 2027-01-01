@@ -13,16 +13,14 @@ import (
 	"net/url"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
+
+	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
 // The steps of the sign-in are in server/docs/protocol.md.
-
-const maxName = 100
 
 // attempt is a sign-in on its way through the login provider.
 // The browser keeps it in a cookie, so that calls of the login page cost the server no memory.
@@ -48,7 +46,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if !validName(name) {
+	if !wire.ValidName(name) {
 		slog.Warn("refused a sign-in", "why", "the app's name is not valid")
 		showPage(w, http.StatusBadRequest, page{
 			Title: "This sign-in cannot start",
@@ -79,12 +77,6 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	s.setCookie(w, base64.RawURLEncoding.EncodeToString(value), 600)
 	http.Redirect(w, r, p.oauth.AuthCodeURL(a.State, oidc.Nonce(a.Nonce), oauth2.S256ChallengeOption(a.Verifier)), http.StatusSeeOther)
-}
-
-// validName refuses what could make a name look like another one, such as marks that turn the direction of text.
-func validName(name string) bool {
-	return name != "" && utf8.ValidString(name) && utf8.RuneCountInString(name) <= maxName &&
-		!strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) })
 }
 
 // callback is where the login provider sends the browser back to.
@@ -291,5 +283,5 @@ func (s *server) attempt(r *http.Request) (a attempt, ok bool) {
 		return a, false
 	}
 	// The browser could have changed the name since the login page checked it.
-	return a, a.State != "" && validName(a.AppName)
+	return a, a.State != "" && wire.ValidName(a.AppName)
 }

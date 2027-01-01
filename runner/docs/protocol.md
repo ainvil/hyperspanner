@@ -1,4 +1,4 @@
-# Protocol of the runner (version 1)
+# Protocol of the runner (version 2)
 
 The contract between the runner and a program that connects to it, such as the app.
 The app reaches the runner through the server, as the [protocol of the server](../../server/docs/protocol.md#connection-from-an-app-to-a-runner) describes.
@@ -19,9 +19,8 @@ The [protocol of the chat host](../../host/docs/protocol.md) says what it holds.
 ## Records of the runner
 
 ```jsonc
-{"rec":{"t":"welcome","v":1,"version":"…"}}
+{"rec":{"t":"welcome","v":2,"version":"…"}}
 {"rec":{"t":"sessions","sessions":[Session, …]}}
-{"rec":{"t":"mods","mods":[Mod, …]}}
 {"rec":{"t":"res","id":"r1","ok":true,"data":{}}}      // or {"ok":false,"error":"text"}
 {"rec":{"t":"detached","session":"<id>"}}
 ```
@@ -33,8 +32,6 @@ The [protocol of the chat host](../../host/docs/protocol.md) says what it holds.
   The `error` beside it says why the last try failed.
 - The record `sessions` has the whole list, oldest session first.
   It comes after the `welcome` and after each change.
-- The record `mods` has the whole list of mods, in the order of their folders' names.
-  It comes once the runner has built each of them, and after each change.
 - A `res` answers the request with the same `id`.
   The changes that an operation makes to the list come before its `res`.
 - The runner sends `detached` if the connection to a session's host ended without a `detach`, such as after a crash.
@@ -56,25 +53,6 @@ type Session = {
 A session is `open` and not `running` while its host starts, after its host crashed, and after the machine restarted.
 The runner does not start the host by itself then: the operation `open` does.
 
-## Mods
-
-A mod is a folder in `~/.config/hyperspanner/mods/`, or a link to one, as the [guide for its author](../../app/docs/mods.md) describes.
-While a program is connected, the runner looks at the files four times a second.
-Once a changed file stays the same for a quarter of a second, the runner builds the mod with esbuild, into one ES module that imports `react`, `react/jsx-runtime` and `hyperspanner`.
-
-```ts
-type Mod = {
-  id: string; // the folder's name
-  name: string; // from mod.json, or the folder's name if that has none
-  api: number; // the version of the mod API that the build is for
-  hash: string | null; // names the last build that worked, or null if there is none
-  error: string | null; // why the files as they are now cannot be built, for the person
-};
-```
-
-The hash changes with the code, the name and the API's version.
-The runner keeps the last build that worked in the state folder, so a mod that is broken also has it after a restart of the runner.
-
 ## Requests
 
 ```jsonc
@@ -94,7 +72,6 @@ The `error` of a failed one is a text for the person.
 | `detach`               | Ends that connection                                                                                              |
 | `saved_sessions`       | Lists all saved sessions of the agent, newest first, or searches them for the words of `query`                    |
 | `close_saved_sessions` | Ends the process that `saved_sessions` started                                                                    |
-| `mod_code`             | Gives a piece of a mod's build, from the byte `offset` on                                                         |
 | `join`                 | Joins a server. The command `hyperspanner-runner join` sends it                                                   |
 
 - **IDs:** the program that sends `start` makes up the session's ID, such as a UUID.
@@ -113,9 +90,6 @@ The `error` of a failed one is a text for the person.
   Send `refresh: true` when the person opens the list.
 - **Order:** the runner works on several requests at once, but on one at a time for each session.
   Wait for the answer before you send what depends on it.
-- **Pieces of a mod:** `mod_code` takes the `mod`'s ID, the `hash` of its build and an `offset`.
-  Its `data` is `{"code": "<base64>", "bytes": <size of the whole build>}`, with at most 256 KiB of the code.
-  It fails if the mod has another build by now, whose hash the next `mods` has.
 - **Joining:** `join` takes the address of the `server` and the machine's `token`, which works once.
   The runner exchanges the token for a key, and leaves the server that it had joined before.
   The `data` is `{"machine":"<its name on the server>"}`.
@@ -129,7 +103,6 @@ The `error` of a failed one is a text for the person.
 The runner writes `sessions/<id>.json` with the session's ID, its folder, whether it is open, and the saved session that it began with.
 The chat host writes the [files of its own](../../host/docs/protocol.md#files-in-the-state-folder), which the runner reads twice a second while a program is connected.
 What a host prints goes to `logs/<id>.out`.
-The last build of each mod that worked is in `mods/<folder>.json`.
 The file `server.json` has the address of the server that the runner has joined, and the key for it.
 Whoever has this key can take the machine's place on the server, so only the user can read the file.
 

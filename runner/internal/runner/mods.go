@@ -1,6 +1,8 @@
 package runner
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -8,16 +10,22 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/evanw/esbuild/pkg/api"
+
+	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
-// modsInterval is how often the runner looks for changes in the mods while an app is connected.
+// The runner builds the mods whose folders are linked on this machine, and sends the builds to the server.
+
+// modsInterval is how often the runner looks for changes in the linked folders while it is connected to the server.
 // It builds a mod once two looks in a row found the same, so that it does not build files that are half saved.
 // After maxLooks it builds one whose files never rest, such as because a program writes a log there.
 const (
@@ -25,28 +33,8 @@ const (
 	maxLooks     = 8
 )
 
-const (
-	modPieceBytes = 256 * 1024 // so that a large mod does not hold up a streamed answer
-	maxModBytes   = 16 * 1024 * 1024
-)
-
 // modules are what a mod gets from the app and not from its build.
 var modules = []string{"react", "react/jsx-runtime", "hyperspanner"}
-
-// mods holds the mods in ~/.config/hyperspanner/mods, by the names of their folders.
-type mods struct {
-	dir   string
-	saved string // the folder with the last build of each mod, for a runner that starts when a mod is broken
-
-	refreshing sync.Mutex // held while the list is made; it guards seen
-	seen       map[string]look
-
-	mu   sync.Mutex // guards what follows
-	all  map[string]mod
-	list []byte // the record `mods`, or nil until the runner has looked at each mod
-	// counts the changes of list
-	version int
-}
 
 // look is what the runner found in a mod's folder, and how many looks in a row found something else each time.
 type look struct {
@@ -54,139 +42,267 @@ type look struct {
 	looks int
 }
 
-// mod is what the runner knows of one: the last build that worked, and why the current files have none.
+// mod is a linked mod, with what the runner has found in its folder since it connected to the server.
 type mod struct {
-	files string // the fingerprint of the files that were built last
-	build *build
-	name  string
-	err   string
+	wire.LinkedMod // what the server has of it
+	seen           look
+	built          string // the fingerprint of the files that were built last, or empty
+	name           string // what follows is of that build
+	build          *build // nil if it failed
+	err            string // why it failed
+
+	sending bool // a request is on its way
+	listed  bool // a list came after that request began
+	// After a request that failed, the next one waits until again.
+	again time.Time
+	wait  time.Duration
+	// What follows is of the build that the server lacks.
+	failed  int    // how often the server did not take it
+	refusal string // why, if the server is to tell the person
 }
 
 type build struct {
-	Name string `json:"name"`
-	API  int    `json:"api"`
-	Hash string `json:"hash"`
-	Code []byte `json:"code"`
+	API  int
+	Hash string
+	Code []byte
 }
 
-// modEntry is a mod as the apps see it.
-type modEntry struct {
-	ID    string  `json:"id"`
-	Name  string  `json:"name"`
-	API   int     `json:"api"`
-	Hash  *string `json:"hash"`
-	Error *string `json:"error"`
-}
-
-func newMods(stateDir string) (*mods, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, err
-	}
-	return &mods{
-		dir:   filepath.Join(home, ".config", "hyperspanner", "mods"),
-		saved: filepath.Join(stateDir, "mods"),
-		seen:  map[string]look{},
-		all:   map[string]mod{},
-	}, nil
-}
-
-// refresh builds the mods whose files have changed.
-// It returns whether the list is another one now.
-func (m *mods) refresh() bool {
-	m.refreshing.Lock()
-	defer m.refreshing.Unlock()
-	folders, err := m.folders()
-	if err != nil {
-		log.Printf("could not read the mods: %v", err)
-		return false
-	}
-	seen := map[string]look{}
-	settled := true
-	next := map[string]mod{}
-	for _, id := range folders {
-		dir := filepath.Join(m.dir, id)
-		known, ok := m.all[id]
-		files, err := fingerprint(dir)
-		if err != nil {
-			files = err.Error()
-		}
-		seen[id] = look{files: files}
-		last := m.seen[id]
-		switch {
-		case ok && known.files == files:
-			next[id] = known
-		case last.files != files && last.looks < maxLooks:
-			seen[id] = look{files, last.looks + 1}
-			settled = false
-			if ok {
-				next[id] = known
+// buildMods builds the mods whose folders are linked, after each saved change, until ctx ends.
+// It reads the list of them from the server each time changed has a value.
+func buildMods(ctx context.Context, s savedServer, changed <-chan struct{}) {
+	lists := make(chan []wire.LinkedMod)
+	go readLists(ctx, s, changed, lists)
+	var all []*mod
+	sent := make(chan func()) // what a request that has ended changes in its mod
+	tick := time.NewTicker(modsInterval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case list := <-lists:
+			all = withList(all, list)
+		case change := <-sent:
+			change()
+		case <-tick.C:
+			for _, m := range all {
+				m.refresh()
+				m.send(ctx, s, sent)
 			}
-		default:
-			next[id] = m.rebuild(id, dir, files, known)
 		}
 	}
-	m.seen = seen
-	if m.list == nil {
-		if !settled {
-			return false // a list without these mods would tell the app to remove them
-		}
-		m.removeSaved(next)
-	}
-	for id := range m.all {
-		if _, ok := next[id]; !ok {
-			os.Remove(m.savedPath(id))
-		}
-	}
-	entries := []modEntry{} // in the order of the folders' names
-	for _, id := range folders {
-		if mod, ok := next[id]; ok {
-			entries = append(entries, mod.entry(id))
-		}
-	}
-	list := record(map[string]any{"t": "mods", "mods": entries})
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.all = next
-	if string(m.list) == string(list) {
-		return false
-	}
-	m.list = list
-	m.version++
-	return true
 }
 
-func (m mod) entry(id string) modEntry {
-	e := modEntry{ID: id, Name: m.name}
-	if m.build != nil {
-		e.API, e.Hash = m.build.API, &m.build.Hash
+func readLists(ctx context.Context, s savedServer, changed <-chan struct{}, lists chan<- []wire.LinkedMod) {
+	for {
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return
+		}
+		for wait := retryFirst; ; wait = min(2*wait, retryMost) {
+			list, err := readList(ctx, s)
+			if err == nil {
+				select {
+				case lists <- list:
+				case <-ctx.Done():
+				}
+				break
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			log.Printf("could not read the list of mods: %v", err)
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+				return
+			}
+		}
 	}
-	if m.err != "" {
-		e.Error = &m.err
-	}
-	return e
 }
 
-// folders returns the names of the mods' folders, sorted.
-// Links to folders count too.
-func (m *mods) folders() ([]string, error) {
-	entries, err := os.ReadDir(m.dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+func readList(ctx context.Context, s savedServer) ([]wire.LinkedMod, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	res, err := ask(ctx, s, http.MethodGet, "", "", nil)
 	if err != nil {
 		return nil, err
 	}
-	var folders []string
-	for _, e := range entries {
-		if skipped(e.Name()) {
-			continue
-		}
-		if info, err := os.Stat(filepath.Join(m.dir, e.Name())); err == nil && info.IsDir() {
-			folders = append(folders, e.Name())
-		}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, wire.ReadRefusal(res)
 	}
-	return folders, nil
+	var q struct{ Mods []wire.LinkedMod }
+	err = json.NewDecoder(res.Body).Decode(&q)
+	return q.Mods, err
+}
+
+// withList returns the mods of a new list, which keep what the runner has found in their folders.
+func withList(all []*mod, list []wire.LinkedMod) []*mod {
+	known := map[string]*mod{}
+	for _, m := range all {
+		known[m.ID+" "+m.Folder] = m
+	}
+	next := make([]*mod, len(list))
+	for i, linked := range list {
+		m := known[linked.ID+" "+linked.Folder]
+		if m == nil {
+			m = &mod{}
+		}
+		m.LinkedMod, m.listed, m.again, m.wait = linked, true, time.Time{}, 0
+		next[i] = m
+	}
+	return next
+}
+
+// refresh builds the mod if its files have changed.
+func (m *mod) refresh() {
+	files, err := fingerprint(m.Folder)
+	if err != nil {
+		files = err.Error()
+	}
+	last := m.seen
+	m.seen = look{files: files}
+	if files == m.built {
+		return
+	}
+	if last.files != files && last.looks < maxLooks {
+		m.seen.looks = last.looks + 1
+		return
+	}
+	m.built, m.err = files, ""
+	m.again, m.wait, m.failed, m.refusal = time.Time{}, 0, 0, ""
+	m.name, m.build, err = buildMod(m.Folder)
+	if err != nil {
+		m.err = errorText(err)
+		log.Printf("could not build the mod in %s: %v", m.Folder, err)
+	}
+}
+
+// errorText returns an error as the server takes it.
+func errorText(err error) string {
+	text := strings.ReplaceAll(err.Error(), "\x00", "")
+	return strings.ToValidUTF8(text[:min(len(text), wire.MaxErrorBytes)], "")
+}
+
+// send begins to send the last build or its error, unless the server has it.
+// The runner goes on looking at all folders meanwhile, since a large build can take minutes.
+func (m *mod) send(ctx context.Context, s savedServer, sent chan<- func()) {
+	if m.built == "" || m.sending || time.Now().Before(m.again) {
+		return
+	}
+	b, problem := m.build, m.err
+	switch {
+	case m.refusal != "":
+		b, problem = nil, m.refusal
+	case b != nil && b.Hash == m.Hash && m.Error == "", b == nil && problem == m.Error:
+		return
+	}
+	m.sending, m.listed = true, false
+	files, id, folder, name := m.built, m.ID, m.Folder, m.name
+	go func() {
+		err := put(ctx, s, id, folder, name, b, problem)
+		select {
+		case sent <- func() { m.end(files, b, problem, err) }:
+		case <-ctx.Done():
+		}
+	}()
+}
+
+// end takes in how the request with this build or problem ended. It was of these files, which can have changed since.
+func (m *mod) end(files string, b *build, problem string, err error) {
+	m.sending = false
+	if err == nil {
+		log.Printf("sent the mod in %s to the server", m.Folder)
+		if !m.listed { // else the list is newer, or one that is newer follows
+			m.Error = problem
+			if b != nil {
+				m.Hash = b.Hash
+			}
+		}
+	} else {
+		log.Printf("could not send the mod in %s to the server: %v", m.Folder, err)
+	}
+	if files != m.built {
+		return
+	}
+	m.refusal = ""
+	if err == nil {
+		m.wait = 0
+		return
+	}
+	m.wait = min(max(2*m.wait, retryFirst), retryMost)
+	m.again = time.Now().Add(m.wait)
+	if b == nil {
+		return
+	}
+	// The first time can be a short cut of the network. Later ones would only say the same again.
+	if m.failed++; m.failed == 2 {
+		m.refusal = errorText(fmt.Errorf("The mod was built, but the server did not take it: %w", err))
+		m.again = time.Time{}
+	}
+}
+
+// put sends a build, or the problem if there is none.
+func put(ctx context.Context, s savedServer, id, folder, name string, b *build, problem string) error {
+	path := "/" + url.PathEscape(id)
+	var kind string
+	var body []byte
+	if b != nil {
+		query := url.Values{"folder": {folder}, "name": {name}, "api": {strconv.Itoa(b.API)}, "hash": {b.Hash}}
+		path += "/build?" + query.Encode()
+		kind, body = "text/javascript", b.Code
+	} else {
+		var err error
+		if body, err = json.Marshal(map[string]string{"folder": folder, "name": name, "error": problem}); err != nil {
+			return err
+		}
+		path += "/error"
+		kind = "application/json"
+	}
+	ctx, cancel := context.WithTimeout(ctx, wire.UploadTimeout)
+	defer cancel()
+	res, err := ask(ctx, s, http.MethodPut, path, kind, body)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusNoContent {
+		return wire.ReadRefusal(res)
+	}
+	return nil
+}
+
+// ask sends a request about the machine's mods, with its key.
+func ask(ctx context.Context, s savedServer, method, path, kind string, body []byte) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, s.Address+"/api/runner/mods"+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+s.Key)
+	if kind != "" {
+		req.Header.Set("Content-Type", kind)
+	}
+	res, err := (&http.Client{CheckRedirect: wire.NoRedirect}).Do(req)
+	var failed *url.Error
+	if errors.As(err, &failed) {
+		err = failed.Err // without the long address
+	}
+	return res, err
+}
+
+// findFolder returns the full path of a folder that a person typed.
+// Two ways to one folder give the same path, so that it is the same mod.
+func findFolder(folder string) (string, error) {
+	folder, err := absFolder(folder)
+	if err != nil {
+		return "", err
+	}
+	if err := checkFolder(folder); err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(folder)
 }
 
 // skipped says whether a file or folder is none of a mod's own code.
@@ -199,6 +315,10 @@ func skipped(name string) bool {
 func fingerprint(dir string) (string, error) {
 	dir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
+		return "", err
+	}
+	// Without it there is nothing to build, and the folder can be one with very many files.
+	if _, err := os.Stat(filepath.Join(dir, "mod.json")); err != nil {
 		return "", err
 	}
 	hash := sha256.New()
@@ -231,34 +351,11 @@ func fingerprint(dir string) (string, error) {
 	return string(hash.Sum(nil)), err
 }
 
-// rebuild builds a mod.
-// If that fails, the last build stays.
-func (m *mods) rebuild(id, dir, files string, known mod) mod {
-	name, b, err := buildMod(dir)
-	if err == nil {
-		if text, err := json.Marshal(b); err != nil {
-			log.Printf("could not keep the build of the mod %q: %v", id, err)
-		} else if err := writeFile(m.savedPath(id), text); err != nil {
-			log.Printf("could not keep the build of the mod %q: %v", id, err)
-		}
-		return mod{files: files, build: b, name: name}
-	}
-	log.Printf("could not build the mod %q: %v", id, err)
-	last := known.build
-	if known.files == "" {
-		last = m.readSaved(id)
-	}
-	if name == "" {
-		name = id
-		if last != nil {
-			name = last.Name
-		}
-	}
-	return mod{files: files, build: last, name: name, err: err.Error()}
-}
-
 // buildMod also returns the mod's name if it fails, unless mod.json has none.
 func buildMod(dir string) (name string, _ *build, _ error) {
+	if err := checkFolder(dir); err != nil {
+		return "", nil, err
+	}
 	dir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return "", nil, err
@@ -280,6 +377,9 @@ func buildMod(dir string) (name string, _ *build, _ error) {
 	}
 	if manifest.Name == "" {
 		return "", nil, errors.New(`mod.json has no "name"`)
+	}
+	if !wire.ValidName(manifest.Name) {
+		return "", nil, errors.New(`the "name" in mod.json has to have at most 100 characters, and no invisible ones`)
 	}
 	if manifest.API == 0 {
 		return manifest.Name, nil, errors.New(`mod.json has no "api": the version of the mod API that the mod is for, such as 1`)
@@ -307,57 +407,13 @@ func buildMod(dir string) (name string, _ *build, _ error) {
 		return manifest.Name, nil, errors.New(strings.TrimSpace(text))
 	}
 	code := result.OutputFiles[0].Contents
-	if len(code) > maxModBytes {
-		return manifest.Name, nil, fmt.Errorf("the built mod has more than %d MiB, which is the most that the app takes", maxModBytes/1024/1024)
+	if len(code) > wire.MaxModBytes {
+		return manifest.Name, nil, fmt.Errorf("the built mod has more than %d MiB, which is the most that the app takes", wire.MaxModBytes/1024/1024)
 	}
 	// All that the app loads anew for: a changed name or API too.
 	hash := sha256.New()
 	fmt.Fprintf(hash, "%q %d\n", manifest.Name, manifest.API)
 	hash.Write(code)
-	b := &build{Name: manifest.Name, API: manifest.API, Hash: hex.EncodeToString(hash.Sum(nil))[:16], Code: code}
+	b := &build{API: manifest.API, Hash: hex.EncodeToString(hash.Sum(nil))[:16], Code: code}
 	return manifest.Name, b, nil
-}
-
-func (m *mods) savedPath(id string) string {
-	return filepath.Join(m.saved, id+".json")
-}
-
-func (m *mods) readSaved(id string) *build {
-	text, err := os.ReadFile(m.savedPath(id))
-	if err != nil {
-		return nil
-	}
-	var b build
-	if err := json.Unmarshal(text, &b); err != nil {
-		log.Printf("could not read the last build of the mod %q: %v", id, err)
-		return nil
-	}
-	return &b
-}
-
-// removeSaved removes the builds of the mods that went while no runner ran.
-func (m *mods) removeSaved(present map[string]mod) {
-	files, _ := os.ReadDir(m.saved) // there is no folder before the first build
-	for _, file := range files {
-		if _, ok := present[strings.TrimSuffix(file.Name(), ".json")]; !ok {
-			os.Remove(filepath.Join(m.saved, file.Name()))
-		}
-	}
-}
-
-// piece returns a part of a mod's code, and the size of all of it.
-func (m *mods) piece(id, hash string, offset int) ([]byte, int, error) {
-	m.mu.Lock()
-	b := m.all[id].build
-	m.mu.Unlock()
-	if b == nil {
-		b = m.readSaved(id) // a runner that has just started has not built it yet
-	}
-	if b == nil || b.Hash != hash {
-		return nil, 0, errors.New("the mod has changed or is gone")
-	}
-	if offset < 0 || offset > len(b.Code) {
-		return nil, 0, errors.New("the mod's code ends before this offset")
-	}
-	return b.Code[offset:min(offset+modPieceBytes, len(b.Code))], len(b.Code), nil
 }

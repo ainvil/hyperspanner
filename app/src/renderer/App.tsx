@@ -3,6 +3,7 @@ import { AppUpdate } from "./AppUpdate.tsx";
 import { ConnectionBar } from "./ConnectionBar.tsx";
 import { ModProblems } from "./ModProblems.tsx";
 import { useThemeColors } from "./mods/theme.ts";
+import { NoMods } from "./NoMods.tsx";
 import { PanelButton } from "./panel/PanelButton.tsx";
 import { Panels } from "./panel/Panels.tsx";
 import { SessionView } from "./session/SessionView.tsx";
@@ -39,7 +40,10 @@ export function App() {
         <pre>{connection.appInstallCommand}</pre>
         {connection.part === "runner" && (
           <>
-            <p>Run this on the machine to do the same for its runner. Then quit the app and open it again.</p>
+            <p>
+              The machine updates its runner by itself, which takes about a minute. Then quit the app and open it again.
+              If you see this page once more, run this on the machine.
+            </p>
             <pre>{connection.runnerInstallCommand}</pre>
           </>
         )}
@@ -53,6 +57,7 @@ export function App() {
         <ConnectionBar connection={connection} />
         <AppUpdate />
         <ModProblems />
+        <NoMods />
         {session ? <SessionView key={session.id} session={session} /> : <Nothing />}
       </main>
       <Panels />

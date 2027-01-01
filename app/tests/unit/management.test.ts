@@ -1,15 +1,21 @@
 import { expect, test } from "vitest";
 import { management, type Question } from "../../src/main/management.ts";
+import type { Mod } from "../../src/shared/api.ts";
 
 const created = "2027-01-01T12:00:00Z";
 const questions: Question[] = [];
 let requests: string[] = [];
 let answer: (yes: boolean) => void = () => {};
 
+const mod: Mod = {
+  ...{ id: "c1", name: "Clock", api: 1, hash: "12ab", changed: created, error: null, created },
+  ...{ machine: "m1", folder: "/home/ada/clock", linked: true },
+};
 const server = {
+  mods: [mod],
   server: "https://hyperspanner.example",
-  request: async (method: string, path: string) => {
-    requests.push(`${method} ${path}`);
+  request: async (method: string, path: string, body?: object) => {
+    requests.push(`${method} ${path}${path.startsWith("/api/mods") && body ? ` ${JSON.stringify(body)}` : ""}`);
     const machine = {
       id: "m1",
       name: "devbox",
@@ -67,5 +73,58 @@ test("without a server, nothing asks the person", async () => {
   const all = management(null, confirm);
   await expect(all.addMachine("box")).rejects.toThrow("needs a server");
   await expect(all.listMachines()).rejects.toThrow("needs a server");
+  expect(questions).toEqual([]);
+});
+
+test("each change of the mods asks the person first, and names the folder and the machine", async () => {
+  questions.length = 0;
+  requests = [];
+  const all = management(server, confirm);
+  const changes = [
+    {
+      call: () => all.linkMod("m1", "~/clock"),
+      question: "Link the folder “~/clock” on “devbox”?",
+      request: 'POST /api/mods {"machine":"m1","folder":"~/clock"}',
+    },
+    {
+      call: () => all.moveMod("c1", "m1", "/x"),
+      question: "Link the mod “Clock” to the folder “/x” on “devbox”?",
+      request: 'PATCH /api/mods/c1 {"machine":"m1","folder":"/x"}',
+    },
+    {
+      call: () => all.unlinkMod("c1"),
+      question: "End the link of the mod “Clock”?",
+      request: "DELETE /api/mods/c1/link",
+    },
+    { call: () => all.removeMod("c1"), question: "Remove the mod “Clock”?", request: "DELETE /api/mods/c1" },
+  ];
+  for (const { call, question, request } of changes)
+    for (const yes of [false, true]) {
+      requests = [];
+      questions.length = 0;
+      const done = call();
+      await expect.poll(() => questions).toMatchObject([{ message: question }]);
+      const sent = () => requests.filter((r) => !r.startsWith("GET"));
+      expect(sent()).toEqual([]);
+      answer(yes);
+      expect(await done).toBe(yes);
+      expect(sent()).toEqual(yes ? [request] : []);
+    }
+
+  questions.length = 0;
+  for (const folder of [
+    "",
+    "/a\nb",
+    "/a\u202eb",
+    `/${"x".repeat(1000)}`,
+    "/a/../b",
+    "~/./b",
+    "/b/..",
+    ["/a"] as unknown as string,
+  ])
+    await expect(all.linkMod("m1", folder)).rejects.toThrow("1 to 1000 characters");
+  await expect(all.linkMod("m2", "/a")).rejects.toThrow("no such machine");
+  for (const call of [all.unlinkMod, all.removeMod]) await expect(call("c2")).rejects.toThrow("no such mod");
+  await expect(all.moveMod("c2", "m1", "/a")).rejects.toThrow("no such mod");
   expect(questions).toEqual([]);
 });

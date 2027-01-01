@@ -37,7 +37,7 @@ export function setLayout(patch: Partial<Layout>): void {
   localStorage.setItem(KEPT, JSON.stringify(layout.get()));
 }
 
-export const panelKey = ({ folder, value }: Added<Panel>): string => `${folder}/${value.id}`;
+export const panelKey = ({ id, value }: Added<Panel>): string => `${id}/${value.id}`;
 
 /**
  * The panel that shows, or else none. In place of one that is gone, or whose mod the app has not loaded yet, another
@@ -45,7 +45,7 @@ export const panelKey = ({ folder, value }: Added<Panel>): string => `${folder}/
  */
 export function shownPanel(panels: Added<Panel>[], { open, selected }: Layout): Added<Panel> | undefined {
   if (!open) return;
-  return panels.find((panel) => panelKey(panel) === selected) ?? panels.find(({ folder }) => folder);
+  return panels.find((panel) => panelKey(panel) === selected) ?? panels.find(({ id }) => id);
 }
 
 /** Opens the column on the panel that the person chose last, if it is still there. */
@@ -57,7 +57,7 @@ export function openPanels(panels: Added<Panel>[]): void {
 /** Shows a panel that has never been there, so that a new mod is on screen at once. */
 export function showNew(panels: Added<Panel>[]): void {
   const { known } = layout.get();
-  const mods = panels.filter(({ folder }) => folder);
+  const mods = panels.filter(({ id }) => id);
   const added = mods.map(panelKey).filter((key) => !known.includes(key));
   if (added[0]) setLayout({ open: true, selected: added[0], known: [...known, ...added] });
 }
@@ -83,6 +83,6 @@ export function hidePanels(): void {
 
 /** The key of the app's command `panel`, for a tooltip. A mod can have a command of that name in its place. */
 export function usePanelKey(): string {
-  const key = useCommands().find(({ added }) => !added.folder && added.value.name === "panel")?.key;
+  const key = useCommands().find(({ added }) => !added.id && added.value.name === "panel")?.key;
   return key ? ` (${keyLabel(key)})` : "";
 }

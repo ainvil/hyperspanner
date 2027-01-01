@@ -193,7 +193,7 @@ func TestRealRunner(t *testing.T) {
 
 	// A session and its answer.
 	l := app.lines(m.id)
-	l.until(`"t":"welcome"`, `"v":1`)
+	l.until(`"t":"welcome"`, `"v":2`)
 	l.send(`{"rec":{"t":"req","id":"1","op":"start","session":"one","folder":"~"}}`)
 	l.until(`"id":"1"`, `"ok":true`)
 	l.send(`{"rec":{"t":"req","id":"2","op":"attach","session":"one"}}`)

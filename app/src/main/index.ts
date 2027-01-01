@@ -1,7 +1,7 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
-import type { Api, AppEvent, Connection } from "../shared/api.ts";
+import type { Api, AppEvent, Connection, Mod } from "../shared/api.ts";
 import { Client } from "./client.ts";
 import type { LinkEvents } from "./link.ts";
 import { management, type Question } from "./management.ts";
@@ -78,7 +78,11 @@ function serve(client: Client | null, notConnected: Connection): void {
   const functions: { [K in Exclude<keyof Api, "onEvent">]: (...args: Parameters<Api[K]>) => unknown } = {
     signIn: () => server?.signIn(),
     endSignIn: () => server?.endSignIn(),
-    ready: () => (client ? client.windowReady() : emit({ type: "connection", connection: notConnected })),
+    ready: () => {
+      if (!client) return emit({ type: "connection", connection: notConnected });
+      client.windowReady();
+      if (server?.mods) emit({ type: "mods", mods: server.mods });
+    },
     select: (session) => client?.select(session),
     resync: (session) => need().resync(session),
     sessionOp: (op, session, folder, file) => need().sessionOp(op, session, folder, file),
@@ -120,6 +124,7 @@ else {
         name: appName(),
         version: APP_VERSION,
         openBrowser: (address: string) => shell.openExternal(address),
+        modsChanged: (mods: Mod[]) => emit({ type: "mods", mods }),
       };
       // From the time with SSH. The machine on the server can be another one, which does not have these sessions.
       notSent = setAside(join(folder, "outbox.json"));
@@ -132,13 +137,12 @@ else {
     } catch (e) {
       problem = (e as Error).message;
     }
-    const machine = () => {
-      if (!client) throw new Error("No server is set up");
-      return client;
+    const none = () => {
+      throw new Error("No server is set up");
     };
     servePage({
-      picture: async (ref) => machine().picture(ref),
-      modCode: async (mod, hash) => machine().modCode(mod, hash),
+      picture: async (ref) => (client ?? none()).picture(ref),
+      modCode: async (mod, hash) => (server ?? none()).modCode(mod, hash),
     });
     serve(client, { state: "no-server", file, problem });
     if (client?.outbox.unreadable)

@@ -413,7 +413,7 @@ func TestSessionLifecycle(t *testing.T) {
 	folder := s.folder("project")
 	a := s.connect()
 	welcome := a.find("the welcome", func(map[string]any) bool { return true })
-	if welcome["t"] != "welcome" || welcome["v"] != 1.0 || welcome["version"] != "dev" {
+	if welcome["t"] != "welcome" || welcome["v"] != 2.0 || welcome["version"] != "dev" {
 		t.Errorf("the first record is %v", welcome)
 	}
 

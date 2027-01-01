@@ -21,12 +21,18 @@ const runnerProgram = () => join(process.env.PROGRAMS ?? "", "hyperspanner-runne
 
 process.env.XDG_RUNTIME_DIR ||= `/run/user/${process.getuid?.()}`;
 
+type JoinAnswer = { machine: { id: string }; token: string };
+
 export class Machine {
   /** Not in Playwright's folder, whose path is too long for a socket. */
   readonly home = mkdtempSync(join(tmpdir(), "hs-"));
   readonly state = join(this.home, "state");
   private unit = `hyperspanner-test-${basename(this.home)}`;
   private apps: ElectronApplication[] = [];
+  /** The machine's ID on the server, after `join`. */
+  id = "";
+  /** The IDs of the mods, by their folders. */
+  private mods = new Map<string, string>();
   /** The fixture `server` sets one, and then the test signs in and joins. Otherwise `open` does all of that. */
   server: TestServer | null = null;
 
@@ -57,15 +63,33 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     return file;
   }
 
-  /** Saves files of the mod in this folder. */
+  /** Saves files of the mod in this folder of `~/mods`. */
   writeMod(folder: string, files: Record<string, string>): void {
-    const dir = join(this.home, ".config/hyperspanner/mods", folder);
+    const dir = join(this.home, "mods", folder);
     mkdirSync(dir, { recursive: true });
     for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
   }
 
-  removeMod(folder: string): void {
-    rmSync(join(this.home, ".config/hyperspanner/mods", folder), { recursive: true });
+  /** Saves the files too, and links the folder without a question to the person. */
+  async linkMod(folder: string, files: Record<string, string>): Promise<void> {
+    this.writeMod(folder, files);
+    const { server } = this;
+    if (!server) throw new Error("The machine has no server");
+    // The runner may not have connected yet.
+    await expect(async () => {
+      const place = { machine: this.id, folder: `~/mods/${folder}` };
+      const { mod } = (await server.ask(this.token(), "POST", "/api/mods", place)) as { mod: { id: string } };
+      this.mods.set(folder, mod.id);
+    }).toPass();
+  }
+
+  /** The ID of a mod that `linkMod` has linked. */
+  modId(folder: string): string {
+    return this.mods.get(folder) ?? "";
+  }
+
+  async removeMod(folder: string): Promise<void> {
+    await this.server?.ask(this.token(), "DELETE", `/api/mods/${this.modId(folder)}`);
   }
 
   private get appArgs(): string[] {
@@ -166,10 +190,12 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
   }
 
   /** Adds the machine on the server, and has its runner join. */
-  async join(): Promise<void> {
+  async join(name = "devbox"): Promise<void> {
     if (!this.server) throw new Error("The machine has no server");
-    const added = await this.server.ask(this.token(), "POST", "/api/machines", { name: "devbox" });
-    await this.joinWith((added as { token: string }).token);
+    const body = { name };
+    const added = (await this.server.ask(this.token(), "POST", "/api/machines", body)) as JoinAnswer;
+    this.id = added.machine.id;
+    await this.joinWith(added.token);
   }
 
   /** Joins the machine that this token is for. An installer would do so too, but it would replace the user's own runner. */
