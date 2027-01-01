@@ -31,7 +31,10 @@ export type Connection =
   | { state: "connecting"; error: string | null } // `error`: why the last try failed
   | { state: "connected" }
   | { state: "no-machine"; file: string; problem: string } // the settings file that has to name it, and what is wrong
-  | { state: "wrong-version"; runner: number; app: number; install: string }; // `install`: the command that updates both
+  /** `signingIn`: the app waits for the browser. `problem`: why the last sign-in ended or did not work. */
+  | { state: "signed-out"; server: string; signingIn: boolean; problem: string | null }
+  /** `part` speaks another version of its protocol than the app. `install`: the command that updates the app and the runner. */
+  | { state: "wrong-version"; part: "runner" | "server"; version: number; app: number; install: string };
 
 /**
  * A message that has no good answer yet. The app sends a `waiting` one by itself.
@@ -68,6 +71,9 @@ export type AppEvent =
 
 /** All that the window can do: `window.hyperspanner`. */
 export type Api = {
+  /** Opens the server's login page in the browser. How it goes comes as the `connection`. */
+  signIn(): Promise<void>;
+  endSignIn(): Promise<void>;
   /** Asks for the current state, which comes as events. The window calls it once it listens. */
   ready(): Promise<void>;
   onEvent(listener: (event: AppEvent) => void): void;

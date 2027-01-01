@@ -1,5 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { LineFramer, MAX_RECORD_BYTES } from "../../../host/src/framing.ts";
+import type { Connection } from "../shared/api.ts";
 import type { Command } from "./settings.ts";
 
 /** The connection to the runner, as the client sees it. */
@@ -12,12 +13,27 @@ export interface Link {
 
 export type LinkEvents = {
   record(rec: unknown): void;
-  /** The connection has ended, or did not come about. */
-  down(error: string): void;
+  /** The connection has ended, or did not come about. While it is `connecting`, the link tries again by itself. */
+  down(connection: Exclude<Connection, { state: "connected" }>): void;
 };
 
 /** The waits before the next tries. The last one repeats. */
-const RETRY_MS = [500, 1000, 2000, 5000];
+export const RETRY_MS = [500, 1000, 2000, 5000];
+
+/** Splits what comes from the runner into its records. */
+export function recordFramer(record: (rec: unknown) => void): LineFramer {
+  const framer = new LineFramer(MAX_RECORD_BYTES + 1024); // the runner wraps a host's record
+  framer.onLine = (line) => {
+    let rec: unknown;
+    try {
+      rec = JSON.parse(line);
+    } catch {
+      return; // what a start file of the remote shell printed
+    }
+    record(rec);
+  };
+  return framer;
+}
 
 /** The runner's records over the input and output of a program, such as ssh. */
 export class ProcessLink implements Link {
@@ -41,7 +57,7 @@ export class ProcessLink implements Link {
       if (this.child !== child) return; // stopped, or this is the second event of the same end
       this.child = null;
       child.kill();
-      this.events.down(stderr.trim().slice(-500) || why);
+      this.events.down({ state: "connecting", error: stderr.trim().slice(-500) || why });
       this.retry = setTimeout(() => this.start(), RETRY_MS[Math.min(this.failures++, RETRY_MS.length - 1)]);
     };
     child.once("error", (e) => ended(e.message));
@@ -50,18 +66,11 @@ export class ProcessLink implements Link {
     child.stderr.on("data", (d) => {
       stderr = (stderr + d).slice(-4000);
     });
-    const framer = new LineFramer(MAX_RECORD_BYTES + 1024); // the runner wraps a host's record
-    framer.onLine = (line) => {
+    const framer = recordFramer((rec) => {
       if (this.child !== child) return;
-      let rec: unknown;
-      try {
-        rec = JSON.parse(line);
-      } catch {
-        return; // what a start file of the remote shell printed
-      }
       this.failures = 0;
       this.events.record(rec);
-    };
+    });
     child.stdout.on("data", (d) => framer.push(d));
   }
 

@@ -16,6 +16,8 @@ const api = {
   onEvent: (listener) => {
     ipcRenderer.on("event", (_event, event) => listener(event));
   },
+  signIn: call("signIn"),
+  endSignIn: call("endSignIn"),
   ready: call("ready"),
   select: call("select"),
   resync: call("resync"),

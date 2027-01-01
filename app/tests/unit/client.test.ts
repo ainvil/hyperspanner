@@ -6,6 +6,7 @@ import { PIECE_BYTES } from "../../../host/src/imagelimits.ts";
 import { PROTOCOL_VERSION } from "../../../host/src/version.ts";
 import { Client } from "../../src/main/client.ts";
 import type { LinkEvents } from "../../src/main/link.ts";
+import { setAside } from "../../src/main/outbox.ts";
 import type { AppEvent, Message } from "../../src/shared/api.ts";
 import { random } from "./random.ts";
 
@@ -57,7 +58,7 @@ class Machine {
     this.greeted.clear();
     this.reading.clear();
     this.pieces.clear();
-    this.events?.down("cut");
+    this.events?.down({ state: "connecting", error: "cut" });
   }
 
   list(): void {
@@ -286,7 +287,7 @@ test("a runner of another version gets nothing", async () => {
   await settle();
   expect(events).toContainEqual({
     type: "connection",
-    connection: { state: "wrong-version", runner: 2, app: 1, install: "the install command" },
+    connection: { state: "wrong-version", part: "runner", version: 2, app: 1, install: "the install command" },
   });
   expect(machine.got.one).toEqual([]);
 });
@@ -306,6 +307,16 @@ test("an outbox that cannot be read is put aside", () => {
   writeFileSync(join(dir, "outbox.json"), "{");
   const { client } = setUp();
   expect(readFileSync(client.outbox.unreadable ?? "", "utf8")).toBe("{");
+});
+
+test("an outbox that the app does not use any more is moved aside if it has messages", () => {
+  const file = join(dir, "outbox.json");
+  expect(setAside(file)).toBeNull();
+  writeFileSync(file, "[]");
+  expect(setAside(file)).toBeNull();
+  writeFileSync(file, '[{"id": "a"}]');
+  expect(readFileSync(setAside(file) ?? "", "utf8")).toBe('[{"id": "a"}]');
+  expect(existsSync(file)).toBe(false);
 });
 
 test("a message that the host would drop for its size is refused at once", () => {

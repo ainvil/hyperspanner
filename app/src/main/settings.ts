@@ -27,13 +27,20 @@ export function sshCommand(machine: string): Command {
   return { file: "ssh", args, install: installCommand(machine) };
 }
 
+/** For an app that does not know a name of the machine for ssh. */
+export const INSTALL_APP = installCommand("<machine>");
+
+/** How the app reaches the runner: through the server at this address, or with a command. */
+export type Settings = { server: string } | { command: Command };
+
 /**
- * Throws a text for the person if the settings file does not name a machine.
- * HYPERSPANNER_CONNECT, a shell command, replaces all of it.
+ * Throws a text for the person if the settings file names neither a server nor a machine.
+ * HYPERSPANNER_SERVER, the address of a server, or HYPERSPANNER_CONNECT, a shell command, replaces all of it.
  */
-export function connectCommand(settingsFile: string, env: NodeJS.ProcessEnv = process.env): Command {
+export function readSettings(settingsFile: string, env: NodeJS.ProcessEnv = process.env): Settings {
+  if (env.HYPERSPANNER_SERVER) return { server: serverAddress(env.HYPERSPANNER_SERVER) };
   const shell = env.HYPERSPANNER_CONNECT;
-  if (shell) return { file: "/bin/sh", args: ["-c", `exec ${shell}`], install: installCommand("<machine>") };
+  if (shell) return { command: { file: "/bin/sh", args: ["-c", `exec ${shell}`], install: INSTALL_APP } };
   let text: string;
   try {
     text = readFileSync(settingsFile, "utf8");
@@ -41,13 +48,26 @@ export function connectCommand(settingsFile: string, env: NodeJS.ProcessEnv = pr
     if ((e as NodeJS.ErrnoException).code === "ENOENT") throw new Error("The settings file does not exist yet.");
     throw e;
   }
-  let settings: { machine?: unknown } | null;
+  let settings: { server?: unknown; machine?: unknown } | null;
   try {
     settings = JSON.parse(text);
   } catch (e) {
     throw new Error(`The settings file is not valid JSON: ${(e as Error).message}`);
   }
-  const machine = settings?.machine;
-  if (typeof machine !== "string" || !machine) throw new Error('The settings file has no "machine".');
-  return sshCommand(machine);
+  const { server, machine } = settings ?? {};
+  if (server !== undefined && machine !== undefined)
+    throw new Error('The settings file has a "server" and a "machine". Remove one of them.');
+  if (server !== undefined) return { server: serverAddress(server) };
+  if (typeof machine !== "string" || !machine) throw new Error('The settings file has no "server" and no "machine".');
+  return { command: sshCommand(machine) };
+}
+
+/** Takes only an address to which the token can go, as `ParseAddress` in internal/wire/wire.go does for the runner. */
+function serverAddress(value: unknown): string {
+  const url = typeof value === "string" ? URL.parse(value) : null;
+  const loopback = url && /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(url.hostname);
+  if (!url || !(url.protocol === "https:" || (url.protocol === "http:" && loopback)))
+    throw new Error("The server's address has to start with https://, or be an http:// one of this computer.");
+  if (url.href !== `${url.origin}/`) throw new Error("The server's address cannot have more than a host and a port.");
+  return url.origin;
 }

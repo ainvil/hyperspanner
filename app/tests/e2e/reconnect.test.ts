@@ -1,20 +1,7 @@
 import { expect } from "@playwright/test";
 import { test } from "./machine.ts";
+import { DONE, run } from "./run.ts";
 import { expectTimeline, send, sessionId, startSession, status, timeline } from "./window.ts";
-
-const words = (name: string, n: number) => Array.from({ length: n }, (_, i) => `${name}${i}`).join(" ");
-const FIRST = words("first", 40);
-const SECOND = words("second", 60);
-
-/** A run with two texts and a tool call between them. `every`: the ms before each of about 200 pieces. */
-const run = (every: number) => ({
-  default: [
-    { assistant: { text: FIRST, chunk: 4, every, tools: [{ name: "bash", args: { command: "make" } }] } },
-    { tool: { name: "bash", output: "built" } },
-    { assistant: { text: SECOND, chunk: 4, every } },
-  ],
-});
-const DONE = ["user: Build it", `assistant: ${FIRST}`, "tool: $ makebuilt", `assistant: ${SECOND}`];
 
 test("the app closes during a run and opens again: the timeline is complete", async ({ machine }) => {
   const m = machine(run(60));

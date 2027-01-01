@@ -1,17 +1,19 @@
 // The machine that the app connects to: a real runner as a systemd user service, with the real chat host and the fake
 // pi of the host's tests. Each test has one with a home folder of its own, and never sees the user's sessions.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { test as base, type ElectronApplication, _electron as electron, type Page } from "@playwright/test";
+import { test as base, type ElectronApplication, _electron as electron, expect, type Page } from "@playwright/test";
 import { piSession, text } from "../../../host/tests/pi-session.ts";
+import { TestServer } from "./server.ts";
 
 const APP = join(import.meta.dirname, "../..");
 const HOST = join(APP, "../host");
-const runnerProgram = () => process.env.RUNNER ?? "";
+const runnerProgram = () => join(process.env.PROGRAMS ?? "", "hyperspanner-runner");
 
 process.env.XDG_RUNTIME_DIR ||= `/run/user/${process.getuid?.()}`;
 
@@ -21,6 +23,8 @@ export class Machine {
   readonly state = join(this.home, "state");
   private unit = `hyperspanner-test-${basename(this.home)}`;
   private apps: ElectronApplication[] = [];
+  /** If the test sets one, the app reaches the machine through it, and not with the command in network.ts. */
+  server: TestServer | null = null;
 
   /** `scenario`: what the fake pi does (host/tests/fake-pi/README.md). */
   constructor(scenario: object) {
@@ -64,27 +68,67 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
   async open(): Promise<Page> {
     const connect = [process.execPath, join(import.meta.dirname, "network.ts"), this.home, runnerProgram()];
     const app = await electron.launch({
-      args: [APP, "--no-sandbox", "--disable-gpu", `--user-data-dir=${join(this.home, "app")}`],
+      args: [
+        "-r",
+        join(import.meta.dirname, "stand-ins.cjs"),
+        APP,
+        "--no-sandbox",
+        "--disable-gpu",
+        `--user-data-dir=${join(this.home, "app")}`,
+      ],
       env: {
         ...(process.env as Record<string, string>),
         HOME: this.home,
-        HYPERSPANNER_CONNECT: `${connect.join(" ")} connect --state-dir ${this.state}`,
+        ...(this.server
+          ? { HYPERSPANNER_SERVER: this.server.address }
+          : { HYPERSPANNER_CONNECT: `${connect.join(" ")} connect --state-dir ${this.state}` }),
       },
     });
     this.apps.push(app);
     return app.firstWindow();
   }
 
-  /** Has the app write down the addresses that it would open in the browser. Returns what reads them. */
-  async catchLinks(): Promise<() => Promise<string[]>> {
-    const app = this.apps.at(-1);
-    if (!app) throw new Error("The app is not open");
-    await app.evaluate(({ shell }) => {
-      const opened: string[] = [];
-      Object.assign(globalThis, { opened });
-      shell.openExternal = async (url) => void opened.push(url);
-    });
-    return () => app.evaluate(() => (globalThis as unknown as { opened: string[] }).opened);
+  /** The addresses that the app would have opened in the browser. */
+  links(): string[] {
+    return this.noted("links.jsonl");
+  }
+
+  /** The error boxes that the app would have shown. */
+  dialogs(): { title: string; text: string }[] {
+    return this.noted("dialogs.jsonl");
+  }
+
+  /** What stand-ins.cjs has written to this file. */
+  private noted<T>(name: string): T[] {
+    const file = join(this.home, name);
+    if (!existsSync(file)) return [];
+    const lines = readFileSync(file, "utf8").trim().split("\n");
+    return lines.map((line) => JSON.parse(line));
+  }
+
+  /** Signs the app in, from its button to the last page in the browser. */
+  async signIn(page: Page): Promise<void> {
+    const before = this.links().length;
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByText("Go on in your browser")).toBeVisible();
+    await expect.poll(() => this.links()).toHaveLength(before + 1);
+    expect(await this.server?.signIn(this.links()[before] ?? "")).toContain("You are signed in");
+  }
+
+  /** What the app has saved after the sign-in. */
+  token(): string {
+    return JSON.parse(readFileSync(join(this.home, "app", "token.json"), "utf8")).token;
+  }
+
+  /** Adds the machine on the server, and has its runner join. */
+  async join(): Promise<void> {
+    if (!this.server) throw new Error("The machine has no server");
+    const added = await this.server.ask(this.token(), "POST", "/api/machines", { name: "devbox" });
+    // Not with execFileSync, since the network between the runner and the server is in this process.
+    const args = ["join", this.server.runnerAddress, "--state-dir", this.state];
+    const join = spawn(runnerProgram(), args, { stdio: ["pipe", "ignore", "inherit"] });
+    join.stdin.end((added as { token: string }).token);
+    expect(await once(join, "exit")).toEqual([0, null]);
   }
 
   async quit(): Promise<void> {
@@ -131,7 +175,8 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
 
   /** The ID of the only message in the app's outbox. */
   waitingMessage(): string {
-    return JSON.parse(readFileSync(join(this.home, "app", "outbox.json"), "utf8"))[0].id;
+    const file = join(this.home, "app", this.server ? "server" : "", "outbox.json");
+    return JSON.parse(readFileSync(file, "utf8"))[0].id;
   }
 
   /** What the session's host has on disk about itself. */
@@ -147,6 +192,7 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
 
   async end(): Promise<void> {
     for (const app of this.apps) await app.close();
+    await this.server?.end();
     // The scopes of this runner's hosts (`scope` in runner/internal/runner/host.go).
     const hash = createHash("sha256").update(this.state).digest("hex").slice(0, 8);
     execFileSync("systemctl", ["--user", "stop", this.unit, `hyperspanner-${hash}-*.scope`]);
@@ -154,8 +200,11 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
   }
 }
 
-/** A test that gets `machine`, a function that sets one up. */
-export const test = base.extend<{ machine: (scenario: object) => Machine }>({
+/** A test that gets `machine`, a function that sets one up, and `server`, which starts one for the machine. */
+export const test = base.extend<{
+  machine: (scenario: object) => Machine;
+  server: (machine: Machine) => Promise<TestServer>;
+}>({
   // biome-ignore lint/correctness/noEmptyPattern: Playwright reads the names of the fixtures from this pattern
   machine: async ({}, use) => {
     const machines: Machine[] = [];
@@ -165,5 +214,12 @@ export const test = base.extend<{ machine: (scenario: object) => Machine }>({
       return machine;
     });
     for (const machine of machines) await machine.end();
+  },
+  // biome-ignore lint/correctness/noEmptyPattern: as above
+  server: async ({}, use) => {
+    await use(async (machine) => {
+      machine.server = await TestServer.create();
+      return machine.server;
+    });
   },
 });

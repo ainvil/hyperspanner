@@ -1,10 +1,13 @@
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import type { Api, AppEvent, Connection } from "../shared/api.ts";
 import { Client } from "./client.ts";
 import { type LinkEvents, ProcessLink } from "./link.ts";
+import { setAside } from "./outbox.ts";
 import { PAGE, registerPageScheme, servePage } from "./page.ts";
-import { connectCommand } from "./settings.ts";
+import { ServerLink } from "./server.ts";
+import { INSTALL_APP, readSettings } from "./settings.ts";
 
 let window: BrowserWindow | null = null;
 
@@ -34,13 +37,26 @@ function emit(event: AppEvent): void {
   window?.webContents.send("event", event);
 }
 
+/** What the app is called on the server, which refuses long names and invisible marks. */
+function appName(): string {
+  const name = hostname().replace(/\.local$/, "");
+  return (
+    name
+      .replace(/[^\p{L}\p{N}\p{P} ]/gu, "")
+      .slice(0, 100)
+      .trim() || "Hyperspanner"
+  );
+}
+
 /** What the preload script offers the page, except for the events. */
-function serve(client: Client | null, notConnected: Connection): void {
+function serve(client: Client | null, server: ServerLink | null, notConnected: Connection): void {
   const need = () => {
     if (!client) throw new Error("No machine is set up");
     return client;
   };
   const functions: { [K in Exclude<keyof Api, "onEvent">]: (...args: Parameters<Api[K]>) => unknown } = {
+    signIn: () => server?.signIn(),
+    endSignIn: () => server?.endSignIn(),
     ready: () => (client ? client.windowReady() : emit({ type: "connection", connection: notConnected })),
     select: (session) => client?.select(session),
     resync: (session) => need().resync(session),
@@ -69,11 +85,31 @@ else {
     const folder = app.getPath("userData");
     const file = join(folder, "settings.json");
     let client: Client | null = null;
+    let server: ServerLink | null = null;
     let problem = "";
+    let notSent: string | null = null;
     try {
-      const command = connectCommand(file);
-      const link = (events: LinkEvents) => new ProcessLink(command, events);
-      client = new Client(join(folder, "outbox.json"), link, emit, command.install);
+      const settings = readSettings(file);
+      const outbox = join(folder, "outbox.json");
+      if ("server" in settings) {
+        const options = {
+          server: settings.server,
+          tokenFile: join(folder, "token.json"),
+          name: appName(),
+          openBrowser: (address: string) => shell.openExternal(address),
+        };
+        // The machine on the server can be another one, which does not have the sessions of these messages.
+        notSent = setAside(outbox);
+        const link = (events: LinkEvents) => {
+          server = new ServerLink(options, events);
+          return server;
+        };
+        // In a folder of its own, so that the pictures of the messages before stay.
+        client = new Client(join(folder, "server", "outbox.json"), link, emit, INSTALL_APP);
+      } else {
+        const { command } = settings;
+        client = new Client(outbox, (events) => new ProcessLink(command, events), emit, command.install);
+      }
     } catch (e) {
       problem = (e as Error).message;
     }
@@ -85,11 +121,16 @@ else {
       picture: async (ref) => machine().picture(ref),
       modCode: async (mod, hash) => machine().modCode(mod, hash),
     });
-    serve(client, { state: "no-machine", file, problem });
+    serve(client, server, { state: "no-machine", file, problem });
     if (client?.outbox.unreadable)
       dialog.showErrorBox(
         "Some messages may not have been sent",
         `The app could not read the messages that waited to be sent. They are in ${client.outbox.unreadable}.`,
+      );
+    if (notSent)
+      dialog.showErrorBox(
+        "Some messages may not have been sent",
+        `They waited for the connection over SSH, which the app does not use any more. They are in ${notSent}.`,
       );
     app.on("will-quit", () => client?.stop());
     openWindow();
