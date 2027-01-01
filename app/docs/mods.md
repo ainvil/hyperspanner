@@ -73,6 +73,8 @@ The panel opens once the app has built the mod, before the app's own panel “Ma
 A mod runs in the app's window.
 It cannot reach the network or read files, so it has pi do that.
 The functions `alert`, `confirm` and `prompt` of the browser do nothing, since a dialog of the system is for the app's own questions.
+A mod can write text to the clipboard with `navigator.clipboard.writeText()`, but it cannot read the clipboard, since a token can be there.
+The app also refuses all else for which a browser asks the person, such as the location or notifications.
 
 ## What a mod can add
 

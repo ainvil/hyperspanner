@@ -36,6 +36,11 @@ function openWindow(): void {
     return { action: "deny" };
   });
   window.webContents.on("will-navigate", (e) => e.preventDefault());
+  // Electron grants each permission unless told otherwise, and a mod could then read a token from the clipboard.
+  const granted = (permission: string) => permission === "clipboard-sanitized-write"; // for the copy buttons
+  const { session } = window.webContents;
+  session.setPermissionCheckHandler((_contents, permission) => granted(permission));
+  session.setPermissionRequestHandler((_contents, permission, answer) => answer(granted(permission)));
   void window.loadURL(PAGE);
 }
 
