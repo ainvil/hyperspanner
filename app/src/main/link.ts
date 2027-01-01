@@ -1,5 +1,5 @@
 import { LineFramer, MAX_RECORD_BYTES } from "../../../host/src/framing.ts";
-import type { Connection } from "../shared/api.ts";
+import type { AppUpdate, Connection } from "../shared/api.ts";
 
 /** The connection to the runner, as the client sees it. */
 export interface Link {
@@ -13,6 +13,8 @@ export type LinkEvents = {
   record(rec: unknown): void;
   /** The connection has ended, or did not come about. While it is `connecting`, the link tries again by itself. */
   down(connection: Exclude<Connection, { state: "connected" }>): void;
+  /** The server has another version of the app, which this command installs, or null if it has the same one. */
+  appUpdate(update: AppUpdate | null): void;
 };
 
 /** The waits before the next tries. The last one repeats. */

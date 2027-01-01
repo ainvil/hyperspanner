@@ -24,6 +24,11 @@ export function newJoinCommand(machine: string): Promise<JoinCommand | null> {
   return fromHere(() => window.hyperspanner.newJoinCommand(machine));
 }
 
+/** Has the runner of a machine try an update again that has failed. */
+export function updateMachine(machine: string): Promise<void> {
+  return fromHere(() => window.hyperspanner.updateMachine(machine));
+}
+
 /** Asks the person in a dialog of the system. Returns false after a no. */
 export function removeMachine(machine: string): Promise<boolean> {
   return fromHere(() => window.hyperspanner.removeMachine(machine));

@@ -12,7 +12,14 @@ export type Question = { yes: string; message: string; detail: string };
 
 type Management = Pick<
   Api,
-  "listMachines" | "addMachine" | "renameMachine" | "newJoinCommand" | "removeMachine" | "listApps" | "removeApp"
+  | "listMachines"
+  | "addMachine"
+  | "renameMachine"
+  | "newJoinCommand"
+  | "updateMachine"
+  | "removeMachine"
+  | "listApps"
+  | "removeApp"
 >;
 
 /** What `validName` in server/internal/server/signin.go takes, so that a name cannot add lines to the dialog. */
@@ -88,6 +95,10 @@ export function management(
         detail: `You added this machine on ${day(created)}. The computer that runs the command first takes its place, and the one before loses its connection.`,
       });
       return yes ? joinCommand(`${pathOf(id)}/token`) : null;
+    },
+    // Without a question, since the runner does this by itself after each update of the server.
+    updateMachine: async (id) => {
+      await need().request("POST", `${pathOf(id)}/update`);
     },
     removeMachine: async (id) => {
       const { name, created } = one(await listMachines(), id, "machine");

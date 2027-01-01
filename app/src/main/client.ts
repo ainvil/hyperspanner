@@ -5,6 +5,7 @@ import { PROTOCOL_VERSION as HOST_VERSION } from "../../../host/src/version.ts";
 import type {
   Api,
   AppEvent,
+  AppUpdate,
   Connection,
   HostRecord,
   Message,
@@ -66,6 +67,8 @@ export class Client {
   private sessions: Session[] | null = null;
   /** The same for the mods. */
   private mods: Mod[] | null = null;
+  /** The last `app-update`. */
+  private appUpdate: AppUpdate | null = null;
   private selected: string | null = null;
   private attachments = new Map<string, Attachment>();
   private attachAgain = new Map<string, NodeJS.Timeout>();
@@ -94,7 +97,14 @@ export class Client {
     this.emit = emit;
     this.server = server;
     this.outbox = new Outbox(outboxFile, () => this.emitMessages());
-    this.link = connect({ record: (rec) => this.receive(rec), down: (connection) => this.down(connection) });
+    this.link = connect({
+      record: (rec) => this.receive(rec),
+      down: (connection) => this.down(connection),
+      appUpdate: (update) => {
+        this.appUpdate = update;
+        this.emit({ type: "app-update", update });
+      },
+    });
     this.link.start();
   }
 
@@ -103,6 +113,7 @@ export class Client {
   /** A window that has just loaded knows nothing: it gets all of the state, and the snapshot of what it selects. */
   windowReady(): void {
     this.emit({ type: "connection", connection: this.connection });
+    this.emit({ type: "app-update", update: this.appUpdate });
     if (this.sessions) this.emit({ type: "sessions", sessions: this.sessions });
     if (this.mods) this.emit({ type: "mods", mods: this.mods });
     this.emitMessages();

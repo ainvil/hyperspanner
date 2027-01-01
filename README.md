@@ -57,11 +57,21 @@ The server's image holds the app, the runner and the chat host of the same commi
 1. [Update the server](server/docs/deploy/README.md).
 2. Run the command from [Install the app](#install-the-app) again.
    It restarts the app, which loses text that you have typed and not sent.
-3. Run this on each machine. Without a token, the machine stays joined as it is:
 
-   ```sh
-   curl -fsSL https://hyperspanner.example/install-runner.sh | sh
-   ```
+The app shows that command while the server has another version than the app.
+
+Each machine updates itself once it is connected to the updated server, or as soon as it is on again.
+If you go back to an older server, the machines go back with it.
+If the new runner does not reach the server within a minute, the machine goes back to the old one.
+The panel “Machines and apps” then shows the version and the error, and “Try again” starts the update once more.
+Before that, the machine does not try this version again.
+
+The first runners could not update themselves yet.
+If a machine stays at its old version, run this on it once. Without a token, the machine stays joined as it is:
+
+```sh
+curl -fsSL https://hyperspanner.example/install-runner.sh | sh
+```
 
 An update does not stop a session: its chat host goes on in the version that it started with, until you close the session and open it again.
 
@@ -105,6 +115,7 @@ nc -U ~/.local/state/hyperspanner/sockets/runner.sock
 {"rec":{"t":"req","id":"2","op":"remove","session":"demo"}}
 ```
 
+A runner from the source does not update itself to the version of its server.
 To use it in an app, add a machine in the app, and give the runner the token from the command that the app shows:
 
 ```sh

@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -21,6 +23,8 @@ type server struct {
 	conns    conns
 	runners  runners
 	calls    calls
+	// runnerSHA256 is that of the archive with the runner, or empty if there is no release.
+	runnerSHA256 string
 }
 
 // Serve runs the server until ctx ends.
@@ -31,6 +35,12 @@ func Serve(ctx context.Context, c Config) error {
 	}
 	defer store.db.Close()
 	s := &server{Config: c, store: store}
+	s.runnerSHA256, err = sha256Of(filepath.Join(c.Release, linuxArchive))
+	if errors.Is(err, fs.ErrNotExist) {
+		slog.Warn("there is no release, so runners do not update themselves", "folder", c.Release)
+	} else if err != nil {
+		return err
+	}
 	listener, err := net.Listen("tcp", c.Listen)
 	if err != nil {
 		return err
@@ -90,6 +100,7 @@ func (s *server) routes() []route {
 		{pattern: "DELETE /api/machines/{id}", app: s.removeMachine},
 		{pattern: "POST /api/machines/{id}/token", app: s.renewToken},
 		{pattern: "GET /api/machines/{id}/connect", app: s.connectMachine},
+		{pattern: "POST /api/machines/{id}/update", app: s.updateMachine},
 		{pattern: "POST /api/runner/join", open: s.joinRunner},
 		{pattern: "GET /api/runner/control", runner: s.runnerControl},
 		{pattern: "GET /api/runner/connect/{id}", runner: s.connectRunner},
@@ -192,6 +203,7 @@ var (
 	refusedToken          = &refusal{http.StatusForbidden, "bad_token", "This token does not work. It works once, and for ten minutes. Get a new one in the app."}
 	refusedNoMachine      = &refusal{http.StatusNotFound, "no_machine", "There is no such machine."}
 	refusedNotConnected   = &refusal{http.StatusServiceUnavailable, "not_connected", "The machine is not connected to the server."}
+	refusedUpdating       = &refusal{http.StatusServiceUnavailable, "updating", "The machine is updating its runner."}
 	refusedNoAnswer       = &refusal{http.StatusGatewayTimeout, "no_answer", "The machine did not answer."}
 	refusedSameKey        = &refusal{http.StatusConflict, "same_key", "Another runner with the same key is connected."}
 	refusedNoCall         = &refusal{http.StatusNotFound, "no_call", "No app waits for this connection."}

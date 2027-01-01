@@ -10,7 +10,15 @@ const server = {
   server: "https://hyperspanner.example",
   request: async (method: string, path: string) => {
     requests.push(`${method} ${path}`);
-    const machine = { id: "m1", name: "devbox", created, connected: true, sameKey: false, unusedToken: false };
+    const machine = {
+      id: "m1",
+      name: "devbox",
+      created,
+      connected: true,
+      sameKey: false,
+      unusedToken: false,
+      update: null,
+    };
     if (method === "POST") return { machine, token: "secret" };
     return path === "/api/machines" ? { machines: [machine] } : { apps: [], self: "" };
   },

@@ -37,9 +37,16 @@ type Machine struct {
 	Created time.Time `json:"created"`
 	// UnusedToken: a runner can still join with the machine's last token.
 	UnusedToken bool `json:"unusedToken"`
-	// The database does not know these two. SameKey: the server has just refused a second runner with the machine's key.
-	Connected bool `json:"connected"`
-	SameKey   bool `json:"sameKey"`
+	// The database does not know these three. SameKey: the server has just refused a second runner with the machine's key.
+	Connected bool    `json:"connected"`
+	SameKey   bool    `json:"sameKey"`
+	Update    *Update `json:"update"` // nil if the runner has the server's version, or does not update itself
+}
+
+// Update is how a runner stands that updates itself to the server's version.
+type Update struct {
+	Version string `json:"version"`
+	Error   string `json:"error,omitempty"` // why the update failed, or empty while it runs
 }
 
 // signin is an app that waits for its token.

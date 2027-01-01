@@ -1,4 +1,6 @@
+import { once } from "node:events";
 import { expect, type Locator, type Page } from "@playwright/test";
+import { WebSocket } from "ws";
 import { signedIn, test } from "./machine.ts";
 import type { TestServer } from "./server.ts";
 import { expectTimeline, screenshot, send, startSession } from "./window.ts";
@@ -116,6 +118,70 @@ test("an app that the person removes is signed out at once, and cannot connect a
   await apps.getByRole("button", { name: "Remove…" }).click();
   await expect(page.getByRole("alert")).toHaveText(removed, AT_ONCE);
   expect(m.questions().at(-1)?.message).toBe("Remove the app that you are using?");
+});
+
+test("the app shows that a runner updates itself, and why it could not", async ({ machine, server }) => {
+  const m = machine(ECHO);
+  const s = await server(m);
+  const page = await signedIn(m);
+  await openPanel(page);
+  const row = rows(page, "Machines");
+  await expect(row.getByText("Connected", { exact: true })).toBeVisible();
+
+  // A runner that the test plays takes the real one's place, which does not update itself from the source.
+  m.stopRunner();
+  const connect = async () => {
+    const runner = new WebSocket(`${s.address.replace("http", "ws")}/api/runner/control`, {
+      headers: { Authorization: `Bearer ${m.key()}` },
+    });
+    const records: string[] = [];
+    runner.on("message", (data) => records.push(String(data)));
+    await once(runner, "open");
+    runner.send(JSON.stringify({ t: "hello", v: 1, version: "old" }));
+    return { runner, records };
+  };
+  const version = "0123456789ab";
+  const first = await connect();
+  first.runner.send(JSON.stringify({ t: "update", version }));
+  await expect(row).toContainText(`Updating to version ${version}`);
+  first.runner.close();
+  await expect(page.getByText("The machine is updating its runner. Its sessions go on.")).toBeVisible();
+  await expect(page.getByText("No connection to the machine")).toHaveCount(0);
+  await expect(row).toContainText(`Updating to version ${version}`);
+  await screenshot(page, "runner-updates");
+
+  const { runner, records } = await connect();
+  const error = "the new runner did not reach the server within a minute: the address answers with 404 Not Found";
+  runner.send(JSON.stringify({ t: "update", version, error }));
+  await expect(row).toContainText(`could not update itself to version ${version}`);
+  await expect(row).toContainText(error);
+  await screenshot(page, "runner-update-failed");
+  await row.getByRole("button", { name: "Try again" }).click();
+  await expect.poll(() => records.at(-1)).toContain('"t":"update"');
+  expect(m.questions()).toEqual([]);
+  runner.close();
+});
+
+test("the app shows the command for its update while the server has another version", async ({ machine }) => {
+  const m = machine(ECHO);
+  const page = await m.open();
+  const text = page.getByText("Your server has another version of the app.");
+  await expect(page.getByText("Start a session to chat with pi in a folder.")).toBeVisible();
+  await expect(text).toHaveCount(0);
+  m.server?.toApp.replace([/("version":")test/, "$1next"]);
+  m.network.breakOff();
+  m.network.restore();
+  await expect(text).toBeVisible();
+  await expect(page.locator(".app-update .code pre")).toHaveText(`curl -fsSL '${m.server?.address}/install.sh' | sh`);
+  await screenshot(page, "app-update");
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await expect(text).toHaveCount(0);
+
+  // The next update of the server shows it again.
+  m.server?.toApp.replace([/("version":")test/, "$1more"]);
+  m.network.breakOff();
+  m.network.restore();
+  await expect(text).toBeVisible();
 });
 
 /** A mod that asks for each change, and shows what came of it. */
