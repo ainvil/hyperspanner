@@ -45,6 +45,10 @@ type session struct {
 	Created   time.Time `json:"created"`
 	File      string    `json:"file,omitempty"`      // the agent's file, if the session began as a saved one
 	StartedBy *ref      `json:"startedBy,omitempty"` // the session that started it, or nil if the person did
+
+	Dir       string            `json:"dir,omitempty"`       // holds the worktrees and what their setup makes, or empty before the first one
+	Worktrees []worktree        `json:"worktrees,omitempty"` // oldest first
+	Variables map[string]string `json:"variables,omitempty"` // what the script setup has set for the session's commands
 }
 
 // entry is a session as the apps see it.
@@ -65,7 +69,12 @@ type entry struct {
 type Runner struct {
 	Config
 
+	scriptTimeout time.Duration // ends a script of the person's
+
 	locks sync.Map // a *sync.Mutex per session ID: one operation at a time
+	repos sync.Map // a chan struct{} per main checkout: one session at a time changes the repo
+
+	changing sync.Mutex // held while a session's file is read and written again
 
 	starting sync.Mutex // held while the sessions that others started are counted and one is added
 
@@ -84,8 +93,9 @@ type Runner struct {
 
 	mu       sync.Mutex // guards what follows
 	sessions map[string]session
-	leaving  map[string]string         // stateClosed or stateRemoved, for each session that is being closed or removed
-	removed  map[string]removedSession // the sessions that were removed a moment ago
+	leaving  map[string]string            // stateClosed or stateRemoved, for each session that is being closed or removed
+	removed  map[string]removedSession    // the sessions that were removed a moment ago
+	creating map[string]*worktreeCreation // the create_worktree that runs, for each session with one
 	clients  map[*client]bool
 	list     []byte // the record `sessions`
 	version  int    // counts the changes of list
@@ -100,7 +110,7 @@ func socketPath(stateDir string) string {
 // Serve runs the runner of a state folder.
 // It returns only if it fails.
 func Serve(c Config) error {
-	r := &Runner{Config: c, sessions: map[string]session{}, leaving: map[string]string{}, removed: map[string]removedSession{}, outboxes: map[string]*outbox{}, hearing: map[string]bool{}, clients: map[*client]bool{}}
+	r := &Runner{Config: c, scriptTimeout: 10 * time.Minute, sessions: map[string]session{}, creating: map[string]*worktreeCreation{}, leaving: map[string]string{}, removed: map[string]removedSession{}, outboxes: map[string]*outbox{}, hearing: map[string]bool{}, clients: map[*client]bool{}}
 	sockets := filepath.Dir(socketPath(c.StateDir))
 	if err := os.MkdirAll(sockets, 0o700); err != nil {
 		return err
@@ -254,6 +264,19 @@ func (r *Runner) put(s session) error {
 	return nil
 }
 
+// change changes what the runner keeps about a session.
+// The function must replace a list or a map, and not change it: others can read the old one.
+func (r *Runner) change(id string, f func(*session)) error {
+	r.changing.Lock()
+	defer r.changing.Unlock()
+	s, ok := r.get(id)
+	if !ok {
+		return errNoSession
+	}
+	f(&s)
+	return r.put(s)
+}
+
 // forget deletes all that the state folder has of a session whose host has ended.
 // The sessions that wait for its messages still get their reports.
 // The runner's own file goes last: until then, a remove can be repeated.
@@ -261,7 +284,7 @@ func (r *Runner) forget(id string) error {
 	if err := r.keepForReports(id); err != nil {
 		return err
 	}
-	if err := r.removeHostFiles(id); err != nil {
+	if err := r.removeSessionFiles(id); err != nil {
 		return err
 	}
 	r.messages.Delete(id)
@@ -356,13 +379,12 @@ func (r *Runner) open(id string) error {
 	if !ok {
 		return errNoSession
 	}
-	before := s
-	s.Open = true
-	if err := r.put(s); err != nil {
+	wasOpen := s.Open
+	if err := r.change(id, func(s *session) { s.Open = true }); err != nil {
 		return err
 	}
 	if err := r.ensureHost(s); err != nil {
-		return errors.Join(err, r.put(before))
+		return errors.Join(err, r.change(id, func(s *session) { s.Open = wasOpen }))
 	}
 	return nil
 }
@@ -376,20 +398,21 @@ func (r *Runner) ensureHost(s session) error {
 
 func (r *Runner) close(id string) error {
 	defer r.lock(id)()
-	s, ok := r.get(id)
-	if !ok {
+	if _, ok := r.get(id); !ok {
 		return errNoSession
 	}
 	defer r.markLeaving(id, stateClosed)()
 	if err := r.stopHost(id); err != nil {
 		return err
 	}
-	s.Open = false
-	return r.put(s)
+	if err := r.stopWorktreeCreation(id); err != nil {
+		return err
+	}
+	return r.change(id, func(s *session) { s.Open = false })
 }
 
 // remove takes the session off the list.
-// Pi's own session file stays.
+// Pi's own session file stays, and so do the session's worktrees, which can hold work.
 func (r *Runner) remove(id string) error {
 	defer r.lock(id)()
 	if _, ok := r.get(id); !ok {
@@ -397,6 +420,9 @@ func (r *Runner) remove(id string) error {
 	}
 	defer r.markLeaving(id, stateRemoved)()
 	if err := r.stopHost(id); err != nil {
+		return err
+	}
+	if err := r.stopWorktreeCreation(id); err != nil {
 		return err
 	}
 	return r.forget(id)

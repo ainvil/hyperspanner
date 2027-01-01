@@ -66,6 +66,10 @@ type request struct {
 	Server  string          `json:"server"`
 	Token   string          `json:"token"`
 
+	Repo   string `json:"repo"`
+	Branch string `json:"branch"`
+	Base   string `json:"base"`
+
 	By        *ref   `json:"by"` // the session that asks, or nil if the person does
 	Message   string `json:"message"`
 	Text      string `json:"text"`
@@ -191,7 +195,7 @@ func (c *client) answer(q request, data any, err error) {
 		if _, ok := errors.AsType[unsure](err); ok {
 			res["unsure"] = true
 		}
-	} else if slices.Contains([]string{"start", "open", "close", "remove", "send_message", "stop_run"}, q.Op) {
+	} else if slices.Contains([]string{"start", "open", "close", "remove", "create_worktree", "send_message", "stop_run"}, q.Op) {
 		log.Printf("%s %q%s", q.Op, q.Session, c.by())
 	}
 	// As with a host, the client has an operation's effects before its answer.
@@ -259,6 +263,8 @@ func (c *client) do(q request) (any, error) {
 		}
 		machine, err := c.r.join(q.Server, q.Token)
 		return map[string]any{"machine": machine}, err
+	case "create_worktree":
+		return c.r.createWorktree(q)
 	case "send_message":
 		return c.r.sendMessage(q)
 	case "await_message":

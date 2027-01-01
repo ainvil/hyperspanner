@@ -90,6 +90,7 @@ Behaviour that mirrors Pi 1.5:
   "rejectPrompts": "regex",                 // a matching prompt fails (success: false), as Pi's do
   "rejectDelayMs": 0,                       // wait ms (scaled) before replying with the rejection error
   "clearWithPrompt": true,                  // the answer to clear_queue comes in one packet with the next prompt's
+  "lagMs": 0,                               // a busy Pi: it reads each packet of the host after a random time of up to this long (not scaled), in order
   "startDelayMs": 0,                        // wait ms (scaled) before a prompt's reply and its run, as when an extension's handler is slow
   "expandPrompts": {"regex": "replacement"}, // the prompt as Pi expands it (a skill, a template): the echo and the turn get this text
   "abort": [Step, ...],                     // extra steps emitted after an aborted run's steps stop

@@ -77,6 +77,7 @@ The `error` of a failed one is a text for the person.
 | `open`                 | Starts the host of a session that has none running, on the same pi session                                        |
 | `close`                | Stops the host and all that it started. The session stays in the list                                             |
 | `remove`               | Does the same, then takes the session off the list and deletes its files in the state folder. Pi's own file stays |
+| `create_worktree`      | Makes a Git worktree for the session and sets it up, see [Worktrees](#worktrees)                                  |
 | `attach`               | Connects this program to the session's host. It fails if the host does not run                                    |
 | `detach`               | Ends that connection                                                                                              |
 | `send_message`         | Sends a message of one session to another, see [Messages between sessions](#messages-between-sessions)            |
@@ -111,6 +112,7 @@ The `error` of a failed one is a text for the person.
   Send `refresh: true` when the person opens the list.
 - **Order:** the runner works on several requests at once, but on one at a time for each session.
   Wait for the answer before you send what depends on it.
+  Only `create_worktree` does not hold up the other operations of its session.
 - **Joining:** `join` takes the address of the `server` and the machine's `token`, which works once.
   The runner exchanges the token for a key, and leaves the server that it had joined before.
   The `data` is `{"machine":"<its name on the server>"}`.
@@ -118,6 +120,47 @@ The `error` of a failed one is a text for the person.
 - **After `attach`:** the program sends the host's `hello` as its first record to the session.
   The host then sends its `welcome` and `snapshot`.
   A second `attach` replaces the first connection.
+
+## Worktrees
+
+An agent can get a Git worktree of its own, so that two sessions can change the same repo at the same time:
+
+```jsonc
+{
+  "t": "req",
+  "id": "r1",
+  "op": "create_worktree",
+  "session": "<id>",
+  "repo": "~/projects/x", // a full path or one that starts with `~/`, of a folder in the repo or in one of its worktrees
+  "branch": "fix-y",
+  "base": "origin/release" // a commit, a tag or a branch; optional
+}
+```
+
+The runner makes the worktree and runs the person's script [`setup`](scripts.md).
+The `data` is then `{"path":"<the worktree>"}`.
+
+- **Branch:** if the repo has a local branch of this name, the runner checks it out, and ignores the `base`.
+  Git refuses this if another worktree has the branch.
+  Otherwise, the runner fetches from the remote `origin`, or from the only remote.
+  If the remote has the branch, the worktree gets it from there, and it tracks the remote's.
+  If not, the runner makes a new branch, which does not track another one.
+  It starts at the `base`, or else at the remote's default branch.
+  In a repo without a remote, it starts at the commit of the main checkout.
+- **Place:** the worktree is `.sessions/<session>/worktrees/<repo>/`, beside the main checkout of the session's first repo.
+  If that is taken, as by another branch of the same repo, the name ends in `-2`, `-3` and so on.
+  The folder `.sessions/<session>/scratch/` is for other files of the session.
+- **Ignored files:** the file `.worktreeinclude` in the main checkout names files that Git ignores, such as `.env`, in the syntax of `.gitignore`.
+  The runner copies them from the main checkout before it runs `setup`.
+- **Repeats:** a request with the same repo and branch does not make a second worktree.
+  If `setup` has not succeeded there, it runs again in the same worktree.
+- **Errors:** if `setup` fails, the `error` has the end of its output, and the worktree stays.
+- **Time:** the work with Git can take five minutes, and `setup` ten.
+  The requests of one session wait for each other.
+  So do those of several sessions for the same repo, until Git is done.
+- **End of the session:** `close` and `remove` end a `create_worktree` that runs, and its script.
+  The worktrees stay, also after `remove`, since they can hold work.
+  To delete one after that, use `git worktree remove` in the main checkout.
 
 ## Messages between sessions
 
@@ -258,6 +301,26 @@ A server with the name `hyperspanner` in the person's `mcp.json` takes its place
 ## Files in the state folder
 
 The runner writes `sessions/<id>.json` with the session's ID, its folder, whether it is open, the saved session that it began with, and the session that started it.
+If the session has worktrees, the file also has the folder `dir` that holds them, the `worktrees`, and in `variables` what `setup` has set for the session's commands:
+
+```jsonc
+{
+  "dir": "/home/me/projects/.sessions/<id>",
+  "worktrees": [
+    // oldest first
+    {
+      "checkout": "/home/me/projects/x", // the repo's main checkout
+      "branch": "fix-y", // the one in the request
+      "path": "/home/me/projects/.sessions/<id>/worktrees/x",
+      "made": true, // false while Git makes it
+      "setUp": true // `setup` has succeeded, or there is none
+    }
+  ],
+  "variables": { "R_LIBS": "/home/me/projects/.sessions/<id>/library" }
+}
+```
+
+The output of the last `setup` is in `logs/<id>.setup.out`, and the variables that it writes are in `setup/<id>.env` while it runs.
 The chat host writes the [files of its own](../../host/docs/protocol.md#files-in-the-state-folder), which the runner reads twice a second while a program is connected.
 The file `reports.json` has the messages that each session waits for, and the report that is on its way to it.
 For a message on another machine, it also has what that machine has said so far.

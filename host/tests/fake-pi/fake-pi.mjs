@@ -84,7 +84,13 @@ function quit() {
   process.exit(0);
 }
 function startReading() {
-  process.stdin.on("data", (chunk) => {
+  // lagMs: a busy Pi, which reads what the host wrote only after a random time, in order.
+  let last = Promise.resolve();
+  const later = (read) => {
+    if (!scenario.lagMs) return read();
+    last = last.then(() => new Promise((r) => setTimeout(r, Math.random() * scenario.lagMs))).then(read);
+  };
+  const onChunk = (chunk) => {
     stdinBuf = Buffer.concat([stdinBuf, chunk]);
     let i;
     while ((i = stdinBuf.indexOf(10)) >= 0) {
@@ -106,9 +112,10 @@ function startReading() {
         respond(rec.id, rec.type, undefined, String(e?.message ?? e));
       }
     }
-  });
+  };
+  process.stdin.on("data", (chunk) => later(() => onChunk(chunk)));
   // Pi waits for its extensions' session_shutdown handlers before it exits (exitDelayMs).
-  process.stdin.on("end", () => setTimeout(quit, scenario.exitDelayMs ?? 0));
+  process.stdin.on("end", () => later(() => setTimeout(quit, scenario.exitDelayMs ?? 0)));
 }
 
 // Like Pi, stay alive until stdin closes, even while nothing is scheduled.
