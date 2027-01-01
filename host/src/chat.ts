@@ -10,7 +10,7 @@ import type { Attachments, Uploaded } from "./attachments.ts";
 import { loadImages, readPiece } from "./clipboard.ts";
 import type { Command } from "./commands.ts";
 import { BUILTINS, mergeCommands, parseBuiltin } from "./commands.ts";
-import type { ForComposer, Returned } from "./editortext.ts";
+import type { ForComposer } from "./editortext.ts";
 import { EditorTexts } from "./editortext.ts";
 import { FileIndex } from "./files.ts";
 import type { GitState } from "./git.ts";
@@ -30,7 +30,7 @@ import type {
 import { AgentError } from "./providers/types.ts";
 import type { LockInfo } from "./registry.ts";
 import { releaseLock, takeLock } from "./registry.ts";
-import { parseHcEnvelope } from "./sender.ts";
+import { hcEnvelope, parseHcEnvelope, type Sender, sessionRef } from "./sender.ts";
 import type { SessionList } from "./sessions.ts";
 import { SessionCatalog } from "./sessions.ts";
 import type { SkillLead, SkillRef } from "./skill.ts";
@@ -51,6 +51,8 @@ const SEND_REPLY_WAIT_MS = 1500;
 const STARTUP_DIALOG_HINT_MS = 10_000;
 const STARTUP_TIMEOUT_MS = 45_000;
 const COMMAND_HINT_MS = 10_000;
+/** After this many runs in a row without a message of the person, the chat takes no more messages of other sessions. */
+const MAX_RUNS_WITHOUT_PERSON = 100;
 // The chat shows this many of the last lines that an exited Pi printed. They have to reach back to Node's
 // message, which Node prints above its stack (19 lines above the end at most, with Node 24).
 const LAST_LINES = 25;
@@ -160,26 +162,37 @@ export type ChatOptions = {
   onVersion?: (v: string | null) => void;
   /** The person sent a message. The host may hold it, and send it to the agent later. */
   onOwnMessage?: () => void;
+  /** How many runs there were in a row without a message of the person, by the chat's last host. */
+  runsWithoutPerson?: number;
+  onRunsWithoutPerson?: (n: number) => void;
   onShutdown?: () => void;
 };
 
 /**
+ * Where a message came from. It stays with the message until the agent echoes it, also if the message waits, moves to
+ * the other lane or goes back. `own`: it is the person's. `view`: the chat view that sent it, which gets the text back.
+ * `message`: the ID that its client gave it.
+ */
+type Origin = Sender & { own?: boolean; view?: string; message?: string };
+const originOf = ({ own, from, fromSession, view, message }: Origin): Origin => ({
+  ...(own ? { own } : {}),
+  ...(from ? { from } : {}),
+  ...(fromSession ? { fromSession } : {}),
+  view,
+  message,
+});
+/**
  * A message the host sent that its echo hasn't confirmed yet. `item`: its user
  * item, shown at send time (a queued one shows in the queue until delivered).
  * `text` and `images` (paths) are what was sent, for taking a queued one back.
- * `view`: the chat view that sent it, which gets the text back.
  */
-type Sent = {
-  source: UserSource;
-  from?: string;
-  view?: string;
-  message?: string;
-  item?: string;
-  text: string;
-  images: string[];
-};
+type Sent = Origin & { source: UserSource; item?: string; text: string; images: string[] };
 /** A follow-up the host holds until the run settles. */
-type Held = { id: string; text: string; images: string[]; from?: string; view?: string; message?: string };
+type Held = Origin & { id: string; text: string; images: string[] };
+/** A message that the agent didn't take. `view`: null if it is no view's. */
+type Unsent = Sender & { text: string; images?: string[]; view?: string | null; message?: string };
+type SendArgs = Origin & { text?: string; images?: string[]; mode?: string; source?: UserSource };
+type SendOptions = { onRejected?: (unheard: boolean) => void };
 const NO_QUEUE: EventOf<"queue_changed"> = {
   type: "queue_changed",
   steering: [],
@@ -187,8 +200,6 @@ const NO_QUEUE: EventOf<"queue_changed"> = {
   steeringIds: [],
   followUpIds: [],
 };
-/** Unconfirmed messages kept: one whose echo never comes (aborted before its turn started) is dropped after this many newer ones. */
-const MAX_UNCONFIRMED = 100;
 
 /** The requests that a chat view sends by itself: they don't show that the person is at that view. */
 const AUTOMATIC = new Set(["ack_editor_text"]);
@@ -236,6 +247,7 @@ export class Chat {
   private autonomousNotice: string | null = null;
   private autonomousCause: string | null = null;
   private activity = 0;
+  private runsWithoutPerson: number;
   /** By the host's message id (the adapter puts it on the echo as `clientId`). */
   private unconfirmed = new Map<string, Sent>();
   /** The agent's last queue (`queue_changed`). */
@@ -271,6 +283,7 @@ export class Chat {
   constructor(opts: ChatOptions) {
     this.opts = opts;
     this.adapter = opts.adapter;
+    this.runsWithoutPerson = opts.runsWithoutPerson ?? 0;
     this.timeline = this.newTimeline();
     this.files = new FileIndex(opts.cwd);
     this.catalog = new SessionCatalog(opts.adapter.sessions, opts.cwd, () => this.state.sessionFile);
@@ -314,6 +327,8 @@ export class Chat {
 
   /** The agent's own commands, from the last `commands()`. */
   private agentCommands: unknown = [];
+  /** Resolves once the last `commands()` has answered. */
+  private commandsRead: Promise<void> = Promise.resolve();
 
   /** The slash menu: the built-ins, then the agent's commands. */
   private menu(): Command[] {
@@ -697,7 +712,9 @@ export class Chat {
     const msg = tail ? `${why}:\n${tail}` : why;
     this.opts.log(msg);
     this.set({ phase: wasStarting || ev.spawnError ? "error" : "exited", error: msg, historyPending: false });
-    this.dropQueue();
+    const left = this.dropSent();
+    this.opts.messages.endRun("failed");
+    for (const m of left.values()) this.opts.messages.end(m.message, "lost");
     // The notice gives only the reason: Pi's lines can be many, and a new chat shows its notices in a block
     // that doesn't scroll. The banner shows them from `error`, and the log keeps them.
     this.notice("error", `${why}\nSend a message or use /reload to restart Pi on this session.`);
@@ -714,8 +731,13 @@ export class Chat {
     this.clearDialogs(false);
     this.clearExtensionUi();
     this.timeline.closeOpen("aborted");
-    this.dropQueue();
-    await this.adapter.dispose();
+    const left = this.dropSent();
+    this.opts.messages.endRun("stopped");
+    const taken = await this.adapter.dispose();
+    for (const [id, { message }] of left) {
+      if (taken.includes(id)) this.opts.messages.take(message);
+      this.opts.messages.end(message, taken.includes(id) ? "stopped" : "lost");
+    }
     if (gen !== this.generation) return false;
     this.releaseLock();
     return true;
@@ -761,6 +783,9 @@ export class Chat {
       case "run_cause":
         this.setCause(ev.text);
         return;
+      case "messages_dropped":
+        for (const id of ev.ids) this.opts.messages.end(this.forgetSent(id)?.message, "lost");
+        return;
       case "turn_end":
         this.refreshStats();
         return;
@@ -770,6 +795,7 @@ export class Chat {
         return;
       case "user_message":
         if (ev.source) {
+          if (ev.clientId) this.takeSent(ev.clientId);
           this.timeline.apply({ ...ev, ...this.withSkills(ev.text, ev.skills) });
           this.schedule();
         } else this.onUserEcho(ev);
@@ -848,7 +874,8 @@ export class Chat {
         return;
     }
     if (this.timeline.apply(ev)) {
-      if (ev.type === "assistant_end" && ev.stopReason === "error") this.lastRunError = ev.error ?? "error";
+      // An error that the run got over, as by a compaction, isn't how the run ended.
+      if (ev.type === "assistant_end") this.lastRunError = ev.stopReason === "error" ? (ev.error ?? "error") : null;
       if (ev.type === "tool_ended") {
         const path = writtenPath(
           this.timeline.items.findLast((it) => it.kind === "tool" && it.toolCallId === ev.callId),
@@ -871,9 +898,14 @@ export class Chat {
   /** The lanes: the agent's queue, then the follow-ups the host holds, with each one's id, sender and whether it can be taken back. */
   private publishQueue(): void {
     const ev = this.agentQueue;
-    // A queued text in a sender's envelope (one the agent queued itself) shows without it, its sender in `…From`.
-    const steeringEnv = ev.steering.map((x) => parseHcEnvelope(x));
-    const followUpEnv = [...ev.followUp, ...this.held.map((h) => h.text)].map((x) => parseHcEnvelope(x));
+    // A queued text in a sender's envelope shows without it, its sender in `…From`.
+    const shown = (x: string, m?: Origin & { text: string }) =>
+      m?.fromSession ? { text: m.text, from: m.from } : parseHcEnvelope(x);
+    const steeringEnv = ev.steering.map((x, i) => shown(x, this.unconfirmed.get(ev.steeringIds[i] ?? "")));
+    const followUpEnv = [
+      ...ev.followUp.map((x, i) => shown(x, this.unconfirmed.get(ev.followUpIds[i] ?? ""))),
+      ...this.held.map((h) => shown(h.text, h)),
+    ];
     const steering = steeringEnv.map((e) => e.text);
     const followUp = followUpEnv.map((e) => e.text);
     if (!steering.length && !followUp.length) {
@@ -916,31 +948,67 @@ export class Chat {
    */
   private dropQueue(): void {
     const q = this.agentQueue;
-    this.returnToComposer(this.forgetQueue(q, [...q.steering, ...q.followUp]));
+    const ids = [...q.steeringIds, ...q.followUpIds];
+    const gone = [...q.steering, ...q.followUp].map((text, i) => ({ text, id: ids[i] ?? null }));
+    this.returnToComposer(this.forgetQueue(q, gone));
     this.returnHeld();
     this.publishQueue();
   }
 
+  /** The agent is gone: drops its queue, and returns all of its messages that it hasn't echoed. */
+  private dropSent(): Map<string, Sent> {
+    const sent = new Map(this.unconfirmed);
+    this.dropQueue();
+    this.unconfirmed.clear();
+    return sent;
+  }
+
   /**
-   * The agent's queue `q` is gone, and `texts` were in it. None of its messages will be echoed, so
-   * the host forgets them; a held follow-up it sent as a prompt stays, since its echo may still come.
+   * The agent's queue `q` is gone, and `gone` were in it, each with the host's id if the adapter knows it. None of them
+   * will be echoed, so the host forgets them. One that the agent took before is still echoed, and so is a held
+   * follow-up that the host sent as a prompt.
    * The texts go back as they were sent, with their images, and without a sender's envelope, as the queue's lane showed them.
    */
-  private forgetQueue(q: EventOf<"queue_changed">, texts: string[]): Returned[] {
+  private forgetQueue(q: EventOf<"queue_changed">, gone: { text: string; id: string | null }[]): Unsent[] {
     const ids = [...q.steeringIds, ...q.followUpIds];
-    const queued = [...q.steering, ...q.followUp].map((text, i) => ({
-      text,
-      sent: this.unconfirmed.get(ids[i] ?? ""),
-    }));
-    for (const id of ids) if (id) this.unconfirmed.delete(id);
-    this.agentQueue = NO_QUEUE;
+    const queued = [...q.steering, ...q.followUp].map((text, i) => ({ text, id: ids[i] ?? null }));
+    // A message that the agent queued right after it gave these back has changed the queue already.
+    if (this.agentQueue === q) this.agentQueue = NO_QUEUE;
     // The agent may have taken messages from the front of its queue since it reported `q`: so match from the end.
-    const back = [...texts].reverse().map((text) => {
+    const back = [...gone].reverse().map(({ text, id }) => {
       const i = queued.findLastIndex((m) => m.text === text);
-      const sent = i < 0 ? undefined : queued.splice(i, 1)[0]!.sent;
-      return { text: parseHcEnvelope(sent?.text ?? text).text, images: sent?.images, view: sent?.view ?? null };
+      const inQueue = i < 0 ? null : queued.splice(i, 1)[0]!.id;
+      const sent = this.forgetSent(id ?? inQueue);
+      return sent ? { ...sent, text: parseHcEnvelope(sent.text).text } : parseHcEnvelope(text);
     });
     return back.reverse();
+  }
+
+  /** Forgets a message that the agent won't echo any more. The caller ends it. */
+  private forgetSent(id: string | null): Sent | undefined {
+    const sent = this.unconfirmed.get(id ?? "");
+    if (sent) this.unconfirmed.delete(id!);
+    return sent;
+  }
+
+  /** The agent has taken this message into its run, which it may have started for it. */
+  private takeSent(id: string): Sent | undefined {
+    const sent = this.unconfirmed.get(id);
+    if (!sent) return undefined;
+    this.unconfirmed.delete(id);
+    if (sent.own) this.countRuns(0);
+    if (!sent.message) return sent;
+    this.opts.messages.take(sent.message);
+    // A question that was answered before the message came is no news to its sender.
+    for (const d of this.dialogs)
+      if (this.dialogRun.get(d.id) === this.runSeq) this.opts.messages.ask(sent.message, d.title);
+    return sent;
+  }
+
+  private countRuns(n: number): void {
+    if (n === this.runsWithoutPerson) return;
+    this.runsWithoutPerson = n;
+    this.opts.onRunsWithoutPerson?.(n);
   }
 
   /** The held follow-ups go back to the composer, unsent: the run was stopped or failed, or the agent went away. */
@@ -950,14 +1018,21 @@ export class Chat {
     this.publishQueue();
   }
 
-  private takeHeld(): Returned[] {
-    const texts = this.held.map((h) => ({ text: h.text, images: h.images, view: h.view ?? null }));
+  private takeHeld(): Held[] {
+    const held = this.held;
     this.held = [];
-    return texts;
+    for (const h of held) this.opts.messages.end(h.message, "lost");
+    return held;
   }
 
-  /** Unsent messages go back to the composer that they came from (`forComposer`), after any not yet acknowledged. */
-  private returnToComposer(texts: Returned[]): void {
+  /**
+   * Unsent messages go back to the composer that they came from (`forComposer`), after any not yet acknowledged. Those of
+   * other sessions don't: there they would look like the person's own text.
+   */
+  private returnToComposer(messages: Unsent[]): void {
+    const texts = messages
+      .filter((m) => !m.fromSession)
+      .map(({ text, images, view }) => ({ text, images, view: view ?? null }));
     if (texts.length) this.changeEditorTexts((t) => t.add(texts));
   }
 
@@ -972,18 +1047,10 @@ export class Chat {
     const giveBack = () => {
       if (returned) return;
       returned = true;
-      this.returnToComposer([{ text: h.text, images: h.images, view: h.view ?? null }]);
+      this.returnToComposer([h]);
     };
     this.send(
-      {
-        text: h.text,
-        images: h.images,
-        mode: "auto",
-        source: "queued",
-        from: h.from,
-        view: h.view,
-        message: h.message,
-      },
+      { ...originOf(h), text: h.text, images: h.images, mode: "auto", source: "queued" },
       { onRejected: giveBack },
     )
       .catch((e) => {
@@ -1047,6 +1114,7 @@ export class Chat {
   private adoptRun(): void {
     if (this.runActive) return;
     this.runActive = true;
+    this.countRuns(this.runsWithoutPerson + 1);
     this.adapter.watchRun();
   }
 
@@ -1056,6 +1124,8 @@ export class Chat {
     this.runAborted = false;
     this.runSeq++;
     this.lastRunError = null;
+    // Counted at once, so that a run which the host's end cuts off counts too. The echo of a message of the person sets it back.
+    this.countRuns(this.runsWithoutPerson + 1);
     this.clearCommandHint();
     if (this.expectRun > 0) {
       this.expectRun--;
@@ -1092,8 +1162,7 @@ export class Chat {
 
   /** The echo of a message: confirms (and enriches) the item `send` showed, adds a queued one's, or adds one from elsewhere. */
   private onUserEcho(ev: EventOf<"user_message">): void {
-    const p = ev.clientId ? this.unconfirmed.get(ev.clientId) : undefined;
-    if (p) this.unconfirmed.delete(ev.clientId!);
+    const p = ev.clientId ? this.takeSent(ev.clientId) : undefined;
     const shown = p?.item ? this.timeline.get(p.item) : undefined;
     const { text, skills } = this.withSkills(ev.text, ev.skills);
     if (shown?.kind === "user") this.timeline.confirmUser(shown, text, ev.imageBlocks ?? [], ev.ts, skills);
@@ -1129,6 +1198,7 @@ export class Chat {
     this.autonomousNotice = null;
     const stopped = aborted || this.runAborted;
     this.timeline.closeOpen(stopped ? "aborted" : "settled");
+    this.opts.messages.endRun(stopped ? "stopped" : this.lastRunError ? "failed" : "done");
     if (this.state.phase === "working" || this.state.phase === "starting") this.set({ phase: "idle" });
     this.clearCommandHint();
     this.refreshStats();
@@ -1162,7 +1232,10 @@ export class Chat {
       );
     }
     this.dialogs.push(d);
-    if (this.runActive) this.dialogRun.set(id, this.runSeq);
+    if (this.runActive) {
+      this.dialogRun.set(id, this.runSeq);
+      this.opts.messages.askRun(title);
+    }
     this.clearCommandHint();
     this.syncDialogs();
   }
@@ -1231,7 +1304,7 @@ export class Chat {
 
   private refreshCommands(): void {
     if (!this.adapter.alive) return;
-    this.adapter
+    this.commandsRead = this.adapter
       .commands()
       .then((list) => {
         this.agentCommands = list;
@@ -1265,40 +1338,32 @@ export class Chat {
    * timeline item is gone again). `unheard`: `send` has answered without an error (`pending`), so its
    * caller won't learn of it: the caller gives the text back if it is anyone's to keep.
    */
-  async send(
-    args: {
-      text?: string;
-      images?: string[];
-      mode?: string;
-      source?: UserSource;
-      from?: string;
-      view?: string;
-      message?: string;
-    },
-    opts: { onRejected?: (unheard: boolean) => void } = {},
-  ): Promise<{ disposition: string }> {
+  async send(args: SendArgs, opts: SendOptions = {}): Promise<{ disposition: string }> {
+    try {
+      const answer = await this.handOver(args, opts);
+      // A command, which starts no run with the message.
+      if (answer.disposition === "handled") this.opts.messages.end(args.message, "done");
+      return answer;
+    } catch (e) {
+      this.opts.messages.end(args.message, "lost");
+      throw e;
+    }
+  }
+
+  private async handOver(args: SendArgs, opts: SendOptions): Promise<{ disposition: string }> {
     const text = String(args.text ?? "");
     const imagePaths = Array.isArray(args.images) ? args.images.map(String) : [];
     if (!text.trim() && !imagePaths.length) throw new Error("Nothing to send");
+    const builtins = this.state.commands.filter((c) => c.source === "builtin");
+    const builtin = imagePaths.length ? null : parseBuiltin(text, builtins);
+    // Here and not only once it runs: a held follow-up's sender has its answer already.
+    if (builtin && args.fromSession) throw new Error(`Only the person can run /${builtin.name}, not another session.`);
     // A follow-up while working: the host holds it (a command too: it runs after the run) and sends it when the run settles.
     if (args.mode === "followUp" && this.busy && this.adapter.alive) {
-      this.held.push({
-        id: randomUUID(),
-        text,
-        images: imagePaths,
-        ...(args.from ? { from: args.from } : {}),
-        view: args.view,
-        message: args.message,
-      });
+      this.held.push({ id: randomUUID(), text, images: imagePaths, ...originOf(args) });
       this.publishQueue();
       return { disposition: "queued" };
     }
-    const builtin = imagePaths.length
-      ? null
-      : parseBuiltin(
-          text,
-          this.state.commands.filter((c) => c.source === "builtin"),
-        );
     if (builtin) {
       await this.runBuiltin(builtin.name, builtin.rest);
       // No run, so no settle sends the next follow-up (a compaction's end does).
@@ -1308,6 +1373,8 @@ export class Chat {
     if (this.state.phase === "exited" || (this.state.phase === "error" && !this.adapter.alive)) this.start();
     if (this.state.phase === "starting") await this.whenStarted();
     const agent = this.requireAgent();
+    // The agent expands only what stands in front of an envelope, so the host has to know its skills first.
+    if (args.fromSession && /^\s*\//.test(text)) await this.commandsRead;
     let message = text;
     let images: ImageBlock[] = imagePaths.length
       ? (await loadImages(imagePaths)).map((i) => ({ data: i.data, mimeType: i.mimeType }))
@@ -1321,16 +1388,14 @@ export class Chat {
     const source: UserSource = working ? "queued" : (args.source ?? "composer");
     // The message is on the timeline at once (the agent may echo it seconds later, when its turn starts); the echo confirms it.
     const id = randomUUID();
-    const sent: Sent = {
-      source,
-      text,
-      images: imagePaths,
-      ...(args.from ? { from: args.from } : {}),
-      view: args.view,
-      message: args.message,
-    };
+    const sent: Sent = { ...originOf(args), source, text, images: imagePaths };
     // One split: the pills shown and the skills the agent gets.
-    const lead = this.skillLead(message);
+    let lead = this.skillLead(message);
+    if (args.from && args.fromSession) {
+      const envelope = hcEnvelope(lead ? lead.rest : message, args.from, args.fromSession);
+      if (lead) lead = { ...lead, rest: envelope };
+      message = typedText(envelope, lead?.skills);
+    }
     if (!working) {
       const item = this.timeline.addUser(
         lead ? lead.rest : message,
@@ -1346,7 +1411,6 @@ export class Chat {
       this.urgent();
     }
     this.unconfirmed.set(id, sent);
-    if (this.unconfirmed.size > MAX_UNCONFIRMED) this.unconfirmed.delete(this.unconfirmed.keys().next().value!);
     const counted = !working;
     if (counted) {
       this.expectRun++;
@@ -1465,7 +1529,9 @@ export class Chat {
     const held = this.takeHeld();
     // Its ids before `clear_queue`: the agent may report the emptied queue before it answers.
     const queue = this.agentQueue;
-    this.returnToComposer([...this.forgetQueue(queue, await this.adapter.clearQueue()), ...held]);
+    const gone = this.forgetQueue(queue, await this.adapter.clearQueue());
+    for (const m of gone) this.opts.messages.end(m.message, "lost");
+    this.returnToComposer([...gone, ...held]);
     this.publishQueue();
     // Before the dialogs' cancels: a tool that waits on one then knows that the run was stopped, not its question skipped.
     if (this.busy || this.expectRun > 0) {
@@ -1479,45 +1545,41 @@ export class Chat {
   // ---------------------------------------------------------------- the queue's rows
 
   /** Takes a queued message out of its lane: a held follow-up, or one the agent lets go of. Its text and images are returned. */
-  private async takeQueued(
-    id: string,
-  ): Promise<{ lane: "steer" | "followUp"; text: string; images: string[]; from?: string; view?: string }> {
+  private async takeQueued(id: string): Promise<Origin & { text: string; images: string[] }> {
     if (!id) throw new Error("Which message? Pass `message`: its id from state.queue");
     const i = this.held.findIndex((h) => h.id === id);
     if (i >= 0) {
       const [h] = this.held.splice(i, 1);
       this.publishQueue();
-      return {
-        lane: "followUp",
-        text: h!.text,
-        images: h!.images,
-        ...(h!.from ? { from: h!.from } : {}),
-        view: h!.view,
-      };
+      return h!;
     }
     const q = this.agentQueue;
-    const lane = q.steeringIds?.includes(id) ? "steer" : q.followUpIds?.includes(id) ? "followUp" : null;
     const sent = this.unconfirmed.get(id);
-    if (!lane || !sent) throw new Error("That message is no longer queued");
+    if (!sent || ![...q.steeringIds, ...q.followUpIds].includes(id))
+      throw new Error("That message is no longer queued");
     if (!this.adapter.alive || !this.adapter.canRemoveQueued(id)) {
       throw new Error("Pi can't take back a message it already has: it gets it at its next step.");
     }
     if (!(await this.adapter.removeQueued(id))) throw new Error("Too late: Pi already took that message.");
     this.unconfirmed.delete(id);
     this.publishQueue();
-    return { lane, text: sent.text, images: sent.images, ...(sent.from ? { from: sent.from } : {}), view: sent.view };
+    return sent;
   }
 
   /** queue_remove: the row's ×. */
   async queueRemove(id: string): Promise<Record<string, never>> {
-    await this.takeQueued(id);
+    const m = await this.takeQueued(id);
+    this.opts.messages.end(m.message, "lost");
     return {};
   }
 
   /** queue_edit: the message leaves the queue and goes to the composer of `view`, which asked. Sending it again queues it again. */
   async queueEdit(id: string, view?: string): Promise<Record<string, never>> {
+    if ((this.held.find((h) => h.id === id) ?? this.unconfirmed.get(id))?.fromSession)
+      throw new Error("Another session sent this message, so you can only move or remove it.");
     const m = await this.takeQueued(id);
-    this.returnToComposer([{ text: m.text, images: m.images, view: view ?? m.view ?? null }]);
+    this.opts.messages.end(m.message, "lost");
+    this.returnToComposer([{ ...m, view: view ?? m.view }]);
     return {};
   }
 
@@ -1530,9 +1592,9 @@ export class Chat {
         : this.held.some((h) => h.id === id) || this.agentQueue.followUpIds.includes(id);
     if (inLane) return {};
     const m = await this.takeQueued(id);
-    const args = { text: m.text, images: m.images, ...(m.from ? { from: m.from } : {}), view: m.view };
+    const args = { ...originOf(m), text: m.text, images: m.images };
     // It has left its lane: rejected, it goes back to the composer, as a held follow-up does (drainHeld).
-    const onRejected = () => this.returnToComposer([{ text: m.text, images: m.images, view: m.view ?? null }]);
+    const onRejected = () => this.returnToComposer([m]);
     if (to === "steer") await this.send({ ...args, mode: "steer" }, { onRejected });
     else await this.send({ ...args, mode: "followUp" }, { onRejected }); // held while working; sent now if the run just ended
     return {};
@@ -1708,6 +1770,7 @@ export class Chat {
     switch (name) {
       case "send": {
         const from = typeof a.from === "string" ? a.from : undefined;
+        const fromSession = sessionRef(a.fromSession, from);
         const own = a.source !== "external" && !from; // the person's draft, not another sender's message
         const text = String(a.text ?? "");
         const images = Array.isArray(a.images) ? a.images.map(String) : [];
@@ -1719,15 +1782,29 @@ export class Chat {
                 if (unheard) this.returnToComposer([{ text, images, view: view ?? null }]);
               }
             : undefined;
+        // Not under the message's ID, so that its sender can send it again once the person has written.
+        if (
+          fromSession &&
+          this.runsWithoutPerson >= MAX_RUNS_WITHOUT_PERSON &&
+          !(message && this.opts.messages.has(message))
+        )
+          throw new Error(
+            `This session had ${MAX_RUNS_WITHOUT_PERSON} runs in a row without a message of the person. It takes messages of other sessions again once the person has written to it.`,
+          );
         const send = () => {
-          if (own) this.opts.onOwnMessage?.();
+          if (own) {
+            this.opts.onOwnMessage?.();
+            this.countRuns(0);
+          }
           return this.send(
             {
               text: a.text,
               images,
               mode: a.mode,
               source: own ? "composer" : "external",
+              own,
               from,
+              fromSession,
               view: own ? view : undefined,
               message,
             },

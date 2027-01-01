@@ -985,3 +985,71 @@ test("real pi: the lock extension keeps a pi outside the chat away from the chat
     await h.stop();
   }
 });
+
+test(
+  "real pi: it gets another session's message in an envelope, after the skills, and the host's file says what became of it",
+  real,
+  async () => {
+    const skill = "---\nname: diagnose\ndescription: Finds a bug\n---\nFind it.\n";
+    const h = await start("sender", { "skills/diagnose/SKILL.md": skill });
+    try {
+      const c = h.client;
+      const other = { from: 'The "big" fix', fromSession: { machine: "", session: "s-1" } };
+      const send = (text: string, message: string, more = {}) => c.req("send", { text, message, ...other, ...more });
+      const became = (id: string) =>
+        readFileSync(join(h.stateDir, "messages", `${h.chat}.jsonl`), "utf8")
+          .split("\n")
+          .filter(Boolean)
+          .map((l) => JSON.parse(l))
+          .filter((l) => l.id === id && (l.taken || l.end))
+          .map((l) => l.end ?? "taken");
+      const text = "a <b> & </hc> c";
+      await send(`/skill:diagnose ${text}`, "skill");
+      await c.waitFor(idle, 20_000);
+      const [got] = sentToModel(h);
+      assert.match(
+        got!,
+        /^<skill name="diagnose"[\s\S]*Find it\.\n<\/skill>\n\n<hc from="The &quot;big&quot; fix" session="s-1"/,
+      );
+      assert.match(got!, /not by the user/);
+      const shown = (x = c) =>
+        x.items
+          .filter((i) => i.kind === "user")
+          .map((i) => [i.text, i.from, i.fromSession?.session, i.skills?.[0]?.name]);
+      assert.deepEqual(shown(), [[text, other.from, "s-1", "diagnose"]]);
+
+      await send("/crash", "command");
+      await c.waitFor(idle, 20_000);
+      assert.match(sentToModel(h).at(-1)!, /^<hc [^>]*>\n\/crash\n<\/hc>$/, "pi's extension didn't run it");
+
+      // The person writes, since the scripted model reads no script in an envelope.
+      await c.req("send", { text: step("bash", { command: "sleep 1" }), message: "mine" });
+      await send("steered", "steered", { mode: "steer" });
+      await c.waitFor(() => became("steered").includes("done"), 20_000);
+      await c.req("send", { text: step("stall", { text: "Once upon" }), message: "stalled" });
+      await c.waitFor(() => h.items("assistant").at(-1)?.text === "Once upon", 20_000);
+      await send("queued", "queued");
+      await send("/skill:diagnose queued", "queued-skill");
+      await c.waitFor((x) => x.state.queue.steering.length === 2, 10_000);
+      assert.deepEqual(c.state.queue.steering, ["queued", "/skill:diagnose queued"]);
+      await c.req("abort");
+      await c.waitFor(idle, 20_000);
+      assert.equal(c.state.editorText, null);
+      assert.deepEqual(["skill", "command", "mine", "steered", "stalled", "queued", "queued-skill"].map(became), [
+        ["taken", "done"],
+        ["taken", "done"],
+        ["taken", "done"],
+        ["taken", "done"],
+        ["taken", "stopped"],
+        ["lost"],
+        ["lost"],
+      ]);
+      const before = shown();
+      await c.req("resume");
+      await c.waitFor((x) => idle(x) && !x.state.historyPending, 20_000);
+      assert.deepEqual(shown(), before, "the history has the senders too");
+    } finally {
+      await h.stop();
+    }
+  },
+);

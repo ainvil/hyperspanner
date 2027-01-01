@@ -152,6 +152,7 @@ type Item =
       imageSizes?: ({ w: number; h: number } | null)[];
       source: "composer" | "external" | "queued" | "extension";
       from?: string; // who sent it, if not the person
+      fromSession?: { machine: string; session: string }; // the session that sent it: see Messages of other sessions
       message?: string; // the ID that its `send` request gave; not in the history of a session
       skills?: { name: string; command: string; path?: string; body?: string }[];
     }
@@ -215,7 +216,7 @@ type ToolDetail =
   The output of every other tool is plain text.
 - **Images:** the host saves the images of tool results and user messages as files, at most 8 per item, and sends their absolute paths.
   An entry of `imageSizes` is the size in pixels of the image at the same place, or null if the host cannot read it.
-- **Senders:** `from` is the name that the `send` request gives, or that a leading `<hc from="…">` in the message gives.
+- **Senders:** `from` is the name that the `send` request gives, or that an envelope `<hc from="…">` around the message gives.
   It is "an extension" for a message that a Pi extension sends.
 - **Skills:** a message can start with several skill commands, as in `/skill:a /skill:b text`.
   The item then lists them in `skills`, and `text` is what follows them.
@@ -248,32 +249,32 @@ A client asks for the next piece, or sends it, only once it has the answer to th
 
 A request fails with an `error` text for the person.
 
-| Op                | Arguments                                                                                                                                                            | Data                                                                    | Notes                                                                                                                                                                                                                               |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `send`            | `text`, `images?` (absolute paths), `mode?` (`auto`, `steer`, `followUp`), `from?`, `source?` (`external`), `message?` (see [Repeated messages](#repeated-messages)) | `{disposition}`: `started`, `queued`, `handled`, `pending` or `unknown` | With `auto`, the message steers Pi if it works, and else starts a run. The host holds a `followUp` until the run has ended. If Pi does not answer within 1.5 s, the disposition is `pending`, and a later failure comes as a notice |
-| `abort`           |                                                                                                                                                                      | `{}`                                                                    | Stops the run. The queued messages go back to the composers, see [Text for the composer](#text-for-the-composer)                                                                                                                    |
-| `queue_remove`    | `message`                                                                                                                                                            | `{}`                                                                    | See [The queue](#the-queue)                                                                                                                                                                                                         |
-| `queue_edit`      | `message`                                                                                                                                                            | `{}`                                                                    | Takes the message out of the queue and gives it to this client, see [Text for the composer](#text-for-the-composer)                                                                                                                 |
-| `queue_move`      | `message`, `to` (`steer`, `followUp`)                                                                                                                                | `{}`                                                                    |                                                                                                                                                                                                                                     |
-| `dialog_answer`   | `dialog`, and `option`, `confirmed`, `value` or `cancelled: true`                                                                                                    | `{}`                                                                    | A select takes the `id` of an `option`, a confirm takes `confirmed`, an input or an editor takes `value`                                                                                                                            |
-| `ack_editor_text` |                                                                                                                                                                      | `{}`                                                                    | See [Text for the composer](#text-for-the-composer)                                                                                                                                                                                 |
-| `models`          |                                                                                                                                                                      | `{models: {provider, id, name, reasoning, enabled}[]}`                  | `enabled` marks a favourite                                                                                                                                                                                                         |
-| `set_favorite`    | `provider`, `modelId`, `favorite`                                                                                                                                    | as `models`                                                             | Edits `enabledModels` in Pi's settings                                                                                                                                                                                              |
-| `set_model`       | `provider`, `modelId`                                                                                                                                                | `{}`                                                                    |                                                                                                                                                                                                                                     |
-| `set_thinking`    | `level`                                                                                                                                                              | `{}`                                                                    |                                                                                                                                                                                                                                     |
-| `compact`         | `instructions?`                                                                                                                                                      | `{}`                                                                    |                                                                                                                                                                                                                                     |
-| `set_name`        | `name`                                                                                                                                                               | `{}`                                                                    |                                                                                                                                                                                                                                     |
-| `sessions`        | `scope?` (`cwd`, `all`), `query?`, `refresh?`                                                                                                                        | `{sessions, loading}`                                                   | The saved sessions, newest first. While the host still reads files, `loading` is `{done, total}`, and the client asks again                                                                                                         |
-| `files`           | `query`, `limit?`                                                                                                                                                    | `{files}`                                                               | Files of the folder, best match first, with paths relative to it                                                                                                                                                                    |
-| `find_file`       | `path`                                                                                                                                                               | `{files, partial}`                                                      | The files that a path in an answer can mean, with absolute paths. The flag `partial` says that the folder has more files than the host lists                                                                                        |
-| `attach_image`    | `path`                                                                                                                                                               | `{path, size}`                                                          | See [Attachments](#attachments)                                                                                                                                                                                                     |
-| `upload_image`    | `image`, `bytes`, `offset`, `data`                                                                                                                                   | `{received}`, and at the end also `{path, size}`                        | See [Images in pieces](#images-in-pieces)                                                                                                                                                                                           |
-| `read_image`      | `item` and `index`, or `attachment`; `offset?`                                                                                                                       | `{data, bytes, type}`                                                   | See [Images in pieces](#images-in-pieces)                                                                                                                                                                                           |
-| `detach_image`    | `path`                                                                                                                                                               | `{}`                                                                    | Removes an attachment, unless a queued message has it                                                                                                                                                                               |
-| `history`         | `before` (an item's id), `limit?` (100, at most 500)                                                                                                                 | `{items, hasOlder}`                                                     | The items just before that one, oldest first. There are fewer than `limit` if they would not fit in a record                                                                                                                        |
-| `tool_output`     | `item`                                                                                                                                                               | `{text}`                                                                | The end of a tool's output, up to 1 MiB, with colours as in `output`                                                                                                                                                                |
-| `resume`          |                                                                                                                                                                      | `{}`                                                                    | Starts Pi again on the same session. In a conflict, it checks again whether the session is free                                                                                                                                     |
-| `shutdown`        |                                                                                                                                                                      | `{}`                                                                    | Ends Pi and the host                                                                                                                                                                                                                |
+| Op                | Arguments                                                                                                                                                                                                                                            | Data                                                                    | Notes                                                                                                                                                                                                                               |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `send`            | `text`, `images?` (absolute paths), `mode?` (`auto`, `steer`, `followUp`), `from?`, `fromSession?` (see [Messages of other sessions](#messages-of-other-sessions)), `source?` (`external`), `message?` (see [Repeated messages](#repeated-messages)) | `{disposition}`: `started`, `queued`, `handled`, `pending` or `unknown` | With `auto`, the message steers Pi if it works, and else starts a run. The host holds a `followUp` until the run has ended. If Pi does not answer within 1.5 s, the disposition is `pending`, and a later failure comes as a notice |
+| `abort`           |                                                                                                                                                                                                                                                      | `{}`                                                                    | Stops the run. The queued messages go back to the composers, see [Text for the composer](#text-for-the-composer)                                                                                                                    |
+| `queue_remove`    | `message`                                                                                                                                                                                                                                            | `{}`                                                                    | See [The queue](#the-queue)                                                                                                                                                                                                         |
+| `queue_edit`      | `message`                                                                                                                                                                                                                                            | `{}`                                                                    | Takes the message out of the queue and gives it to this client, see [Text for the composer](#text-for-the-composer)                                                                                                                 |
+| `queue_move`      | `message`, `to` (`steer`, `followUp`)                                                                                                                                                                                                                | `{}`                                                                    |                                                                                                                                                                                                                                     |
+| `dialog_answer`   | `dialog`, and `option`, `confirmed`, `value` or `cancelled: true`                                                                                                                                                                                    | `{}`                                                                    | A select takes the `id` of an `option`, a confirm takes `confirmed`, an input or an editor takes `value`                                                                                                                            |
+| `ack_editor_text` |                                                                                                                                                                                                                                                      | `{}`                                                                    | See [Text for the composer](#text-for-the-composer)                                                                                                                                                                                 |
+| `models`          |                                                                                                                                                                                                                                                      | `{models: {provider, id, name, reasoning, enabled}[]}`                  | `enabled` marks a favourite                                                                                                                                                                                                         |
+| `set_favorite`    | `provider`, `modelId`, `favorite`                                                                                                                                                                                                                    | as `models`                                                             | Edits `enabledModels` in Pi's settings                                                                                                                                                                                              |
+| `set_model`       | `provider`, `modelId`                                                                                                                                                                                                                                | `{}`                                                                    |                                                                                                                                                                                                                                     |
+| `set_thinking`    | `level`                                                                                                                                                                                                                                              | `{}`                                                                    |                                                                                                                                                                                                                                     |
+| `compact`         | `instructions?`                                                                                                                                                                                                                                      | `{}`                                                                    |                                                                                                                                                                                                                                     |
+| `set_name`        | `name`                                                                                                                                                                                                                                               | `{}`                                                                    |                                                                                                                                                                                                                                     |
+| `sessions`        | `scope?` (`cwd`, `all`), `query?`, `refresh?`                                                                                                                                                                                                        | `{sessions, loading}`                                                   | The saved sessions, newest first. While the host still reads files, `loading` is `{done, total}`, and the client asks again                                                                                                         |
+| `files`           | `query`, `limit?`                                                                                                                                                                                                                                    | `{files}`                                                               | Files of the folder, best match first, with paths relative to it                                                                                                                                                                    |
+| `find_file`       | `path`                                                                                                                                                                                                                                               | `{files, partial}`                                                      | The files that a path in an answer can mean, with absolute paths. The flag `partial` says that the folder has more files than the host lists                                                                                        |
+| `attach_image`    | `path`                                                                                                                                                                                                                                               | `{path, size}`                                                          | See [Attachments](#attachments)                                                                                                                                                                                                     |
+| `upload_image`    | `image`, `bytes`, `offset`, `data`                                                                                                                                                                                                                   | `{received}`, and at the end also `{path, size}`                        | See [Images in pieces](#images-in-pieces)                                                                                                                                                                                           |
+| `read_image`      | `item` and `index`, or `attachment`; `offset?`                                                                                                                                                                                                       | `{data, bytes, type}`                                                   | See [Images in pieces](#images-in-pieces)                                                                                                                                                                                           |
+| `detach_image`    | `path`                                                                                                                                                                                                                                               | `{}`                                                                    | Removes an attachment, unless a queued message has it                                                                                                                                                                               |
+| `history`         | `before` (an item's id), `limit?` (100, at most 500)                                                                                                                                                                                                 | `{items, hasOlder}`                                                     | The items just before that one, oldest first. There are fewer than `limit` if they would not fit in a record                                                                                                                        |
+| `tool_output`     | `item`                                                                                                                                                                                                                                               | `{text}`                                                                | The end of a tool's output, up to 1 MiB, with colours as in `output`                                                                                                                                                                |
+| `resume`          |                                                                                                                                                                                                                                                      | `{}`                                                                    | Starts Pi again on the same session. In a conflict, it checks again whether the session is free                                                                                                                                     |
+| `shutdown`        |                                                                                                                                                                                                                                                      | `{}`                                                                    | Ends Pi and the host                                                                                                                                                                                                                |
 
 If Pi is starting again, `send` and the ops that need Pi wait for it.
 
@@ -289,6 +290,73 @@ So it gives each message an ID of its own, such as a UUID, in the field `message
   A message that Pi did not take stays with the client: it does not come back as [text for the composer](#text-for-the-composer).
 - If Pi or an earlier host of the chat ended before it had an answer, the `disposition` is `unknown`: Pi may have the message or not.
   To send it again after all, the client gives it a new ID.
+
+### What became of a message
+
+The file `<state folder>/messages/<chat>.jsonl` says what became of each message that has an ID.
+Only the host writes it, and it only appends lines.
+Each line is a JSON object with the message's `id` and one more field:
+
+```jsonc
+{"id":"m1","open":true}                       // before Pi gets the message
+{"id":"m1","data":{"disposition":"started"}}  // the answer to `send`, or "error" with its text
+{"id":"m1","taken":true}                      // Pi has taken the message into a run
+{"id":"m1","question":"Delete the folder?"}   // the run asks the person something: the dialog's title
+{"id":"m1","end":"done"}                      // or "failed", "stopped" or "lost"
+```
+
+- **The order of the lines** is that of the events, so the answer can come after `taken` and even after `end`.
+  Lines can be empty or cut off: a reader skips those.
+- **Each message with an `open` line gets one `end`.**
+  A message is `lost` if Pi never took it, such as when the run was stopped first or Pi refused the message.
+  Otherwise, `end` says how the run ended: `failed` is an error of the model or the end of Pi, and `stopped` is a stop, a `resume` or the end of the chat.
+  A command, such as `/name`, starts no run, and is `done` without having been `taken`.
+- **A message that steers Pi** belongs to the run that takes it.
+  It gets the questions that are still open then and those that come later, but not those that the person had answered before.
+- **If a host was killed,** the chat's next host ends the messages that are still open when it starts: as `failed` if Pi had taken them, and else as `lost`.
+  Such a `lost` can be wrong if Pi took the message in the moment before the kill.
+- **Hosts from before this section** wrote only the ID and the answer.
+  Their messages have no `open` line, and get no `end`.
+
+### Messages of other sessions
+
+If an agent in another session sends a message, the `send` request has the sender's name in `from`, and its session in `fromSession`:
+
+```jsonc
+{
+  "t": "req",
+  "id": "r1",
+  "op": "send",
+  "text": "…",
+  "message": "…",
+  "from": "Fix the parser",
+  "fromSession": { "machine": "", "session": "s-…" }
+}
+```
+
+The `machine` is the ID of the sender's machine.
+It is empty if that is the machine that the host runs on.
+The host refuses a `fromSession` without a name or a session.
+
+- **What Pi gets:** the text in an envelope, which the history of the session keeps too.
+  The host takes the message out of it again for the timeline, the queue and the list of sessions.
+
+  ```
+  <hc from="Fix the parser" machine="…" session="s-…" note="Sent by another agent session, not by the user.">
+  The text, in which only a closing tag of the envelope is escaped.
+  </hc>
+  ```
+
+  An envelope without `session` is one of the command `hc send`, in which nothing is escaped.
+- **Commands:** skill commands at the start of the text stay in front of the envelope, so Pi runs them.
+  The host refuses its [built-in commands](#built-in-slash-commands).
+  Every other command is only text to Pi.
+- **The text box:** such a message never goes back to a composer.
+  If Pi does not take it, it is `lost`, and `queue_edit` refuses it.
+- **Limit:** after 100 runs in a row without a message of the person, the host refuses these messages until the person writes.
+  The registry has the count as `runsWithoutPerson`.
+  The host does not write down the ID of a message that it refuses for this, so the sender can send it again later with the same ID.
+  Messages that wait in the queue already still run.
 
 ### Text for the composer
 
@@ -390,13 +458,16 @@ Clients find a host through `<state folder>/chats/<chat>.json`, which only the h
   "title": "…", // for a list of chats; null until the host knows it
   "phase": "idle", // as in ChatState
   "asks": false, // whether a dialog of an extension is open
-  "lastMessageAt": 1766400000000
-} // the person's last `send` to this host, or 0
+  "lastMessageAt": 1766400000000, // the person's last `send` to this host, or 0
+  "runsWithoutPerson": 3 // the runs in a row without a message of the person
+}
 ```
 
 - The host writes the file anew and renames it, so a reader never sees half of it.
 - Once the host has ended, `pid` and `socket` are null.
   After a crash they are not, so only a `welcome` proves that the host runs.
+- A host without `runsWithoutPerson` is older than [Messages of other sessions](#messages-of-other-sessions).
+  It ignores `fromSession`, and gives Pi the bare text.
 - If the last host ended while `phase` was `working` or `compacting`, the next one says in a notice that the run was interrupted.
 
 ### Other files of a chat
@@ -405,7 +476,7 @@ Whoever takes a chat away for good deletes these with the registry and the claim
 
 - `attachments/<chat>/`, the [images of the composer](#attachments)
 - `images/<chat>/`, the images of the timeline
-- `messages/<chat>.jsonl`, the IDs of [repeated messages](#repeated-messages)
+- `messages/<chat>.jsonl`, the IDs of messages and [what became of them](#what-became-of-a-message)
 - `logs/<chat>.log`, the host's log
 - `sockets/<chat>.<pid>.sock`, which only a host that was killed leaves behind
 

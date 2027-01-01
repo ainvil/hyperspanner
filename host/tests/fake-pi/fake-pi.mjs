@@ -728,6 +728,9 @@ function runScenario() {
       // An extension's `sendUserMessage`: a run with this message. Unless `noWait` is set, the run ends before the next step.
       const run = startRun({ text: String(step.prompt) });
       if (!step.noWait) await run;
+    } else if (step.queue !== undefined) {
+      // An extension's `sendUserMessage(text, { deliverAs: "steer" })` in a run.
+      enqueue("steer", String(step.queue));
     } else if (step.failNext) {
       S.failNext.add(String(step.failNext));
     } else if (step.newSession) {
@@ -872,14 +875,7 @@ function runScenario() {
     for (const w of ctx.onSettled ?? []) w();
     // Not awaited: an extension's work that its agent_settled handler doesn't wait for.
     if (!ctx.aborted && scenario.settled) void runSteps(scenario.settled, makeCtx("extension"));
-    // `abort` continues queued messages when they remain.
-    if (ctx.aborted && (S.steering.length || S.followUp.length)) {
-      const q = [...S.steering, ...S.followUp];
-      S.steering = [];
-      S.followUp = [];
-      emitQueue();
-      startRun({ text: q.map((x) => x.text).join("\n") });
-    }
+    // As in Pi 1.10, messages that are still queued after an abort wait for the next run.
   }
 
   // Aborts the run, if there is one, and calls `then` once it has settled. Pi also ends the run before it
@@ -1135,7 +1131,9 @@ function runScenario() {
     const h = handlers[rec.type];
     if (!h) return respond(rec.id, rec.type, undefined, `Unknown command: ${rec.type}`);
     if (S.failNext.delete(rec.type)) return respond(rec.id, rec.type, undefined, `Failed: ${rec.type}`);
+    if (rec.type === "clear_queue" && scenario.clearWithPrompt) process.stdout.cork();
     h(rec);
+    if (rec.type === "prompt" && scenario.clearWithPrompt) process.stdout.uncork();
   };
 
   // Startup: Pi runs session_start handlers before it reads stdin.

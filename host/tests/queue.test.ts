@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
 import type { Host } from "./harness.ts";
-import { idle, phases, sleep, startHost } from "./harness.ts";
+import { idle, phases, running, sleep, startHost } from "./harness.ts";
 
 const SCENARIO = {
   prompts: [
@@ -44,7 +44,6 @@ const SCENARIO = {
   ],
 };
 
-const running = (x: any) => x.items.some((i: any) => i.kind === "tool" && i.status === "running");
 const answered = (re: RegExp) => (x: any) =>
   idle(x) && x.items.some((i: any) => i.kind === "assistant" && re.test(i.text) && !i.streaming);
 const users = (c: any) => c.items.filter((i: any) => i.kind === "user").map((i: any) => `${i.source}:${i.text}`);
