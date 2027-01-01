@@ -2,40 +2,35 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"sync"
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
+
+	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
 // ProtocolVersion is the `v` of the server's welcome (server/docs/protocol.md).
 const ProtocolVersion = 1
 
-const (
-	pingEvery   = 5 * time.Second
-	pongTimeout = 15 * time.Second
-	checkEvery  = 30 * time.Second
-	// closeTimeout is how long the other end has to answer the end of its connection.
-	closeTimeout = 500 * time.Millisecond
-)
+const checkEvery = 30 * time.Second
 
 // The reasons for which the server itself ends a connection.
 var (
-	closeRemoved = websocket.CloseError{Code: 4001, Reason: "removed"}
-	closeStop    = websocket.CloseError{Code: websocket.StatusServiceRestart, Reason: "the server is stopping"}
+	closeRemoved  = websocket.CloseError{Code: wire.CloseRefused, Reason: "removed"}
+	closeReplaced = websocket.CloseError{Code: wire.CloseRefused, Reason: refusedUnknownKey.Code}
+	closeStop     = websocket.CloseError{Code: websocket.StatusServiceRestart, Reason: "the server is stopping"}
 )
 
-// conns holds the open connections, so that removing an app can end them.
+// conns holds the open connections, so that removing an app or a machine can end them.
 type conns struct {
 	mu      sync.Mutex
 	stopped bool
-	open    map[string]map[*context.CancelCauseFunc]struct{} // by the app's ID
+	open    map[string]map[*context.CancelCauseFunc]struct{} // by the ID of the app or machine
 	running sync.WaitGroup
 }
 
@@ -66,7 +61,7 @@ func (c *conns) add(id string, cancel context.CancelCauseFunc) (release func(), 
 	}, true
 }
 
-// end ends all connections of an app.
+// end ends all connections of an app or a machine.
 func (c *conns) end(id string, why error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -88,70 +83,105 @@ func (c *conns) shut() {
 	c.running.Wait()
 }
 
-// control is the control connection of an app.
-func (s *server) control(w http.ResponseWriter, r *http.Request, app App) {
+// link is one WebSocket of an app or a runner, from before the server accepts it.
+type link struct {
+	ctx     context.Context // ends with the link, and its cause says why
+	end     context.CancelCauseFunc
+	release func()
+	conn    *wire.Conn    // nil until accept
+	closed  chan struct{} // closed once conn has ended
+}
+
+// newLink registers a link of the app or machine with this ID, whose token or key check looks at again.
+// The caller has to close it.
+func (s *server) newLink(id string, check func() error) (*link, error) {
 	// Not from the request, whose context has no meaning for a WebSocket.
 	ctx, end := context.WithCancelCause(context.Background())
-	defer end(nil)
-	release, ok := s.conns.add(app.ID, end)
+	release, ok := s.conns.add(id, end)
 	if !ok {
-		fail(w, refusedStop)
-		return
+		end(nil)
+		return nil, refusedStop
 	}
-	defer release()
-	// A removal between the first check and add did not find this connection.
-	if _, err := s.authorize(r); err != nil {
+	// A removal between the first check and add did not find this link.
+	if err := check(); err != nil {
+		end(nil)
+		release()
+		return nil, err
+	}
+	go keepChecking(ctx, check, end)
+	return &link{ctx: ctx, end: end, release: release, closed: make(chan struct{})}, nil
+}
+
+// accept opens the WebSocket, or answers the request with an error.
+func (l *link) accept(w http.ResponseWriter, r *http.Request) error {
+	conn, err := wire.Accept(w, r)
+	if err != nil {
+		return err
+	}
+	l.conn = conn
+	go func() {
+		<-l.ctx.Done()
+		// Only the server's own reasons have the type that gives the other end a code.
+		conn.End(context.Cause(l.ctx))
+		close(l.closed)
+	}()
+	go func() { l.end(conn.KeepPinging(l.ctx)) }()
+	return nil
+}
+
+// close ends the link if it has not ended, and waits for it.
+func (l *link) close() {
+	l.end(nil)
+	if l.conn != nil {
+		<-l.closed
+	}
+	l.release()
+}
+
+// ignoreRecords reads until the link ends. Reading also takes in the pongs and the close.
+func (l *link) ignoreRecords() {
+	for {
+		var record json.RawMessage
+		if err := l.conn.ReadRecord(context.Background(), &record); err != nil {
+			l.end(err)
+			return
+		}
+	}
+}
+
+func (s *server) welcome() map[string]any {
+	return map[string]any{"t": "welcome", "v": ProtocolVersion, "version": s.Version}
+}
+
+// checkApp returns the check of an app's token for newLink.
+func (s *server) checkApp(r *http.Request) func() error {
+	return func() error { _, err := s.authorize(r); return err }
+}
+
+// appControl is the control connection of an app.
+func (s *server) appControl(w http.ResponseWriter, r *http.Request, app App) {
+	l, err := s.newLink(app.ID, s.checkApp(r))
+	if err != nil {
 		fail(w, err)
 		return
 	}
-	conn, err := websocket.Accept(w, r, nil)
-	if err != nil {
+	defer l.close()
+	if err := l.accept(w, r); err != nil {
 		slog.Warn("no WebSocket", "app", app.ID, "error", err)
 		return
 	}
 	slog.Info("app connected", "app", app.ID, "name", app.Name)
-
-	// Unlike ctx, this lasts until the close has gone out: a write or read whose context ends cuts the connection.
-	using, stopUsing := context.WithCancel(context.Background())
-	defer stopUsing()
-	go func() {
-		for {
-			// An app sends no records yet. Reading also takes in its pongs and its close.
-			if _, _, err := conn.Read(using); err != nil {
-				end(err)
-				return
-			}
-		}
-	}()
-	go func() {
-		writing, cancel := context.WithTimeout(using, pongTimeout)
-		defer cancel()
-		err := wsjson.Write(writing, conn, map[string]any{"t": "welcome", "v": ProtocolVersion, "version": s.Version})
-		if err == nil {
-			err = ping(using, conn)
-		}
-		end(err)
-	}()
-	go s.keepChecking(ctx, r, end)
-
-	<-ctx.Done()
-	why := context.Cause(ctx)
-	// Only the server's own reasons have this type unwrapped.
-	if own, ok := why.(websocket.CloseError); ok {
-		// Close waits for the other end longer than a removed app may stay connected,
-		// and without any limit for the rest of a message that the other end has begun.
-		time.AfterFunc(closeTimeout, func() { r.Context().Value(netConn{}).(net.Conn).Close() })
-		conn.Close(own.Code, own.Reason)
-	} else {
-		conn.CloseNow()
+	if err := l.conn.WriteRecord(s.welcome()); err != nil {
+		l.end(err)
 	}
-	slog.Info("app lost", "app", app.ID, "name", app.Name, "why", why)
+	l.ignoreRecords() // an app sends none yet
+	slog.Info("app lost", "app", app.ID, "name", app.Name, "why", context.Cause(l.ctx))
 }
 
-// keepChecking counts an open connection as use of the app's token.
-// It also ends the connection of an app whose removal this server did not see to its end,
+// keepChecking counts an open connection as use of an app's token.
+// It also ends the connection of an app or a machine whose removal this server did not see to its end,
 // as when the database's answer to the removal was lost.
-func (s *server) keepChecking(ctx context.Context, r *http.Request, end context.CancelCauseFunc) {
+func keepChecking(ctx context.Context, check func() error, end context.CancelCauseFunc) {
 	tick := time.NewTicker(checkEvery)
 	defer tick.Stop()
 	for {
@@ -160,32 +190,12 @@ func (s *server) keepChecking(ctx context.Context, r *http.Request, end context.
 			return
 		case <-tick.C:
 		}
-		_, err := s.authorize(r)
+		err := check()
 		var why *refusal
 		if errors.As(err, &why) {
-			end(websocket.CloseError{Code: closeRemoved.Code, Reason: why.Code})
+			end(websocket.CloseError{Code: wire.CloseRefused, Reason: why.Code})
 		} else if err != nil {
-			slog.Error("could not check the token of an open connection", "error", err)
-		}
-	}
-}
-
-// ping returns once the other end has not answered a ping in time, or ctx has ended.
-// Somebody has to read from conn meanwhile.
-func ping(ctx context.Context, conn *websocket.Conn) error {
-	tick := time.NewTicker(pingEvery)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-tick.C:
-		}
-		waiting, cancel := context.WithTimeout(ctx, pongTimeout)
-		err := conn.Ping(waiting)
-		cancel()
-		if err != nil {
-			return fmt.Errorf("no answer to a ping: %w", err)
+			slog.Error("could not check the token or key of an open connection", "error", err)
 		}
 	}
 }

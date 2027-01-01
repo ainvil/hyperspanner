@@ -59,6 +59,9 @@ type Runner struct {
 
 	mods *mods
 
+	joining sync.Mutex // guards leave
+	leave   func()     // ends the connections to the server, or nil if there is none
+
 	refreshing sync.Mutex // held while a list is made, so that an older one never replaces a newer one
 
 	mu       sync.Mutex // guards what follows
@@ -113,6 +116,9 @@ func Serve(c Config) error {
 	}
 	defer l.Close()
 	log.Printf("listening on %s", l.Addr())
+	if err := r.reachSaved(); err != nil {
+		log.Printf("does not connect to the server: %v", err) // the Unix socket still works, also for a new join
+	}
 	go r.watch(watchInterval, r.refresh)
 	go r.watch(modsInterval, r.refreshMods)
 	for {
@@ -120,7 +126,7 @@ func Serve(c Config) error {
 		if err != nil {
 			return err
 		}
-		go r.serveClient(conn)
+		go r.serveClient(conn, true, "")
 	}
 }
 

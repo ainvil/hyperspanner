@@ -71,7 +71,8 @@ While you change the window, use `npm run dev --workspace @hyperspanner/app`: it
 ## Run the server from the source
 
 The server will stand between the app and the runners.
-So far, it only signs in people and their apps, and neither the app nor the runner uses it yet.
+So far, it signs in people and their apps, and joins an app to the runners.
+The app does not use it yet.
 
 It needs a PostgreSQL, version 13 or newer, and a client at an OIDC login provider.
 At the provider, allow the redirect address `<public address>/login/callback`.
@@ -99,6 +100,13 @@ Limit the rate of requests to `/login` there, since anybody can make the server 
 Run one server for each database.
 
 To run it for real, use its container image: [Deploy the server](server/docs/deploy/README.md) has an example for Docker Compose and one for Kubernetes.
+
+A runner connects out to the server, so its machine does not need an open port.
+Once an app has added the machine on the server and got a token for it, run this on the machine, and give it the token on its input:
+
+```sh
+hyperspanner-runner join https://hyperspanner.example
+```
 
 The [protocol of the server](server/docs/protocol.md) has its addresses and the steps of the sign-in.
 

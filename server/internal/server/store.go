@@ -30,6 +30,14 @@ type App struct {
 	owner string
 }
 
+// Machine is one machine of a person, with at most one runner.
+type Machine struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Created   time.Time `json:"created"`
+	Connected bool      `json:"connected"` // the database does not know it
+}
+
 // signin is an app that waits for its token.
 type signin struct {
 	person    string
@@ -44,7 +52,7 @@ type signin struct {
 //go:embed schema/*.sql
 var schema embed.FS
 
-const schemaVersion = 1
+const schemaVersion = 2
 
 func openStore(ctx context.Context, url, issuer string) (*store, error) {
 	db, err := pgxpool.New(ctx, url)
@@ -92,7 +100,7 @@ func (s *store) migrate(ctx context.Context) error {
 	})
 }
 
-// newSecret makes a token or a code.
+// newSecret makes a token, a key or a code.
 func newSecret() string {
 	b := make([]byte, 32)
 	rand.Read(b)
@@ -213,4 +221,93 @@ func (s *store) removeApp(ctx context.Context, owner, id string) (App, error) {
 		err = refusedNoApp
 	}
 	return app, err
+}
+
+const machineColumns = `machines.id, machines.name, machines.created`
+
+func scanMachine(row pgx.CollectableRow) (Machine, error) {
+	var m Machine
+	err := row.Scan(&m.ID, &m.Name, &m.Created)
+	return m, err
+}
+
+// oneMachine runs a query about one of a person's machines.
+func (s *store) oneMachine(ctx context.Context, sql string, args ...any) (Machine, error) {
+	rows, _ := s.db.Query(ctx, sql, args...)
+	m, err := pgx.CollectExactlyOneRow(rows, scanMachine)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = refusedNoMachine
+	}
+	return m, err
+}
+
+func (s *store) addMachine(ctx context.Context, owner, name, token string) (Machine, error) {
+	return s.oneMachine(ctx, `
+		INSERT INTO machines (owner, name, token_hash, token_expires) VALUES ($1, $2, $3, now() + interval '10 minutes')
+		RETURNING `+machineColumns, owner, name, hash(token))
+}
+
+// renewToken gives a machine a new token in place of its last one. Its key works until a runner uses the token.
+func (s *store) renewToken(ctx context.Context, owner, id, token string) (Machine, error) {
+	return s.oneMachine(ctx, `
+		UPDATE machines SET token_hash = $3, token_expires = now() + interval '10 minutes'
+		WHERE owner = $1 AND id::text = $2 AND removed IS NULL RETURNING `+machineColumns, owner, id, hash(token))
+}
+
+func (s *store) machine(ctx context.Context, owner, id string) (Machine, error) {
+	return s.oneMachine(ctx, `
+		SELECT `+machineColumns+` FROM machines WHERE owner = $1 AND id::text = $2 AND removed IS NULL`, owner, id)
+}
+
+func (s *store) machines(ctx context.Context, owner string) ([]Machine, error) {
+	rows, _ := s.db.Query(ctx, `
+		SELECT `+machineColumns+` FROM machines WHERE owner = $1 AND removed IS NULL ORDER BY created, id`, owner)
+	return pgx.CollectRows(rows, scanMachine)
+}
+
+func (s *store) renameMachine(ctx context.Context, owner, id, name string) (Machine, error) {
+	return s.oneMachine(ctx, `
+		UPDATE machines SET name = $3
+		WHERE owner = $1 AND id::text = $2 AND removed IS NULL RETURNING `+machineColumns, owner, id, name)
+}
+
+// removeMachine also finds a machine that is removed already, as removeApp does.
+func (s *store) removeMachine(ctx context.Context, owner, id string) (Machine, error) {
+	return s.oneMachine(ctx, `
+		UPDATE machines SET removed = coalesce(removed, now()), token_hash = NULL, token_expires = NULL
+		WHERE owner = $1 AND id::text = $2 RETURNING `+machineColumns, owner, id)
+}
+
+// takeToken uses up the token, and replaces the key of its machine.
+func (s *store) takeToken(ctx context.Context, token, key string, allowed []string) (Machine, error) {
+	m, err := s.oneMachine(ctx, `
+		UPDATE machines SET key_hash = $2, token_hash = NULL, token_expires = NULL FROM people
+		WHERE token_hash = $1 AND token_expires > now() AND removed IS NULL
+			AND people.id = owner AND issuer = $3 AND sub = ANY($4)
+		RETURNING `+machineColumns, hash(token), hash(key), s.issuer, allowed)
+	if errors.Is(err, refusedNoMachine) {
+		err = refusedToken
+	}
+	return m, err
+}
+
+// useKey returns the machine whose runner has this key, or the refusal of the key.
+func (s *store) useKey(ctx context.Context, key string, allowed []string) (Machine, error) {
+	var m Machine
+	var removed, isAllowed bool
+	err := s.db.QueryRow(ctx, `
+		SELECT `+machineColumns+`, removed IS NOT NULL, coalesce(issuer = $2 AND sub = ANY($3), false)
+		FROM machines JOIN people ON people.id = owner WHERE key_hash = $1`, hash(key), s.issuer, allowed).
+		Scan(&m.ID, &m.Name, &m.Created, &removed, &isAllowed)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return Machine{}, refusedUnknownKey
+	case err != nil:
+		return Machine{}, err
+	case removed:
+		return Machine{}, refusedMachineRemoved
+	case !isAllowed:
+		return Machine{}, refusedPerson
+	}
+	return m, nil
 }

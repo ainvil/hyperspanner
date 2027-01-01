@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
+	"slices"
 	"sync"
 	"time"
 )
@@ -19,13 +21,15 @@ const ProtocolVersion = 1
 // Until then, that host holds up the client's other sessions.
 const hostWriteTimeout = 10 * time.Second
 
-// client is one connected program: an app, through the command connect.
+// client is one connected program: an app, through the command connect or the server.
 type client struct {
 	r       *Runner
+	local   bool          // it came over the Unix socket, and not through the server
+	app     string        // its name on the server, if it came through that
 	changed chan struct{} // the list of sessions or of mods has changed
 
 	writing  sync.Mutex // guards conn's output, sent and sentMods
-	conn     net.Conn
+	conn     io.ReadWriteCloser
 	sent     int // the version of the list of sessions that the client has
 	sentMods int // the same for the mods
 
@@ -55,6 +59,8 @@ type request struct {
 	Mod     string          `json:"mod"`
 	Hash    string          `json:"hash"`
 	Offset  int             `json:"offset"`
+	Server  string          `json:"server"`
+	Token   string          `json:"token"`
 
 	turn turn
 }
@@ -74,8 +80,10 @@ func record(rec any) []byte {
 	return append(b, '\n')
 }
 
-func (r *Runner) serveClient(conn net.Conn) {
-	c := &client{r: r, conn: conn, changed: make(chan struct{}, 1), hosts: map[string]*hostConn{}}
+// serveClient talks to a program until its connection ends.
+// It is local if it came over the Unix socket. Otherwise app is the name that the server gave for it.
+func (r *Runner) serveClient(conn io.ReadWriteCloser, local bool, app string) {
+	c := &client{r: r, local: local, app: app, conn: conn, changed: make(chan struct{}, 1), hosts: map[string]*hostConn{}}
 	c.send(record(map[string]any{"t": "welcome", "v": ProtocolVersion, "version": r.Version}))
 	r.mu.Lock()
 	r.clients[c] = true
@@ -148,13 +156,23 @@ func (c *client) request(q request) {
 	data, err := c.do(q)
 	res := map[string]any{"t": "res", "id": q.ID, "ok": true, "data": data}
 	if err != nil {
-		log.Printf("%s %q: %v", q.Op, q.Session, err)
+		log.Printf("%s %q%s: %v", q.Op, q.Session, c.by(), err)
 		res = map[string]any{"t": "res", "id": q.ID, "ok": false, "error": err.Error()}
+	} else if slices.Contains([]string{"start", "open", "close", "remove"}, q.Op) {
+		log.Printf("%s %q%s", q.Op, q.Session, c.by())
 	}
 	// As with a host, the client has an operation's effects before its answer.
 	c.r.refresh()
 	c.sendLists()
 	c.send(record(res))
+}
+
+// by names the app in the log.
+func (c *client) by() string {
+	if c.local {
+		return ""
+	}
+	return fmt.Sprintf(" by the app %q", c.app)
 }
 
 // do returns the answer's data.
@@ -170,6 +188,13 @@ func (c *client) do(q request) (any, error) {
 	case "mod_code":
 		code, bytes, err := c.r.mods.piece(q.Mod, q.Hash, q.Offset)
 		return map[string]any{"code": code, "bytes": bytes}, err
+	case "join":
+		// An app on one server must not lead the runner to another one.
+		if !c.local {
+			return nil, errors.New("only a program on this machine can join a server")
+		}
+		machine, err := c.r.join(q.Server, q.Token)
+		return map[string]any{"machine": machine}, err
 	}
 	return struct{}{}, c.doWithSession(q)
 }

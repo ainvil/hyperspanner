@@ -36,9 +36,10 @@ import (
 const clientSecret = "the-client-secret"
 
 var (
-	program  string // the server
-	issuer   string // of the fake login provider
-	postgres string // the URL of the PostgreSQL, without a database
+	program       string // the server
+	runnerProgram string
+	issuer        string // of the fake login provider
+	postgres      string // the URL of the PostgreSQL, without a database
 )
 
 func TestMain(m *testing.M) {
@@ -57,7 +58,10 @@ func runTests(m *testing.M) (int, error) {
 	defer os.RemoveAll(dir)
 	program = filepath.Join(dir, "hyperspanner-server")
 	fakeLogin := filepath.Join(dir, "fake-login")
-	for out, source := range map[string]string{program: "../../cmd/hyperspanner-server", fakeLogin: "../../tests/fake-login"} {
+	runnerProgram = filepath.Join(dir, "hyperspanner-runner")
+	for out, source := range map[string]string{
+		program: "../../cmd/hyperspanner-server", fakeLogin: "../../tests/fake-login", runnerProgram: "../../../runner/cmd/hyperspanner-runner",
+	} {
 		if text, err := exec.Command("go", "build", "-o", out, source).CombinedOutput(); err != nil {
 			return 0, fmt.Errorf("go build %s: %w\n%s", source, err, text)
 		}
@@ -331,9 +335,9 @@ func (s *testServer) signIn(sub, name string) testApp {
 	return testApp{s, got.App.ID, got.Token}
 }
 
-func (a testApp) call(method, path string) reply {
+func (a testApp) call(method, path string, body ...string) reply {
 	a.s.t.Helper()
-	req, err := http.NewRequest(method, a.s.url+path, nil)
+	req, err := http.NewRequest(method, a.s.url+path, strings.NewReader(strings.Join(body, "")))
 	check(a.s.t, err)
 	req.Header.Set("Authorization", "Bearer "+a.token)
 	return do(a.s.t, http.DefaultClient, req)
@@ -372,12 +376,17 @@ func (a testApp) connect(opts websocket.DialOptions) *websocket.Conn {
 // connectDeaf opens a control connection that answers neither a ping nor the end of the connection.
 func (a testApp) connectDeaf() net.Conn {
 	a.s.t.Helper()
+	return a.connectDeafTo(controlPath)
+}
+
+func (a testApp) connectDeafTo(path string) net.Conn {
+	a.s.t.Helper()
 	address := strings.TrimPrefix(a.s.url, "http://")
 	conn, err := net.Dial("tcp", address)
 	check(a.s.t, err)
 	a.s.t.Cleanup(func() { conn.Close() })
 	fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n"+
-		"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n", controlPath, address, a.token)
+		"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n", path, address, a.token)
 	head := make([]byte, 12)
 	_, err = io.ReadFull(conn, head)
 	check(a.s.t, err)

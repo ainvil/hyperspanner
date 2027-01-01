@@ -2,6 +2,7 @@
 
 The contract between the runner and a program that connects to it, such as the app.
 The program starts `hyperspanner-runner connect`, on another machine through `ssh`, and uses its input and output.
+It can also reach the runner through the server, with the same records, as the [protocol of the server](../../server/docs/protocol.md#connection-from-an-app-to-a-runner) describes.
 Both sides send JSON records in UTF-8, one per line, split on `\n` only.
 
 A record has one of two forms:
@@ -91,6 +92,7 @@ The `error` of a failed one is a text for the person.
 | `saved_sessions`       | Lists all saved sessions of the agent, newest first, or searches them for the words of `query`                    |
 | `close_saved_sessions` | Ends the process that `saved_sessions` started                                                                    |
 | `mod_code`             | Gives a piece of a mod's build, from the byte `offset` on                                                         |
+| `join`                 | Joins a server. The command `hyperspanner-runner join` sends it                                                   |
 
 - **IDs:** the program that sends `start` makes up the session's ID, such as a UUID.
   It can have 1 to 40 letters, digits, `-` and `_`.
@@ -111,6 +113,10 @@ The `error` of a failed one is a text for the person.
 - **Pieces of a mod:** `mod_code` takes the `mod`'s ID, the `hash` of its build and an `offset`.
   Its `data` is `{"code": "<base64>", "bytes": <size of the whole build>}`, with at most 256 KiB of the code.
   It fails if the mod has another build by now, whose hash the next `mods` has.
+- **Joining:** `join` takes the address of the `server` and the machine's `token`, which works once.
+  The runner exchanges the token for a key, and leaves the server that it had joined before.
+  The `data` is `{"machine":"<its name on the server>"}`.
+  The runner refuses this operation to an app that came through a server.
 - **After `attach`:** the program sends the host's `hello` as its first record to the session.
   The host then sends its `welcome` and `snapshot`.
   A second `attach` replaces the first connection.
@@ -121,5 +127,7 @@ The runner writes `sessions/<id>.json` with the session's ID, its folder, whethe
 The chat host writes the [files of its own](../../host/docs/protocol.md#files-in-the-state-folder), which the runner reads twice a second while a program is connected.
 What a host prints goes to `logs/<id>.out`.
 The last build of each mod that worked is in `mods/<folder>.json`.
+The file `server.json` has the address of the server that the runner has joined, and the key for it.
+Whoever has this key can take the machine's place on the server, so only the user can read the file.
 
 The runner listens on `sockets/runner.sock`, which only the user can open.

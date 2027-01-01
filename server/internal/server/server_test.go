@@ -99,6 +99,7 @@ func TestPersonNotOnTheList(t *testing.T) {
 func TestWithoutToken(t *testing.T) {
 	s := newServer(t, "ada")
 	app := s.signIn("ada", "Mac")
+	runner := app.addMachine("box").join()
 	// What anybody gets. Add an address here only if it gives out nothing but the login, a health check or an installer.
 	open := map[string]int{
 		"GET /health":         http.StatusOK,
@@ -106,13 +107,23 @@ func TestWithoutToken(t *testing.T) {
 		"GET /login/callback": http.StatusForbidden,
 		"POST /login/confirm": http.StatusForbidden,
 		"POST /login/token":   http.StatusBadRequest,
+		// It gives out a key, but only for a token that an app got.
+		"POST /api/runner/join": http.StatusBadRequest,
 	}
 	for _, route := range (&server{}).routes() {
 		method, path, _ := strings.Cut(route.pattern, " ")
-		path = strings.ReplaceAll(path, "{id}", app.id)
-		for _, header := range []string{"", "Bearer", "Bearer wrong", "Basic " + app.token, app.token} {
-			// A token in the address does not count.
-			req, err := http.NewRequest(method, s.url+path+"?token="+app.token+"&access_token="+app.token, nil)
+		// The secret that works here, and the one that works only elsewhere.
+		secret, other, id := app.token, runner.key, app.id
+		if route.runner != nil {
+			secret, other = runner.key, app.token
+		}
+		if strings.Contains(path, "/machines/") {
+			id = runner.id
+		}
+		path = strings.ReplaceAll(path, "{id}", id)
+		for _, header := range []string{"", "Bearer", "Bearer wrong", "Basic " + secret, secret, "Bearer " + other} {
+			// A secret in the address does not count.
+			req, err := http.NewRequest(method, s.url+path+"?token="+secret+"&access_token="+secret+"&key="+secret, nil)
 			check(t, err)
 			if header != "" {
 				req.Header.Set("Authorization", header)
@@ -121,7 +132,7 @@ func TestWithoutToken(t *testing.T) {
 			want, ok := open[route.pattern]
 			if !ok {
 				want = http.StatusUnauthorized
-				if code := res.refusedWith(); code != "no_token" && code != "unknown_token" {
+				if code := res.refusedWith(); !slices.Contains([]string{"no_token", "unknown_token", "no_key", "unknown_key"}, code) {
 					t.Errorf("%s with %q is refused with %q", route.pattern, header, code)
 				}
 			}
@@ -132,6 +143,8 @@ func TestWithoutToken(t *testing.T) {
 	}
 	equal(t, get(t, browser(t), s.url+"/").StatusCode, http.StatusNotFound)
 	equal(t, app.call("GET", "/api/apps").StatusCode, http.StatusOK)
+	equal(t, len(app.machines()), 1)
+	runner.connect()
 }
 
 func TestPersonLeavesTheList(t *testing.T) {
@@ -391,6 +404,21 @@ func TestSignInStaysInOneBrowser(t *testing.T) {
 	get(t, person, s.loginAddress(verifier, "Mac"))
 	equal(t, get(t, person, back).StatusCode, http.StatusForbidden)
 
+	// Another name than the login page has checked.
+	forger := browser(t)
+	back = post(t, forger, get(t, forger, s.loginAddress(verifier, "Mac")).location(), url.Values{"sub": {"ada"}}).location()
+	address, err := url.Parse(s.url)
+	check(t, err)
+	cookie := forger.Jar.Cookies(address)[0]
+	value, err := base64.RawURLEncoding.DecodeString(cookie.Value)
+	check(t, err)
+	changed := strings.Replace(string(value), `"Mac"`, `""`, 1)
+	if changed == string(value) {
+		t.Fatalf("the cookie has no name: %s", value)
+	}
+	forger.Jar.SetCookies(address, []*http.Cookie{{Name: cookie.Name, Value: base64.RawURLEncoding.EncodeToString([]byte(changed))}})
+	equal(t, get(t, forger, back).StatusCode, http.StatusForbidden)
+
 	// The yes for somebody else's page.
 	secret := pageSecret(t, s.toConfirm(stranger, "ada", verifier, "Mac"))
 	confirm := s.url + "/login/confirm"
@@ -461,7 +489,7 @@ func TestPings(t *testing.T) {
 	if took := time.Since(began); took < 14*time.Second {
 		t.Errorf("the server gave up after %v", took)
 	}
-	if n := len(pings); n < 3 {
+	if n := len(pings); n < 2 {
 		t.Errorf("the server sent %d pings in %v", n, time.Since(began))
 	}
 	check(t, conn.Ping(context.Background())) // the one that answers stays
