@@ -1,0 +1,98 @@
+// The requests and WebSockets of the app to the server (server/docs/protocol.md). Each carries the app's token in its
+// header, goes to the server's own address only, and follows no redirect.
+
+import type { IncomingMessage } from "node:http";
+import { text } from "node:stream/consumers";
+import WebSocket from "ws";
+
+/** A side sends a ping this often, and gives up after hearing nothing at all for `SILENCE_MS`. */
+const PING_MS = 5000;
+const SILENCE_MS = 15_000;
+
+/** The server itself answers after ten seconds if the machine's runner does not. */
+const ANSWER_MS = 15_000;
+
+/** An answer of the server that is not the one asked for. */
+export class Refused extends Error {
+  readonly code: string;
+  constructor(code: string, text: string) {
+    super(text);
+    this.code = code;
+  }
+}
+
+/** The error comes from the server as `Refused`, or from something in front of it. */
+function refusal(status: number | undefined, body: string): Error {
+  try {
+    const { code, error } = JSON.parse(body);
+    if (typeof code === "string" && typeof error === "string") return new Refused(code, error);
+  } catch {
+    // not the server's own answer
+  }
+  return new Error(`The server's address answers with status ${status}.`);
+}
+
+/** An error's text for the person. Node leaves the message empty if it has tried several addresses of a host. */
+export function explain(e: Error): string {
+  const cause = e instanceof AggregateError ? e.errors[0] : e.cause; // `fetch` itself says only that it failed
+  return cause instanceof Error ? explain(cause) : e.message;
+}
+
+/** Sends a request and returns the JSON of its answer. An error never quotes the answer, which can hold a token. */
+export async function ask(address: string, init: RequestInit & { signal: AbortSignal }): Promise<unknown> {
+  const signal = AbortSignal.any([init.signal, AbortSignal.timeout(ANSWER_MS)]);
+  let res: Response;
+  let body: string;
+  try {
+    res = await fetch(address, { ...init, signal, redirect: "manual" });
+    body = await res.text();
+  } catch (e) {
+    throw new Error(explain(e as Error));
+  }
+  if (!res.ok) throw refusal(res.status, body);
+  try {
+    return JSON.parse(body);
+  } catch {
+    throw new Error("The address does not answer like a server of Hyperspanner.");
+  }
+}
+
+export const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+type Events = {
+  /** From now on, the connection takes data. */
+  open?(send: (data: string) => void): void;
+  message(data: Buffer): void;
+};
+
+/** Holds a WebSocket open until `signal` ends it. The promise never resolves, and its error says why the connection ended. */
+export function holdOpen(address: string, token: string, signal: AbortSignal, events: Events): Promise<never> {
+  signal.throwIfAborted(); // while the caller waited for something else
+  const ws = new WebSocket(address, { headers: bearer(token), handshakeTimeout: ANSWER_MS, perMessageDeflate: false });
+  let ping: NodeJS.Timeout | undefined;
+  let silence: NodeJS.Timeout | undefined;
+  let stop = () => {};
+  return new Promise<never>((_, reject) => {
+    stop = () => reject(signal.reason);
+    signal.addEventListener("abort", stop);
+    ws.on("error", reject);
+    ws.on("close", (code) => reject(new Error(`The connection ended (${code}).`)));
+    ws.on("unexpected-response", (_request, res: IncomingMessage) => {
+      text(res).then((body) => reject(refusal(res.statusCode, body)), reject);
+    });
+    ws.on("open", () => {
+      ping = setInterval(() => ws.ping(), PING_MS);
+      silence = setTimeout(() => reject(new Error("The server does not answer.")), SILENCE_MS);
+      events.open?.((data) => ws.send(data));
+    });
+    for (const sign of ["message", "ping", "pong"]) ws.on(sign, () => silence?.refresh());
+    ws.on("message", (data) => {
+      if (!signal.aborted) events.message(data as Buffer); // `ws` gives a Buffer unless told otherwise
+    });
+  }).finally(() => {
+    signal.removeEventListener("abort", stop);
+    clearInterval(ping);
+    clearTimeout(silence);
+    ws.terminate();
+  });
+}

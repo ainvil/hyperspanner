@@ -2,7 +2,7 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "tests/e2e",
-  globalSetup: "./tests/e2e/build-runner.ts",
+  globalSetup: "./tests/e2e/setup.ts",
   outputDir: "tests/results",
   fullyParallel: true,
   workers: 3,

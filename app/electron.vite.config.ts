@@ -19,15 +19,18 @@ const importMap: Plugin = {
 
 const modules = Object.fromEntries(Object.entries(MODULES).map(([name, file]) => [name, join(RENDERER, file)]));
 
+/** The app holds the code of these packages, so it carries their licences too. */
+const license = { fileName: "licenses.md" };
+
 export default defineConfig({
-  main: {},
+  main: { build: { license } },
   // A preload script in Electron's sandbox has to be CommonJS.
   preload: { build: { rollupOptions: { output: { format: "cjs", entryFileNames: "[name].cjs" } } } },
   renderer: {
     plugins: [react(), importMap],
     resolve: { alias },
     build: {
-      license: { fileName: "licenses.md" }, // the app holds the code of these packages, so it carries their licences too
+      license,
       rollupOptions: {
         input: { index: join(RENDERER, "index.html"), ...modules },
         preserveEntrySignatures: "strict", // the modules keep their exports, which nothing in the build imports

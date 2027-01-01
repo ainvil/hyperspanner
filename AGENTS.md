@@ -9,6 +9,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   A chat host runs one agent (`pi --mode rpc`) for one chat, and its clients talk to it over a Unix socket, as [`host/docs/protocol.md`](host/docs/protocol.md) says.
 - [`app/`](app/) holds the app, in TypeScript with Electron and React.
   Its main process (`src/main/`) holds the connection to the runner and the messages that no host has answered yet.
+  The connection goes through the server (`server.ts`), or over SSH (`link.ts`).
   The window (`src/renderer/`) runs in Electron's sandbox, and can only call the functions of `src/shared/api.ts`.
   The mod API is in `src/renderer/mods/`: its types are in `api.ts`, and `hyperspanner.ts` is the module that mods import from.
   [`docs/mods.md`](app/docs/mods.md) is the guide for the author of a mod, and tests run its example and its samples in `docs/samples/`.
@@ -22,7 +23,6 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   A change to the tables is a new file in `internal/server/schema/`: never change one that is on `main`.
   Each push to `main` that passes CI publishes it as a container image, which `build-image.sh` builds.
   The folder [`server/docs/deploy/`](server/docs/deploy/README.md) has the examples of how to deploy it.
-  The app does not use the server yet.
 - [`internal/wire/`](internal/wire/) holds what the server and the runner share: the WebSockets between them, with their pings, and the rule for a safe address.
 
 ## Checks
@@ -46,7 +46,8 @@ xvfb-run -a npm run e2e                # builds the app, and drives it with Play
 ```
 
 The tests of `runner/` start the runner and the chat hosts through the systemd user manager, so they need Linux with one.
-So do the Playwright tests in `app/tests/e2e/`, which also build the runner.
+So do the Playwright tests in `app/tests/e2e/`, which also build the runner and the server.
+Like the tests of `server/`, they need Docker and use the fake login provider.
 
 The tests of `server/` need Docker, in which they start a PostgreSQL.
 They sign in through [`server/tests/fake-login/`](server/tests/fake-login/main.go), a login provider that believes everybody.
@@ -87,5 +88,6 @@ Never point one at `~/.local/state` or `~/.pi`: chats that the user has open liv
 - **The runner and the chat host listen on 127.0.0.1 or a Unix socket only.** Anyone who reaches one could run commands on its machine.
   The server may listen elsewhere, since it asks for a token or a key. Without one, it gives out nothing but the login, a health check and the installers.
 - **Logs and the database do not hold a token, a code or a key.** The database holds only the SHA-256 of each.
+- **The app's token stays in its main process.** It opens all machines of the person, so neither the window nor a mod may get it, also not in the text of an error.
 - **Our own features use the plugin interfaces.** Do not give the app, an adapter or a backend that ships with Hyperspanner a way in that a plugin lacks.
 - **Borrowed code keeps its notice.** Name the project, the file and the commit it comes from in `THIRD_PARTY.md`, and check the licence first.

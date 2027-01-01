@@ -1,0 +1,205 @@
+import { readFileSync, rmSync } from "node:fs";
+import { setTimeout as wait } from "node:timers/promises";
+import { writePrivate } from "./files.ts";
+import { type Link, type LinkEvents, RETRY_MS, recordFramer } from "./link.ts";
+import { INSTALL_APP } from "./settings.ts";
+import { SignIn } from "./signin.ts";
+import { ask, bearer, explain, holdOpen, Refused } from "./socket.ts";
+
+/** `ProtocolVersion` in server/internal/server/control.go. */
+const SERVER_VERSION = 1;
+
+/** With these, the token will never work again. After any other refusal, the app keeps it and tries again. */
+const DEAD_TOKEN = ["unknown_token", "removed", "expired"];
+
+/** Only what can stand in a header, since an error about a header that cannot be sent quotes it. */
+const isToken = (value: unknown): value is string => typeof value === "string" && /^[\w.~+/=-]+$/.test(value);
+
+type Options = {
+  /** The server's address, without a path. */
+  server: string;
+  tokenFile: string;
+  /** The app's name on the server. */
+  name: string;
+  openBrowser(address: string): Promise<void>;
+};
+
+/**
+ * The runner's records over a WebSocket of the server, which joins it to the first machine. A second one, the control
+ * connection, shows that the server speaks the app's version.
+ *
+ * The app's token opens all of the person's machines. It stays in here, in the file and in the headers of the requests:
+ * no event and no error has it.
+ */
+export class ServerLink implements Link {
+  private options: Options;
+  private events: LinkEvents;
+  /** Ends all connections and tries. Null while the app is not signed in. */
+  private connected: AbortController | null = null;
+  private toRunner: ((data: string) => void) | null = null;
+  private signingIn: SignIn | null = null;
+
+  constructor(options: Options, events: LinkEvents) {
+    this.options = options;
+    this.events = events;
+  }
+
+  start(): void {
+    const token = this.savedToken();
+    if (token) this.connect(token);
+    else this.signedOut(null);
+  }
+
+  stop(): void {
+    this.connected?.abort();
+    this.connected = null;
+    this.signingIn?.stop();
+    this.signingIn = null;
+  }
+
+  send(rec: object): void {
+    this.toRunner?.(`${JSON.stringify(rec)}\n`);
+  }
+
+  // ---------------------------------------------------------------- the sign-in
+
+  /** Opens the server's login page in the browser, and waits for the code that comes back from there. */
+  async signIn(): Promise<void> {
+    if (this.connected) return;
+    this.stop();
+    const { server, name, openBrowser } = this.options;
+    const signIn = new SignIn(server, {
+      done: (answer) => this.signedIn((answer as { token?: unknown } | null)?.token),
+      problem: (text) => this.signedOut(text),
+    });
+    this.signingIn = signIn;
+    this.signedOut(null);
+    try {
+      const address = await signIn.listen(name);
+      if (this.signingIn === signIn) await openBrowser(address);
+      else signIn.stop();
+    } catch (e) {
+      if (this.signingIn === signIn) this.endSignIn(`The sign-in could not start: ${(e as Error).message}`);
+    }
+  }
+
+  endSignIn(problem: string | null = null): void {
+    if (!this.signingIn) return;
+    this.stop();
+    this.signedOut(problem);
+  }
+
+  private signedIn(token: unknown): void {
+    if (!isToken(token)) throw new Error("The address does not answer like a server of Hyperspanner.");
+    writePrivate(this.options.tokenFile, JSON.stringify({ server: this.options.server, token }));
+    this.stop();
+    this.connect(token);
+  }
+
+  private signedOut(problem: string | null): void {
+    const signingIn = this.signingIn !== null;
+    this.events.down({ state: "signed-out", server: this.options.server, signingIn, problem });
+  }
+
+  /** The token goes only to the server that gave it out. */
+  private savedToken(): string | null {
+    try {
+      const { server, token } = JSON.parse(readFileSync(this.options.tokenFile, "utf8"));
+      return server === this.options.server && isToken(token) ? token : null;
+    } catch {
+      return null; // there is none, or the file is damaged: a new sign-in replaces it
+    }
+  }
+
+  // ---------------------------------------------------------------- the connections
+
+  private connect(token: string): void {
+    const connected = new AbortController();
+    this.connected = connected;
+    const { signal } = connected;
+    this.events.down({ state: "connecting", error: null });
+    let reaching = false;
+    const control = (works: () => void) =>
+      holdOpen(this.address("ws", "/api/app/control"), token, signal, {
+        message: (data) => {
+          const rec = parse(data.toString());
+          if (rec?.t !== "welcome") return;
+          if (rec.v !== SERVER_VERSION) {
+            const versions = { version: Number(rec.v), app: SERVER_VERSION };
+            this.stop();
+            this.events.down({ state: "wrong-version", part: "server", ...versions, install: INSTALL_APP });
+            return;
+          }
+          works();
+          if (reaching) return;
+          reaching = true;
+          void this.keepTrying(signal, (works) => this.reachMachine(token, signal, works), failed);
+        },
+      });
+    const failed = (e: Error) => this.events.down({ state: "connecting", error: explain(e) });
+    // Once the app reaches for the machine, only that connection says whether the app is connected.
+    void this.keepTrying(signal, control, (e) => {
+      if (!reaching) failed(e);
+    });
+  }
+
+  /** Asks for the machines each time, since the person may have added or removed one. */
+  private async reachMachine(token: string, signal: AbortSignal, works: () => void): Promise<never> {
+    const list = await ask(this.address("http", "/api/machines"), { headers: bearer(token), signal });
+    const machine = (list as { machines?: { id: string }[] } | null)?.machines?.[0];
+    if (!machine) throw new Error("The server has no machine yet.");
+    const framer = recordFramer((rec) => {
+      works();
+      if (!signal.aborted) this.events.record(rec); // one message can hold several, and the first can end the link
+    });
+    const address = this.address("ws", `/api/machines/${encodeURIComponent(machine.id)}/connect`);
+    return holdOpen(address, token, signal, {
+      open: (send) => {
+        this.toRunner = send;
+      },
+      message: (data) => framer.push(data),
+    }).finally(() => {
+      this.toRunner = null;
+    });
+  }
+
+  /** Connects, now and again each time after the connection has ended, until `signal` ends. */
+  private async keepTrying(
+    signal: AbortSignal,
+    connect: (works: () => void) => Promise<never>,
+    failed: (e: Error) => void,
+  ): Promise<void> {
+    let failures = 0;
+    const works = () => {
+      failures = 0;
+    };
+    while (!signal.aborted) {
+      try {
+        await connect(works);
+      } catch (e) {
+        if (signal.aborted) return;
+        if (e instanceof Refused && DEAD_TOKEN.includes(e.code)) return this.forgetToken(e.message);
+        failed(e as Error);
+      }
+      await wait(RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)], null, { signal }).catch(() => {});
+    }
+  }
+
+  private forgetToken(why: string): void {
+    this.stop();
+    rmSync(this.options.tokenFile, { force: true });
+    this.signedOut(why);
+  }
+
+  private address(protocol: "http" | "ws", path: string): string {
+    return this.options.server.replace(/^http/, protocol) + path;
+  }
+}
+
+function parse(text: string): { t?: unknown; v?: unknown } | null {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}

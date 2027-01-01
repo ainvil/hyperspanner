@@ -1,7 +1,7 @@
 # Hyperspanner
 
 Hyperspanner is one place to manage coding projects, the machines they run on and the agent sessions that work on them.
-It is at its very start: so far, there are a runner that starts and lists sessions, a host that runs one chat with [Pi](https://pi.dev), an app that shows the sessions and the chat, and the start of a server.
+It is at its very start: so far, there are a runner that starts and lists sessions, a host that runs one chat with [Pi](https://pi.dev), an app that shows the sessions and the chat, and a server through which the app can reach the machine without SSH.
 
 The plan is the [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on this repo's wiki.
 
@@ -28,6 +28,23 @@ These conditions must hold:
 The runner is a systemd user service, `hyperspanner.service`.
 The installer turns on lingering for your user, so that systemd does not end the service and the sessions when you log out.
 The program's files are in `~/.local/share/hyperspanner`, in one folder for each version that is in use.
+
+### Use a server in place of SSH
+
+The app can also reach the machine through a server of your own.
+[Deploy the server](server/docs/deploy/README.md) says how to run one.
+
+1. Quit the app.
+2. Put the server's address into the file `~/Library/Application Support/Hyperspanner/settings.json` in place of the machine, as in `{"server": "https://hyperspanner.example"}`.
+   The address starts with `https://`, except for a server on your own computer.
+3. Open the app, and sign in once in the browser.
+
+The app uses the first machine that was added on the server.
+It cannot add one yet: [Run the server from the source](#run-the-server-from-the-source) says how a machine joins.
+If messages from the time with SSH were not sent yet, the app moves them aside and shows you the file.
+The command above still updates everything, and the app stays with the server.
+
+### The app and macOS
 
 The app is not signed with an Apple certificate.
 If a browser downloads it, macOS refuses to open it, so install it with the command.
@@ -62,7 +79,8 @@ HYPERSPANNER_CONNECT="$PWD/hyperspanner-runner connect" npm start --workspace @h
 ```
 
 Without `HYPERSPANNER_CONNECT`, the app starts `~/.local/bin/hyperspanner-runner connect` on another machine through `ssh`.
-The file `settings.json` in the app's folder names that machine, as in `{"machine": "devbox"}`.
+The file `settings.json` in the app's folder names that machine, as in `{"machine": "devbox"}`, or a server, as in `{"server": "https://hyperspanner.example"}`.
+The variable `HYPERSPANNER_SERVER` names a server in place of the file.
 The folder is `~/Library/Application Support/Hyperspanner` on a Mac, and `~/.config/Hyperspanner` on Linux.
 The app cannot answer a question of `ssh`, so `ssh devbox` has to work without a password.
 
@@ -70,9 +88,7 @@ While you change the window, use `npm run dev --workspace @hyperspanner/app`: it
 
 ## Run the server from the source
 
-The server will stand between the app and the runners.
-So far, it signs in people and their apps, and joins an app to the runners.
-The app does not use it yet.
+The server stands between the app and the runners: it signs in people and their apps, and joins an app to the runners.
 
 It needs a PostgreSQL, version 13 or newer, and a client at an OIDC login provider.
 At the provider, allow the redirect address `<public address>/login/callback`.
@@ -102,7 +118,9 @@ Run one server for each database.
 To run it for real, use its container image: [Deploy the server](server/docs/deploy/README.md) has an example for Docker Compose and one for Kubernetes.
 
 A runner connects out to the server, so its machine does not need an open port.
-Once an app has added the machine on the server and got a token for it, run this on the machine, and give it the token on its input:
+The app cannot add a machine yet, so send the server the request `POST /api/machines` with the token from the file `token.json` in the app's folder.
+The answer has a token for the machine.
+Then run this on the machine, and give it the token on its input:
 
 ```sh
 hyperspanner-runner join https://hyperspanner.example

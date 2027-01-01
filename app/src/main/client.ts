@@ -93,7 +93,7 @@ export class Client {
     this.emit = emit;
     this.install = install;
     this.outbox = new Outbox(outboxFile, () => this.emitMessages());
-    this.link = connect({ record: (rec) => this.receive(rec), down: (error) => this.down(error) });
+    this.link = connect({ record: (rec) => this.receive(rec), down: (connection) => this.down(connection) });
     this.link.start();
   }
 
@@ -192,7 +192,13 @@ export class Client {
       case "welcome":
         if (rec.v !== RUNNER_VERSION) {
           this.link.stop();
-          this.setConnection({ state: "wrong-version", runner: rec.v, app: RUNNER_VERSION, install: this.install });
+          this.setConnection({
+            state: "wrong-version",
+            part: "runner",
+            version: rec.v,
+            app: RUNNER_VERSION,
+            install: this.install,
+          });
           return;
         }
         this.setConnection({ state: "connected" });
@@ -224,8 +230,8 @@ export class Client {
     }
   }
 
-  private down(error: string): void {
-    this.setConnection({ state: "connecting", error });
+  private down(connection: Connection): void {
+    this.setConnection(connection);
     this.attachments.clear();
     for (const [id, request] of this.requests) if (!request.repeat) this.requests.delete(id);
     this.failHostRequests();

@@ -90,14 +90,14 @@ After `same_key` it tries again once a minute, and after any other answer within
    If the person is not on the server's list, the page shows their `sub`, and the app gets no answer.
    Otherwise the page asks whether to sign in this app.
 5. After the person's yes, the server sends the browser to `http://127.0.0.1:<port>/?code=<code>`.
-   The app shows there that the person can close the page, and stops listening.
 6. The app sends `{"code":"<code>","code_verifier":"<verifier>"}` to `POST /login/token`.
    The code works once, and for one minute.
    It is used up even if the verifier is wrong.
 7. The answer is `{"token":"<token>","app":{…}}`, with the same fields for the app as in `GET /api/apps`.
+   The app shows in the browser that the person can close the page, and stops listening.
 
 Any page in the browser can call the app's port.
-If the exchange of a code fails with `bad_code`, the app goes on listening until the person ends the sign-in.
+If the exchange of a code fails, such as with `bad_code`, the app goes on listening until the person ends the sign-in.
 
 ## Machines
 
@@ -145,6 +145,8 @@ So a side that reads slowly stays connected.
 | 1012 | The server is stopping, such as for an update                                                     |
 
 After any end but 4001 and 4004, the app and the runner connect again.
+After 4001, the app asks the server once more, since the refusal has the text for the person.
+After 4004, it looks for another machine.
 The server ends a connection within half a second.
 A side that has not read everything by then does not get the code.
 

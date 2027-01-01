@@ -1,0 +1,109 @@
+// A real server with a database of its own, behind two networks: one to the app and one to the runner.
+
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { Network } from "./proxy.ts";
+
+export class TestServer {
+  private process: ChildProcess | null = null;
+  private env: Record<string, string>;
+  readonly toApp: Network;
+  readonly toRunner: Network;
+  /** The server's address for the app and the browser. */
+  readonly address: string;
+  /** The same for the runner. */
+  readonly runnerAddress: string;
+
+  private constructor(port: number, toApp: Network, toRunner: Network, address: string, runnerAddress: string) {
+    this.toApp = toApp;
+    this.toRunner = toRunner;
+    this.address = address;
+    this.runnerAddress = runnerAddress;
+    const database = `test_${randomUUID().replaceAll("-", "")}`;
+    const container = process.env.POSTGRES_CONTAINER ?? "";
+    execFileSync("docker", ["exec", container, "createdb", "--username", "postgres", database]);
+    this.env = {
+      HYPERSPANNER_LISTEN: `127.0.0.1:${port}`,
+      HYPERSPANNER_PUBLIC_URL: address,
+      HYPERSPANNER_DATABASE_URL: `${process.env.POSTGRES_URL}/${database}`,
+      HYPERSPANNER_OIDC_ISSUER: process.env.OIDC_ISSUER ?? "",
+      HYPERSPANNER_OIDC_CLIENT_ID: "hyperspanner",
+      HYPERSPANNER_OIDC_CLIENT_SECRET: process.env.OIDC_SECRET ?? "",
+      HYPERSPANNER_OIDC_SCOPES: "openid",
+      HYPERSPANNER_ALLOWED_SUBS: "ada",
+    };
+  }
+
+  static async create(): Promise<TestServer> {
+    const free = createServer().listen(0, "127.0.0.1");
+    await once(free, "listening");
+    const { port } = free.address() as { port: number };
+    await new Promise((r) => free.close(r));
+    const toApp = new Network(port);
+    const toRunner = new Network(port);
+    const server = new TestServer(port, toApp, toRunner, await toApp.listen(), await toRunner.listen());
+    await server.start();
+    return server;
+  }
+
+  async start(): Promise<void> {
+    this.process = spawn(join(process.env.PROGRAMS ?? "", "hyperspanner-server"), { env: this.env, stdio: "ignore" });
+    for (let tries = 0; ; tries++) {
+      const healthy = await fetch(`http://${this.env.HYPERSPANNER_LISTEN}/health`).then(
+        (res) => res.ok,
+        () => false,
+      );
+      if (healthy) return;
+      if (tries === 100) throw new Error("The server does not start");
+      await wait(100);
+    }
+  }
+
+  async stop(): Promise<void> {
+    const ended = this.process && once(this.process, "exit");
+    this.process?.kill();
+    this.process = null;
+    await ended;
+  }
+
+  async end(): Promise<void> {
+    await this.stop();
+    this.toApp.close();
+    this.toRunner.close();
+  }
+
+  /** What a person does in the browser after the app has opened this address. Returns the last page. */
+  async signIn(address: string): Promise<string> {
+    let cookie = "";
+    const go = async (url: string, form?: Record<string, string>) => {
+      const res = await fetch(url, {
+        redirect: "manual",
+        headers: { Cookie: cookie, ...(form && { Origin: new URL(url).origin }) },
+        ...(form && { method: "POST", body: new URLSearchParams(form) }),
+      });
+      cookie = res.headers.get("set-cookie")?.split(";")[0] ?? cookie;
+      return { next: res.headers.get("location") ?? "", page: await res.text() };
+    };
+    const login = await go(address);
+    const provider = await go(login.next, { sub: "ada" });
+    const { page } = await go(provider.next);
+    const secret = /name="secret" value="([^"]+)"/.exec(page)?.[1] ?? "";
+    const confirmed = await go(new URL("/login/confirm", address).href, { secret });
+    return (await go(confirmed.next)).page;
+  }
+
+  /** Sends a request with the app's token. */
+  async ask(token: string, method: string, path: string, body?: object): Promise<unknown> {
+    const res = await fetch(this.address + path, {
+      method,
+      headers: { Authorization: `Bearer ${token}` },
+      ...(body && { body: JSON.stringify(body) }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    return res.status === 204 ? null : res.json();
+  }
+}

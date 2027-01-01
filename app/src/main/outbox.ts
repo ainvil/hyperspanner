@@ -3,6 +3,25 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync
 import { basename, dirname, join } from "node:path";
 import { IMAGE_TYPES } from "../../../host/src/imagelimits.ts";
 import type { Content, Message, MessageState, NewPicture, Picture } from "../shared/api.ts";
+import { writePrivate } from "./files.ts";
+
+/**
+ * Moves an outbox aside that the app does not use any more, unless it is empty. Returns where it is now. The pictures
+ * of its messages stay in their folder.
+ */
+export function setAside(path: string): string | null {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw e;
+  }
+  if (text === "[]") return null;
+  const aside = `${path}.${Date.now()}.not-sent`;
+  renameSync(path, aside);
+  return aside;
+}
 
 export type PictureData = { type: string; bytes: Buffer };
 
@@ -94,9 +113,7 @@ export class Outbox {
   }
 
   private set(messages: Message[]): void {
-    mkdirSync(dirname(this.path), { recursive: true });
-    writeFileSync(`${this.path}.new`, JSON.stringify(messages), { mode: 0o600, flush: true });
-    renameSync(`${this.path}.new`, this.path);
+    writePrivate(this.path, JSON.stringify(messages));
     const before = filesOf(this.messages);
     this.messages = messages;
     this.removePictures(before);
