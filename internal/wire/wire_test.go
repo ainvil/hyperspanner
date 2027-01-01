@@ -124,6 +124,7 @@ func TestParseAddress(t *testing.T) {
 		"http://localhost:1": true, "http://127.0.0.1:1": true, "http://[::1]:1": true,
 		"http://server.example": false, "http://127.0.0.1.evil.example": false, "http://localhost.evil.example": false,
 		"ws://127.0.0.1": false, "https://": false, "server.example": false, "": false,
+		"https://a_b-c.example": true, "https://a'b.example": false, "https://a$(b).example": false, "https://a;b": false, "https://a&b": false,
 		"https://user:word@server.example": false, "https://server.example?x": false, "https://server.example#x": false,
 	} {
 		if _, err := ParseAddress(address); (err == nil) != ok {
