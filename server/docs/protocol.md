@@ -26,6 +26,7 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `POST /api/machines/<id>/token`         | an app's token          | Answers with a new token for the machine's runner                                                        |
 | `POST /api/machines/<id>/update`        | an app's token          | Has the runner try a failed [update](#updates-of-a-runner) again. It answers 204                         |
 | `GET /api/machines/<id>/connect`        | an app's token          | Opens a [connection to the machine's runner](#connection-from-an-app-to-a-runner)                        |
+| `GET /api/machines/<id>/sessions`       | an app's token          | Gives out the last [list of the machine's sessions](#lists-of-sessions)                                  |
 | `POST /api/mods`                        | an app's token          | Links a folder, which installs its [mod](#mods)                                                          |
 | `PATCH /api/mods/<id>`                  | an app's token          | Links a mod to another folder                                                                            |
 | `DELETE /api/mods/<id>/link`            | an app's token          | Ends the link of a mod, which stays as it was last built. It answers 204                                 |
@@ -36,6 +37,7 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `GET /api/runner/connect/<id>`          | a runner's key          | Opens the runner's side of a connection that an app or another machine waits for                         |
 | `GET /api/runner/machines`              | a runner's key          | Lists the [person's machines](#connection-from-a-machine-to-another-one) for the runner                  |
 | `GET /api/runner/machines/<id>/connect` | a runner's key          | Opens a [connection to another machine](#connection-from-a-machine-to-another-one) of the person         |
+| `PUT /api/runner/sessions`              | a runner's key          | Takes the [list of the machine's sessions](#lists-of-sessions). It answers 204                           |
 | `GET /api/runner/mods`                  | a runner's key          | Lists the folders that are [linked](#builds) on the machine                                              |
 | `PUT /api/runner/mods/<id>/build`       | a runner's key          | Takes a [build of a mod](#builds). It answers 204                                                        |
 | `PUT /api/runner/mods/<id>/error`       | a runner's key          | Takes the reason for which a mod could not be built. It answers 204                                      |
@@ -77,6 +79,7 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 404    | `no_app`        | The person has no app with this ID                                                                                 |
 | 403    | `bad_token`     | The machine's token was used already, is older than ten minutes, or was replaced by a newer one                    |
 | 404    | `no_machine`    | The person has no machine with this ID                                                                             |
+| 404    | `no_sessions`   | The machine's runner has not sent a list of its sessions yet                                                       |
 | 503    | `not_connected` | The machine's runner is not connected                                                                              |
 | 503    | `updating`      | The machine's runner restarts, since it [updates itself](#updates-of-a-runner)                                     |
 | 504    | `no_answer`     | The machine's runner did not answer within ten seconds                                                             |
@@ -170,6 +173,38 @@ A runner joins in these steps:
 3. The runner sends `{"token":"<token>"}` to `POST /api/runner/join`.
    The answer is `{"key":"<key>","machine":{"id":"…","name":"…"}}`.
 4. The runner saves the address and the key in its state folder, and opens its control connection.
+
+## Lists of sessions
+
+The server keeps the last list of each machine's sessions, so that an app can show them while the machine is not connected.
+The conversations stay on the machine.
+
+The runner sends the whole list with `PUT /api/runner/sessions`, after it has connected and after each change, and the server replaces what it had:
+
+```jsonc
+{
+  "sessions": [Session, …], // those of the runner's record `sessions`
+  "archived": [Archived, …] // the archived ones, the one that was archived last first
+}
+```
+
+The protocol of the runner says what a [`Session`](../../runner/docs/protocol.md#records-of-the-runner) and an [archived one](../../runner/docs/protocol.md#archiving) have.
+In both, an empty `machine` in `startedBy` is the machine that the list is of.
+
+- **For the app:** `GET /api/machines/<id>/sessions` answers with the list as the runner sent it.
+  The [control connection](#control-connection-of-an-app) tells the app when to fetch it.
+  A machine cannot read the list of another one, also if it reaches the others.
+- **It can be out of date:** the list stays when the machine is not connected, and says how the sessions stood when the runner sent it.
+  After a power cut, a session in it can still be `running`.
+  While the machine is connected, the app gets its sessions from the runner.
+- **Size:** a list can have 8 MiB.
+  The server refuses a longer one, and one without both fields, with `bad_request`.
+  It does not look into the sessions, so a newer runner can send more about each.
+- **A new runner:** after a runner has joined with a new token, the last list stays until that runner has sent its own.
+  The server no longer takes one that comes with the old key.
+- **Older runners** never send a list.
+  The app then gets `no_sessions`, and everything else works.
+- **Removing the machine** deletes its list.
 
 ## Mods
 
@@ -336,6 +371,15 @@ Then it sends the lists of the person's [machines](#machines) and [mods](#mods),
 { "t": "mods", "mods": [Mod, …] }
 ```
 
+After the first lists, it names each machine that has a [list of sessions](#lists-of-sessions), and later each machine whose list is new:
+
+```jsonc
+{ "t": "sessions", "machine": "…" } // the ID of the machine: fetch its list
+```
+
+An app that connects again fetches these lists again, since they can have changed meanwhile.
+If a list changes several times before the app has read the record, the app can get one record for all of these changes.
+
 The app opens a [connection to the runner](#connection-from-an-app-to-a-runner) of each machine in the list, and ends the one to a machine that is not in it any more.
 The list does not say whether a machine is connected, which `GET /api/machines` does.
 
@@ -416,6 +460,7 @@ The address `GET /api/runner/machines` works without the permission:
 The server keeps its data in PostgreSQL, and brings the tables up to date when it starts.
 It does not start with the database of a newer server.
 Each token, code and secret has 32 random bytes, and the database holds only its SHA-256.
+The titles of sessions are the person's text, so the server writes them only to its database, and never to its log.
 The row of a removed app or machine stays, so that the server can say why it refuses the token or key.
 
 Run one server for each database.

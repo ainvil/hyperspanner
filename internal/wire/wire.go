@@ -284,6 +284,9 @@ const (
 	UploadTimeout = 5 * time.Minute // for a build on its way from the runner to the server
 )
 
+// MaxListBytes is for the list of a machine's sessions. An archived session has about half a KiB.
+const MaxListBytes = 8 << 20
+
 // LinkedMod is a mod whose folder is linked on a machine, as the server tells the machine's runner.
 type LinkedMod struct {
 	ID     string `json:"id"`

@@ -769,7 +769,7 @@ func (r *Runner) archivedSessions() []archivedEntry {
 		if s.archived() {
 			e := archivedEntry{ID: s.ID, Folder: s.Folder, Created: s.Created, Archived: s.Archive.Time, StartedBy: s.StartedBy, Worktrees: []worktreeRef{}}
 			for _, w := range s.Archive.Worktrees {
-				e.Worktrees = append(e.Worktrees, worktreeRef{w.Checkout, w.Branch, w.Commit})
+				e.Worktrees = append(e.Worktrees, worktreeRef{w.Checkout, w.Remote, w.Branch, w.Commit})
 			}
 			entries = append(entries, e)
 		}
@@ -798,6 +798,7 @@ type archivedEntry struct {
 
 type worktreeRef struct {
 	Checkout string `json:"checkout"`
+	Remote   string `json:"remote"` // its address without a password, or empty if the repo has none
 	Branch   string `json:"branch"`
 	Commit   string `json:"commit"`
 }

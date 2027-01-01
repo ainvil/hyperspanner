@@ -1,0 +1,88 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"time"
+	"unicode/utf8"
+
+	"github.com/ainvil/hyperspanner/internal/wire"
+)
+
+// The server keeps the last list of each machine's sessions, so that an app can show it while the machine is not connected.
+// Titles are the person's text: no log and no error here may have one.
+
+// listOf is the key in changes of the lists of sessions of a person's machines.
+func listOf(owner string) string { return owner + " sessions" }
+
+// saveSessions replaces the list of a machine with the one that its runner sends.
+func (s *server) saveSessions(w http.ResponseWriter, r *http.Request, m Machine) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, wire.MaxListBytes))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		err = refusedRequest
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	// The apps read what is in the two lists. A newer runner can send more about a session.
+	var q struct {
+		Sessions []json.RawMessage `json:"sessions"`
+		Archived []json.RawMessage `json:"archived"`
+	}
+	if !utf8.Valid(body) || json.Unmarshal(body, &q) != nil || q.Sessions == nil || q.Archived == nil {
+		fail(w, refusedRequest)
+		return
+	}
+	// This ends if the runner goes away, so that it does not replace a newer list. The runner then sends the list again.
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	if err := s.store.saveSessions(ctx, m.ID, secretOf(r), body); err != nil {
+		fail(w, err)
+		return
+	}
+	s.changes.tell(listOf(m.owner))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// machineSessions gives an app the last list of one of its person's machines.
+func (s *server) machineSessions(w http.ResponseWriter, r *http.Request, app App) {
+	list, err := s.store.sessions(r.Context(), app.owner, r.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(list)
+}
+
+// tellSessions tells the app which machines have a list, and later which of the lists are new, until the link ends.
+func (s *server) tellSessions(l *link, owner string) {
+	told := map[string]int64{}
+	s.afterChanges(l, listOf(owner), func() error {
+		ctx, cancel := context.WithTimeout(l.ctx, 5*time.Second)
+		defer cancel()
+		versions, err := s.store.sessionsVersions(ctx, owner)
+		if err != nil {
+			if l.ctx.Err() == nil {
+				slog.Error("could not read which lists of sessions are new", "error", err)
+			}
+			return err
+		}
+		for _, v := range versions {
+			if told[v.Machine] == v.Version {
+				continue
+			}
+			if err := l.conn.WriteRecord(map[string]any{"t": "sessions", "machine": v.Machine}); err != nil {
+				return err
+			}
+			told[v.Machine] = v.Version
+		}
+		return nil
+	})
+}

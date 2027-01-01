@@ -48,7 +48,7 @@ type Session = {
   title: string | null; // null until a host has known it
   phase: string | null; // the chat host's phase, or null if it does not run
   file: string | null; // the agent's own file of the session, or null until it is known
-  asks: boolean; // a question of one of pi's extensions waits for an answer
+  asks: boolean; // a question of one of pi's extensions waits for an answer. Also true without a host, if the next host asks it again
   created: string; // when it was made, as an ISO time. A program can order the sessions of several machines by it
   startedBy: SessionRef | null; // the session that started it, or null if the person did
   guard: boolean; // whether the host keeps the agent from editing files in a main checkout
@@ -261,10 +261,22 @@ type Archived = {
     created: string;
     archived: string; // when archiving began, as an ISO time
     startedBy: SessionRef | null;
-    worktrees: { checkout: string; branch: string; commit: string }[]; // oldest first. The branch is empty if it was on none
+    // Oldest first. The `remote` is the address of the repo's remote without a password, or empty if it has none.
+    // The `branch` is empty if the worktree was on none.
+    worktrees: { checkout: string; remote: string; branch: string; commit: string }[];
   }[];
 };
 ```
+
+## The list on the server
+
+While the runner is connected to its server, it sends the server the [list of its sessions](../../server/docs/protocol.md#lists-of-sessions).
+It has the same sessions as the record `sessions`, and the archived ones as in the `data` of `archived_sessions`.
+
+- The runner sends the whole list after it has connected and after each change, also if no program is connected to it.
+- It looks for changes once a second, so those that follow each other quickly go in one request.
+- If a request fails, the runner sends the newest list a little later, at most ten seconds.
+- A list can have 8 MiB. From a longer one, the runner leaves out the sessions that were archived first.
 
 ## Messages between sessions
 
@@ -462,7 +474,7 @@ If the session is archived, or archiving or restoring it has begun and is not co
 The session's files are in `archive/<id>/` then, unless the script `archive` has moved them.
 The host's own file `chats/<id>.json` stays, with the title and the path of pi's file.
 The output of each script's last run is in `logs/<id>.<script>.out`, and the variables that `setup` writes are in `setup/<id>.env` while it runs.
-The chat host writes the [files of its own](../../host/docs/protocol.md#files-in-the-state-folder), which the runner reads twice a second while a program is connected.
+The chat host writes the [files of its own](../../host/docs/protocol.md#files-in-the-state-folder), which the runner reads twice a second while a program is connected, and once a second while it is connected to its server.
 The file `reports.json` has the messages that each session waits for, and the report that is on its way to it.
 For a message on another machine, it also has what that machine has said so far.
 A message is in it from before the runner sends it until pi has taken the report about its end.

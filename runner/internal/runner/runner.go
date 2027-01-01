@@ -104,8 +104,9 @@ type Runner struct {
 	removed  map[string]removedSession    // the sessions that were removed a moment ago
 	creating map[string]*worktreeCreation // the create_worktree that runs, for each session with one
 	clients  map[*client]bool
-	list     []byte // the record `sessions`
-	version  int    // counts the changes of list
+	entries  []entry // the list of sessions
+	list     []byte  // the record `sessions` with it
+	version  int     // counts the changes of list
 	server   serverState
 	onServer *onServer // nil while there is no connection to the server
 }
@@ -233,6 +234,8 @@ func (r *Runner) refresh() {
 		if running {
 			entries[i].Phase = h.Phase
 			entries[i].Asks = h.Asks
+		} else {
+			entries[i].Asks = len(h.Questions) > 0
 		}
 	}
 	list := record(map[string]any{"t": "sessions", "sessions": entries})
@@ -242,7 +245,7 @@ func (r *Runner) refresh() {
 	if string(list) == string(r.list) {
 		return
 	}
-	r.list = list
+	r.entries, r.list = entries, list
 	r.version++
 	for c := range r.clients {
 		select {

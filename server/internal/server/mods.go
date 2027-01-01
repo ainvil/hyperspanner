@@ -18,9 +18,10 @@ import (
 )
 
 // changes tells the open control connections that the mods of their person or machine have changed, or the list of the person's machines.
+// Under listOf(person), it tells them that a list of sessions has changed.
 type changes struct {
 	mu        sync.Mutex
-	followers map[string]map[chan struct{}]struct{} // by the ID of the person or machine
+	followers map[string]map[chan struct{}]struct{} // by the ID of the person or machine, or by listOf
 }
 
 // follow returns a channel that has a value after one or more changes, and the function that ends this.
@@ -60,6 +61,7 @@ func (c *changes) tell(ids ...string) {
 
 // sendLists sends the app the lists of its person's machines and mods, now and after each change, until the link ends.
 func (s *server) sendLists(l *link, owner string) {
+	first := true
 	s.afterChanges(l, owner, func() error {
 		ctx, cancel := context.WithTimeout(l.ctx, 5*time.Second)
 		defer cancel()
@@ -82,7 +84,14 @@ func (s *server) sendLists(l *link, owner string) {
 		if err := l.conn.WriteLongRecord(map[string]any{"t": "machines", "machines": named}); err != nil {
 			return err
 		}
-		return l.conn.WriteLongRecord(map[string]any{"t": "mods", "mods": mods})
+		if err := l.conn.WriteLongRecord(map[string]any{"t": "mods", "mods": mods}); err != nil {
+			return err
+		}
+		if first {
+			first = false
+			go s.tellSessions(l, owner) // not earlier, so that the app knows the machines
+		}
+		return nil
 	})
 }
 
