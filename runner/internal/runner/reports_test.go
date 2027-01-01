@@ -341,10 +341,10 @@ func TestReportsForAClosedSession(t *testing.T) {
 	s := newReportService(t)
 	a := s.connect()
 	a.start("a", "b", "c")
+	a.must("close", "a") // before the messages, since a report could be faster than the close
 	a.tell("a", "b", "m1", "work")
 	a.tell("a", "c", "m2", "ask")
 	a.tell("a", "b", "m3", "work")
-	a.must("close", "a")
 	s.eventually("both runs of b have ended", func() bool { return s.phase("b") == "idle" })
 	s.eventually("c has asked", func() bool { h, _ := s.readHost("c"); return h.Asks })
 	a.must("close", "c")
