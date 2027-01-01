@@ -241,7 +241,7 @@ test("several questions: Pi gets all answers in one message, once the last one i
     await h.client.req("dialog_answer", { dialog: "dlg-b", confirmed: false });
     await h.client.waitFor(ended(h, "theirs"), 10_000);
     assert.equal(prompts(h).length, before + 1);
-    assert.match(prompts(h).at(-1), /Which branch\?\nAnswer: main\n[^]*Delete it\?\nAll of it\.\nAnswer: No\n/);
+    assert.match(prompts(h).at(-1), /Which branch\?\nAnswer: main\n[\s\S]*Delete it\?\nAll of it\.\nAnswer: No\n/);
   } finally {
     await h.stop();
   }
