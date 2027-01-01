@@ -1,6 +1,16 @@
 // What the window shows. The main process sends the changes, and the functions here ask it for more.
 
-import type { Api, AppEvent, AppUpdate, Connection, Item, Message, Mod, Session } from "../shared/api.ts";
+import type {
+  Api,
+  AppEvent,
+  AppUpdate,
+  Connection,
+  Item,
+  MachineStatus,
+  Message,
+  Mod,
+  Session,
+} from "../shared/api.ts";
 import { addOlder, applyRecord, type Chat, EMPTY } from "./chat.ts";
 import { ModLoader } from "./mods/loader.ts";
 import { createState } from "./state.ts";
@@ -15,7 +25,9 @@ export type Toast = { id: number; level: "info" | "warning" | "error"; text: str
 
 export type State = {
   connection: Connection;
-  /** Null until the runner has sent its list. */
+  /** Null until the server has sent its list. */
+  machines: MachineStatus[] | null;
+  /** Those of all machines. Null until the first runner has sent its list. */
   sessions: Session[] | null;
   /** The command that installs the server's version of the app, or null if this is that version. */
   appUpdate: AppUpdate | null;
@@ -29,6 +41,7 @@ export type State = {
 
 const state = createState<State>({
   connection: { state: "connecting", error: null },
+  machines: null,
   sessions: null,
   appUpdate: null,
   messages: [],
@@ -56,16 +69,39 @@ export const onScreen = ({ sessions, selected }: State): Session | null =>
 
 export const sessionOnScreen = (): Session | null => onScreen(state.get());
 
+/** The machine with this ID, unless the person has removed it. */
+export const machineOf = ({ machines }: State, machine: string | undefined): MachineStatus | undefined =>
+  machines?.find((m) => m.id === machine);
+
+export const isConnected = (state: State, machine: string | undefined): boolean =>
+  machineOf(state, machine)?.connection.state === "connected";
+
+/** Where a new session starts if the person does not say: where the last one on screen was, or else where one can start. */
+export function usualMachine(): MachineStatus | undefined {
+  const { machines } = state.get();
+  const last = localStorage.getItem(LAST_MACHINE);
+  return (
+    machines?.find((m) => m.id === last) ?? machines?.find((m) => m.connection.state === "connected") ?? machines?.[0]
+  );
+}
+
 /** Starts a session and shows it, unless `wanted` says that the person went on with something else. */
-export async function startSession(folder: string, wanted = () => true): Promise<void> {
-  if (state.get().connection.state !== "connected") throw new Error("The app is not connected to the machine.");
-  // With an ID of the app's own, a start that goes out twice makes one session.
-  const id = crypto.randomUUID();
-  await window.hyperspanner.sessionOp("start", id, folder);
+export async function startSession(
+  folder: string,
+  machine = usualMachine()?.id,
+  file?: string,
+  wanted = () => true,
+): Promise<void> {
+  const on = machineOf(state.get(), machine);
+  if (!on) throw new Error(machine ? "This machine is not in your list of machines." : "You have no machine yet.");
+  if (on.connection.state !== "connected") throw new Error(`The app is not connected to “${on.name}”.`);
+  const id = await window.hyperspanner.startSession(on.id, folder, file);
   if (wanted()) select(id);
 }
 
 const SELECTED = "selected session";
+/** The ID of the machine whose session was on screen last. */
+const LAST_MACHINE = "last machine";
 
 /** The newest list of the installed mods, or null until the server has sent one. */
 export const installed = createState<Mod[] | null>(null);
@@ -83,6 +119,9 @@ function receive(event: AppEvent): void {
   switch (event.type) {
     case "connection":
       set({ connection: event.connection });
+      break;
+    case "machines":
+      set({ machines: event.machines });
       break;
     case "app-update":
       set({ appUpdate: event.update });
@@ -121,6 +160,8 @@ export function select(session: string | null): void {
   set({ selected: session });
   if (session) localStorage.setItem(SELECTED, session);
   else localStorage.removeItem(SELECTED);
+  const machine = sessionOnScreen()?.machine;
+  if (machine) localStorage.setItem(LAST_MACHINE, machine);
   void window.hyperspanner.select(session);
 }
 

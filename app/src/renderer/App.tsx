@@ -31,22 +31,12 @@ export function App() {
     );
   if (connection.state === "wrong-version")
     return (
-      <Setup title={`The app and the ${connection.part} have different versions`}>
+      <Setup title="The app and the server have different versions">
         <p>
-          The {connection.part === "runner" ? "runner on the machine" : "server"} speaks version {connection.version} of
-          the protocol, and this app speaks version {connection.app}. Run this in a terminal on this Mac to install the
-          app that belongs to the server.
+          The server speaks version {connection.version} of the protocol, and this app speaks version {connection.app}.
+          Run this in a terminal on this Mac to install the app that belongs to the server.
         </p>
         <pre>{connection.appInstallCommand}</pre>
-        {connection.part === "runner" && (
-          <>
-            <p>
-              The machine updates its runner by itself, which takes about a minute. Then quit the app and open it again.
-              If you see this page once more, run this on the machine.
-            </p>
-            <pre>{connection.runnerInstallCommand}</pre>
-          </>
-        )}
       </Setup>
     );
   if (connection.state === "signed-out") return <SignIn {...connection} />;
@@ -54,7 +44,7 @@ export function App() {
     <div className="app">
       <Sidebar />
       <main className="main">
-        <ConnectionBar connection={connection} />
+        <ConnectionBar connection={connection} session={session} />
         <AppUpdate />
         <ModProblems />
         <NoMods />
@@ -104,13 +94,15 @@ function Setup({ title, children }: { title: string; children: React.ReactNode }
 }
 
 function Nothing() {
+  const noMachine = useApp((s) => s.machines?.length === 0);
   const some = useApp((s) => s.sessions && s.sessions.length > 0);
   return (
     <>
       <div className="panel-button-alone">
         <PanelButton />
       </div>
-      {some !== null && (
+      {noMachine && <p className="nothing">To start, add a machine in the panel “Machines and apps”.</p>}
+      {!noMachine && some !== null && (
         <p className="nothing">{some ? "Choose a session." : "Start a session to chat with pi in a folder."}</p>
       )}
     </>

@@ -1,0 +1,197 @@
+import type { Api, AppEvent, SavedList, Session, SessionOp } from "../shared/api.ts";
+import type { PictureRef } from "../shared/pictures.ts";
+import { appSessionId, Client, namesMachine, type Shared } from "./client.ts";
+import type { Link, LinkEvents } from "./link.ts";
+import { Outbox, type PictureData } from "./outbox.ts";
+import type { NamedMachine } from "./server.ts";
+
+/** The bytes of the pictures that the app keeps, so that one that the person scrolls back to is there at once. */
+const MAX_KEPT_BYTES = 100 * 1024 * 1024;
+
+/**
+ * All of the person's machines, with one client for each. The window gets their sessions in one list, and what it asks
+ * about a session goes to the client of that session's machine.
+ */
+export class Machines {
+  private linkTo: (machine: string, events: LinkEvents) => Link;
+  private emit: (event: AppEvent) => void;
+  private shared: Shared;
+  /** By the machine's ID, in the order of the server's list. */
+  private machines = new Map<string, { name: string; client: Client }>();
+  /** Whether the server has sent its list. */
+  private known = false;
+  /** The pictures read last, by their reference, the newest at the end. */
+  private pictures = new Map<string, Promise<PictureData>>();
+
+  /** `server`: the address that gives out the installers. */
+  constructor(
+    outboxFile: string,
+    linkTo: (machine: string, events: LinkEvents) => Link,
+    emit: (event: AppEvent) => void,
+    server: string,
+  ) {
+    this.linkTo = linkTo;
+    this.emit = emit;
+    this.shared = {
+      outbox: new Outbox(outboxFile, () => this.emitMessages()),
+      selected: null,
+      server,
+      emit,
+      connectionChanged: () => this.emitMachines(),
+      sessionsChanged: () => this.emitSessions(),
+    };
+  }
+
+  get outbox(): Outbox {
+    return this.shared.outbox;
+  }
+
+  /** Takes up the server's list. */
+  update(list: NamedMachine[]): void {
+    // Until it had sessions of several machines, the app used the first one, and its messages do not name a machine.
+    const [first] = list;
+    if (first) this.outbox.renameSessions((id) => (namesMachine(id) ? id : appSessionId(first.id, id)));
+    const before = this.machines;
+    const added: Client[] = [];
+    this.machines = new Map(
+      list.map(({ id, name }) => {
+        let client = before.get(id)?.client;
+        if (!client) {
+          client = new Client(id, (events) => this.linkTo(id, events), this.shared);
+          added.push(client);
+        }
+        return [id, { name, client }];
+      }),
+    );
+    this.known = true;
+    const gone = [...before].filter(([id]) => !this.machines.has(id));
+    // The messages to a machine that is gone stay in the outbox, and no other machine gets them.
+    for (const [, { client }] of gone) client.stop();
+    if (gone.length) this.emitSessions();
+    this.emitMachines();
+    for (const client of added) client.start();
+  }
+
+  // ---------------------------------------------------------------- the window
+
+  /**
+   * A window that has just loaded knows nothing: it gets the machines, their sessions, the messages, and the snapshot of
+   * what it selects.
+   */
+  windowReady(): void {
+    if (this.known) this.emitMachines();
+    if (this.clients().some((client) => client.sessions)) this.emitSessions();
+    this.emitMessages();
+    this.shared.selected = null;
+    for (const client of this.clients()) client.windowReady();
+  }
+
+  select(session: string | null): void {
+    this.shared.selected = session;
+    for (const client of this.clients()) client.settle();
+  }
+
+  resync(session: string): void {
+    this.find(session)?.resync(session);
+  }
+
+  async startSession(machine: string, folder: string, file?: string): Promise<string> {
+    return this.clientOf(machine).startSession(folder, file);
+  }
+
+  async sessionOp(op: SessionOp, session: string): Promise<void> {
+    await this.need(session).sessionOp(op, session);
+  }
+
+  async savedSessions(machine: string, query: string, refresh: boolean): Promise<SavedList> {
+    return this.clientOf(machine).savedSessions(query, refresh);
+  }
+
+  async closeSavedSessions(machine: string): Promise<void> {
+    await this.machines.get(machine)?.client.closeSavedSessions();
+  }
+
+  async hostOp(session: string, op: string, args?: Record<string, unknown>): Promise<unknown> {
+    return this.need(session).hostOp(session, op, args);
+  }
+
+  send(session: string, message: Parameters<Api["send"]>[1]): void {
+    this.need(session).send(session, message);
+  }
+
+  sendAgain(id: string): void {
+    const message = this.outbox.renew(id);
+    if (message) void this.find(message.session)?.deliver(message.session);
+  }
+
+  discard(id: string): void {
+    const message = this.outbox.messages.find((m) => m.id === id);
+    this.outbox.remove((m) => m.id === id);
+    if (message) void this.find(message.session)?.deliver(message.session);
+  }
+
+  private clients(): Client[] {
+    return [...this.machines.values()].map(({ client }) => client);
+  }
+
+  private find(session: string): Client | undefined {
+    return this.clients().find((client) => client.owns(session));
+  }
+
+  private need(session: string): Client {
+    const client = this.find(session);
+    if (!client) throw new Error("This session is not on one of your machines.");
+    return client;
+  }
+
+  private clientOf(machine: string): Client {
+    const found = this.machines.get(machine);
+    if (!found) throw new Error("This machine is not in your list of machines.");
+    return found.client;
+  }
+
+  private emitMachines(): void {
+    const machines = [...this.machines].map(([id, { name, client }]) => ({ id, name, connection: client.connection }));
+    this.emit({ type: "machines", machines });
+  }
+
+  private emitSessions(): void {
+    const made = (s: Session) => Date.parse(s.created ?? "") || 0;
+    // Each list is in its order already, and stays in it if the runner does not send the time yet.
+    const sessions = this.clients().flatMap((client) => client.sessions ?? []);
+    this.emit({ type: "sessions", sessions: sessions.sort((a, b) => made(a) - made(b)) });
+  }
+
+  private emitMessages(): void {
+    this.emit({ type: "messages", messages: this.outbox.messages });
+  }
+
+  // ---------------------------------------------------------------- pictures
+
+  /** Fails if the app has not kept the picture, and is not connected to the host that has it. */
+  picture(ref: PictureRef): Promise<PictureData> {
+    const key = JSON.stringify(ref);
+    const known = this.pictures.get(key);
+    const data = known ?? this.readPicture(ref);
+    this.pictures.delete(key);
+    this.pictures.set(key, data);
+    if (!known)
+      data.then(
+        () => this.forgetPictures(),
+        () => this.pictures.delete(key),
+      );
+    return data;
+  }
+
+  private async readPicture(ref: PictureRef): Promise<PictureData> {
+    return "file" in ref ? this.outbox.picture(ref.file) : this.need(ref.session).readPicture(ref);
+  }
+
+  private async forgetPictures(): Promise<void> {
+    let bytes = 0;
+    for (const [key, data] of [...this.pictures].reverse()) {
+      bytes += (await data.catch(() => null))?.bytes.length ?? 0;
+      if (bytes > MAX_KEPT_BYTES) this.pictures.delete(key);
+    }
+  }
+}

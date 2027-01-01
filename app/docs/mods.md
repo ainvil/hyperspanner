@@ -208,21 +208,25 @@ export default function planFirst(app: Hyperspanner) {
 These come from the module `hyperspanner`.
 The hooks work in components only, and the other functions anywhere.
 
-| Function                     | What it does                                                                         |
-| ---------------------------- | ------------------------------------------------------------------------------------ |
-| `useSession()`               | The session on screen, or null                                                       |
-| `useSessionState()`          | What the chat host says about it, such as its phase and its model                    |
-| `useTimeline()`              | The items of its timeline, oldest first, as far as the app has loaded them           |
-| `timelineOf(session)`        | The same items, outside of a component                                               |
-| `sendMessage(session, text)` | Sends a message, as the text box does                                                |
-| `request(session, op, args)` | Any other operation of the [chat host](../../host/docs/protocol.md), such as `abort` |
-| `startSession(folder)`       | Starts a session in this folder, and shows it                                        |
-| `openSavedSessions()`        | Opens the list of all of pi's sessions, to search and choose one                     |
-| `openPicker(picker)`         | Opens the picker `"model"` or `"thinking"`. Returns false if it is not on screen     |
-| `togglePanel()`              | Shows or hides the panels. Returns false if there are none                           |
-| `showToast(level, text)`     | Shows a message for a few seconds. The level is `"info"`, `"warning"` or `"error"`   |
+| Function                         | What it does                                                                         |
+| -------------------------------- | ------------------------------------------------------------------------------------ |
+| `useSession()`                   | The session on screen, or null                                                       |
+| `useSessionState()`              | What the chat host says about it, such as its phase and its model                    |
+| `useTimeline()`                  | The items of its timeline, oldest first, as far as the app has loaded them           |
+| `timelineOf(session)`            | The same items, outside of a component                                               |
+| `sendMessage(session, text)`     | Sends a message, as the text box does                                                |
+| `request(session, op, args)`     | Any other operation of the [chat host](../../host/docs/protocol.md), such as `abort` |
+| `startSession(folder, machine?)` | Starts a session in this folder, and shows it                                        |
+| `openSavedSessions()`            | Opens the list of all of pi's sessions on a machine, to search and choose one        |
+| `openPicker(picker)`             | Opens the picker `"model"` or `"thinking"`. Returns false if it is not on screen     |
+| `togglePanel()`                  | Shows or hides the panels. Returns false if there are none                           |
+| `showToast(level, text)`         | Shows a message for a few seconds. The level is `"info"`, `"warning"` or `"error"`   |
 
-A `session` is the `id` of a session.
+A `session` is the `id` of a session, which no session on another machine has.
+The app's hosts and runners know the session by another ID, so do not take this one apart.
+The field `machine` of a session is the ID of its machine, and `listMachines()` has the machine's name.
+The `machine` of `startSession` is such an ID too.
+Without it, the session starts on the machine of the session on screen, or else on the one that the person used last.
 
 These are for the person's machines, signed-in apps and mods on the server.
 Before most of them change something, the app asks the person in a dialog of the system.

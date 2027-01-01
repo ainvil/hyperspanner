@@ -21,6 +21,7 @@ const api = {
   ready: call("ready"),
   select: call("select"),
   resync: call("resync"),
+  startSession: call("startSession"),
   sessionOp: call("sessionOp"),
   savedSessions: call("savedSessions"),
   closeSavedSessions: call("closeSavedSessions"),

@@ -8,9 +8,14 @@ export type { ClientState, SavedList, SavedSession };
 export type Item = WireItem;
 export type ItemOf<K extends Item["kind"]> = Extract<Item, { kind: K }>;
 
-/** A session in the runner's list (runner/docs/protocol.md). */
+/**
+ * A session in the list of a runner (runner/docs/protocol.md). `id`: names the session over all machines.
+ * `machine`: the machine's ID. `created`: as an ISO time. A runner that has not updated itself yet does not send it.
+ */
 export type Session = {
   id: string;
+  machine: string;
+  created?: string;
   folder: string;
   open: boolean;
   running: boolean;
@@ -44,24 +49,33 @@ export type Mod = {
 /** The server has the app in another `version`, which the command installs. */
 export type AppUpdate = { version: string; command: string };
 
+/** The app's connection to the server. */
 export type Connection =
   /** `error`: why the last try failed. */
   | { state: "connecting"; error: string | null }
-  | { state: "updating" } // the machine's runner restarts for an update, and the app connects again
   | { state: "connected" }
   | { state: "no-server"; file: string; problem: string } // the settings file that has to name it, and what is wrong
   /** `signingIn`: the app waits for the browser. `problem`: why the last sign-in ended or did not work. */
   | { state: "signed-out"; server: string; signingIn: boolean; problem: string | null }
-  /** `part` speaks another version of its protocol than the app. The commands update the app, and the runner on the machine. */
-  | { state: "wrong-version"; part: "server"; version: number; app: number; appInstallCommand: string }
+  /** The server speaks another version of its protocol than the app. The command updates the app. */
+  | { state: "wrong-version"; version: number; app: number; appInstallCommand: string };
+
+/** The app's connection to the runner of one machine, which goes through the server. */
+export type MachineConnection =
+  | { state: "connecting"; error: string | null }
+  | { state: "updating" } // the runner restarts for an update, and the app connects again
+  | { state: "connected" }
+  /** The same for the runner's protocol. The commands update the app, and the runner on the machine. */
   | {
       state: "wrong-version";
-      part: "runner";
       version: number;
       app: number;
       appInstallCommand: string;
       runnerInstallCommand: string;
     };
+
+/** One of the person's machines, and how the app is connected to it. */
+export type MachineStatus = { id: string; name: string; connection: MachineConnection };
 
 /**
  * A message that has no good answer yet. The app sends a `waiting` one by itself.
@@ -99,7 +113,7 @@ export type SignedInApp = { id: string; name: string; created: string; used: str
  */
 export type JoinCommand = { machine: string; command: string };
 
-export type SessionOp = "start" | "open" | "close" | "remove";
+export type SessionOp = "open" | "close" | "remove";
 
 /** A record of a chat host, as far as the window reads it (host/docs/protocol.md). */
 export type HostRecord =
@@ -113,6 +127,9 @@ export type HostRecord =
 /** What the main process tells the window. */
 export type AppEvent =
   | { type: "connection"; connection: Connection }
+  /** In the order in which the person added them. */
+  | { type: "machines"; machines: MachineStatus[] }
+  /** The sessions of all machines, the oldest first. A machine that is cut off keeps those of its last list. */
   | { type: "sessions"; sessions: Session[] }
   /** The command that installs the server's version of the app, or null if this is that version. */
   | { type: "app-update"; update: AppUpdate | null }
@@ -133,14 +150,19 @@ export type Api = {
   select(session: string | null): Promise<void>;
   /** Asks for the session's snapshot again, after a record was missed. */
   resync(session: string): Promise<void>;
-  /** Fails with the runner's error text. While there is no connection, it waits for one. */
-  sessionOp(op: SessionOp, session: string, folder?: string, file?: string): Promise<void>;
+  /**
+   * Starts a session in a folder of the machine, and returns its ID. `file`: the saved session to go on with. It fails
+   * with the runner's error text. While there is no connection to the machine, it waits for one.
+   */
+  startSession(machine: string, folder: string, file?: string): Promise<string>;
+  /** Fails and waits in the same way. */
+  sessionOp(op: SessionOp, session: string): Promise<void>;
   /**
    * All of pi's sessions on the machine that have the words of `query`. The machine keeps what it read until
    * `closeSavedSessions`. `refresh`: look for new ones first. While there is no connection, it waits for one.
    */
-  savedSessions(query: string, refresh: boolean): Promise<SavedList>;
-  closeSavedSessions(): Promise<void>;
+  savedSessions(machine: string, query: string, refresh: boolean): Promise<SavedList>;
+  closeSavedSessions(machine: string): Promise<void>;
   /**
    * Any operation of the session's host but `send`. While the app attaches to the selected session, it waits. It fails
    * if the connection ends.

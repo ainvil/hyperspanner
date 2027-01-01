@@ -163,7 +163,7 @@ export default (app: Hyperspanner) => {
   m.writeMod("trouble", entry(`add(() => <button onClick={() => void request("nobody", "abort")}>Ask</button>);`));
   await expect(problem).toHaveCount(0);
   await panel(page).getByRole("button").click();
-  await expect(problem).toHaveText("The mod “Trouble” had an error: This session is not connected");
+  await expect(problem).toHaveText("The mod “Trouble” had an error: This session is not on one of your machines.");
 
   m.writeMod(
     "trouble",

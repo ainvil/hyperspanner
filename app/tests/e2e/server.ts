@@ -14,6 +14,8 @@ export class TestServer {
   private env: Record<string, string>;
   readonly toApp: Network;
   readonly toRunner: Network;
+  /** Those of `newNetwork`. */
+  private networks: Network[] = [];
   /** The server's address for the app and the browser. */
   readonly address: string;
   /** The same for the runner. */
@@ -54,6 +56,13 @@ export class TestServer {
     return server;
   }
 
+  /** One more network to the server, for a runner that a test cuts off alone. */
+  async newNetwork(): Promise<{ network: Network; address: string }> {
+    const network = new Network(this.port);
+    this.networks.push(network);
+    return { network, address: await network.listen() };
+  }
+
   async start(): Promise<void> {
     this.process = spawn(join(process.env.PROGRAMS ?? "", "hyperspanner-server"), { env: this.env, stdio: "ignore" });
     for (let tries = 0; ; tries++) {
@@ -78,6 +87,7 @@ export class TestServer {
     await this.stop();
     this.toApp.close();
     this.toRunner.close();
+    for (const network of this.networks) network.close();
   }
 
   /**

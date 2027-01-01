@@ -1,6 +1,6 @@
 import { readFileSync, rmSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
-import type { Mod } from "../shared/api.ts";
+import type { AppUpdate, Connection, Mod } from "../shared/api.ts";
 import { writePrivate } from "./files.ts";
 import { type Link, type LinkEvents, RETRY_MS, recordFramer } from "./link.ts";
 import { appInstallCommand } from "./settings.ts";
@@ -25,37 +25,49 @@ type Options = {
   /** The app's own build, or `dev` for one from the source. */
   version: string;
   openBrowser(address: string): Promise<void>;
-  /** Gets the list of mods, now and after each change. */
-  modsChanged(mods: Mod[]): void;
+};
+
+/** A machine as the server's list names it. */
+export type NamedMachine = { id: string; name: string };
+
+type Events = {
+  connection(connection: Connection): void;
+  /** The server has another version of the app, which this command installs, or null if it has the same one. */
+  appUpdate(update: AppUpdate | null): void;
+  /** Gets the list of machines, now and after each change, in the order in which the person added them. */
+  machines(machines: NamedMachine[]): void;
+  /** The same for the mods. */
+  mods(mods: Mod[]): void;
 };
 
 /**
- * The runner's records over a WebSocket of the server, which joins it to a machine. A second one, the control
- * connection, shows that the server speaks the app's version, and brings the list of mods.
+ * The app's sign-in and its connections to the server. The control connection shows that the server speaks the app's
+ * version, and brings the lists of machines and mods. Each machine has one more (`linkTo`), which the server joins to
+ * the machine's runner.
  *
  * The app's token opens all of the person's machines. It stays in here, in the file and in the headers of the requests:
  * no event and no error has it.
  */
-export class ServerLink implements Link {
+export class ServerLink {
   private options: Options;
-  private events: LinkEvents;
+  private events: Events;
+  connection: Connection = { state: "connecting", error: null };
+  /** The last `appUpdate`. */
+  appUpdate: AppUpdate | null = null;
   /** Ends the connections and the tries. Null while there are none. */
   private connections: AbortController | null = null;
   /** The token that the connections use. */
   private token: string | null = null;
-  /**
-   * The ID of the machine that the app uses until it quits. Another one must not get the requests that wait for this
-   * one, nor the calls of its mods, whose code stays in the window.
-   */
-  private machine: string | undefined;
-  private toRunner: ((data: string) => void) | null = null;
+  /** Connect to the machines' runners. The app does so once it knows that the server speaks its version. */
+  private links = new Set<(token: string, signal: AbortSignal) => void>();
+  private reached = false;
   private signingIn: SignIn | null = null;
   /** The newest list of mods, or null until the server has sent one. */
   mods: Mod[] | null = null;
   /** Ends with the control connection, and the requests that would otherwise wait for a lost network end too. */
   private control: AbortSignal = AbortSignal.abort();
 
-  constructor(options: Options, events: LinkEvents) {
+  constructor(options: Options, events: Events) {
     this.options = options;
     this.events = events;
   }
@@ -70,12 +82,9 @@ export class ServerLink implements Link {
     this.connections?.abort();
     this.connections = null;
     this.token = null;
+    this.reached = false;
     this.signingIn?.stop();
     this.signingIn = null;
-  }
-
-  send(rec: object): void {
-    this.toRunner?.(`${JSON.stringify(rec)}\n`);
   }
 
   /** The server's address, which also gives out the installers. */
@@ -158,7 +167,7 @@ export class ServerLink implements Link {
 
   private signedOut(problem: string | null): void {
     const signingIn = this.signingIn !== null;
-    this.events.down({ state: "signed-out", server: this.options.server, signingIn, problem });
+    this.setConnection({ state: "signed-out", server: this.options.server, signingIn, problem });
   }
 
   /** The token goes only to the server that gave it out. */
@@ -178,8 +187,7 @@ export class ServerLink implements Link {
     this.connections = connections;
     this.token = token;
     const { signal } = connections;
-    this.events.down({ state: "connecting", error: null });
-    let reaching = false;
+    this.setConnection({ state: "connecting", error: null });
     const control = (works: () => void) => {
       const open = new AbortController();
       this.control = open.signal;
@@ -188,59 +196,79 @@ export class ServerLink implements Link {
           const rec = parse(data.toString());
           if (rec?.t === "mods") {
             this.mods = rec.mods as Mod[];
-            this.options.modsChanged(this.mods);
+            this.events.mods(this.mods);
           }
+          if (rec?.t === "machines") this.events.machines(rec.machines as NamedMachine[]);
           if (rec?.t !== "welcome") return;
           if (rec.v !== SERVER_VERSION) {
             const versions = { version: Number(rec.v), app: SERVER_VERSION };
             this.stop();
             const install = appInstallCommand(this.options.server);
-            this.events.down({ state: "wrong-version", part: "server", ...versions, appInstallCommand: install });
+            this.setConnection({ state: "wrong-version", ...versions, appInstallCommand: install });
             return;
           }
           works();
           const { version } = this.options;
           const differs = version !== "dev" && rec.version !== version;
-          this.events.appUpdate(
-            differs ? { version: String(rec.version), command: appInstallCommand(this.options.server) } : null,
-          );
-          if (reaching) return;
-          reaching = true;
-          void this.keepTrying(signal, (works) => this.reachMachine(token, signal, works), failed);
+          this.appUpdate = differs
+            ? { version: String(rec.version), command: appInstallCommand(this.options.server) }
+            : null;
+          this.events.appUpdate(this.appUpdate);
+          this.setConnection({ state: "connected" });
+          if (this.reached) return;
+          this.reached = true;
+          for (const connect of this.links) connect(token, signal);
         },
       }).finally(() => open.abort());
     };
-    const failed = (e: Error) => {
-      const updating = e instanceof Refused && e.code === UPDATING;
-      this.events.down(updating ? { state: "updating" } : { state: "connecting", error: explain(e) });
-    };
-    // Once the app reaches for the machine, only that connection says whether the app is connected.
-    void this.keepTrying(signal, control, (e) => {
-      if (!reaching) failed(e);
-    });
+    void this.keepTrying(signal, control, (e) => this.setConnection({ state: "connecting", error: explain(e) }));
   }
 
-  /** Asks for the machines each time, since the person may have added the first one. */
-  private async reachMachine(token: string, signal: AbortSignal, works: () => void): Promise<never> {
-    const list = await ask(this.address("http", "/api/machines"), { headers: bearer(token), signal });
-    const machines = (list as { machines?: { id: string }[] } | null)?.machines ?? [];
-    this.machine ??= machines[0]?.id;
-    if (!this.machine) throw new Error("The server has no machine yet. Add one in the panel.");
-    if (!machines.some((m) => m.id === this.machine))
-      throw new Error("The machine was removed on the server. To use another one, quit the app and open it again.");
-    const framer = recordFramer((rec) => {
-      works();
-      if (!signal.aborted) this.events.record(rec); // one message can hold several, and the first can end the link
-    });
-    const address = this.address("ws", `/api/machines/${encodeURIComponent(this.machine)}/connect`);
-    return holdOpen(address, token, signal, {
-      open: (send) => {
-        this.toRunner = send;
+  private setConnection(connection: Connection): void {
+    this.connection = connection;
+    this.events.connection(connection);
+  }
+
+  /** The connection to the runner of this machine. It stands while the app is signed in, each time anew. */
+  linkTo(machine: string, events: LinkEvents): Link {
+    const ended = new AbortController();
+    let toRunner: ((data: string) => void) | null = null;
+    const connect = (token: string, signedIn: AbortSignal) => {
+      const signal = AbortSignal.any([signedIn, ended.signal]);
+      const address = this.address("ws", `/api/machines/${encodeURIComponent(machine)}/connect`);
+      const reach = (works: () => void) => {
+        const framer = recordFramer((rec) => {
+          works();
+          if (!signal.aborted) events.record(rec); // one message can hold several, and the first can end the link
+        });
+        return holdOpen(address, token, signal, {
+          open: (send) => {
+            toRunner = send;
+          },
+          message: (data) => framer.push(data),
+        }).finally(() => {
+          toRunner = null;
+        });
+      };
+      const failed = (e: Error) => {
+        const updating = e instanceof Refused && e.code === UPDATING;
+        events.down(updating ? { state: "updating" } : { state: "connecting", error: explain(e) });
+      };
+      void this.keepTrying(signal, reach, failed).then(() => {
+        if (!ended.signal.aborted) events.down({ state: "connecting", error: null }); // until the next sign-in
+      });
+    };
+    return {
+      start: () => {
+        this.links.add(connect);
+        if (this.reached && this.token && this.connections) connect(this.token, this.connections.signal);
       },
-      message: (data) => framer.push(data),
-    }).finally(() => {
-      this.toRunner = null;
-    });
+      stop: () => {
+        this.links.delete(connect);
+        ended.abort();
+      },
+      send: (rec) => toRunner?.(`${JSON.stringify(rec)}\n`),
+    };
   }
 
   /** Connects, now and again each time after the connection has ended, until `signal` ends. */
@@ -276,7 +304,9 @@ export class ServerLink implements Link {
   }
 }
 
-function parse(text: string): { t?: unknown; v?: unknown; version?: unknown; mods?: unknown } | null {
+function parse(
+  text: string,
+): { t?: unknown; v?: unknown; version?: unknown; machines?: unknown; mods?: unknown } | null {
   try {
     return JSON.parse(text);
   } catch {

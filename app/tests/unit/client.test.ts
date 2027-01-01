@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { PIECE_BYTES } from "../../../host/src/imagelimits.ts";
 import { PROTOCOL_VERSION } from "../../../host/src/version.ts";
-import { Client } from "../../src/main/client.ts";
 import type { LinkEvents } from "../../src/main/link.ts";
+import { Machines } from "../../src/main/machines.ts";
 import { setAside } from "../../src/main/outbox.ts";
 import type { AppEvent, Message } from "../../src/shared/api.ts";
 import { random } from "./random.ts";
@@ -20,6 +20,11 @@ class Machine {
   running: Record<string, boolean> = { one: true, two: true };
   version = 2;
   hostVersion = PROTOCOL_VERSION;
+  /** When each session was made, if the runner says so. */
+  created: Record<string, string> = {};
+  /** What a host says about another program that has its session open. */
+  conflict: { chat: string; terminal: null; pid: number } | null = null;
+  linked = false;
   up = false;
   private events: LinkEvents | undefined;
   private toApp: object[] = [];
@@ -40,7 +45,13 @@ class Machine {
 
   link = (events: LinkEvents) => {
     this.events = events;
-    return { start: () => {}, stop: () => {}, send: (rec: object) => void (this.up && this.toRunner.push(rec)) };
+    const start = () => {
+      this.linked = true;
+    };
+    const stop = () => {
+      this.linked = false;
+    };
+    return { start, stop, send: (rec: object) => void (this.up && this.toRunner.push(rec)) };
   };
 
   connect(): void {
@@ -62,7 +73,13 @@ class Machine {
   }
 
   list(): void {
-    const sessions = Object.entries(this.running).map(([id, running]) => ({ id, folder: "/x", open: true, running }));
+    const sessions = Object.entries(this.running).map(([id, running]) => ({
+      id,
+      folder: "/x",
+      open: true,
+      running,
+      created: this.created[id],
+    }));
     if (this.up) this.toApp.push({ rec: { t: "sessions", sessions } });
   }
 
@@ -114,7 +131,7 @@ class Machine {
       }
       this.greeted.add(session);
       reply({ t: "welcome", host: { pid: 1, startedAt: 1 } });
-      return void reply({ t: "snapshot", seq: 1, state: {}, items: [], hasOlder: false });
+      return void reply({ t: "snapshot", seq: 1, state: { conflict: this.conflict }, items: [], hasOlder: false });
     }
     if (!this.greeted.has(session)) throw new Error("a request before hello");
     if (rec.op === "upload_image") {
@@ -160,34 +177,45 @@ afterEach(() => {
   rmSync(dir, { recursive: true });
 });
 
-function setUp(machine = new Machine()) {
+/** An app with the machine "m1", and with "m2" if the test gives a second one. */
+function setUp(machine = new Machine(), second?: Machine) {
   const events: AppEvent[] = [];
   const file = join(dir, "outbox.json");
-  const client = new Client(file, machine.link, (e) => events.push(e), "https://hs.example");
+  const all: Record<string, Machine> = { m1: machine, ...(second && { m2: second }) };
+  const link = (id: string, events: LinkEvents) => (all[id] as Machine).link(events);
+  const client = new Machines(file, link, (e) => events.push(e), "https://hs.example");
+  client.update(Object.keys(all).map((id) => ({ id, name: id })));
   const outbox = (): Message[] => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : []);
   /** Until nothing is on its way, and no timer brings anything new. */
   const settle = async () => {
     for (let quiet = 0; quiet < 3; ) {
-      const moved = machine.step(true) || machine.step(false);
+      const moved = Object.values(all).some((m) => m.step(true) || m.step(false));
       await vi.advanceTimersByTimeAsync(moved ? 0 : 1000);
       quiet = moved ? 0 : quiet + 1;
     }
   };
-  return { machine, client, events, outbox, file, settle };
+  /** The IDs in the newest list of sessions. */
+  const listed = () => {
+    const list = events.findLast((e) => e.type === "sessions");
+    return list?.type === "sessions" ? list.sessions.map((s) => s.id) : null;
+  };
+  return { machine, client, events, outbox, file, settle, listed };
 }
 
-test("random cuts, crashes, restarts of the app and changes of the session: pi gets each message once, and no request stays open", {
+test("random cuts, crashes, restarts of the app and changes of the session, with two machines that have the same session IDs: pi gets each message once, and no request stays open", {
   timeout: 60_000,
 }, async () => {
   for (let seed = 0; seed < 100; seed++) {
     const below = random(seed);
-    const machine = new Machine();
-    let { client, settle, outbox, file } = setUp(machine);
-    const sent: Record<string, string[]> = { one: [], two: [] };
+    const [first, second] = [new Machine(), new Machine()];
+    let { client, settle, outbox, file } = setUp(first, second);
+    const sent: Record<string, string[]> = { "m1/one": [], "m1/two": [], "m2/one": [], "m2/two": [] };
     let open = new Set<number>();
-    const session = () => (below(2) ? "one" : "two");
+    const local = () => (below(2) ? "one" : "two");
+    const session = () => `${below(2) ? "m1" : "m2"}/${local()}`;
     for (let step = 0; step < 120; step++) {
       const what = below(24);
+      const machine = below(2) ? first : second;
       if (what === 0 && machine.up) machine.cut();
       else if (what <= 2 && !machine.up) machine.connect();
       else if (what === 3) client.select(session());
@@ -203,14 +231,14 @@ test("random cuts, crashes, restarts of the app and changes of the session: pi g
         const names = pictures.map((p) => ` ${p.bytes.at(-1)}`);
         sent[to]?.push(`${step}${followUp ? " followUp" : ""}${names.join("")}`);
         client.send(to, { text: `${step}`, followUp, pictures });
-      } else if (what === 5) machine.end(session());
+      } else if (what === 5) machine.end(local());
       else if (what === 6) {
         machine.running = { one: true, two: true };
         machine.list();
       } else if (what === 7) client.windowReady();
       else if (what === 8) {
-        if (machine.up) machine.cut();
-        ({ client, settle } = setUp(machine));
+        for (const m of [first, second]) if (m.up) m.cut();
+        ({ client, settle } = setUp(first, second));
         open = new Set();
       } else if (what === 9) {
         const requests = open.add(step);
@@ -219,13 +247,21 @@ test("random cuts, crashes, restarts of the app and changes of the session: pi g
       } else machine.step(below(2) === 0);
       await vi.advanceTimersByTimeAsync(below(4) * 200);
     }
-    machine.running = { one: true, two: true };
-    if (machine.up) machine.list();
-    else machine.connect();
+    for (const machine of [first, second]) {
+      machine.running = { one: true, two: true };
+      if (machine.up) machine.list();
+      else machine.connect();
+    }
     await settle();
     expect(outbox(), `seed ${seed}`).toEqual([]);
     expect([...open], `seed ${seed}`).toEqual([]);
-    expect(machine.got, `seed ${seed}`).toEqual(sent);
+    const got = {
+      "m1/one": first.got.one,
+      "m1/two": first.got.two,
+      "m2/one": second.got.one,
+      "m2/two": second.got.two,
+    };
+    expect(got, `seed ${seed}`).toEqual(sent);
     if (existsSync(join(dir, "outbox-pictures")))
       expect(readdirSync(join(dir, "outbox-pictures")), `seed ${seed}`).toEqual([]);
     rmSync(file, { force: true });
@@ -236,8 +272,8 @@ test("a message that failed or may be lost stays until the person decides, and g
   const { machine, client, outbox, settle } = setUp();
   machine.connect();
   await settle();
-  client.send("one", { text: "bad" });
-  client.send("one", { text: "lost" });
+  client.send("m1/one", { text: "bad" });
+  client.send("m1/one", { text: "lost" });
   await settle();
   expect(outbox()).toMatchObject([{ state: "failed", error: "Pi says no" }, { state: "unknown" }]);
   machine.cut();
@@ -255,7 +291,7 @@ test("a message that failed or may be lost stays until the person decides, and g
 test("a request to the runner without an answer goes out again on the next connection", async () => {
   const { machine, client, settle } = setUp();
   let done = false;
-  void client.sessionOp("start", "new", "/x").then(() => {
+  void client.startSession("m1", "/x").then(() => {
     done = true;
   });
   machine.connect();
@@ -272,7 +308,7 @@ test("a host of another version is named once, until it has ended", async () => 
   const { machine, client, events, settle } = setUp();
   machine.hostVersion = PROTOCOL_VERSION + 1;
   machine.connect();
-  client.select("one");
+  client.select("m1/one");
   await settle();
   const refused = () => events.filter((e) => e.type === "host" && e.rec.t === "refused").length;
   expect(refused()).toBe(1);
@@ -283,38 +319,53 @@ test("a host of another version is named once, until it has ended", async () => 
   machine.list();
   await settle();
   expect(refused()).toBe(1);
-  await expect(Promise.all([client.hostOp("one", "models"), settle()])).resolves.toEqual([{ op: "models" }, undefined]);
+  await expect(Promise.all([client.hostOp("m1/one", "models"), settle()])).resolves.toEqual([
+    { op: "models" },
+    undefined,
+  ]);
 });
 
-test("a runner of another version gets nothing", async () => {
-  const { machine, client, events, settle } = setUp();
+test("a runner of another version gets nothing until it has updated itself, and the other machine works", async () => {
+  const second = new Machine();
+  const { machine, client, events, settle, listed } = setUp(new Machine(), second);
   machine.version = 1;
-  client.send("one", { text: "hello" });
+  client.send("m1/one", { text: "hello" });
+  client.send("m2/one", { text: "hi" });
+  machine.connect();
+  second.connect();
+  await settle();
+  const connection = {
+    state: "wrong-version",
+    version: 1,
+    app: 2,
+    appInstallCommand: "curl -fsSL 'https://hs.example/install.sh' | sh",
+    runnerInstallCommand: "curl -fsSL 'https://hs.example/install-runner.sh' | sh",
+  };
+  expect(events.findLast((e) => e.type === "machines")).toEqual({
+    type: "machines",
+    machines: [
+      { id: "m1", name: "m1", connection },
+      { id: "m2", name: "m2", connection: { state: "connected" } },
+    ],
+  });
+  expect([machine.got.one, second.got.one]).toEqual([[], ["hi"]]);
+  expect(listed()).toEqual(["m2/one", "m2/two"]);
+  machine.cut();
+  machine.version = 2;
   machine.connect();
   await settle();
-  expect(events).toContainEqual({
-    type: "connection",
-    connection: {
-      state: "wrong-version",
-      part: "runner",
-      version: 1,
-      app: 2,
-      appInstallCommand: "curl -fsSL 'https://hs.example/install.sh' | sh",
-      runnerInstallCommand: "curl -fsSL 'https://hs.example/install-runner.sh' | sh",
-    },
-  });
-  expect(machine.got.one).toEqual([]);
+  expect(machine.got.one).toEqual(["hello"]);
 });
 
 test("a host's request fails if the connection ends", async () => {
   const { machine, client, settle } = setUp();
   machine.connect();
-  client.select("one");
+  client.select("m1/one");
   await settle();
-  const history = client.hostOp("one", "history");
+  const history = client.hostOp("m1/one", "history");
   machine.cut();
   await expect(history).rejects.toThrow("The connection to the session ended");
-  expect(() => client.hostOp("one", "history")).toThrow("not connected");
+  await expect(client.hostOp("m1/one", "history")).rejects.toThrow("not connected");
 });
 
 test("a request waits while the app attaches to the selected session, and gets its answer if the person moves on", async () => {
@@ -322,21 +373,21 @@ test("a request waits while the app attaches to the selected session, and gets i
   for (let records = 0; records < 8; records++) {
     const { machine, client, settle } = setUp();
     machine.connect();
-    client.select("one");
+    client.select("m1/one");
     await settle();
-    client.select("two");
-    client.select("one"); // the app is still letting go of it
+    client.select("m1/two");
+    client.select("m1/one"); // the app is still letting go of it
     for (let i = 0; i < records; i++) {
       machine.step(true) || machine.step(false);
       await vi.advanceTimersByTimeAsync(0);
     }
-    const answer = client.hostOp("one", "dialog_answer");
-    client.select("two");
+    const answer = client.hostOp("m1/one", "dialog_answer");
+    client.select("m1/two");
     await expect(Promise.all([answer, settle()]), `${records} records`).resolves.toEqual([
       { op: "dialog_answer" },
       undefined,
     ]);
-    expect(() => client.hostOp("one", "models"), "the app has let go of it").toThrow("not connected");
+    await expect(client.hostOp("m1/one", "models"), "the app has let go of it").rejects.toThrow("not connected");
   }
 });
 
@@ -344,14 +395,16 @@ test("a request that waits fails if the app cannot attach", async () => {
   const fails = async (stop: (machine: Machine) => void, leave: boolean) => {
     const { machine, client, settle } = setUp();
     machine.connect();
-    client.select("one");
+    client.select("m1/one");
     if (leave) {
       await settle();
-      client.select("two");
-      client.select("one");
+      client.select("m1/two");
+      client.select("m1/one");
     } else machine.step(false);
     machine.step(false);
-    const answer = expect(client.hostOp("one", "dialog_answer")).rejects.toThrow("The connection to the session ended");
+    const answer = expect(client.hostOp("m1/one", "dialog_answer")).rejects.toThrow(
+      "The connection to the session ended",
+    );
     stop(machine);
     await Promise.all([answer, settle()]);
   };
@@ -382,7 +435,7 @@ test("an outbox that the app does not use any more is moved aside if it has mess
 
 test("a message that the host would drop for its size is refused at once", () => {
   const { client, outbox } = setUp();
-  expect(() => client.send("one", { text: "\n".repeat(5 * 1024 * 1024) })).toThrow("too large");
+  expect(() => client.send("m1/one", { text: "\n".repeat(5 * 1024 * 1024) })).toThrow("too large");
   expect(outbox()).toEqual([]);
 });
 
@@ -390,9 +443,9 @@ test("a picture of the timeline comes in pieces, and is asked for once", async (
   const { machine, client, settle } = setUp();
   machine.picture = Buffer.from(Array.from({ length: 3 * PIECE_BYTES + 7 }, (_, i) => i % 251));
   machine.connect();
-  const ref = { session: "one", host: "1 1", item: "t1", index: "0" };
+  const ref = { session: "m1/one", host: "1 1", item: "t1", index: "0" };
   await expect(client.picture(ref)).rejects.toThrow("not connected");
-  client.select("one");
+  client.select("m1/one");
   await settle();
   const second = { ...ref, index: "1" };
   const [picture] = await Promise.all([client.picture(ref), client.picture(ref), client.picture(second), settle()]);
@@ -410,12 +463,12 @@ test("a picture of the timeline comes in pieces, and is asked for once", async (
 test("a picture that the host refuses fails its message, and the next one goes out", async () => {
   const { machine, client, outbox, settle } = setUp();
   expect(() =>
-    client.send("one", { text: "", pictures: [{ type: "image/tiff", bytes: new Uint8Array(1) }] }),
+    client.send("m1/one", { text: "", pictures: [{ type: "image/tiff", bytes: new Uint8Array(1) }] }),
   ).toThrow();
   machine.refusesPictures = true;
   machine.connect();
-  client.send("one", { text: "look", pictures: [{ type: "image/png", bytes: new Uint8Array(1) }] });
-  client.send("one", { text: "next" });
+  client.send("m1/one", { text: "look", pictures: [{ type: "image/png", bytes: new Uint8Array(1) }] });
+  client.send("m1/one", { text: "next" });
   await settle();
   expect(machine.got.one).toEqual(["next"]);
   expect(outbox()).toMatchObject([{ text: "look", state: "failed", error: "Not a picture" }]);
@@ -423,4 +476,71 @@ test("a picture that the host refuses fails its message, and the next one goes o
   client.sendAgain(outbox()[0]?.id ?? "");
   await settle();
   expect(machine.got.one).toEqual(["next", "look 0"]);
+});
+
+test("the sessions of all machines are in one list, in the order in which they were made", async () => {
+  const second = new Machine();
+  const { machine, settle, listed, client } = setUp(new Machine(), second);
+  // Go leaves out the zeros at the end of a second, so the texts are not in the order of the times.
+  machine.created = { one: "2027-01-01T12:00:00Z", two: "2027-01-01T12:00:00.5Z" };
+  second.created = { one: "2027-01-01T13:00:00.25+01:00", two: "2027-01-01T12:00:00.123456789Z" };
+  machine.connect();
+  await settle();
+  expect(listed()).toEqual(["m1/one", "m1/two"]);
+  second.connect();
+  await settle();
+  expect(listed()).toEqual(["m1/one", "m2/two", "m2/one", "m1/two"]);
+  // A machine that is cut off keeps its place. One whose runner does not send the time yet comes first.
+  machine.cut();
+  second.created = {};
+  second.list();
+  await settle();
+  expect(listed()).toEqual(["m2/one", "m2/two", "m1/one", "m1/two"]);
+  client.windowReady();
+  expect(listed()).toEqual(["m2/one", "m2/two", "m1/one", "m1/two"]);
+});
+
+test("a message from before the app had several machines goes to the first one only, also if that is off", async () => {
+  const second = new Machine();
+  const old = { id: "a", session: "one", text: "old", state: "waiting" };
+  writeFileSync(join(dir, "outbox.json"), JSON.stringify([old]));
+  const { machine, client, outbox, settle } = setUp(new Machine(), second);
+  second.connect();
+  client.select("m2/one");
+  await settle();
+  expect(second.got.one).toEqual([]);
+  expect(outbox()).toEqual([{ ...old, session: "m1/one" }]);
+  machine.connect();
+  await settle();
+  expect([machine.got.one, second.got.one, outbox()]).toEqual([["old"], [], []]);
+});
+
+test("a machine that the person removes takes its sessions along, and its messages go to no other machine", async () => {
+  const second = new Machine();
+  const { machine, client, outbox, settle, listed } = setUp(new Machine(), second);
+  second.connect();
+  const start = expect(client.startSession("m1", "/x")).rejects.toThrow("The machine was removed.");
+  client.send("m1/one", { text: "hello" });
+  await settle();
+  machine.connect();
+  machine.step(false);
+  client.update([{ id: "m2", name: "second" }]);
+  await start;
+  expect([machine.linked, second.linked]).toEqual([false, true]);
+  await settle();
+  expect(listed()).toEqual(["m2/one", "m2/two"]);
+  expect([machine.got.one, second.got.one]).toEqual([[], []]);
+  expect(outbox()).toMatchObject([{ session: "m1/one", state: "waiting" }]);
+  expect(() => client.send("m1/one", { text: "again" })).toThrow("not on one of your machines");
+  await expect(client.hostOp("m1/one", "models")).rejects.toThrow("not on one of your machines");
+});
+
+test("a session that another one of its machine has open names that one", async () => {
+  const { machine, client, events, settle } = setUp();
+  machine.conflict = { chat: "two", terminal: null, pid: 7 };
+  machine.connect();
+  client.select("m1/one");
+  await settle();
+  const snapshot = events.find((e) => e.type === "host" && e.rec.t === "snapshot");
+  expect(snapshot).toMatchObject({ session: "m1/one", rec: { state: { conflict: { chat: "m1/two", pid: 7 } } } });
 });

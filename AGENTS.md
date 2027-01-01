@@ -9,7 +9,9 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
 - [`host/`](host/) holds the chat host, in TypeScript, which Node runs without a build.
   A chat host runs one agent (`pi --mode rpc`) for one chat, and its clients talk to it over a Unix socket, as [`host/docs/protocol.md`](host/docs/protocol.md) says.
 - [`app/`](app/) holds the app, in TypeScript with Electron and React.
-  Its main process (`src/main/`) holds the connection to the runner, which goes through the server (`server.ts`), and the messages that no host has answered yet.
+  Its main process (`src/main/`) holds the sign-in and the connections to the server (`server.ts`), and the messages that no host has answered yet.
+  For each machine, it has a `Client` (`client.ts`), which speaks with that machine's runner through the server, and `machines.ts` brings them together.
+  Outside of `Client`, the ID of a session names its machine too, since two machines can have sessions with the same IDs.
   The window (`src/renderer/`) runs in Electron's sandbox, and can only call the functions of `src/shared/api.ts`.
   The mod API is in `src/renderer/mods/`: its types are in `api.ts`, and `hyperspanner.ts` is the module that mods import from.
   [`docs/mods.md`](app/docs/mods.md) is the guide for the author of a mod, and tests run its example and its samples in `docs/samples/`.

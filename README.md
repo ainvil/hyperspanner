@@ -1,7 +1,7 @@
 # Hyperspanner
 
 Hyperspanner is one place to manage coding projects, the machines they run on and the agent sessions that work on them.
-It is at its very start: so far, there are a runner that starts and lists sessions, a host that runs one chat with [Pi](https://pi.dev), an app that shows the sessions and the chat, and a server that stands between the app and the machines.
+It is at its very start: so far, there are a runner that starts and lists sessions, a host that runs one chat with [Pi](https://pi.dev), an app that shows the sessions of all machines and the chat, and a server that stands between the app and the machines.
 
 The plan is the [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on this repo's wiki.
 
@@ -47,8 +47,11 @@ If you set the machine up anew, choose “New command…” there, and run that 
 The machine keeps its place and its name in the app.
 A machine or an app that you remove loses its connection at once.
 
-The app uses the first machine that was added on the server, and stays with it until you quit the app.
-If you remove that machine, the app uses another one only after you have quit it and opened it again.
+The app shows the sessions of all your machines in one list.
+A new session starts on the machine that you pick, and the app first offers the one that you used last.
+If the app cannot reach a machine, it says so below the list, and the other machines work as before.
+A message that you write meanwhile waits in the app until that machine is back.
+After you have opened the app again, it shows the sessions of a machine only once it has reached it.
 
 ### Update
 
@@ -59,9 +62,9 @@ The server's image holds the app, the runner and the chat host of the same commi
    It restarts the app, which loses text that you have typed and not sent.
 
 The app shows that command while the server has another version than the app.
-If the machine's runner already speaks another version of the protocol than the app, the app shows a page with the command in place of your sessions.
-The sessions go on meanwhile, and are back once you have installed the app.
-If instead the machine is the one that is behind, as after it was off, wait a minute, then quit the app and open it again.
+If a machine's runner already speaks another version of the protocol than the app, the app says so below the list of sessions, and “What to do” shows the command.
+The sessions there go on meanwhile, and are back once you have installed the app.
+If instead the machine is the one that is behind, as after it was off, the app connects to it once it has updated itself.
 
 Each machine updates itself once it is connected to the updated server, or as soon as it is on again.
 If you go back to an older server, the machines go back with it.

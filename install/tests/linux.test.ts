@@ -11,8 +11,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { isDeepStrictEqual, promisify } from "node:util";
-import { Client } from "../../app/src/main/client.ts";
-import type { LinkEvents } from "../../app/src/main/link.ts";
+import { appSessionId } from "../../app/src/main/client.ts";
+import type { Link } from "../../app/src/main/link.ts";
+import { Machines } from "../../app/src/main/machines.ts";
 import { management } from "../../app/src/main/management.ts";
 import { ServerLink } from "../../app/src/main/server.ts";
 import { runnerInstallCommand } from "../../app/src/main/settings.ts";
@@ -188,13 +189,15 @@ class Machine {
     return version;
   }
 
-  /** The app's own client, which keeps what the person sends until the host has it. */
-  client(emit: (event: AppEvent) => void): Client {
+  /** The app's own main process, which keeps what the person sends until the host has it. */
+  machines(emit: (event: AppEvent) => void): { machines: Machines; stop(): void } {
     const options = { server: this.server.address, tokenFile: join(this.folder, "token.json"), ...NO_SIGN_IN };
-    const link = (events: LinkEvents) => new ServerLink(options, events);
-    const client = new Client(join(this.folder, "outbox.json"), link, emit, this.server.address);
-    ends.push(() => client.stop());
-    return client;
+    const server = new ServerLink(options, { ...NO_EVENTS, machines: (list) => machines.update(list) });
+    const outbox = join(this.folder, "outbox.json");
+    const machines = new Machines(outbox, (id, events) => server.linkTo(id, events), emit, this.server.address);
+    server.start();
+    ends.push(() => server.stop());
+    return { machines, stop: () => server.stop() };
   }
 
   app(): App {
@@ -211,26 +214,33 @@ class Machine {
 }
 
 type ShownMachine = { id: string; connected: boolean; update: { version: string; error?: string } | null };
-const NO_SIGN_IN = { name: "", version: "dev", openBrowser: async () => {}, modsChanged: () => {} };
+const NO_SIGN_IN = { name: "", version: "dev", openBrowser: async () => {} };
+const NO_EVENTS = { connection: () => {}, appUpdate: () => {}, machines: () => {}, mods: () => {} };
 
 type Rec = Record<string, unknown> & { t: string };
 
-/** Connects as the app does. */
+/** Connects to the person's only machine as the app does. */
 class App {
-  private link: ServerLink;
+  private server: ServerLink;
+  /** Null until the server has sent the list of machines. */
+  private link: Link | null = null;
   private records: { session?: string; rec: Rec }[] = [];
   private ids = 0;
 
   constructor(server: string, tokenFile: string) {
-    this.link = new ServerLink(
+    const record = (record: unknown) => this.records.push(record as { session?: string; rec: Rec });
+    this.server = new ServerLink(
       { server, tokenFile, ...NO_SIGN_IN },
       {
-        record: (record) => this.records.push(record as { session?: string; rec: Rec }),
-        down: () => {},
-        appUpdate: () => {},
+        ...NO_EVENTS,
+        machines: ([machine]) => {
+          if (this.link || !machine) return;
+          this.link = this.server.linkTo(machine.id, { record, down: () => {} });
+          this.link.start();
+        },
       },
     );
-    this.link.start();
+    this.server.start();
   }
 
   async find(what: string, ok: (rec: Rec, session?: string) => boolean): Promise<Rec> {
@@ -244,7 +254,7 @@ class App {
   async ask(op: string, session: string, folder?: string): Promise<void> {
     await this.version(); // before that, nothing takes the request
     const id = String(++this.ids);
-    this.link.send({ rec: { t: "req", id, op, session, folder } });
+    this.link?.send({ rec: { t: "req", id, op, session, folder } });
     const res = await this.find(op, (r) => r.t === "res" && r.id === id);
     assert.ok(res.ok, `${op}: ${res.error}`);
   }
@@ -253,7 +263,7 @@ class App {
   async attach(session: string): Promise<{ pid: number; phase: string; texts: string[] }> {
     this.records = this.records.filter((r) => r.session !== session);
     await this.ask("attach", session);
-    this.link.send({ session, rec: { t: "hello", v: PROTOCOL_VERSION } });
+    this.link?.send({ session, rec: { t: "hello", v: PROTOCOL_VERSION } });
     const welcome = await this.find("the host's welcome", (r, s) => s === session && r.t === "welcome");
     const snapshot = await this.find("the host's snapshot", (r, s) => s === session && r.t === "snapshot");
     const items = snapshot.items as { kind: string; text: string }[];
@@ -279,7 +289,7 @@ class App {
   }
 
   end(): void {
-    this.link.stop();
+    this.server.stop();
   }
 }
 
@@ -369,16 +379,18 @@ test("a machine from phase 1 keeps its sessions, also while one works, and so do
 
   // The runner updates itself after each update of the server, and also goes back with it.
   const events: AppEvent[] = [];
-  const client = machine.client((event) => events.push(event));
+  const { machines, stop } = machine.machines((event) => events.push(event));
+  const session = appSessionId((await machine.shown()).id, "one");
   for (const version of ["v3", "v2"]) {
     await machine.updateServer(version);
     await machine.shows(`it updates itself to ${version}`, 15, (m) => m.update?.version === version);
     if (version === "v3") {
       // A message that the person sends meanwhile arrives once.
-      const updating = () => events.some((e) => e.type === "connection" && e.connection.state === "updating");
+      const updating = () =>
+        events.some((e) => e.type === "machines" && e.machines[0]?.connection.state === "updating");
       for (const end = Date.now() + 15_000; !updating(); await wait(10))
         assert.ok(Date.now() < end, "the app does not show the update");
-      client.send("one", { text: "second", followUp: true });
+      machines.send(session, { text: "second", followUp: true });
     }
     await machine.shows(`it runs ${version}`, 20, (m) => m.connected && m.update === null);
     app = machine.app();
@@ -390,7 +402,7 @@ test("a machine from phase 1 keeps its sessions, also while one works, and so do
   }
   app = machine.app();
   assert.equal((await app.idleWith("one", ["hello", WORDS, "second", WORDS])).pid, pid);
-  client.stop();
+  stop();
   assert.deepEqual(machine.versions(), ["v1", "v2"]);
 
   await app.ask("close", "one");

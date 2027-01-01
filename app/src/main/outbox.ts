@@ -91,6 +91,12 @@ export class Outbox {
     else this.remove((m) => m.id === id);
   }
 
+  /** Gives the messages other IDs of their sessions. */
+  renameSessions(rename: (session: string) => string): void {
+    const messages = this.messages.map((m) => ({ ...m, session: rename(m.session) }));
+    if (messages.some((m, i) => m.session !== this.messages[i]?.session)) this.set(messages);
+  }
+
   /** Makes a message new, with an ID that no host has seen. */
   renew(id: string): Message | undefined {
     const old = this.messages.find((m) => m.id === id && m.state !== "waiting");

@@ -49,12 +49,15 @@ export function request(session: string, op: string, args?: Record<string, unkno
   return fromHere(() => window.hyperspanner.hostOp(session, op, args));
 }
 
-/** Starts a session in this folder of the machine, and shows it. */
-export function startSession(folder: string): Promise<void> {
-  return fromHere(() => store.startSession(folder));
+/**
+ * Starts a session in this folder of a machine, and shows it. `machine`: its ID. Without one, it is the machine of the
+ * session on screen, or else the one used last.
+ */
+export function startSession(folder: string, machine?: string): Promise<void> {
+  return fromHere(() => store.startSession(folder, machine));
 }
 
-/** Opens the list of all of pi's sessions on the machine, where the person can search and choose one. */
+/** Opens the list of all of pi's sessions on a machine, where the person can search and choose one. */
 export function openSavedSessions(): void {
   store.setResuming(true);
 }

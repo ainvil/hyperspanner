@@ -6,8 +6,10 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { createInterface } from "node:readline";
 import { test as base, type ElectronApplication, _electron as electron, expect, type Page } from "@playwright/test";
 import { piSession, text } from "../../../host/tests/pi-session.ts";
 import type { Network } from "./proxy.ts";
@@ -198,10 +200,33 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     await this.joinWith(added.token);
   }
 
+  /** Adds this machine to the app of `first`, over a network of its own, which it returns. */
+  async joinBeside(first: Machine, name: string): Promise<Network> {
+    if (!first.server) throw new Error("The first machine has no server");
+    const added = (await first.server.ask(first.token(), "POST", "/api/machines", { name })) as JoinAnswer;
+    this.id = added.machine.id;
+    const { network, address } = await first.server.newNetwork();
+    await this.joinWith(added.token, address);
+    return network;
+  }
+
+  /** Makes a session through the runner's own socket, with an ID that the test chooses. */
+  async makeSession(id: string): Promise<void> {
+    const socket = connect(join(this.state, "sockets/runner.sock"));
+    const rec = { t: "req", id: "1", op: "start", session: id, folder: "~/project" };
+    socket.write(`${JSON.stringify({ rec })}\n`);
+    for await (const line of createInterface({ input: socket })) {
+      const answer = JSON.parse(line).rec;
+      if (answer.t !== "res") continue;
+      if (!answer.ok) throw new Error(answer.error);
+      return;
+    }
+  }
+
   /** Joins the machine that this token is for. An installer would do so too, but it would replace the user's own runner. */
-  async joinWith(token: string): Promise<void> {
+  async joinWith(token: string, server = this.server?.runnerAddress ?? ""): Promise<void> {
     // Not with execFileSync, since the network between the runner and the server is in this process.
-    const args = ["join", this.server?.runnerAddress ?? "", "--state-dir", this.state];
+    const args = ["join", server, "--state-dir", this.state];
     const command = spawn(runnerProgram(), args, { stdio: ["pipe", "ignore", "inherit"] });
     command.stdin.end(token);
     expect(await once(command, "exit")).toEqual([0, null]);

@@ -1,9 +1,8 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
-import type { Api, AppEvent, Connection, Mod } from "../shared/api.ts";
-import { Client } from "./client.ts";
-import type { LinkEvents } from "./link.ts";
+import type { Api, AppEvent, Connection } from "../shared/api.ts";
+import { Machines } from "./machines.ts";
 import { management, type Question } from "./management.ts";
 import { setAside } from "./outbox.ts";
 import { PAGE, registerPageScheme, servePage } from "./page.ts";
@@ -70,24 +69,26 @@ function appName(): string {
 }
 
 /** What the preload script offers the page, except for the events. */
-function serve(client: Client | null, notConnected: Connection): void {
+function serve(machines: Machines | null, notConnected: Connection): void {
   const need = () => {
-    if (!client) throw new Error("No server is set up");
-    return client;
+    if (!machines) throw new Error("No server is set up");
+    return machines;
   };
   const functions: { [K in Exclude<keyof Api, "onEvent">]: (...args: Parameters<Api[K]>) => unknown } = {
     signIn: () => server?.signIn(),
     endSignIn: () => server?.endSignIn(),
     ready: () => {
-      if (!client) return emit({ type: "connection", connection: notConnected });
-      client.windowReady();
+      emit({ type: "connection", connection: server?.connection ?? notConnected });
+      emit({ type: "app-update", update: server?.appUpdate ?? null });
+      machines?.windowReady();
       if (server?.mods) emit({ type: "mods", mods: server.mods });
     },
-    select: (session) => client?.select(session),
+    select: (session) => machines?.select(session),
     resync: (session) => need().resync(session),
-    sessionOp: (op, session, folder, file) => need().sessionOp(op, session, folder, file),
-    savedSessions: (query, refresh) => need().savedSessions(query, refresh),
-    closeSavedSessions: () => need().closeSavedSessions(),
+    startSession: (machine, folder, file) => need().startSession(machine, folder, file),
+    sessionOp: (op, session) => need().sessionOp(op, session),
+    savedSessions: (machine, query, refresh) => need().savedSessions(machine, query, refresh),
+    closeSavedSessions: (machine) => need().closeSavedSessions(machine),
     hostOp: (session, op, args) => need().hostOp(session, op, args),
     send: (session, message) => need().send(session, message),
     sendAgain: (message) => need().sendAgain(message),
@@ -113,7 +114,7 @@ else {
   void app.whenReady().then(() => {
     const folder = app.getPath("userData");
     const file = join(folder, "settings.json");
-    let client: Client | null = null;
+    let machines: Machines | null = null;
     let problem = "";
     let notSent: string | null = null;
     try {
@@ -124,16 +125,21 @@ else {
         name: appName(),
         version: APP_VERSION,
         openBrowser: (address: string) => shell.openExternal(address),
-        modsChanged: (mods: Mod[]) => emit({ type: "mods", mods }),
       };
       // From the time with SSH. The machine on the server can be another one, which does not have these sessions.
       notSent = setAside(join(folder, "outbox.json"));
-      const link = (events: LinkEvents) => {
-        server = new ServerLink(options, events);
-        return server;
-      };
+      const link = new ServerLink(options, {
+        connection: (connection) => emit({ type: "connection", connection }),
+        appUpdate: (update) => emit({ type: "app-update", update }),
+        machines: (list) => all.update(list),
+        mods: (mods) => emit({ type: "mods", mods }),
+      });
       // In a folder of its own, so that the pictures of the messages before stay.
-      client = new Client(join(folder, "server", "outbox.json"), link, emit, address);
+      const outbox = join(folder, "server", "outbox.json");
+      const all = new Machines(outbox, (machine, events) => link.linkTo(machine, events), emit, address);
+      server = link;
+      machines = all;
+      link.start();
     } catch (e) {
       problem = (e as Error).message;
     }
@@ -141,21 +147,21 @@ else {
       throw new Error("No server is set up");
     };
     servePage({
-      picture: async (ref) => (client ?? none()).picture(ref),
+      picture: async (ref) => (machines ?? none()).picture(ref),
       modCode: async (mod, hash) => (server ?? none()).modCode(mod, hash),
     });
-    serve(client, { state: "no-server", file, problem });
-    if (client?.outbox.unreadable)
+    serve(machines, { state: "no-server", file, problem });
+    if (machines?.outbox.unreadable)
       dialog.showErrorBox(
         "Some messages may not have been sent",
-        `The app could not read the messages that waited to be sent. They are in ${client.outbox.unreadable}.`,
+        `The app could not read the messages that waited to be sent. They are in ${machines.outbox.unreadable}.`,
       );
     if (notSent)
       dialog.showErrorBox(
         "Some messages may not have been sent",
         `They waited for the connection over SSH, which the app does not use any more. They are in ${notSent}.`,
       );
-    app.on("will-quit", () => client?.stop());
+    app.on("will-quit", () => server?.stop());
     openWindow();
   });
   app.on("activate", () => {
