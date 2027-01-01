@@ -188,6 +188,38 @@ test("the list names a session that asks, and what the person typed stays while 
   await expect(row).toContainText("Ready");
 });
 
+test("the text of an answer that waits for the connection stays in its question until pi has it", async ({
+  machine,
+}) => {
+  const m = machine(SCENARIO);
+  const page = await m.open();
+  await startSession(page);
+  await send(page, "input");
+  await page.getByPlaceholder("a name").fill("Ada");
+  await startSession(page);
+  await send(page, "other");
+  await expectTimeline(page, ["user: other", "assistant: Fine."]);
+  const row = (name: string) => page.getByRole("navigation").getByRole("button", { name });
+  m.network.delay = 1000;
+  await row("input").click();
+  await expect(page.getByPlaceholder("a name")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await row("other").click();
+  await expect(question(page)).toHaveCount(0);
+  await row("input").click();
+  await expect(page.getByPlaceholder("a name")).toHaveValue("Ada");
+  m.network.breakOff();
+  await expect(page.getByText("The connection to the session ended")).toBeVisible();
+  await expect(page.getByPlaceholder("a name")).toHaveValue("Ada");
+  m.network.delay = 0;
+  m.network.restore();
+  await expect(async () => {
+    await page.getByPlaceholder("a name").press("Enter", { timeout: 1000 });
+    await expect(question(page)).toHaveCount(0, { timeout: 1000 });
+  }).toPass({ timeout: 30_000 });
+  await expectTimeline(page, ["user: input", "assistant: Ada"]);
+});
+
 test("an answer that waited for the connection comes back if the question has ended meanwhile", async ({ machine }) => {
   const m = machine({ default: ask({ method: "input", title: "Name?", timeout: 5000 }) });
   const page = await m.open();
