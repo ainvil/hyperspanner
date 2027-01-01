@@ -168,7 +168,7 @@ func TestTools(t *testing.T) {
 	me.refused("not in the list", "read_session", args{"session": "none"})
 
 	me.must("close_session", args{"session": id})
-	if e := a.list()[id]; e.ID != id || e.Open {
+	if e := a.listNow()[id]; e.ID != id || e.Open {
 		t.Errorf("after close_session: %+v", e)
 	}
 	me.refused("this session is closed", "read_session", args{"session": id})
@@ -297,13 +297,13 @@ func repeatCalls(t *testing.T, answered bool) {
 	me := s.agent("me", c.stateDir)
 	for _, op := range []string{"start", "attach", "set_model", "set_name", "send_message"} {
 		message := "do " + op
-		before := len(a.list())
+		before := len(a.listNow())
 		in := args{"folder": folder, "message": message, "title": "T", "model": "local/tiny"}
 		c.op.Store(op)
 		me.refused("nothing is done twice", "start_session", in)
 		id := me.start(in)
 		s.reported("me", id, "has finished")
-		if n := len(a.list()) - before; n != 1 {
+		if n := len(a.listNow()) - before; n != 1 {
 			t.Errorf("a start that was cut off at %s made %d sessions", op, n)
 		}
 		if n := s.messages(id, message); n != 1 {
