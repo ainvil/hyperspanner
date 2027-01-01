@@ -98,6 +98,21 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     return this.noted("dialogs.jsonl");
   }
 
+  /** The questions that the app would have asked in a dialog of the system. */
+  questions(): { message: string; detail: string }[] {
+    return this.noted("questions.jsonl");
+  }
+
+  /** Answers the app's questions from now on with this button. Without an answer, the person says no. */
+  answer(button: string): void {
+    writeFileSync(join(this.home, "answer"), button);
+  }
+
+  /** The key with which the machine's runner connects to the server. */
+  key(): string {
+    return JSON.parse(readFileSync(join(this.state, "server.json"), "utf8")).key;
+  }
+
   /** What stand-ins.cjs has written to this file. */
   private noted<T>(name: string): T[] {
     const file = join(this.home, name);
@@ -124,11 +139,18 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
   async join(): Promise<void> {
     if (!this.server) throw new Error("The machine has no server");
     const added = await this.server.ask(this.token(), "POST", "/api/machines", { name: "devbox" });
+    await this.run(`hyperspanner-runner join ${this.server.runnerAddress}`, (added as { token: string }).token);
+  }
+
+  /** Runs a command that joins the machine, as the person would in a shell, and gives it the token. */
+  async run(command: string, token: string): Promise<void> {
     // Not with execFileSync, since the network between the runner and the server is in this process.
-    const args = ["join", this.server.runnerAddress, "--state-dir", this.state];
-    const join = spawn(runnerProgram(), args, { stdio: ["pipe", "ignore", "inherit"] });
-    join.stdin.end((added as { token: string }).token);
-    expect(await once(join, "exit")).toEqual([0, null]);
+    const shell = spawn("/bin/sh", ["-c", `exec ${command} --state-dir ${this.state}`], {
+      env: { ...process.env, PATH: `${process.env.PROGRAMS}:${process.env.PATH}` },
+      stdio: ["pipe", "ignore", "inherit"],
+    });
+    shell.stdin.end(token);
+    expect(await once(shell, "exit")).toEqual([0, null]);
   }
 
   async quit(): Promise<void> {
@@ -223,3 +245,12 @@ export const test = base.extend<{
     });
   },
 });
+
+/** Opens the app, signs it in and has the machine join. */
+export async function signedIn(m: Machine): Promise<Page> {
+  const page = await m.open();
+  await m.signIn(page);
+  await m.join();
+  await expect(page.getByText("Start a session to chat with pi in a folder.")).toBeVisible();
+  return page;
+}

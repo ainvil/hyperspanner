@@ -36,6 +36,8 @@ export class ServerLink implements Link {
   private events: LinkEvents;
   /** Ends the connections and the tries. Null while there are none. */
   private connections: AbortController | null = null;
+  /** The token that the connections use. */
+  private token: string | null = null;
   /**
    * The ID of the machine that the app uses until it quits. Another one must not get the requests that wait for this
    * one, nor the calls of its mods, whose code stays in the window.
@@ -58,12 +60,25 @@ export class ServerLink implements Link {
   stop(): void {
     this.connections?.abort();
     this.connections = null;
+    this.token = null;
     this.signingIn?.stop();
     this.signingIn = null;
   }
 
   send(rec: object): void {
     this.toRunner?.(`${JSON.stringify(rec)}\n`);
+  }
+
+  /** The server's address, as the person gives it to the command that joins a machine. */
+  get server(): string {
+    return this.options.server;
+  }
+
+  /** Sends one of the requests in server/docs/protocol.md. It goes on if the connections end, as after the app removed itself. */
+  async request(method: string, path: string, body?: object): Promise<unknown> {
+    if (!this.token) throw new Error("The app is not signed in.");
+    const headers = { ...bearer(this.token), "Content-Type": "application/json" };
+    return ask(this.address("http", path), { method, headers, ...(body && { body: JSON.stringify(body) }) });
   }
 
   // ---------------------------------------------------------------- the sign-in
@@ -121,6 +136,7 @@ export class ServerLink implements Link {
   private connect(token: string): void {
     const connections = new AbortController();
     this.connections = connections;
+    this.token = token;
     const { signal } = connections;
     this.events.down({ state: "connecting", error: null });
     let reaching = false;
@@ -153,7 +169,7 @@ export class ServerLink implements Link {
     const list = await ask(this.address("http", "/api/machines"), { headers: bearer(token), signal });
     const machines = (list as { machines?: { id: string }[] } | null)?.machines ?? [];
     this.machine ??= machines[0]?.id;
-    if (!this.machine) throw new Error("The server has no machine yet.");
+    if (!this.machine) throw new Error("The server has no machine yet. Add one in the panel.");
     if (!machines.some((m) => m.id === this.machine))
       throw new Error("The machine was removed on the server. To use another one, quit the app and open it again.");
     const framer = recordFramer((rec) => {

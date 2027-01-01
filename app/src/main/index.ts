@@ -4,6 +4,7 @@ import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import type { Api, AppEvent, Connection } from "../shared/api.ts";
 import { Client } from "./client.ts";
 import { type LinkEvents, ProcessLink } from "./link.ts";
+import { management, type Question } from "./management.ts";
 import { setAside } from "./outbox.ts";
 import { PAGE, registerPageScheme, servePage } from "./page.ts";
 import { ServerLink } from "./server.ts";
@@ -37,6 +38,13 @@ function emit(event: AppEvent): void {
   window?.webContents.send("event", event);
 }
 
+/** Asks in a dialog of the system, which a mod can neither draw nor answer. */
+async function confirm({ yes, message, detail }: Question): Promise<boolean> {
+  const options = { type: "question" as const, buttons: ["Cancel", yes], defaultId: 0, cancelId: 0, message, detail };
+  const { response } = await (window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options));
+  return response === 1;
+}
+
 /** What the app is called on the server, which refuses long names and invisible marks. */
 function appName(): string {
   const name = hostname().replace(/\.local$/, "");
@@ -67,6 +75,7 @@ function serve(client: Client | null, server: ServerLink | null, notConnected: C
     send: (session, message) => need().send(session, message),
     sendAgain: (message) => need().sendAgain(message),
     discard: (message) => need().discard(message),
+    ...management(server, confirm),
   };
   for (const [name, call] of Object.entries(functions))
     ipcMain.handle(name, (_event, ...args) => (call as (...args: unknown[]) => unknown)(...args));

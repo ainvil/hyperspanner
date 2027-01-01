@@ -100,6 +100,13 @@
   outline-offset: -2px;
 }
 
+/* Where it is in the header of a chat. */
+.panel-button-alone {
+  display: flex;
+  justify-content: end;
+  padding: 14px 20px 0;
+}
+
 .panel-button {
   display: grid;
   padding: 6px 8px;

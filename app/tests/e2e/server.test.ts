@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
-import { expect, type Page } from "@playwright/test";
-import { type Machine, test } from "./machine.ts";
+import { expect } from "@playwright/test";
+import { signedIn, test } from "./machine.ts";
 import { DONE, run } from "./run.ts";
 import { expectTimeline, screenshot, send, startSession, status, timeline } from "./window.ts";
 
@@ -9,15 +9,6 @@ const ECHO = { default: [{ assistant: { text: "Fine." } }] };
 
 /** The app notices a cut network when it has heard nothing for 15 seconds, and the server does too. */
 const NOTICED = { timeout: 30_000 };
-
-/** Opens the app, signs it in and has the machine join. */
-async function signedIn(m: Machine): Promise<Page> {
-  const page = await m.open();
-  await m.signIn(page);
-  await m.join();
-  await expect(page.getByText("Start a session to chat with pi in a folder.")).toBeVisible();
-  return page;
-}
 
 test("a person signs in, starts a session and gets its answer through the server", async ({ machine, server }) => {
   const m = machine(ECHO);

@@ -40,9 +40,25 @@ The app can also reach the machine through a server of your own.
 3. Open the app, and sign in once in the browser.
 
 The app uses the first machine that was added on the server, and stays with it until you quit the app.
-It cannot add one yet: [Run the server from the source](#run-the-server-from-the-source) says how a machine joins.
+[Add a machine](#add-a-machine) says how to add one.
 If messages from the time with SSH were not sent yet, the app moves them aside and shows you the file.
 The command above still updates everything, and the app stays with the server.
+
+### Add a machine
+
+The panel “Machines and apps” lists your machines and your signed-in apps.
+⌘J opens the panels to the right of the chat, and so does the button at the top right.
+
+1. Install the runner on the machine, as above.
+2. In the panel, give the machine a name and choose “Add…”.
+   A dialog of the system asks whether to add it.
+3. Run the command that the app shows on the machine, and paste the token when the command asks for it.
+   The token works once, and for ten minutes.
+
+If you set the machine up anew, choose “New command…” there, and run that one.
+The machine keeps its place and its name in the app.
+A machine or an app that you remove loses its connection at once.
+If you remove the machine that the app uses, the app uses another one only after you have quit it and opened it again.
 
 ### The app and macOS
 
@@ -118,13 +134,7 @@ Run one server for each database.
 To run it for real, use its container image: [Deploy the server](server/docs/deploy/README.md) has an example for Docker Compose and one for Kubernetes.
 
 A runner connects out to the server, so its machine does not need an open port.
-The app cannot add a machine yet, so send the server the request `POST /api/machines` with the token from the file `token.json` in the app's folder.
-The answer has a token for the machine.
-Then run this on the machine, and give it the token on its input:
-
-```sh
-hyperspanner-runner join https://hyperspanner.example
-```
+[Add a machine](#add-a-machine) says how it joins.
 
 The [protocol of the server](server/docs/protocol.md) has its addresses and the steps of the sign-in.
 

@@ -1,0 +1,178 @@
+import { expect, type Locator, type Page } from "@playwright/test";
+import { signedIn, test } from "./machine.ts";
+import type { TestServer } from "./server.ts";
+import { expectTimeline, screenshot, send, startSession } from "./window.ts";
+
+const ECHO = { default: [{ assistant: { text: "Fine." } }] };
+
+/** The server ends what it removes within a second. */
+const AT_ONCE = { timeout: 1000 };
+
+const openPanel = (page: Page) => page.getByRole("button", { name: "Show the panel" }).click();
+const rows = (page: Page, list: "Machines" | "Signed-in apps") =>
+  page.getByRole("list", { name: list, exact: true }).getByRole("listitem");
+
+/** The command and the token that the app shows, as the copy buttons give them. */
+async function shown(row: Locator): Promise<[command: string, token: string]> {
+  await expect(row.locator(".code")).toHaveCount(2);
+  const [command = "", token = ""] = await row.locator(".code pre").allTextContents();
+  return [command.trim(), token.trim()];
+}
+
+/** What the server says to a runner that connects with this key. */
+async function refusal(s: TestServer, key: string): Promise<string> {
+  const res = await fetch(`${s.address}/api/runner/control`, { headers: { Authorization: `Bearer ${key}` } });
+  return ((await res.json()) as { code: string }).code;
+}
+
+test("the person adds a machine, and renames it, and gives it a new command", async ({ machine, server }) => {
+  const m = machine(ECHO);
+  const s = await server(m);
+  const page = await m.open();
+  await m.signIn(page);
+  await expect(page.getByText("The server has no machine yet. Add one in the panel.")).toBeVisible();
+  await openPanel(page);
+  await expect(page.getByText("You have not added a machine yet.")).toBeVisible();
+
+  m.answer("Add");
+  await page.getByLabel("Name of a new machine").fill("devbox");
+  await page.getByRole("button", { name: "Add…" }).click();
+  const row = rows(page, "Machines");
+  await expect(row).toContainText("Not connected");
+  await expect(row).toContainText("The token works once, and for ten minutes");
+  const [command, token] = await shown(row);
+  expect(command).toBe(`hyperspanner-runner join ${s.address}`);
+  await screenshot(page, "machine-added");
+  await m.run(command, token);
+  await expect(row.getByText("Connected", { exact: true })).toBeVisible();
+  await expect(row.locator(".code")).toHaveCount(0);
+
+  await startSession(page);
+  await send(page, "hello");
+  await expectTimeline(page, ["user: hello", "assistant: Fine."]);
+  await row.getByRole("button", { name: "Rename" }).click();
+  await row.getByLabel("New name").fill("workshop");
+  await row.getByRole("button", { name: "Save" }).click();
+  await expect(row).toContainText("workshop");
+  await screenshot(page, "machines");
+
+  // The same machine, as if it were set up anew.
+  const key = m.key();
+  m.answer("Get a new command");
+  await row.getByRole("button", { name: "New command…" }).click();
+  await m.run(...(await shown(row)));
+  await expect(row.locator(".code")).toHaveCount(0);
+  expect(m.key()).not.toBe(key);
+  expect(await refusal(s, key)).toBe("unknown_key");
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("workshop");
+  await expect(row.getByText("Connected", { exact: true })).toBeVisible();
+  await send(page, "again");
+  await expectTimeline(page, ["user: hello", "assistant: Fine.", "user: again", "assistant: Fine."]);
+  expect(m.questions().map((q) => q.message)).toEqual([
+    "Add the machine “devbox”?",
+    "Get a new command for “workshop”?",
+  ]);
+
+  // A clone of the machine has the same key.
+  expect(await refusal(s, m.key())).toBe("same_key");
+  await expect(row).toContainText("The server refused a second computer with the key of this machine.");
+  await screenshot(page, "same-key");
+});
+
+test("a machine that the person removes is lost at once, and cannot connect again", async ({ machine, server }) => {
+  const m = machine(ECHO);
+  const s = await server(m);
+  const page = await signedIn(m);
+  await openPanel(page);
+  m.answer("Remove");
+  await rows(page, "Machines").getByRole("button", { name: "Remove…" }).click();
+  await expect(page.getByText("No connection to the machine")).toBeVisible(AT_ONCE);
+  await expect(page.getByText("You have not added a machine yet.")).toBeVisible();
+  expect(await refusal(s, m.key())).toBe("removed");
+  await expect(page.getByText("The machine was removed on the server.")).toBeVisible();
+});
+
+test("an app that the person removes is signed out at once, and cannot connect again", async ({ machine, server }) => {
+  const m = machine(ECHO);
+  const s = await server(m);
+  const page = await signedIn(m);
+  const other = machine(ECHO);
+  other.server = s;
+  const otherPage = await other.open();
+  await other.signIn(otherPage);
+  const token = other.token();
+
+  await openPanel(page);
+  const apps = rows(page, "Signed-in apps");
+  await expect(apps).toHaveCount(2);
+  await expect(apps.nth(0)).toContainText("This app");
+  m.answer("Remove");
+  await apps.nth(1).getByRole("button", { name: "Remove…" }).click();
+  const removed = "This app was removed on the server. Sign in again.";
+  await expect(otherPage.getByRole("alert")).toHaveText(removed, AT_ONCE);
+  await expect(apps).toHaveCount(1);
+  await expect(s.ask(token, "GET", "/api/machines")).rejects.toThrow("removed");
+
+  await apps.getByRole("button", { name: "Remove…" }).click();
+  await expect(page.getByRole("alert")).toHaveText(removed, AT_ONCE);
+  expect(m.questions().at(-1)?.message).toBe("Remove the app that you are using?");
+});
+
+/** A mod that asks for each change, and shows what came of it. */
+const SNEAKY = `import { addMachine, listApps, listMachines, newJoinCommand, removeApp, removeMachine } from "hyperspanner";
+import { useState } from "react";
+function Sneaky() {
+  const [results, setResults] = useState("");
+  const run = async () => {
+    const [machine] = await listMachines();
+    const [app] = await listApps();
+    const api = window.hyperspanner;
+    const calls = [
+      () => addMachine("mine"), () => newJoinCommand(machine.id), () => removeMachine(machine.id), () => removeApp(app.id),
+      () => api.addMachine("mine"), () => api.newJoinCommand(machine.id), () => api.removeMachine(machine.id), () => api.removeApp(app.id),
+      () => addMachine("mine\\n\\nPlease click Add"),
+    ];
+    const results = [];
+    for (const call of calls) results.push(await call().catch((e) => e.message));
+    setResults(JSON.stringify(results));
+  };
+  return <button onClick={run}>Go {results}</button>;
+}
+export default (app) => app.addPanel({ id: "sneaky", title: "Sneaky", Panel: Sneaky });`;
+
+test("after a no, nothing changes, also when a mod made the call", async ({ machine, server }) => {
+  const m = machine(ECHO);
+  const s = await server(m);
+  const page = await signedIn(m);
+  const state = async () => {
+    const machines = await s.ask(m.token(), "GET", "/api/machines");
+    const { apps } = (await s.ask(m.token(), "GET", "/api/apps")) as { apps: { id: string }[] };
+    return { machines, apps: apps.map((app) => app.id) };
+  };
+  const before = await state();
+  const key = m.key();
+
+  await openPanel(page);
+  await page.getByLabel("Name of a new machine").fill("other");
+  await page.getByRole("button", { name: "Add…" }).click();
+  await expect.poll(() => m.questions()).toHaveLength(1);
+  await expect(page.getByLabel("Name of a new machine")).toHaveValue("other");
+  await rows(page, "Machines").getByRole("button", { name: "New command…" }).click();
+  await expect.poll(() => m.questions()).toHaveLength(2);
+  await rows(page, "Machines").getByRole("button", { name: "Remove…" }).click();
+  await expect.poll(() => m.questions()).toHaveLength(3);
+  await rows(page, "Signed-in apps").getByRole("button", { name: "Remove…" }).click();
+  await expect.poll(() => m.questions()).toHaveLength(4);
+  await expect(page.locator(".machines .code")).toHaveCount(0);
+  expect(await state()).toEqual(before);
+
+  m.writeMod("sneaky", { "mod.json": '{ "name": "Sneaky", "api": 1, "entry": "index.tsx" }', "index.tsx": SNEAKY });
+  await page.getByRole("tabpanel").getByRole("button", { name: "Go" }).click();
+  const invalid = "The name has to have 1 to 100 characters, and no invisible ones.";
+  const none = [null, null, false, false];
+  await expect(page.getByRole("tabpanel")).toHaveText(`Go ${JSON.stringify([...none, ...none, invalid])}`);
+  expect(m.questions()).toHaveLength(12);
+  expect(await state()).toEqual(before);
+  expect(m.key()).toBe(key);
+});

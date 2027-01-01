@@ -57,7 +57,7 @@ export default function changedFiles(app: Hyperspanner) {
 }
 ```
 
-The panel opens once the app has built the mod.
+The panel opens once the app has built the mod, before the app's own panel “Machines and apps”.
 ⌘J hides it and shows it again, or Ctrl+J on Linux, and so does `/panel`.
 
 ## What a mod can use
@@ -77,7 +77,7 @@ It cannot reach the network or read files, so it has pi do that.
 
 The entry function gets an object with one function for each place.
 The [types of the API](../src/renderer/mods/api.ts) describe each field.
-The [app's own cards](../src/renderer/cards/) and its [own commands](../src/renderer/commands/) are built with the same API.
+The [app's own cards](../src/renderer/cards/), its [own commands](../src/renderer/commands/) and its [panel for machines and apps](../src/renderer/machines/index.tsx) are built with the same API.
 The four samples below are whole mods in [`samples/`](samples/): to try one, copy its folder to `~/.config/hyperspanner/mods/`.
 
 | Function            | What it adds                                        | If several want one place                                                      |
@@ -201,6 +201,21 @@ The hooks work in components only, and the other functions anywhere.
 | `showToast(level, text)`     | Shows a message for a few seconds. The level is `"info"`, `"warning"` or `"error"`   |
 
 A `session` is the `id` of a session.
+
+These are for the person's machines and signed-in apps on the server, and fail if the app uses SSH.
+Before four of them change something, the app asks the person in a dialog of the system.
+After a no, they return null or false.
+
+| Function                  | What it does                                                                    | Asks |
+| ------------------------- | ------------------------------------------------------------------------------- | ---- |
+| `listMachines()`          | The machines, and whether each is connected                                     | no   |
+| `addMachine(name)`        | Adds a machine, and returns the command and the token that join it              | yes  |
+| `renameMachine(id, name)` | Renames a machine                                                               | no   |
+| `newJoinCommand(id)`      | Returns a new command and token for a machine, such as one that was set up anew | yes  |
+| `removeMachine(id)`       | Removes a machine, which loses its connection                                   | yes  |
+| `listApps()`              | The signed-in apps. The field `self` marks this one                             | no   |
+| `removeApp(id)`           | Removes an app, which loses its connection and has to sign in again             | yes  |
+
 The components are `Card`, `Code`, `Diff`, `DiffCounts`, `Markdown` and `Output`, and the hook `useFullOutput` loads the whole output of a tool call.
 
 ## What happens on each save

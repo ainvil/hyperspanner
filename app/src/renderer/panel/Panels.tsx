@@ -3,19 +3,20 @@ import { useEffect } from "react";
 import { usePanels } from "../mods/registry.ts";
 import { useApp } from "../store.ts";
 import { ErrorBoundary } from "../timeline/ErrorBoundary.tsx";
-import { hidePanels, panelKey, setLayout, showNew, useLayout, usePanelKey, WIDTH } from "./layout.ts";
+import { hidePanels, panelKey, setLayout, showNew, shownPanel, useLayout, usePanelKey, WIDTH } from "./layout.ts";
 
 /** The column to the right of the chat, with the panels that mods add. */
 export function Panels() {
   const panels = usePanels();
   const session = useApp((s) => s.selected);
-  const { open, width, selected } = useLayout();
+  const layout = useLayout();
   const key = usePanelKey();
-  const shown = panels.find((panel) => panelKey(panel) === selected) ?? panels[0];
+  const shown = shownPanel(panels, layout);
+  const { width } = layout;
 
   useEffect(() => showNew(panels), [panels]);
 
-  if (!open || !shown) return null;
+  if (!shown) return null;
   return (
     <aside className="panels" aria-label="Panel" style={{ "--panels": `${width}px` } as React.CSSProperties}>
       <Resizer width={width} />

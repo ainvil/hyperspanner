@@ -151,11 +151,15 @@ export function useToolCard(tool: string): Added<ToolCard> | undefined {
   return places.use(() => toolCard(tool));
 }
 
-export const hasPanels = (): boolean => places.get().panels.length > 0;
-
+/** The app's own panels come after those of the mods. */
 export function usePanels(): Added<Panel>[] {
-  return places.use((all) => all.panels);
+  const all = places.use((p) => p.panels);
+  return useMemo(() => inOrder(all), [all]);
 }
+
+export const allPanels = (): Added<Panel>[] => inOrder(places.get().panels);
+
+const inOrder = (panels: Added<Panel>[]) => [...panels.filter((p) => p.folder), ...panels.filter((p) => !p.folder)];
 
 /** Whether the mod that added this still runs, in the same version. */
 export function isLoaded(added: Added<unknown>): boolean {

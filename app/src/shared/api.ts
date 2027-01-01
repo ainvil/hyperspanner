@@ -49,6 +49,27 @@ export type Picture = { file: string } | { path: string };
 export type NewPicture = { type: string; bytes: Uint8Array } | { path: string };
 export type MessageState = { state: "waiting" } | { state: "unknown" } | { state: "failed"; error: string };
 
+/**
+ * A machine on the server. `created`: when the person added it, as an ISO time.
+ * `sameKey`: the server has just refused a second runner with the key of this one, as after a VM was cloned.
+ * `unusedToken`: a runner can still join with the token that the person got last.
+ */
+export type Machine = {
+  id: string;
+  name: string;
+  created: string;
+  connected: boolean;
+  sameKey: boolean;
+  unusedToken: boolean;
+};
+/** One of the person's signed-in apps. `used`: when it was connected last. `self`: it is this app. */
+export type SignedInApp = { id: string; name: string; created: string; used: string; self: boolean };
+/**
+ * What the person runs on a machine to join it. The command asks for the token, which works once and for ten minutes.
+ * `machine`: its ID.
+ */
+export type JoinCommand = { machine: string; command: string; token: string };
+
 export type SessionOp = "start" | "open" | "close" | "remove";
 
 /** A record of a chat host, as far as the window reads it (host/docs/protocol.md). */
@@ -95,4 +116,18 @@ export type Api = {
   /** Sends a failed or unknown message as a new one. */
   sendAgain(message: string): Promise<void>;
   discard(message: string): Promise<void>;
+
+  // The person's machines and apps. Without a server, all of these fail. Where the person has to say yes in a dialog of
+  // the system, a no changes nothing, and gives null or false.
+  listMachines(): Promise<Machine[]>;
+  /** Asks the person. */
+  addMachine(name: string): Promise<JoinCommand | null>;
+  renameMachine(machine: string, name: string): Promise<void>;
+  /** Asks the person. The machine's runner stays connected until another one joins with the new token. */
+  newJoinCommand(machine: string): Promise<JoinCommand | null>;
+  /** Asks the person. */
+  removeMachine(machine: string): Promise<boolean>;
+  listApps(): Promise<SignedInApp[]>;
+  /** Asks the person. */
+  removeApp(app: string): Promise<boolean>;
 };

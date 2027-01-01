@@ -28,6 +28,13 @@ const api = {
   send: call("send"),
   sendAgain: call("sendAgain"),
   discard: call("discard"),
+  listMachines: call("listMachines"),
+  addMachine: call("addMachine"),
+  renameMachine: call("renameMachine"),
+  newJoinCommand: call("newJoinCommand"),
+  removeMachine: call("removeMachine"),
+  listApps: call("listApps"),
+  removeApp: call("removeApp"),
 } as Api;
 
 contextBridge.exposeInMainWorld("hyperspanner", api);

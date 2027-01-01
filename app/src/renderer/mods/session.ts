@@ -29,7 +29,7 @@ export function timelineOf(session: string): Item[] {
  * Gives an error the place of the call, since it comes from the main process. If the mod does not catch it, the app
  * finds the mod by that place.
  */
-async function fromHere<T>(run: () => Promise<T>): Promise<T> {
+export async function fromHere<T>(run: () => Promise<T>): Promise<T> {
   const here = new Error();
   try {
     return await run();
