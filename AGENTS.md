@@ -5,6 +5,8 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
 
 - [`runner/`](runner/) holds the runner, in Go.
   It runs once on each machine, starts and stops the chat hosts, and passes records between them and the apps, as [`runner/docs/protocol.md`](runner/docs/protocol.md) says.
+  It makes the Git worktrees of a session (`worktree.go`), and runs the person's scripts for them (`script.go`), as [`runner/docs/scripts.md`](runner/docs/scripts.md) says.
+  Tests run the examples of these scripts in `runner/docs/examples/`.
   It also builds the mods whose folders are linked on its machine, and sends the builds to the server (`mods.go`).
   Its command `mcp` is the MCP server that gives an agent the tools to manage other sessions (`mcp.go`).
 - [`host/`](host/) holds the chat host, in TypeScript, which Node runs without a build.
@@ -55,6 +57,8 @@ xvfb-run -a npm run e2e                # builds the app, and drives it with Play
 The tests of `runner/` start the runner and the chat hosts through the systemd user manager, so they need Linux with one.
 So do the Playwright tests in `app/tests/e2e/`, which also build the runner and the server.
 Like the tests of `server/`, they need Docker and use the fake login provider.
+
+The test of the examples for scripts skips a language that the machine lacks, except in CI.
 
 One test of `runner/` also needs the real Pi, whose program the variable `PI_BIN` names, and skips without it.
 The tests of `host/` below show how to install it.

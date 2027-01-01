@@ -50,7 +50,7 @@ func (r *Runner) readHost(id string) (hostFile, bool) {
 	return h, h.Socket != "" && r.inScope(h.Pid, id)
 }
 
-// scope is the name of the systemd scope of the session's host.
+// scope is the name of the systemd scope of the session's host, or with scriptScope(id) the one of its script.
 // Two runners with state folders of their own never share one.
 func (r *Runner) scope(id string) string {
 	hash := sha256.Sum256([]byte(r.StateDir))
@@ -146,8 +146,8 @@ func (r *Runner) startHost(s session) error {
 			err = fmt.Errorf("the chat host did not start within %s", hostStartTimeout)
 			cmd.Process.Kill() // also if it is still systemd-run, outside the scope
 		}
-		if b, _ := os.ReadFile(outPath); len(b) > 0 {
-			err = fmt.Errorf("%w: %s", err, tail(b))
+		if text := fileTail(outPath); text != "" {
+			err = fmt.Errorf("%w: %s", err, text)
 		}
 		return errors.Join(err, r.stopScope(id))
 	}
@@ -173,15 +173,15 @@ func (r *Runner) stopScope(id string) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("could not stop the chat host: %w: %s", err, tail(out))
+		return fmt.Errorf("could not stop %s: %w: %s", r.scope(id), err, tail(out))
 	}
 	return nil
 }
 
-// removeHostFiles deletes what the session's hosts wrote in the state folder
+// removeSessionFiles deletes what the session's hosts and its scripts wrote in the state folder
 // (host/docs/protocol.md, "Files in the state folder").
 // They have ended.
-func (r *Runner) removeHostFiles(id string) error {
+func (r *Runner) removeSessionFiles(id string) error {
 	// A host that was killed leaves its socket.
 	sockets, err := filepath.Glob(filepath.Join(r.StateDir, "sockets", id+".*.sock"))
 	errs := []error{err}
@@ -194,6 +194,8 @@ func (r *Runner) removeHostFiles(id string) error {
 		filepath.Join("messages", id+".jsonl"),
 		filepath.Join("logs", id+".log"),
 		filepath.Join("logs", id+".out"),
+		filepath.Join("logs", id+".setup.out"),
+		filepath.Join("setup", id+".env"),
 		filepath.Join("chats", id+".lock"),
 		filepath.Join("chats", id+".json"),
 	} {

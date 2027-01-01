@@ -1,0 +1,15 @@
+#!/usr/bin/env Rscript
+# Gives the session an R library of its own: links to the packages of your library.
+# A package that the session installs replaces only its link here.
+
+from <- .libPaths()[[1L]]
+library_dir <- file.path(Sys.getenv("HYPERSPANNER_SESSION_DIR"), "library")
+dir.create(library_dir, showWarnings = FALSE)
+
+# After a second worktree or a restore, the session's own packages stay.
+packages <- setdiff(list.files(from), list.files(library_dir))
+for (package in packages[file.exists(file.path(from, packages, "DESCRIPTION"))]) {
+  file.symlink(file.path(from, package), file.path(library_dir, package))
+}
+
+cat("R_LIBS=", library_dir, "\n", sep = "", file = Sys.getenv("HYPERSPANNER_ENV_FILE"))

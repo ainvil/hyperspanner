@@ -1,0 +1,15 @@
+#!/bin/sh
+# Gives the session a virtual environment, with the packages that the worktree's requirements.txt names.
+set -eu
+
+venv="$HYPERSPANNER_SESSION_DIR/venv"
+python3 -m venv "$venv" # a second run keeps the packages
+
+if [ -f requirements.txt ]; then
+  "$venv/bin/pip" install --requirement requirements.txt
+fi
+
+cat >"$HYPERSPANNER_ENV_FILE" <<END
+VIRTUAL_ENV=$venv
+PATH=$venv/bin:$PATH
+END
