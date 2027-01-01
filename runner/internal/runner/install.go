@@ -3,6 +3,7 @@ package runner
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,66 +37,187 @@ WantedBy=default.target
 	minNode = 24
 )
 
-// Install makes the version that this program was unpacked with the one that runs as the user's service.
-// The program's folder is a folder of ~/.local/share/hyperspanner, and gets the name of the version there.
-// The chat hosts go on, each from the folder of the version that started it.
-func Install(version, stateDir string) error {
+// reachTimeout is how long a new runner has to reach the server after an update.
+const reachTimeout = time.Minute
+
+// release is the version that this program was unpacked with, in a folder of ~/.local/share/hyperspanner.
+type release struct {
+	version  string
+	stateDir string
+	root     string // ~/.local/share/hyperspanner
+	unpacked string
+	program  string // the link that names the program that runs
+	unit     string // the service's file
+	lock     *os.File
+}
+
+// openRelease returns once no other install runs. The caller has to close the lock.
+func openRelease(version, stateDir string) (*release, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	self, err := os.Executable()
+	root, unpacked, err := installedIn()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	unpacked := filepath.Dir(self)
-	root, err := filepath.EvalSymlinks(filepath.Join(home, ".local", "share", "hyperspanner"))
-	if err != nil || filepath.Dir(unpacked) != root {
-		return errors.New("only install-runner.sh runs this command, from the folder that it unpacks a release in")
+	if root == "" {
+		return nil, errors.New("only install-runner.sh and the runner run this command, from the folder that they unpack a release in")
 	}
 	lock, err := os.OpenFile(filepath.Join(root, ".lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer lock.Close()
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		lock.Close()
+		return nil, err
+	}
+	return &release{
+		version: version, stateDir: stateDir, root: root, unpacked: unpacked, lock: lock,
+		program: filepath.Join(home, ".local", "bin", "hyperspanner-runner"),
+		unit:    filepath.Join(home, ".config", "systemd", "user", unitName),
+	}, nil
+}
+
+// installedIn returns ~/.local/share/hyperspanner and the folder there that has this program.
+// The texts are empty if the program is somewhere else, as one from the source is.
+func installedIn() (root, dir string, err error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", "", err
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return "", "", err
+	}
+	root, err = filepath.EvalSymlinks(filepath.Join(home, ".local", "share", "hyperspanner"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", "", nil
+	}
+	if dir = filepath.Dir(self); err != nil || filepath.Dir(dir) != root {
+		return "", "", err
+	}
+	return root, dir, nil
+}
+
+// Releases returns ~/.local/share/hyperspanner if this program is installed there, and otherwise the empty text.
+func Releases() string {
+	root, _, err := installedIn()
+	if err != nil {
+		log.Printf("does not update itself: %v", err)
+	}
+	return root
+}
+
+// Install makes the version that this program was unpacked with the one that runs as the user's service.
+// The program's folder gets the name of the version.
+// The chat hosts go on, each from the folder of the version that started it.
+func Install(version, stateDir string) error {
+	r, err := openRelease(version, stateDir)
+	if err != nil {
 		return err
 	}
+	defer r.lock.Close()
+	if err := r.check(); err != nil {
+		return err
+	}
+	if err := r.start(); err != nil {
+		return err
+	}
+	log.Printf("version %s runs", version)
+	return errors.Join(forgetFailure(stateDir), removeUnused(r.root, version))
+}
 
+// Update is Install for a runner that updates itself to the server's build, which wanted names.
+// If the new runner does not reach the server, the old one runs again. The reason is then in the state folder.
+func Update(version, wanted, stateDir string) error {
+	failed := func(err error) error {
+		return errors.Join(err, saveFailure(stateDir, failure{Version: wanted, Error: err.Error()}))
+	}
+	r, err := openRelease(version, stateDir)
+	if err != nil {
+		return failed(err)
+	}
+	defer r.lock.Close()
+	defer os.RemoveAll(r.unpacked) // the folder has another name by then, unless the version was there already
+	if version != wanted {
+		return failed(fmt.Errorf("the server says that it is version %s, and gives out version %s", wanted, version))
+	}
+	if err := r.check(); err != nil {
+		return failed(err)
+	}
+	old, err := os.Readlink(r.program)
+	if err != nil {
+		return failed(err)
+	}
+	oldUnit, err := os.ReadFile(r.unit)
+	if err != nil {
+		return failed(err)
+	}
+	if err = r.start(); err == nil {
+		err = waitForServer(stateDir)
+	}
+	if err == nil {
+		log.Printf("version %s runs, and has reached the server", version)
+		// The update counts, whatever becomes of the old files.
+		if err := errors.Join(forgetFailure(stateDir), removeUnused(r.root, version)); err != nil {
+			log.Print(err)
+		}
+		return nil
+	}
+	err = failed(err) // before the old runner starts, which reads it
+	log.Printf("goes back to %s: %v", old, err)
+	back := errors.Join(link(old, r.program), writeFile(r.unit, oldUnit), restartService())
+	if back != nil {
+		return errors.Join(err, fmt.Errorf("could not go back: %w", back))
+	}
+	return errors.Join(err, removeUnused(r.root, filepath.Base(filepath.Dir(old))))
+}
+
+// check looks for what the runner needs on this machine.
+func (r *release) check() error {
 	if err := checkPrograms(); err != nil {
 		return err
 	}
-	if err := linger(); err != nil {
-		return err
-	}
+	return linger()
+}
 
-	dir := filepath.Join(root, version)
+// start has the service run this version, and waits until it answers.
+func (r *release) start() error {
+	dir := filepath.Join(r.root, r.version)
 	// A folder with this name holds the same version, and a host can be using it.
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		err = os.Rename(unpacked, dir)
-		if err != nil {
+		if err := os.Rename(r.unpacked, dir); err != nil {
 			return err
 		}
 	} else if err != nil {
 		return err
 	}
-	if err := link(filepath.Join(dir, "hyperspanner-runner"), filepath.Join(home, ".local", "bin", "hyperspanner-runner")); err != nil {
+	if err := link(filepath.Join(dir, "hyperspanner-runner"), r.program); err != nil {
 		return err
 	}
-	if err := writeFile(filepath.Join(home, ".config", "systemd", "user", unitName), []byte(unit)); err != nil {
+	if err := writeFile(r.unit, []byte(unit)); err != nil {
 		return err
 	}
+	if err := restartService(); err != nil {
+		return err
+	}
+	if err := waitForVersion(r.stateDir, r.version); err != nil {
+		out, _ := exec.Command("journalctl", "--user", "--no-pager", "--output=cat", "--lines=20", "--unit="+unitName).CombinedOutput()
+		return fmt.Errorf("the new runner does not answer: %w\nThe end of its log:\n%s", err, tail(out))
+	}
+	return nil
+}
+
+func restartService() error {
+	// Systemd refuses to start a service that has crashed too often. This fails if there is none yet.
+	exec.Command("systemctl", "--user", "reset-failed", unitName).Run()
 	for _, args := range [][]string{{"daemon-reload"}, {"enable", "--quiet", unitName}, {"restart", unitName}} {
 		if out, err := exec.Command("systemctl", append([]string{"--user"}, args...)...).CombinedOutput(); err != nil {
 			return fmt.Errorf("systemctl --user %s: %w: %s", args[0], err, tail(out))
 		}
 	}
-	if err := waitForVersion(stateDir, version); err != nil {
-		out, _ := exec.Command("journalctl", "--user", "--no-pager", "--output=cat", "--lines=20", "--unit="+unitName).CombinedOutput()
-		return fmt.Errorf("the new runner does not answer: %w\nThe end of its log:\n%s", err, tail(out))
-	}
-	log.Printf("version %s runs", version)
-	return removeUnused(root, version)
+	return nil
 }
 
 // checkPrograms looks for node and pi as the runner does each time it starts a chat host.
@@ -159,9 +281,9 @@ func link(target, path string) error {
 
 func waitForVersion(stateDir, version string) error {
 	for end := time.Now().Add(15 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		got, err := runningVersion(stateDir)
-		if err == nil && got != version {
-			err = fmt.Errorf("a runner of version %s does", got)
+		got, err := askRunner(stateDir)
+		if err == nil && got.Version != version {
+			err = fmt.Errorf("a runner of version %s does", got.Version)
 		}
 		if err == nil || time.Now().After(end) {
 			return err
@@ -169,21 +291,42 @@ func waitForVersion(stateDir, version string) error {
 	}
 }
 
-// runningVersion asks the runner that listens for its version.
-func runningVersion(stateDir string) (string, error) {
+// waitForServer waits until the runner that listens has reached the server.
+func waitForServer(stateDir string) error {
+	for end := time.Now().Add(reachTimeout); ; time.Sleep(200 * time.Millisecond) {
+		got, err := askRunner(stateDir)
+		if err == nil && got.Server.Reached {
+			return nil
+		}
+		if time.Now().After(end) {
+			if err == nil {
+				err = errors.New(cmp.Or(got.Server.Error, "the server does not answer"))
+			}
+			return fmt.Errorf("the new runner did not reach the server within a minute: %w", err)
+		}
+	}
+}
+
+// localWelcome is what the runner's welcome tells a program on this machine.
+type localWelcome struct {
+	Version string
+	Server  serverState
+}
+
+func askRunner(stateDir string) (localWelcome, error) {
 	conn, err := net.Dial("unix", socketPath(stateDir))
 	if err != nil {
-		return "", err
+		return localWelcome{}, err
 	}
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(5 * time.Second))
 	line, err := bufio.NewReader(conn).ReadBytes('\n')
 	if err != nil {
-		return "", err
+		return localWelcome{}, err
 	}
-	var welcome struct{ Rec struct{ Version string } }
+	var welcome struct{ Rec localWelcome }
 	err = json.Unmarshal(line, &welcome)
-	return welcome.Rec.Version, err
+	return welcome.Rec, err
 }
 
 // removeUnused deletes the other versions that no chat host runs from.
@@ -196,9 +339,14 @@ func removeUnused(root, current string) error {
 	var errs []error
 	for _, e := range entries {
 		dir := filepath.Join(root, e.Name())
-		// A name with a dot in front is the lock, or what another install-runner.sh is unpacking.
-		if e.Name() == current || strings.HasPrefix(e.Name(), ".") || inUse(dir) {
+		if e.Name() == current || inUse(dir) {
 			continue
+		}
+		// A name with a dot in front is the lock, or a release that someone unpacks, unless that was cut off long ago.
+		if strings.HasPrefix(e.Name(), ".") {
+			if info, err := e.Info(); err != nil || !e.IsDir() || time.Since(info.ModTime()) < 24*time.Hour {
+				continue
+			}
 		}
 		errs = append(errs, os.RemoveAll(dir))
 	}

@@ -23,7 +23,10 @@ const modules = Object.fromEntries(Object.entries(MODULES).map(([name, file]) =>
 const license = { fileName: "licenses.md" };
 
 export default defineConfig({
-  main: { build: { license } },
+  main: {
+    build: { license },
+    define: { APP_VERSION: JSON.stringify(process.env.HYPERSPANNER_VERSION ?? "dev") },
+  },
   // A preload script in Electron's sandbox has to be CommonJS.
   preload: { build: { rollupOptions: { output: { format: "cjs", entryFileNames: "[name].cjs" } } } },
   renderer: {

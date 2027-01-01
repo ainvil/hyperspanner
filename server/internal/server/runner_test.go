@@ -175,6 +175,12 @@ func TestRealRunner(t *testing.T) {
 	isConnected := func() bool { return app.connected(m.id) }
 	eventually(t, 5*time.Second, "the runner is connected", isConnected)
 
+	// It is not installed, so it does not update itself to the server's version.
+	time.Sleep(time.Second)
+	if update := app.machines()[0].Update; update != nil || strings.Contains(r.log.String(), "updates itself") {
+		t.Errorf("a runner from the source updates itself: %v", update)
+	}
+
 	path := filepath.Join(r.state, "server.json")
 	info, err := os.Stat(path)
 	check(t, err)

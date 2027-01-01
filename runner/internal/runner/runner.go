@@ -28,6 +28,9 @@ type Config struct {
 	HostMain string // host/src/main.ts
 	Pi       string
 	Version  string
+	// Releases is ~/.local/share/hyperspanner if this runner is installed there, and otherwise empty.
+	// Only an installed runner updates itself.
+	Releases string
 }
 
 // session is what the runner keeps about a session, in sessions/<id>.json.
@@ -62,6 +65,8 @@ type Runner struct {
 	joining sync.Mutex // guards leave
 	leave   func()     // ends the connections to the server, or nil if there is none
 
+	updates updates
+
 	refreshing sync.Mutex // held while a list is made, so that an older one never replaces a newer one
 
 	mu       sync.Mutex // guards what follows
@@ -69,6 +74,7 @@ type Runner struct {
 	clients  map[*client]bool
 	list     []byte // the record `sessions`
 	version  int    // counts the changes of list
+	server   serverState
 }
 
 func socketPath(stateDir string) string {
