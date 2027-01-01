@@ -11,6 +11,7 @@ import { ServerLink } from "./server.ts";
 import { INSTALL_APP, readSettings } from "./settings.ts";
 
 let window: BrowserWindow | null = null;
+let server: ServerLink | null = null;
 
 function openWindow(): void {
   window = new BrowserWindow({
@@ -57,7 +58,7 @@ function appName(): string {
 }
 
 /** What the preload script offers the page, except for the events. */
-function serve(client: Client | null, server: ServerLink | null, notConnected: Connection): void {
+function serve(client: Client | null, notConnected: Connection): void {
   const need = () => {
     if (!client) throw new Error("No machine is set up");
     return client;
@@ -85,7 +86,10 @@ registerPageScheme();
 // Two apps with one outbox would each send its messages.
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on("second-instance", () => {
+  // How the browser opens the app at the end of a sign-in: macOS sends the address, and Linux starts the app with it.
+  app.on("open-url", (_event, address) => void server?.opened(address));
+  app.on("second-instance", (_event, args) => {
+    for (const arg of args) void server?.opened(arg);
     if (!window) return openWindow();
     if (window.isMinimized()) window.restore();
     window.focus();
@@ -94,7 +98,6 @@ else {
     const folder = app.getPath("userData");
     const file = join(folder, "settings.json");
     let client: Client | null = null;
-    let server: ServerLink | null = null;
     let problem = "";
     let notSent: string | null = null;
     try {
@@ -130,7 +133,7 @@ else {
       picture: async (ref) => machine().picture(ref),
       modCode: async (mod, hash) => machine().modCode(mod, hash),
     });
-    serve(client, server, { state: "no-machine", file, problem });
+    serve(client, { state: "no-machine", file, problem });
     if (client?.outbox.unreadable)
       dialog.showErrorBox(
         "Some messages may not have been sent",

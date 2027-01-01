@@ -47,7 +47,6 @@ type signin struct {
 	person    string
 	sub       string
 	appName   string
-	port      int
 	challenge string
 }
 
@@ -56,7 +55,7 @@ type signin struct {
 //go:embed schema/*.sql
 var schema embed.FS
 
-const schemaVersion = 2
+const schemaVersion = 3
 
 func openStore(ctx context.Context, url, issuer string) (*store, error) {
 	db, err := pgxpool.New(ctx, url)
@@ -130,9 +129,9 @@ func (s *store) addSignin(ctx context.Context, in signin, secret, state string) 
 			return err
 		}
 		_, err := tx.Exec(ctx, `
-			INSERT INTO signins (secret_hash, state_hash, person, app_name, port, challenge, expires)
-			VALUES ($1, $2, $3, $4, $5, $6, now() + interval '10 minutes')`,
-			hash(secret), hash(state), person, in.appName, in.port, in.challenge)
+			INSERT INTO signins (secret_hash, state_hash, person, app_name, challenge, expires)
+			VALUES ($1, $2, $3, $4, $5, now() + interval '10 minutes')`,
+			hash(secret), hash(state), person, in.appName, in.challenge)
 		return err
 	})
 }
@@ -140,25 +139,23 @@ func (s *store) addSignin(ctx context.Context, in signin, secret, state string) 
 var errNoSignin = errors.New("there is no such sign-in, or it has ended")
 
 // confirmSignin replaces the secret of the confirmation page with the app's code, which ends after a minute.
-func (s *store) confirmSignin(ctx context.Context, secret, state, code string) (signin, error) {
-	return scanSignin(s.db.QueryRow(ctx, `
+func (s *store) confirmSignin(ctx context.Context, secret, state, code string) error {
+	changed, err := s.db.Exec(ctx, `
 		UPDATE signins SET secret_hash = $3, confirmed = true, expires = now() + interval '1 minute'
-		FROM people
-		WHERE secret_hash = $1 AND state_hash = $2 AND NOT confirmed AND expires > now() AND people.id = person
-		RETURNING people.id, sub, app_name, port, challenge`, hash(secret), hash(state), hash(code)))
+		WHERE secret_hash = $1 AND state_hash = $2 AND NOT confirmed AND expires > now()`, hash(secret), hash(state), hash(code))
+	if err == nil && changed.RowsAffected() == 0 {
+		err = errNoSignin
+	}
+	return err
 }
 
 // takeSignin ends the sign-in that the code belongs to, so the code works once.
 func (s *store) takeSignin(ctx context.Context, code string) (signin, error) {
-	return scanSignin(s.db.QueryRow(ctx, `
+	var in signin
+	err := s.db.QueryRow(ctx, `
 		DELETE FROM signins USING people
 		WHERE secret_hash = $1 AND confirmed AND expires > now() AND people.id = person
-		RETURNING people.id, sub, app_name, port, challenge`, hash(code)))
-}
-
-func scanSignin(row pgx.Row) (signin, error) {
-	var in signin
-	err := row.Scan(&in.person, &in.sub, &in.appName, &in.port, &in.challenge)
+		RETURNING people.id, sub, app_name, challenge`, hash(code)).Scan(&in.person, &in.sub, &in.appName, &in.challenge)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = errNoSignin
 	}

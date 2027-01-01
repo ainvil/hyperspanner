@@ -109,9 +109,8 @@ function open(server: string): void {
   link.start();
 }
 
-/** The browser comes back to the app's port. */
-const comeBack = (query: string, init?: RequestInit) =>
-  fetch(`http://127.0.0.1:${opened?.searchParams.get("port")}/${query}`, init);
+/** The browser opens the app with this code. */
+const comeBack = (code: string) => link.opened(`hyperspanner://signin?code=${code}`);
 
 let address: string;
 beforeEach(async () => {
@@ -129,50 +128,50 @@ afterEach(() => {
   rmSync(dir, { recursive: true });
 });
 
-test("the app signs in with its own verifier, and only a good code ends the listening", async () => {
+test("the app signs in with its own verifier, and only a good code ends the waiting", async () => {
   open(address);
   expect(lastEvent()).toEqual(down({ state: "signed-out", signingIn: false, problem: null }));
   await link.signIn();
   expect(lastEvent()).toEqual(down({ state: "signed-out", signingIn: true, problem: null }));
   expect(opened?.pathname).toBe("/login");
-  expect(opened?.searchParams.get("name")).toBe("Ada's Mac");
+  expect(Object.fromEntries(opened?.searchParams ?? [])).toEqual({
+    name: "Ada's Mac",
+    code_challenge: expect.any(String),
+  });
 
-  expect((await comeBack("favicon.ico")).status).toBe(404);
-  expect((await comeBack("?code=good", { method: "POST" })).status).toBe(404);
-  expect(await (await comeBack("?code=bad")).text()).toContain("did not work");
+  const noCodes = ["", "/app", "--code=good", "hyperspanner:", "hyperspanner://signin", "hyperspanner://signin?code="];
+  for (const other of [...noCodes, "hyperspanner://other?code=good", "https://signin/?code=good"])
+    await link.opened(other);
+  expect(fake.requests).toEqual([]);
+
+  await comeBack("bad");
   expect(lastEvent()).toEqual(down({ signingIn: true, problem: "This sign-in has ended." }));
   // An error about an answer that is cut off must not quote it.
   for (const code of ["broken", "odd"]) {
-    expect(await (await comeBack(`?code=${code}`)).text()).toContain("did not work");
+    await comeBack(code);
     expect(lastEvent()).toEqual(down({ signingIn: true, problem: expect.stringContaining("does not answer like") }));
   }
 
-  const page = await (await comeBack("?code=good")).text();
-  expect(page).toContain("You are signed in");
-  expect(page).not.toContain(TOKEN);
+  await comeBack("good");
   await vi.waitFor(() => expect(fake.toApp).toHaveLength(1));
-  await expect(comeBack("")).rejects.toThrow();
   expect(statSync(tokenFile()).mode & 0o777).toBe(0o600);
   expect(JSON.parse(readFileSync(tokenFile(), "utf8"))).toEqual({ server: address, token: TOKEN });
   for (const { url } of fake.requests) expect(url).not.toContain(TOKEN);
 });
 
-test("after the person ends the sign-in, a code that still comes does nothing", async () => {
+test("a code that comes while the app does not wait for one is used up, and does nothing else", async () => {
   open(address);
   await link.signIn();
+  const coming = comeBack("good");
   link.endSignIn();
-  expect(lastEvent()).toEqual(down({ state: "signed-out", signingIn: false }));
-  await expect(comeBack("?code=good")).rejects.toThrow();
-  expect(fake.requests).toEqual([]);
-});
-
-test("a request that is no address does not end the app", async () => {
-  open(address);
-  await link.signIn();
-  const { connect } = await import("node:net");
-  const socket = connect(Number(opened?.searchParams.get("port")), "127.0.0.1");
-  socket.write("GET // HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
-  expect(await text(socket)).toContain("404");
+  await coming;
+  const before = events.length;
+  fake.requests = [];
+  await comeBack("good");
+  expect(fake.requests.map((r) => r.url)).toEqual(["/login/token"]);
+  expect(events).toHaveLength(before);
+  expect(lastEvent()).toEqual(down({ state: "signed-out", signingIn: false, problem: null }));
+  expect(() => statSync(tokenFile())).toThrow();
 });
 
 test("the token goes only to the server that gave it out", async () => {

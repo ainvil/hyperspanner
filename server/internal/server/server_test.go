@@ -30,15 +30,12 @@ func TestSignIn(t *testing.T) {
 		t.Fatalf("the page does not name the app:\n%s", page.body)
 	}
 	policy := page.Header.Get("Content-Security-Policy")
-	if !strings.Contains(policy, "frame-ancestors 'none'") || !strings.Contains(policy, "form-action 'self' http://127.0.0.1:"+appPort) {
+	if !strings.Contains(policy, "frame-ancestors 'none'") || !strings.Contains(policy, "form-action 'self'") {
 		t.Fatalf("the page's policy is %q", policy)
 	}
 	secret := pageSecret(t, page)
 	toApp := post(t, person, s.url+"/login/confirm", url.Values{"secret": {secret}})
-	code, ok := strings.CutPrefix(toApp.location(), "http://127.0.0.1:"+appPort+"/?code=")
-	if !ok {
-		t.Fatalf("the browser goes to %q", toApp.location())
-	}
+	code := codeOnPage(t, toApp)
 	// The yes works once too.
 	equal(t, post(t, person, s.url+"/login/confirm", url.Values{"secret": {secret}}).StatusCode, http.StatusForbidden)
 
@@ -375,11 +372,11 @@ func TestAnotherProviderHasOtherPeople(t *testing.T) {
 
 func TestLoginRefusesRequest(t *testing.T) {
 	s := newServer(t, "ada")
-	good := url.Values{"port": {appPort}, "name": {"Mac"}, "code_challenge": {oauth2.S256ChallengeFromVerifier("x")}}
+	good := url.Values{"name": {"Mac"}, "code_challenge": {oauth2.S256ChallengeFromVerifier("x")}}
 	for name, values := range map[string][]string{
-		"port":           {"", "0", "65536", "-1", "1@evil.example", "80/", "evil"},
 		"name":           {"", " ", strings.Repeat("x", 101), "Mac\a", "Mac \u202e", "\xff"},
 		"code_challenge": {"", "short", strings.Repeat("?", 43)},
+		"port":           {"43210"}, // an old app, which would wait there for the code
 	} {
 		for _, value := range values {
 			q := maps.Clone(good)
@@ -434,7 +431,7 @@ func TestSignInStaysInOneBrowser(t *testing.T) {
 		req.Header.Set(header, value)
 		equal(t, do(t, stranger, req).StatusCode, http.StatusForbidden)
 	}
-	equal(t, post(t, stranger, confirm, url.Values{"secret": {secret}}).StatusCode, http.StatusSeeOther)
+	equal(t, post(t, stranger, confirm, url.Values{"secret": {secret}}).StatusCode, http.StatusOK)
 }
 
 func TestIDTokenIsChecked(t *testing.T) {

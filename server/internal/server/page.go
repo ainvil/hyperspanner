@@ -6,7 +6,6 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
-	"strings"
 )
 
 // page is what the person sees in the browser during a sign-in.
@@ -16,9 +15,8 @@ type page struct {
 	App   string
 	Sub   string
 
-	// Only the page that asks the person has these.
-	Secret string
-	Port   int
+	Secret string       // only on the page that asks the person
+	Open   template.URL // only on the last page: the address that opens the app
 }
 
 var signinEnded = page{
@@ -52,6 +50,7 @@ var pageTemplate = template.Must(template.New("").Parse(`<!doctype html>
 <input type="hidden" name="secret" value="{{.}}">
 <button>Sign in this app</button>
 </form>{{end}}
+{{with .Open}}<p><a href="{{.}}">Open the app</a></p>{{end}}
 </main>
 </html>
 `))
@@ -64,10 +63,13 @@ var styleHash = func() string {
 func showPage(w http.ResponseWriter, status int, p page) {
 	form := "'none'"
 	if p.Secret != "" {
-		// Some browsers also apply this to where the answer to the form leads.
-		form = "'self' " + strings.TrimSuffix(appAddress(p.Port), "/")
+		form = "'self'"
 	}
 	h := w.Header()
+	if p.Open != "" {
+		h.Set("Refresh", "0; url="+string(p.Open)) // not a redirect, which would leave the question on the screen
+		h.Set("Cache-Control", "no-store")
+	}
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src "+styleHash+
 		"; base-uri 'none'; frame-ancestors 'none'; form-action "+form)

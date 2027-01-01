@@ -100,6 +100,14 @@ The variable `HYPERSPANNER_SERVER` names a server in place of the file.
 The folder is `~/Library/Application Support/Hyperspanner` on a Mac, and `~/.config/Hyperspanner` on Linux.
 The app cannot answer a question of `ssh`, so `ssh devbox` has to work without a password.
 
+A sign-in to a server ends with an address that only an installed app gets.
+To sign in an app from the source, copy the address of the link "Open the app" from the last page in the browser.
+Hand it to the running app within a minute, in another terminal:
+
+```sh
+npx electron app "hyperspanner://signin?code=…"
+```
+
 While you change the window, use `npm run dev --workspace @hyperspanner/app`: it shows each saved change at once.
 
 ## Run the server from the source

@@ -5,8 +5,11 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { text } from "node:stream/consumers";
 import { after, before, test } from "node:test";
 import { _electron as electron } from "@playwright/test";
 import { localInstaller, stubSsh } from "./stand-ins.ts";
@@ -81,4 +84,30 @@ test("the installed app reaches the runner through ssh", async () => {
   const page = await app.firstWindow();
   await page.getByText("Start a session to chat with pi in a folder.").waitFor();
   await app.close();
+});
+
+test("macOS hands the code of a sign-in to the installed app", async () => {
+  const codes: string[] = [];
+  const server = createServer(async (req, res) => {
+    if (req.url === "/login/token") codes.push(JSON.parse(await text(req)).code);
+    res.writeHead(403).end('{"code":"bad_code","error":"The server got the code."}');
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const app = await electron.launch({
+    executablePath: PROGRAM,
+    env: { ...(process.env as Record<string, string>), HYPERSPANNER_SERVER: address },
+  });
+  // In place of the browser.
+  await app.evaluate(({ shell }) => {
+    shell.openExternal = async () => {};
+  });
+  const page = await app.firstWindow();
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByText("Go on in your browser").waitFor();
+  execFileSync("open", ["hyperspanner://signin?code=the-code"]);
+  await page.getByText("The server got the code.").waitFor();
+  assert.deepEqual(codes, ["the-code"]);
+  await app.close();
+  server.close();
 });

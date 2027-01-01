@@ -5,6 +5,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test as base, type ElectronApplication, _electron as electron, expect, type Page } from "@playwright/test";
@@ -13,6 +14,8 @@ import { TestServer } from "./server.ts";
 
 const APP = join(import.meta.dirname, "../..");
 const HOST = join(APP, "../host");
+/** Outside Electron, its package is the path of the program. */
+const electronProgram = createRequire(import.meta.url)("electron") as string;
 const runnerProgram = () => join(process.env.PROGRAMS ?? "", "hyperspanner-runner");
 
 process.env.XDG_RUNTIME_DIR ||= `/run/user/${process.getuid?.()}`;
@@ -64,18 +67,15 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     rmSync(join(this.home, ".config/hyperspanner/mods", folder), { recursive: true });
   }
 
+  private get appArgs(): string[] {
+    return [APP, "--no-sandbox", "--disable-gpu", `--user-data-dir=${join(this.home, "app")}`];
+  }
+
   /** Opens the app, on the same settings each time. */
   async open(): Promise<Page> {
     const connect = [process.execPath, join(import.meta.dirname, "network.ts"), this.home, runnerProgram()];
     const app = await electron.launch({
-      args: [
-        "-r",
-        join(import.meta.dirname, "stand-ins.cjs"),
-        APP,
-        "--no-sandbox",
-        "--disable-gpu",
-        `--user-data-dir=${join(this.home, "app")}`,
-      ],
+      args: ["-r", join(import.meta.dirname, "stand-ins.cjs"), ...this.appArgs],
       env: {
         ...(process.env as Record<string, string>),
         HOME: this.home,
@@ -127,7 +127,16 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page.getByText("Go on in your browser")).toBeVisible();
     await expect.poll(() => this.links()).toHaveLength(before + 1);
-    expect(await this.server?.signIn(this.links()[before] ?? "")).toContain("You are signed in");
+    await this.openInApp((await this.server?.signIn(this.links()[before] ?? "")) ?? "");
+    await expect(page.getByText("Go on in your browser")).toBeHidden();
+  }
+
+  /** Opens this address in the running app, as Linux does for the browser: with a second start of the program. */
+  async openInApp(address: string): Promise<void> {
+    expect(address).toMatch(/^hyperspanner:/);
+    const env = { ...process.env, HOME: this.home };
+    const second = spawn(electronProgram, [...this.appArgs, address], { env, stdio: "ignore" });
+    expect(await once(second, "exit")).toEqual([0, null]);
   }
 
   /** What the app has saved after the sign-in. */

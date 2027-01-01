@@ -22,6 +22,7 @@ for package in $(sed -nE 's/^## ([^ ]+) - [0-9].*/\1/p' "$licenses" | sort -u); 
 done
 npx electron-packager "$stage/app" Hyperspanner --platform=darwin --arch=arm64 --asar --no-prune \
   --electron-version="$(node -p 'require("electron/package.json").version')" \
+  --protocol=hyperspanner --protocol-name=Hyperspanner \
   --app-bundle-id=io.github.ainvil.hyperspanner --build-version="$version" --out="$stage"
 built=$stage/Hyperspanner-darwin-arm64
 # Apple silicon runs only signed programs. "-" signs without an identity.
