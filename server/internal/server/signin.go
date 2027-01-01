@@ -7,10 +7,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"html/template"
 	"log/slog"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -31,16 +31,22 @@ type attempt struct {
 	Nonce     string `json:"nonce"`
 	Verifier  string `json:"verifier"` // of the server's PKCE pair towards the provider
 	AppName   string `json:"name"`
-	Port      int    `json:"port"`
 	Challenge string `json:"challenge"` // of the app's PKCE pair
 }
 
 // login starts a sign-in, and sends the browser on to the login provider.
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	port, err := strconv.Atoi(q.Get("port"))
 	name := strings.Join(strings.Fields(q.Get("name")), " ")
-	challenge, challengeErr := base64.RawURLEncoding.DecodeString(q.Get("code_challenge"))
+	challenge, err := base64.RawURLEncoding.DecodeString(q.Get("code_challenge"))
+	if q.Has("port") {
+		slog.Warn("refused a sign-in", "why", "the app is from before the hyperspanner:// address")
+		showPage(w, http.StatusBadRequest, page{
+			Title: "This app is too old",
+			Text:  "This server needs a newer version of the app. Update the app, and then start the sign-in again.",
+		})
+		return
+	}
 	if !validName(name) {
 		slog.Warn("refused a sign-in", "why", "the app's name is not valid")
 		showPage(w, http.StatusBadRequest, page{
@@ -49,8 +55,8 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if err != nil || port < 1 || port > 65535 || challengeErr != nil || len(challenge) != sha256.Size {
-		slog.Warn("refused a sign-in", "why", "the port or the code_challenge is not valid")
+	if err != nil || len(challenge) != sha256.Size {
+		slog.Warn("refused a sign-in", "why", "the code_challenge is not valid")
 		showPage(w, http.StatusBadRequest, page{
 			Title: "This sign-in cannot start",
 			Text:  "The address of this page is not complete. Start the sign-in in the app again.",
@@ -64,7 +70,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	a := attempt{
 		State: newSecret(), Nonce: newSecret(), Verifier: oauth2.GenerateVerifier(),
-		AppName: name, Port: port, Challenge: q.Get("code_challenge"),
+		AppName: name, Challenge: q.Get("code_challenge"),
 	}
 	value, err := json.Marshal(a)
 	if err != nil {
@@ -108,7 +114,7 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secret := newSecret()
-	err = s.store.addSignin(r.Context(), signin{sub: sub, appName: a.AppName, port: a.Port, challenge: a.Challenge}, secret, a.State)
+	err = s.store.addSignin(r.Context(), signin{sub: sub, appName: a.AppName, challenge: a.Challenge}, secret, a.State)
 	if err != nil {
 		showFault(w, err)
 		return
@@ -119,7 +125,6 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 		App:    a.AppName,
 		Sub:    sub,
 		Secret: secret,
-		Port:   a.Port,
 	})
 }
 
@@ -143,7 +148,7 @@ func (s *server) confirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code := newSecret()
-	in, err := s.store.confirmSignin(r.Context(), r.PostFormValue("secret"), a.State, code)
+	err := s.store.confirmSignin(r.Context(), r.PostFormValue("secret"), a.State, code)
 	if errors.Is(err, errNoSignin) {
 		slog.Warn("refused a sign-in", "why", err)
 		showPage(w, http.StatusForbidden, signinEnded)
@@ -154,13 +159,17 @@ func (s *server) confirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setCookie(w, "", -1)
-	http.Redirect(w, r, appAddress(in.port)+"?code="+url.QueryEscape(code), http.StatusSeeOther)
+	showPage(w, http.StatusOK, page{
+		Title: "Go on in the app",
+		Text:  "Your browser may ask whether to open Hyperspanner. Allow it, and then close this page.",
+		Open:  template.URL(appAddress + url.QueryEscape(code)), // a template refuses the app's scheme otherwise
+	})
 }
 
-// appAddress is always on the person's own computer.
-func appAddress(port int) string {
-	return "http://127.0.0.1:" + strconv.Itoa(port) + "/"
-}
+// appAddress is where the app gets its code: the operating system hands it to the program on the person's computer that
+// is installed for this scheme. A port on 127.0.0.1 would not do, since an editor can forward it from another machine,
+// and anybody can open the login page with a PKCE pair of their own.
+const appAddress = "hyperspanner://signin?code="
 
 // exchange gives the app its token for the code and the verifier of its PKCE pair.
 func (s *server) exchange(w http.ResponseWriter, r *http.Request) {

@@ -262,11 +262,9 @@ func post(t *testing.T, client *http.Client, address string, form url.Values) re
 	return do(t, client, req)
 }
 
-const appPort = "43210" // nothing listens there: the tests read the code from the redirect
-
 func (s *testServer) loginAddress(verifier, name string) string {
 	return s.url + "/login?" + url.Values{
-		"port": {appPort}, "name": {name}, "code_challenge": {oauth2.S256ChallengeFromVerifier(verifier)},
+		"name": {name}, "code_challenge": {oauth2.S256ChallengeFromVerifier(verifier)},
 	}.Encode()
 }
 
@@ -298,10 +296,17 @@ func (s *testServer) appCode(sub, verifier, name string) string {
 	page := s.toConfirm(person, sub, verifier, name)
 	equal(s.t, page.StatusCode, http.StatusOK)
 	toApp := post(s.t, person, s.url+"/login/confirm", url.Values{"secret": {pageSecret(s.t, page)}})
-	equal(s.t, toApp.StatusCode, http.StatusSeeOther)
-	code, ok := strings.CutPrefix(toApp.location(), "http://127.0.0.1:"+appPort+"/?code=")
-	if !ok {
-		s.t.Fatalf("the browser goes to %q", toApp.location())
+	return codeOnPage(s.t, toApp)
+}
+
+// codeOnPage returns the app's code from the last page, which opens the app by itself and has a link to it.
+func codeOnPage(t *testing.T, page reply) string {
+	t.Helper()
+	equal(t, page.StatusCode, http.StatusOK)
+	address, ok := strings.CutPrefix(page.Header.Get("Refresh"), "0; url=")
+	code, isApp := strings.CutPrefix(address, "hyperspanner://signin?code=")
+	if !ok || !isApp || !strings.Contains(page.body, `<a href="`+address+`">`) {
+		t.Fatalf("the page goes to %q:\n%s", address, page.body)
 	}
 	return code
 }

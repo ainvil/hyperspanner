@@ -80,24 +80,29 @@ After `same_key` it tries again once a minute, and after any other answer within
 ## Sign-in
 
 1. The app makes a PKCE pair: a random `code_verifier`, and a `code_challenge`, which is its SHA-256 in base64url without padding.
-   It listens on a free port of 127.0.0.1.
-2. The app opens this address in the browser: `<server>/login?port=<port>&name=<name>&code_challenge=<challenge>`.
+2. The app opens this address in the browser: `<server>/login?name=<name>&code_challenge=<challenge>`.
    The name tells the person's apps apart, and is by default the computer's.
    It has 1 to 100 characters, without control characters and other invisible marks.
 3. The server sends the browser on to the login provider, with a PKCE pair, a `state` and a `nonce` of its own.
-   It keeps these and the app's three values in a cookie, which ends after ten minutes.
+   It keeps these and the app's two values in a cookie, which ends after ten minutes.
 4. The provider sends the browser back to `/login/callback`.
    If the person is not on the server's list, the page shows their `sub`, and the app gets no answer.
    Otherwise the page asks whether to sign in this app.
-5. After the person's yes, the server sends the browser to `http://127.0.0.1:<port>/?code=<code>`.
+5. After the person's yes, the server's last page opens `hyperspanner://signin?code=<code>`, and has a link to it.
+   The operating system hands this address to the program that is installed for it, which is the app.
 6. The app sends `{"code":"<code>","code_verifier":"<verifier>"}` to `POST /login/token`.
    The code works once, and for one minute.
    It is used up even if the verifier is wrong.
 7. The answer is `{"token":"<token>","app":{…}}`, with the same fields for the app as in `GET /api/apps`.
-   The app shows in the browser that the person can close the page, and stops listening.
 
-Any page in the browser can call the app's port.
-If the exchange of a code fails, such as with `bad_code`, the app goes on listening until the person ends the sign-in.
+Anybody can open the login page with a PKCE pair of their own, such as a mod or a link in an answer, and the person cannot tell it from the app's.
+So the code only goes to the app on the person's computer, which does not have the verifier of such a pair.
+The server does not offer a port on 127.0.0.1 in its place, since an editor can forward one from another machine.
+It refuses a `port` in the address of the login page, which an app from before this rule sends.
+
+Any page in the browser can open the app's address.
+If the exchange of a code fails, such as with `bad_code`, the app goes on waiting until the person ends the sign-in.
+An app that does not wait for a code sends it to the server too, which uses it up.
 
 ## Machines
 

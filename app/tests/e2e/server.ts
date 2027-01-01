@@ -76,7 +76,10 @@ export class TestServer {
     this.toRunner.close();
   }
 
-  /** What a person does in the browser after the app has opened this address. Returns the last page. */
+  /**
+   * What a person does in the browser after it has opened this address. Returns the address with which the last page
+   * opens the app, or the empty text if the server refuses the sign-in.
+   */
   async signIn(address: string): Promise<string> {
     let cookie = "";
     const go = async (url: string, form?: Record<string, string>) => {
@@ -89,11 +92,14 @@ export class TestServer {
       return { next: res.headers.get("location") ?? "", page: await res.text() };
     };
     const login = await go(address);
+    if (!login.next) return "";
     const provider = await go(login.next, { sub: "ada" });
     const { page } = await go(provider.next);
     const secret = /name="secret" value="([^"]+)"/.exec(page)?.[1] ?? "";
     const confirmed = await go(new URL("/login/confirm", address).href, { secret });
-    return (await go(confirmed.next)).page;
+    // The server does not send the browser on. If it did, the code would go to whoever listens there.
+    const last = confirmed.next ? await go(confirmed.next) : confirmed;
+    return /href="(hyperspanner:[^"]+)"/.exec(last.page)?.[1] ?? "";
   }
 
   /** Sends a request with the app's token. */
