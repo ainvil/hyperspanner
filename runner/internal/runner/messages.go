@@ -111,11 +111,12 @@ const stateArchived = "archived"
 // whatBecame returns what became of a message so far, and the state of its session.
 // A message has also ended if its host is gone: the host that was killed could not write that down, and the next one
 // may start much later or never.
+// But if the run left a question open, the message ends only with the run that the person's answer starts.
 func (r *Runner) whatBecame(session, id string) (message, string, error) {
 	// A host that runs at neither time cannot have added anything to the file in between.
 	_, before := r.readHost(session)
 	messages, err := r.readMessages(session)
-	_, after := r.readHost(session)
+	h, after := r.readHost(session)
 	r.mu.Lock()
 	s, listed := r.sessions[session]
 	removed, gone := r.removed[session]
@@ -128,7 +129,8 @@ func (r *Runner) whatBecame(session, id string) (message, string, error) {
 		return message{}, "", err
 	}
 	m := messages[id]
-	if !before && !after && (m.known || !s.Open) {
+	asked := m.taken && len(h.Questions) > 0
+	if !before && !after && !asked && (m.known || !s.Open) {
 		m = m.finish()
 	}
 	if leaving != "" {

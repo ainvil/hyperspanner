@@ -10,7 +10,20 @@ import { Messages } from "../src/messages.ts";
 import { describeSession } from "../src/providers/pi/sessions.ts";
 import { readRegistry, writeRegistry } from "../src/registry.ts";
 import { hcEnvelope, parseHcEnvelope } from "../src/sender.ts";
-import { dice, type Host, idle, jsonLines, prompts, running, sleep, startHost, tempDir } from "./harness.ts";
+import {
+  became,
+  dice,
+  ended,
+  type Host,
+  idle,
+  jsonLines,
+  messageLines,
+  prompts,
+  running,
+  sleep,
+  startHost,
+  tempDir,
+} from "./harness.ts";
 
 const tool = (name: string, more: object) => [
   { assistant: { text: "Working.", tools: [{ name: "bash", args: { command: name } }] } },
@@ -42,15 +55,6 @@ const SCENARIO = {
   ].map((p) => ({ ...p, once: false })),
 };
 const OTHER = { from: "Fix the parser", fromSession: { machine: "", session: "s-1" } };
-
-type Line = Record<string, any>;
-const messageLines = (h: Host): Line[] => jsonLines(join(h.stateDir, "messages", `${h.chat}.jsonl`));
-/** What the file says became of a message, without the lines for its ID and its answer. */
-const became = (h: Host, id: string) =>
-  messageLines(h)
-    .filter((l) => l.id === id)
-    .flatMap((l) => (l.taken ? ["taken"] : l.question !== undefined ? [`? ${l.question}`] : l.end ? [l.end] : []));
-const ended = (h: Host, id: string) => () => messageLines(h).some((l) => l.id === id && l.end);
 
 async function chat(name: string, run: (h: Host, c: ChatClient) => Promise<void>, scenario: object = SCENARIO) {
   const h = await startHost({ name, scenario, speed: 2 });
@@ -614,6 +618,9 @@ async function randomOrder(seed: number): Promise<void> {
     for (let quietFor = 0; quietFor < 5; ) {
       if (Date.now() > until) assert.fail(`seed ${seed}: still ${c.state.phase} after 20 s`);
       if (!["idle", "exited"].includes(c.state.phase)) {
+        quietFor = 0;
+        await c.req("abort").catch(() => {});
+      } else if (c.state.dialog) {
         quietFor = 0;
         await c.req("abort").catch(() => {});
       } else if (c.state.phase === "idle" && c.state.queue.steering.length + c.state.queue.followUp.length) {
