@@ -111,8 +111,8 @@ test("a session counts as removed only if the app is connected to its machine, o
     { id: "m1", name: "one", connection: { state: "connected" as const } },
     { id: "m2", name: "two", connection: { state: "connecting" as const, error: null } },
   ];
-  expect(whyMissing({ machines }, "m1/s")).toBe("removed");
+  expect(whyMissing({ machines }, "m1/s")).toBe("archived or removed");
   expect(whyMissing({ machines }, "m2/s")).toBe("unreachable");
-  expect(whyMissing({ machines }, "m3/s")).toBe("removed");
+  expect(whyMissing({ machines }, "m3/s")).toBe("archived or removed");
   expect(whyMissing({ machines: null }, "m1/s")).toBe("unreachable");
 });

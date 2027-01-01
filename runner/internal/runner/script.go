@@ -49,6 +49,11 @@ func findScript(folder, name string) (string, error) {
 // No ID has a dot.
 func scriptScope(id string) string { return id + ".script" }
 
+// scriptOutput returns the path of the file with the output of the script's last run for the session.
+func (r *Runner) scriptOutput(id, script string) string {
+	return filepath.Join(r.StateDir, "logs", id+"."+filepath.Base(script)+".out")
+}
+
 // runScript runs a script of the session's in a folder, and waits until it ends.
 // Only one can run at a time for each session.
 // What the script started ends with it.
@@ -58,7 +63,7 @@ func (r *Runner) runScript(ctx context.Context, id, path, folder string, env []s
 	if err := r.stopScope(scriptScope(id)); err != nil {
 		return err
 	}
-	outPath := filepath.Join(r.StateDir, "logs", id+"."+filepath.Base(path)+".out")
+	outPath := r.scriptOutput(id, path)
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o700); err != nil {
 		return err
 	}

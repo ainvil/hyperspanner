@@ -143,7 +143,7 @@ class Machine {
       mods: null,
       request: (method: string, path: string, body?: object) => this.server.ask(this.token, method, path, body),
     };
-    const added = await management(app, async () => true).addMachine("box");
+    const added = await management(app, async () => true, null).addMachine("box");
     return added?.command ?? assert.fail();
   }
 

@@ -1,5 +1,6 @@
 import type { Session } from "../../shared/api.ts";
 import { isConnected, select, useApp } from "../store.ts";
+import { Archived } from "./Archived.tsx";
 import { LostMachines } from "./LostMachines.tsx";
 import { NewSession } from "./NewSession.tsx";
 import { folderName, sessionTitle, useMachineLabel, useSessionStatus } from "./names.ts";
@@ -20,6 +21,7 @@ export function Sidebar() {
           <SessionRow key={s.id} session={s} selected={s.id === selected} />
         ))}
       </ul>
+      <Archived />
       <LostMachines />
     </nav>
   );

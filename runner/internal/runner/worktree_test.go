@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -210,6 +211,33 @@ func TestWorktrees(t *testing.T) {
 	if read(t, filepath.Join(one, "new")) != "one" {
 		t.Error("remove deleted a worktree")
 	}
+}
+
+func TestListedWorktrees(t *testing.T) {
+	s := newService(t)
+	repo := s.repo("projects/x")
+	a := s.connect()
+	a.must("start", "one", s.home)
+	lists := func(what string, want ...listedWorktree) {
+		t.Helper()
+		s.eventually(what, func() bool {
+			e, ok := a.list()["one"]
+			return ok && e.Worktrees != nil && slices.Equal(e.Worktrees, want)
+		})
+	}
+	lists("a new session has none")
+	first, second := a.worktree("one", repo, "b1", ""), a.worktree("one", repo, "feature/b2", "")
+	lists("both are there", listedWorktree{repo, first, "b1"}, listedWorktree{repo, second, "feature/b2"})
+	s.git(first, "switch", "--quiet", "-c", "b3")
+	s.git(second, "switch", "--quiet", "--detach")
+	lists("one is on another branch, and one on none", listedWorktree{repo, first, "b3"}, listedWorktree{repo, second, ""})
+	s.git(repo, "worktree", "remove", second)
+	lists("somebody deleted one", listedWorktree{repo, first, "b3"})
+	a.must("close", "one")
+	lists("the session is closed", listedWorktree{repo, first, "b3"})
+	// What Git writes there with the format reftable.
+	write(t, filepath.Join(repo, ".git/worktrees/x/HEAD"), "ref: refs/heads/.invalid\n")
+	lists("the branch is not known", listedWorktree{repo, first, "b1"})
 }
 
 func TestWorktreeFolders(t *testing.T) {

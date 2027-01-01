@@ -16,7 +16,7 @@ The server reads those files from the image each time, and does not need more me
 Each machine installs the runner that its server gives out, after every update of the server.
 So whoever controls the server or its image can run programs on all of your machines.
 
-The image also has a program that creates [machines on Proxmox VE](proxmox.md), which the server does not use yet.
+The image also has a program with which the server creates [machines on Proxmox VE](proxmox.md), if you set that up.
 
 Three things hold for every deployment:
 

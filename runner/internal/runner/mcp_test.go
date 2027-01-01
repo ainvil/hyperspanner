@@ -478,14 +478,14 @@ func TestCreateWorktreeTool(t *testing.T) {
 	me.refused("not a git repository", "create_worktree", args{"repo": s.home, "branch": "b1"})
 
 	// It says that it still works, so that the client does not give up.
-	s.script(s.home, "sleep 7")
+	s.script(s.home, "sleep 7; echo installed")
 	texts := make(chan string, 10)
 	me.progress = func(text string) { texts <- text }
-	var answer struct{ Path, Note string }
+	var answer struct{ Path, Note, Setup string }
 	if err := json.Unmarshal([]byte(me.must("create_worktree", in)), &answer); err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(s.home, "projects/.sessions/me/worktrees/x"); answer.Path != want || !strings.Contains(answer.Note, repo) {
+	if want := filepath.Join(s.home, "projects/.sessions/me/worktrees/x"); answer.Path != want || !strings.Contains(answer.Note, repo) || answer.Setup != "installed" {
 		t.Errorf("the answer is %+v, and the worktree is %s", answer, want)
 	}
 	select {

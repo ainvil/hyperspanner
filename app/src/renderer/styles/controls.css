@@ -130,6 +130,20 @@
   background: var(--raised);
 }
 
+.popup-item[data-disabled] {
+  opacity: 0.55;
+}
+
+.popup-check {
+  position: relative;
+  padding-left: 26px;
+}
+
+.popup-checked {
+  position: absolute;
+  left: 9px;
+}
+
 .suggestions-at {
   z-index: 1;
 }
