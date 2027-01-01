@@ -1676,7 +1676,8 @@ export class Chat {
       throw new Error("Pi can't take back a message it already has: it gets it at its next step.");
     }
     if (!(await this.adapter.removeQueued(id))) throw new Error("Too late: Pi already took that message.");
-    this.unconfirmed.delete(id);
+    // Pi has ended meanwhile, and its queue with it: the message has ended as lost, and its text is in the composer already.
+    if (!this.unconfirmed.delete(id)) throw new Error("That message is no longer queued");
     this.publishQueue();
     return sent;
   }

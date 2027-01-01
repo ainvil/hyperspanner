@@ -417,6 +417,37 @@ test("a queued message of another session keeps its sender and its ID if it is m
   await chat("move-sender", run, scenario);
 });
 
+test("a message that leaves Pi's queue while Pi restarts ends as lost, and the next Pi doesn't get it", async () => {
+  // The lag makes Pi answer `clear_queue` only once the restart has begun.
+  const scenario = { ...SCENARIO, lagMs: 200 };
+  const run = async (h: Host, c: ChatClient) => {
+    const queued = async (text: string, sender: object) => {
+      await c.req("send", { text: "long" });
+      await c.waitFor(running, 5000);
+      await c.req("send", { text, mode: "steer", message: text, ...sender });
+      await c.waitFor((x) => x.state.queue.steering.length === 1, 5000);
+      return c.state.queue.steeringIds[0];
+    };
+    const leaves = async (op: string, args: object) => {
+      const left = c.req(op, args).catch(() => {}); // refused, unless Pi was faster
+      await sleep(10); // the host asks Pi before the restart
+      await c.req("resume");
+      await left;
+    };
+    await leaves("queue_move", { message: await queued("theirs", OTHER), to: "followUp" });
+    await c.waitFor(idle, 5000);
+    await leaves("queue_edit", { message: await queued("mine", {}) });
+    await c.waitFor((x) => idle(x) && x.state.editorText !== null, 5000);
+    const back = c.state.editorText;
+    await c.req("send", { text: "quick" });
+    await c.waitFor((x) => idle(x) && h.items("user").at(-1)?.text === "quick", 5000);
+    assert.deepEqual(takenByPi(new Set([c.state.sessionFile!])), ["long", "long", "quick"]);
+    assert.deepEqual([became(h, "theirs"), became(h, "mine")], [["lost"], ["lost"]]);
+    assert.equal(back, "mine", "once, and not the other session's");
+  };
+  await chat("leave-restart", run, scenario);
+});
+
 test("the next host ends what a killed one left open, and leaves the messages of an older host alone", async () => {
   await chat("killed", async (h, c) => {
     await c.req("send", { text: "done", message: "done", ...OTHER });
