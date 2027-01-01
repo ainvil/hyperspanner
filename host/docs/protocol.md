@@ -415,6 +415,7 @@ It reads the runner's file `<state folder>/sessions/<chat>.json` when Pi starts,
   The extension looks at the main checkout of the chat's folder, at those of the session's worktrees, and at those in which the guard has refused an edit.
 - **Without the guard:** the person can turn it off [in a file](../../runner/docs/scripts.md#work-without-worktrees), or for one session with the runner's operation `set_guard`.
   There is no check then either.
+  The setting at the end of a run decides whether the run is checked.
 
 ### Memory
 
