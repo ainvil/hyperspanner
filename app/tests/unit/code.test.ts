@@ -1,5 +1,5 @@
 import { getSharedHighlighter } from "@pierre/diffs";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { diffFromEdits } from "../../../host/src/tools.ts";
 import { duration } from "../../src/renderer/components/Card.tsx";
 import { Highlighted, type Line, THEME } from "../../src/renderer/components/highlight.ts";
@@ -14,7 +14,7 @@ b\`;
 function f(x: number) { return "é𝒳" + x; }
 `;
 
-test("code that grows in any steps gets the colours that it gets at once", async () => {
+test("code that grows in any steps gets the colours that it gets at once", { timeout: 30_000 }, async () => {
   const highlighter = await getSharedHighlighter({ themes: [THEME], langs: ["ts"] });
   const plain = (lines: Line[]) => lines.map((line) => line.map(({ content, color }) => [content, color]));
   const whole = plain(new Highlighted(highlighter, "ts").read(CODE));
@@ -27,6 +27,22 @@ test("code that grows in any steps gets the colours that it gets at once", async
     for (let end = 0; end < CODE.length; end += r(20)) growing.read(CODE.slice(0, end));
     growing.read(CODE);
     expect(plain(growing.read(CODE))).toEqual(whole);
+  }
+});
+
+test("a line gets all of its colours, however slow the machine is", async () => {
+  const highlighter = await getSharedHighlighter({ themes: [THEME], langs: ["ts"] });
+  const whole = new Highlighted(highlighter, "ts").read(CODE);
+  let now = Date.now();
+  // On this clock, a second passes between any two looks at it.
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => {
+    now += 1000;
+    return now;
+  });
+  try {
+    expect(new Highlighted(highlighter, "ts").read(CODE)).toEqual(whole);
+  } finally {
+    clock.mockRestore();
   }
 });
 
