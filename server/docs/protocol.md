@@ -109,8 +109,19 @@ An app that does not wait for a code sends it to the server too, which uses it u
 The address `GET /api/machines` answers with `{"machines":[Machine, …]}`, in the order in which they were added:
 
 ```jsonc
-{ "id": "…", "name": "devbox", "created": "2027-01-01T12:00:00Z", "connected": true }
+{
+  "id": "…",
+  "name": "devbox",
+  "created": "2027-01-01T12:00:00Z",
+  "connected": true,
+  "sameKey": false,
+  "unusedToken": false
+}
 ```
+
+- The `sameKey` is true if the server has refused a second runner with the machine's key in the last 90 seconds.
+  It ends at once if a runner joins with a new token.
+- The `unusedToken` is true while a runner can still join with the machine's last token.
 
 - Adding and renaming take `{"name":"<name>"}`, with the same rules as for the name of an app.
 - Both, and the request for a new token, answer with `{"machine":{…}}`.

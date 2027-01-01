@@ -1,0 +1,72 @@
+.machines ul {
+  padding: 0;
+  list-style: none;
+}
+
+.machines li {
+  padding: 8px 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.machines h2:not(:first-child) {
+  margin-top: 24px;
+}
+
+.machines form {
+  display: flex;
+  gap: 6px;
+}
+
+.machines input {
+  flex: 1;
+  min-width: 0;
+}
+
+.machines-name {
+  font-weight: 600;
+}
+
+.machines-quiet {
+  color: var(--quiet);
+}
+
+.machines-warning {
+  color: var(--amber);
+}
+
+.machines-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.machines-buttons button {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.machines-command {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  margin-top: 12px;
+}
+
+.machines-command p {
+  margin: 0;
+}
+
+.machines-command .code {
+  width: 100%;
+}
+
+.machines-command .code pre {
+  padding-right: 68px; /* the copy button */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The person needs both buttons here, so they do not wait for the pointer. */
+.machines-command .copy {
+  opacity: 1;
+}

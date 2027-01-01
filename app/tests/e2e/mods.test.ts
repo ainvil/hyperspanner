@@ -188,7 +188,7 @@ test("the keyboard and the mouse reach the panels, and the app keeps how they ar
   // A new panel shows at once, in the order of the folders.
   m.writeMod("a", { "mod.json": manifest("A"), "index.tsx": add("One") });
   await expect(panel(page)).toHaveText("This is One");
-  await expect(page.getByRole("tab")).toHaveText(["One", "Two", "Three"]);
+  await expect(page.getByRole("tab")).toHaveText(["One", "Two", "Three", "Machines and apps"]);
 
   await textBox(page).focus();
   await page.keyboard.press("Control+j");
@@ -218,7 +218,7 @@ test("the keyboard and the mouse reach the panels, and the app keeps how they ar
 
   // A saved change does not move the tab or choose another one.
   m.writeMod("a", { "index.tsx": add("Uno") });
-  await expect(page.getByRole("tab")).toHaveText(["Uno", "Two", "Three"]);
+  await expect(page.getByRole("tab")).toHaveText(["Uno", "Two", "Three", "Machines and apps"]);
   await page.getByRole("tab", { name: "Three" }).click();
   m.writeMod("a", { "index.tsx": add("Uno").replace("This is", "This was") });
   await m.quit();

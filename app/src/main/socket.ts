@@ -41,8 +41,8 @@ export function explain(e: Error): string {
 }
 
 /** Sends a request and returns the JSON of its answer. An error never quotes the answer, which can hold a token. */
-export async function ask(address: string, init: RequestInit & { signal: AbortSignal }): Promise<unknown> {
-  const signal = AbortSignal.any([init.signal, AbortSignal.timeout(ANSWER_MS)]);
+export async function ask(address: string, init: RequestInit): Promise<unknown> {
+  const signal = AbortSignal.any([...(init.signal ? [init.signal] : []), AbortSignal.timeout(ANSWER_MS)]);
   let res: Response;
   let body: string;
   try {
@@ -52,6 +52,7 @@ export async function ask(address: string, init: RequestInit & { signal: AbortSi
     throw new Error(explain(e as Error));
   }
   if (!res.ok) throw refusal(res.status, body);
+  if (res.status === 204) return null;
   try {
     return JSON.parse(body);
   } catch {

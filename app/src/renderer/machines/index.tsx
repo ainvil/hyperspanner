@@ -1,0 +1,242 @@
+// The app's own panel with the person's machines and signed-in apps. It is a mod like any other, so it imports from
+// `hyperspanner` only (biome.json checks it). The dialogs that ask the person belong to the main process.
+
+import {
+  addMachine,
+  Code,
+  type Hyperspanner,
+  type JoinCommand,
+  listApps,
+  listMachines,
+  type Machine,
+  newJoinCommand,
+  removeApp,
+  removeMachine,
+  renameMachine,
+  type SignedInApp,
+} from "hyperspanner";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
+
+export default function machines(app: Hyperspanner): void {
+  app.addPanel({ id: "machines", title: "Machines and apps", Panel: MachinesAndApps });
+}
+
+/** The panel asks again this often, so that a machine that has joined shows soon. */
+const AGAIN_MS = 2000;
+const TOKEN_MS = 10 * 60_000;
+
+type Offer = JoinCommand & { until: number };
+/** The last command that the person got. It outlives the panel, which the app mounts only while it shows. */
+let lastOffer: Offer | null = null;
+
+type Lists = { machines: Machine[]; apps: SignedInApp[] };
+
+function MachinesAndApps() {
+  const [lists, setLists] = useState<Lists | null>(null);
+  const [unread, setUnread] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [offer, setOfferHere] = useState(lastOffer);
+  const setOffer = useCallback((offer: Offer | null) => {
+    lastOffer = offer;
+    setOfferHere(offer);
+  }, []);
+
+  const read = useCallback(async () => {
+    const offered = lastOffer;
+    try {
+      const [machines, apps] = await Promise.all([listMachines(), listApps()]);
+      setLists({ machines, apps });
+      setUnread(null);
+      // The token was used, or has ended. A list from before the last command says nothing about it.
+      if (offered && offered === lastOffer && !machines.some((m) => m.id === offered.machine && m.unusedToken))
+        setOffer(null);
+    } catch (e) {
+      setUnread((e as Error).message);
+    }
+  }, [setOffer]);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    let current = true;
+    const again = async () => {
+      await read();
+      if (current) timer = setTimeout(again, AGAIN_MS);
+    };
+    void again();
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [read]);
+
+  /** Runs what the person asked for. Returns false if it did not work. */
+  const run = async (action: () => Promise<unknown>): Promise<boolean> => {
+    setFailed(null);
+    try {
+      await action();
+      await read();
+      return true;
+    } catch (e) {
+      setFailed((e as Error).message);
+      return false;
+    }
+  };
+  const take = (command: JoinCommand | null) => {
+    if (command) setOffer({ ...command, until: Date.now() + TOKEN_MS });
+    return command !== null;
+  };
+  const add = async (name: string) => {
+    let added = false;
+    await run(async () => {
+      added = take(await addMachine(name));
+    });
+    return added;
+  };
+
+  const problem = failed ?? unread;
+  return (
+    <div className="machines">
+      {problem && (
+        <p className="error" role="alert">
+          {problem}
+        </p>
+      )}
+      {lists && (
+        <>
+          <h2>Machines</h2>
+          {lists.machines.length === 0 && <p className="machines-quiet">You have not added a machine yet.</p>}
+          <ul aria-label="Machines">
+            {lists.machines.map((machine) => (
+              <MachineRow
+                key={machine.id}
+                machine={machine}
+                offer={offer?.machine === machine.id ? offer : null}
+                onClose={() => setOffer(null)}
+                onRename={(name) => run(() => renameMachine(machine.id, name))}
+                onNewCommand={() => run(async () => take(await newJoinCommand(machine.id)))}
+                onRemove={() => run(() => removeMachine(machine.id))}
+              />
+            ))}
+          </ul>
+          <AddMachine onAdd={add} />
+          <h2>Signed-in apps</h2>
+          <ul aria-label="Signed-in apps">
+            {lists.apps.map((app) => (
+              <li key={app.id}>
+                <div className="machines-name">{app.name}</div>
+                <p className="machines-quiet">{app.self ? "This app" : `Last used ${time(app.used)}`}</p>
+                <div className="machines-buttons">
+                  <button type="button" onClick={() => void run(() => removeApp(app.id))}>
+                    Remove…
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+const time = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+type RowProps = {
+  machine: Machine;
+  offer: Offer | null;
+  onClose(): void;
+  onRename(name: string): Promise<boolean>;
+  onNewCommand(): void;
+  onRemove(): void;
+};
+
+function MachineRow({ machine, offer, onClose, onRename, onNewCommand, onRemove }: RowProps) {
+  const [name, setName] = useState<string | null>(null);
+  const rename = async (e: FormEvent) => {
+    e.preventDefault();
+    if (name?.trim() && (await onRename(name.trim()))) setName(null);
+  };
+  return (
+    <li>
+      {name === null ? (
+        <div className="machines-name">{machine.name}</div>
+      ) : (
+        <form onSubmit={rename}>
+          <input
+            aria-label="New name"
+            value={name}
+            maxLength={100}
+            spellCheck={false}
+            // biome-ignore lint/a11y/noAutofocus: the person has just asked for this field
+            autoFocus
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && setName(null)}
+          />
+          <button type="submit" disabled={!name.trim()}>
+            Save
+          </button>
+        </form>
+      )}
+      <p className="machines-quiet">{machine.connected ? "Connected" : "Not connected"}</p>
+      {machine.sameKey && (
+        <p className="machines-warning">
+          The server refused a second computer with the key of this machine. It may be a clone. To use both, add the
+          clone as a machine of its own.
+        </p>
+      )}
+      <div className="machines-buttons">
+        <button type="button" onClick={() => setName(name === null ? machine.name : null)}>
+          {name === null ? "Rename" : "Cancel"}
+        </button>
+        <button type="button" onClick={onNewCommand}>
+          New command…
+        </button>
+        <button type="button" onClick={onRemove}>
+          Remove…
+        </button>
+      </div>
+      {offer && <Command offer={offer} onClose={onClose} />}
+    </li>
+  );
+}
+
+function Command({ offer, onClose }: { offer: Offer; onClose(): void }) {
+  return (
+    <section className="machines-command" aria-label="Command for the machine">
+      <p>Run this on the machine:</p>
+      <Code code={offer.command} />
+      <p>Paste this token when the command asks for it:</p>
+      <Code code={offer.token} />
+      <p className="machines-quiet">
+        The token works once, and for ten minutes, until{" "}
+        {new Date(offer.until).toLocaleTimeString(undefined, { timeStyle: "short" })}.
+      </p>
+      <button type="button" onClick={onClose}>
+        Close
+      </button>
+    </section>
+  );
+}
+
+function AddMachine({ onAdd }: { onAdd(name: string): Promise<boolean> }) {
+  const [name, setName] = useState("");
+  const add = async (e: FormEvent) => {
+    e.preventDefault();
+    if (name.trim() && (await onAdd(name.trim()))) setName("");
+  };
+  return (
+    <form onSubmit={add}>
+      <input
+        aria-label="Name of a new machine"
+        placeholder="Name of a new machine"
+        value={name}
+        maxLength={100}
+        spellCheck={false}
+        onChange={(e) => setName(e.target.value)}
+      />
+      <button type="submit" disabled={!name.trim()}>
+        Add…
+      </button>
+    </form>
+  );
+}

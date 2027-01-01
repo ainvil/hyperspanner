@@ -20,6 +20,9 @@ const (
 	answerTimeout = 10 * time.Second
 	// probeTimeout is how long a connected runner has to show that it is there, if another one comes with its key.
 	probeTimeout = 2 * time.Second
+	// sameKeyFor is how long an app sees that a runner was refused with refusedSameKey.
+	// That runner tries again once a minute, so the app sees it until the runner has given up.
+	sameKeyFor = 90 * time.Second
 )
 
 // The reasons for which the server ends one side of a joined connection after the other.
@@ -35,7 +38,7 @@ func (s *server) listMachines(w http.ResponseWriter, r *http.Request, app App) {
 		return
 	}
 	for i := range machines {
-		machines[i].Connected = s.runners.get(machines[i].ID) != nil
+		s.runners.describe(&machines[i])
 	}
 	answer(w, http.StatusOK, map[string]any{"machines": machines})
 }
@@ -64,7 +67,7 @@ func (s *server) renewToken(w http.ResponseWriter, r *http.Request, app App) {
 		fail(w, err)
 		return
 	}
-	m.Connected = s.runners.get(m.ID) != nil
+	s.runners.describe(&m)
 	slog.Info("machine gets a new token", "machine", m.ID, "name", m.Name, "by", app.ID)
 	answer(w, http.StatusOK, map[string]any{"machine": m, "token": token})
 }
@@ -80,7 +83,7 @@ func (s *server) renameMachine(w http.ResponseWriter, r *http.Request, app App) 
 		fail(w, err)
 		return
 	}
-	m.Connected = s.runners.get(m.ID) != nil
+	s.runners.describe(&m)
 	slog.Info("machine renamed", "machine", m.ID, "name", m.Name, "by", app.ID)
 	answer(w, http.StatusOK, map[string]any{"machine": m})
 }
@@ -126,6 +129,7 @@ func (s *server) joinRunner(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.conns.end(m.ID, closeReplaced)
+	s.runners.forgetRefusal(m.ID)
 	slog.Info("machine joined", "machine", m.ID, "name", m.Name)
 	answer(w, http.StatusOK, map[string]any{"key": key, "machine": map[string]string{"id": m.ID, "name": m.Name}})
 }
@@ -152,6 +156,24 @@ func (c *runnerLink) answers() bool {
 type runners struct {
 	mu   sync.Mutex
 	open map[string]*runnerLink // by the machine's ID
+	// refused has the time at which a second runner with the machine's key was refused last.
+	refused map[string]time.Time
+}
+
+// describe fills in what the database does not know.
+func (rs *runners) describe(m *Machine) {
+	m.Connected = rs.get(m.ID) != nil
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	at, ok := rs.refused[m.ID]
+	m.SameKey = ok && time.Since(at) < sameKeyFor
+}
+
+// forgetRefusal is for a machine that has a new key.
+func (rs *runners) forgetRefusal(machine string) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	delete(rs.refused, machine)
 }
 
 // claim makes c the connection of its machine, unless another one answers.
@@ -169,6 +191,12 @@ func (rs *runners) claim(machine string, c *runnerLink) error {
 		}
 		rs.mu.Unlock()
 		if last.answers() {
+			rs.mu.Lock()
+			if rs.refused == nil {
+				rs.refused = map[string]time.Time{}
+			}
+			rs.refused[machine] = time.Now()
+			rs.mu.Unlock()
 			return refusedSameKey
 		}
 		last.end(errors.New("it did not answer, and another runner with its key came"))

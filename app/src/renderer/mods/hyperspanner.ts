@@ -9,6 +9,15 @@ export { togglePanel } from "../panel/layout.ts";
 export { openPicker } from "../session/pickers.ts";
 export type * from "./api.ts";
 export {
+  addMachine,
+  listApps,
+  listMachines,
+  newJoinCommand,
+  removeApp,
+  removeMachine,
+  renameMachine,
+} from "./machines.ts";
+export {
   openSavedSessions,
   request,
   sendMessage,

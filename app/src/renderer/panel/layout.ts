@@ -3,7 +3,7 @@
 import { flushSync } from "react-dom";
 import type { Panel } from "../mods/api.ts";
 import { keyLabel } from "../mods/keys.ts";
-import { type Added, hasPanels, useCommands } from "../mods/registry.ts";
+import { type Added, allPanels, useCommands } from "../mods/registry.ts";
 import { composerField } from "../session/composerField.ts";
 import { createState } from "../state.ts";
 
@@ -39,19 +39,36 @@ export function setLayout(patch: Partial<Layout>): void {
 
 export const panelKey = ({ folder, value }: Added<Panel>): string => `${folder}/${value.id}`;
 
+/**
+ * The panel that shows, or else none. In place of one that is gone, or whose mod the app has not loaded yet, another
+ * mod's shows, but not one of the app's own.
+ */
+export function shownPanel(panels: Added<Panel>[], { open, selected }: Layout): Added<Panel> | undefined {
+  if (!open) return;
+  return panels.find((panel) => panelKey(panel) === selected) ?? panels.find(({ folder }) => folder);
+}
+
+/** Opens the column on the panel that the person chose last, if it is still there. */
+export function openPanels(panels: Added<Panel>[]): void {
+  const last = shownPanel(panels, { ...layout.get(), open: true }) ?? panels[0];
+  if (last) setLayout({ open: true, selected: panelKey(last) });
+}
+
 /** Shows a panel that has never been there, so that a new mod is on screen at once. */
 export function showNew(panels: Added<Panel>[]): void {
   const { known } = layout.get();
-  const added = panels.map(panelKey).filter((key) => !known.includes(key));
+  const mods = panels.filter(({ folder }) => folder);
+  const added = mods.map(panelKey).filter((key) => !known.includes(key));
   if (added[0]) setLayout({ open: true, selected: added[0], known: [...known, ...added] });
 }
 
 /** Shows the panels to the right of the chat, or hides them. Returns false if there are none. */
 export function togglePanel(): boolean {
-  if (!hasPanels()) return false;
-  if (layout.get().open) hidePanels();
+  const panels = allPanels();
+  if (!panels.length) return false;
+  if (shownPanel(panels, layout.get())) hidePanels();
   else {
-    flushSync(() => setLayout({ open: true }));
+    flushSync(() => openPanels(panels));
     document.querySelector<HTMLElement>(".panels [role=tab][aria-selected=true]")?.focus();
   }
   return true;

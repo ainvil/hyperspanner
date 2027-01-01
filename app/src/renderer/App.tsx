@@ -2,6 +2,7 @@ import type { Connection } from "../shared/api.ts";
 import { ConnectionBar } from "./ConnectionBar.tsx";
 import { ModProblems } from "./ModProblems.tsx";
 import { useThemeColors } from "./mods/theme.ts";
+import { PanelButton } from "./panel/PanelButton.tsx";
 import { Panels } from "./panel/Panels.tsx";
 import { SessionView } from "./session/SessionView.tsx";
 import { Sidebar } from "./sessions/Sidebar.tsx";
@@ -93,6 +94,14 @@ function Setup({ title, children }: { title: string; children: React.ReactNode }
 
 function Nothing() {
   const some = useApp((s) => s.sessions && s.sessions.length > 0);
-  if (some === null) return null;
-  return <p className="nothing">{some ? "Choose a session." : "Start a session to chat with pi in a folder."}</p>;
+  return (
+    <>
+      <div className="panel-button-alone">
+        <PanelButton />
+      </div>
+      {some !== null && (
+        <p className="nothing">{some ? "Choose a session." : "Start a session to chat with pi in a folder."}</p>
+      )}
+    </>
+  );
 }

@@ -1,10 +1,11 @@
 import { usePanels } from "../mods/registry.ts";
-import { setLayout, useLayout, usePanelKey } from "./layout.ts";
+import { openPanels, setLayout, shownPanel, useLayout, usePanelKey } from "./layout.ts";
 
 export function PanelButton() {
-  const { open } = useLayout();
+  const panels = usePanels();
+  const open = shownPanel(panels, useLayout()) !== undefined;
   const key = usePanelKey();
-  if (!usePanels().length) return null;
+  if (!panels.length) return null;
   const label = open ? "Hide the panel" : "Show the panel";
   return (
     <button
@@ -13,7 +14,7 @@ export function PanelButton() {
       aria-label={label}
       aria-expanded={open}
       title={`${label}${key}`}
-      onClick={() => setLayout({ open: !open })}
+      onClick={() => (open ? setLayout({ open: false }) : openPanels(panels))}
     >
       <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
         <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" />

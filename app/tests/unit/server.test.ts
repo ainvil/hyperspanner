@@ -217,7 +217,9 @@ test("the app goes to the first machine, and looks again until there is one", as
   fake.machines = [];
   save(address);
   open(address);
-  await vi.waitFor(() => expect(lastEvent()).toEqual(down({ error: "The server has no machine yet." })));
+  await vi.waitFor(() =>
+    expect(lastEvent()).toEqual(down({ error: expect.stringContaining("The server has no machine yet.") })),
+  );
   fake.machines = machines;
   await vi.waitFor(() => expect(fake.toApp).toHaveLength(1), 3000);
   expect(fake.requests.at(-1)).toEqual({ url: "/api/machines/m1/connect", token: `Bearer ${TOKEN}` });
