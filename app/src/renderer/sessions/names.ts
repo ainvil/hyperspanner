@@ -37,7 +37,7 @@ const PHASES: Record<string, string> = {
   conflict: "Open in another program",
 };
 
-const BUSY = { archiving: "Archiving", restoring: "Restoring" };
+const BUSY = { archiving: "Archiving", restoring: "Restoring", deleting: "Deleting" };
 
 /** What the session does, in a word or a few. The app does not know it while it is not connected to the machine. */
 export function useSessionStatus(session: Session): string {

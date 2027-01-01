@@ -30,6 +30,8 @@ class Machine {
   conflict: { chat: string; terminal: null; pid: number } | null = null;
   /** What the runner says would be lost by archiving a session. */
   lost: object[] = [];
+  /** The `lose` of each request to remove a session that it got. */
+  removed: unknown[] = [];
   /** The `lose` of each request to archive that it got. */
   archived: unknown[] = [];
   linked = false;
@@ -132,6 +134,7 @@ class Machine {
       const data = { warnings: ["w"], ...(refused && { lost: this.lost }) };
       return void this.toApp.push({ rec: { t: "res", id: rec.id, ok: !refused, error: "lost work", data } });
     }
+    if (rec.op === "remove") this.removed.push(rec.lose);
     const ok = rec.op !== "attach" || this.running[rec.session];
     if (rec.op === "detach" || rec.op === "attach") this.greeted.delete(rec.session);
     if (rec.op === "detach") this.attached.delete(rec.session);
@@ -631,4 +634,18 @@ test("a yes to losing work holds only on the connection on which the person gave
   // Given while there is no connection, it goes out later.
   machine.cut();
   expect(await archive(true, () => machine.connect())).toEqual([refused, [undefined]]);
+
+  // The same holds for deleting an archived session.
+  for (const meanwhile of [() => {}, again]) {
+    const deleted = client.deleteArchived("m1/old");
+    meanwhile();
+    await settle();
+    await deleted;
+  }
+  machine.cut();
+  const late = client.deleteArchived("m1/old");
+  machine.connect();
+  await settle();
+  await late;
+  expect(machine.removed).toEqual([true, undefined, undefined]);
 });

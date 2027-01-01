@@ -108,7 +108,7 @@ type Runner struct {
 	clients  map[*client]bool
 	entries  []entry // the list of sessions
 	list     []byte  // the record `sessions` with it
-	version  int     // counts the changes of list
+	version  int     // counts the changes of list, and each archived session that was deleted
 	server   serverState
 	onServer *onServer // nil while there is no connection to the server
 }
@@ -296,8 +296,11 @@ func (r *Runner) change(id string, f func(*session)) error {
 // The sessions that wait for its messages still get their reports.
 // The runner's own file goes last: until then, a remove can be repeated.
 func (r *Runner) forget(id string) error {
-	if err := r.keepForReports(id, false); err != nil {
-		return err
+	s, _ := r.get(id)
+	if !s.archived() { // archiving has done it
+		if err := r.keepForReports(id, false); err != nil {
+			return err
+		}
 	}
 	if err := r.removeSessionFiles(id); err != nil {
 		return err
@@ -307,8 +310,11 @@ func (r *Runner) forget(id string) error {
 		return err
 	}
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	delete(r.sessions, id)
-	r.mu.Unlock()
+	if s.archived() {
+		r.version++ // the server's list has the archived sessions too, and refresh does not look at them
+	}
 	return nil
 }
 
@@ -448,14 +454,18 @@ func (r *Runner) close(id string) error {
 
 // remove takes the session off the list.
 // Pi's own session file stays, and so do the session's worktrees, which can hold work.
-func (r *Runner) remove(id string) error {
+// With lose, it deletes an archived session instead, whose files can be the only ones.
+func (r *Runner) remove(id string, lose bool) error {
 	defer r.lock(id)()
 	s, ok := r.get(id)
 	if !ok {
 		return nil // a repeat
 	}
-	if s.archived() {
-		return errArchived // its files can be the only ones
+	if s.archived() && !lose {
+		return errors.New("this session is archived, and is only deleted after a new yes of the person")
+	}
+	if lose && !s.archived() {
+		return errNotArchived // such as after another app has restored it
 	}
 	defer r.markLeaving(id, stateRemoved)()
 	if err := r.stopHost(id); err != nil {
@@ -463,6 +473,11 @@ func (r *Runner) remove(id string) error {
 	}
 	if err := r.stopWorktreeCreation(id); err != nil {
 		return err
+	}
+	if s.archived() {
+		if err := r.finishArchive(id); err != nil {
+			return err
+		}
 	}
 	return r.forget(id)
 }
@@ -486,6 +501,9 @@ var (
 	errClosed    = errors.New("this session is closed")
 	errNoHost    = errors.New("the chat host of this session does not run")
 	errArchived  = errors.New("this session is archived: restore it first")
+
+	errNotArchived = errors.New("this session is not archived any more")
+	errOnlyPerson  = errors.New("only the person can say that work may be lost")
 )
 
 // absFolder resolves the folder that a person typed.

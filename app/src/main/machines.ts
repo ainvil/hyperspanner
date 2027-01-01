@@ -111,6 +111,15 @@ export class Machines {
     return this.clientOf(machine).archivedSessions();
   }
 
+  /** It asks the machine, since the lists of sessions do not have it. */
+  async archivedSession(id: string): Promise<ArchivedSession | undefined> {
+    return (await this.need(id).archivedSessions()).find((s) => s.id === id);
+  }
+
+  async deleteArchived(session: string): Promise<void> {
+    await this.need(session).deleteArchived(session);
+  }
+
   async setGuard(session: string, on: boolean): Promise<void> {
     await this.need(session).setGuard(session, on);
   }

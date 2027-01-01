@@ -192,14 +192,23 @@ export class Client {
    * runner can refuse again.
    */
   async archive(session: string, lose: boolean): Promise<Archiving> {
-    const now = lose && this.connection.state === "connected";
     try {
-      return (await this.ask({ op: "archive", session, ...(now && { lose: true }) }, true)) as Archiving;
+      return (await this.ask({ op: "archive", session, ...(lose && this.loseNow()) }, true)) as Archiving;
     } catch (e) {
       const data = e instanceof Refused ? (e.data as Archiving | undefined) : undefined;
       if (!data?.lost) throw e;
       return data;
     }
+  }
+
+  /** Deletes an archived session for good, to which the person has just said yes, as for `archive`. */
+  async deleteArchived(session: string): Promise<void> {
+    await this.ask({ op: "remove", session, ...this.loseNow() }, true);
+    this.shared.outbox.remove((m) => m.session === session);
+  }
+
+  private loseNow(): { lose?: true } {
+    return this.connection.state === "connected" ? { lose: true } : {};
   }
 
   async archivedSessions(): Promise<ArchivedSession[]> {

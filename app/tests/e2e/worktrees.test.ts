@@ -161,6 +161,42 @@ test("if a script fails, the app shows its output, and the person can open, arch
   await expectTimeline(page, HELLO);
 });
 
+test("an archived session is deleted for good only after a yes in a dialog of the system", async ({ machine }) => {
+  const m = machine(SCENARIO);
+  const page = await m.open();
+  await startSession(page);
+  await send(page, "hello");
+  await expectTimeline(page, HELLO);
+  const id = await sessionId(page);
+  await archive(page);
+  await expect(rows(page)).toHaveCount(0);
+  const files = join(m.state, "archive", id);
+  expect(existsSync(files)).toBe(true);
+
+  // A mod cannot do it without the dialog.
+  const refusal = await page.evaluate(async () => {
+    const session = localStorage.getItem("selected session") ?? "";
+    return window.hyperspanner.sessionOp("remove", session).catch(String);
+  });
+  expect(refusal).toContain("only deleted after a new yes");
+  expect(m.questions()).toEqual([]);
+
+  await openArchived(page);
+  const remove = archived(page).getByRole("button", { name: "Delete" });
+  await remove.click();
+  await expect.poll(() => m.questions().length).toBe(1);
+  expect(m.questions()[0]?.message).toBe("Delete “hello” for good?");
+  await expect(remove).toBeEnabled();
+  await expect(archived(page)).toHaveCount(1);
+  expect(existsSync(files)).toBe(true);
+  await screenshot(page, "archived");
+
+  m.answer("Delete");
+  await remove.click();
+  await expect(page.getByRole("dialog")).toContainText("No session is archived.");
+  expect(existsSync(files)).toBe(false);
+});
+
 test("a worktree that is not set up after a restore is a warning that stays until the person has read it", async ({
   machine,
 }) => {

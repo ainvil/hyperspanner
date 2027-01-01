@@ -314,7 +314,10 @@ func (c *client) doWithSession(q request) error {
 	case "set_guard":
 		return c.r.setGuard(q.Session, q.On)
 	case "remove":
-		return c.r.remove(q.Session)
+		if q.Lose && q.By != nil {
+			return errOnlyPerson
+		}
+		return c.r.remove(q.Session, q.Lose)
 	case "attach":
 		return c.attach(q.Session)
 	case "detach":

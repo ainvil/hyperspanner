@@ -38,7 +38,7 @@ export type State = {
   /** Whether the list of all of pi's sessions is open. */
   resuming: boolean;
   /** What the app does with a session, by its ID. It can take many minutes, and the session's other operations wait. */
-  busy: Record<string, "archiving" | "restoring">;
+  busy: Record<string, "archiving" | "restoring" | "deleting">;
   /** What the person has to know about a session since an operation on it, by its ID, until they have read it. */
   notes: Record<string, Note>;
 };
@@ -253,6 +253,18 @@ export async function restoreSession(session: Named, wanted: () => boolean): Pro
     });
   } catch (e) {
     keepError(session, warnings ? "is back in the list, but did not open" : "is not restored", e, warnings ?? []);
+  }
+}
+
+/** Deletes an archived session for good, if the person says yes. */
+export async function deleteArchivedSession(session: Named): Promise<void> {
+  const { id } = session;
+  if (state.get().busy[id]) return;
+  try {
+    const deleted = await whileBusy(id, "deleting", () => window.hyperspanner.deleteArchivedSession(id));
+    if (deleted) setNote(id);
+  } catch (e) {
+    keepError(session, "is not deleted", e);
   }
 }
 
