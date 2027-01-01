@@ -2,6 +2,7 @@
 
 The contract between a chat's host, which runs `pi --mode rpc`, and its clients: the app, the command line (`node host/src/main.ts` with `inspect`, `send` or `op`) and the tests.
 The chat host is `host/src/main.ts`, started with `serve --chat <id> --cwd <dir>`.
+With `--runner <path>`, the program of the runner, Pi also gets the [tools that manage other sessions](../../runner/docs/protocol.md#the-command-mcp).
 
 ## Transport
 

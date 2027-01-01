@@ -181,7 +181,7 @@ func (r *Runner) hostFor(id string) (hostFile, error) {
 		return hostFile{}, errNoSession
 	}
 	if !s.Open {
-		return hostFile{}, errors.New("this session is closed")
+		return hostFile{}, errClosed
 	}
 	h, running := r.readHost(id)
 	if !running {
