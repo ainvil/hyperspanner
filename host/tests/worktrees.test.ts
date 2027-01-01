@@ -2,7 +2,16 @@
 // The tests write the runner's file about the session themselves. A test of the runner has the real one
 // (TestWorktreeWithRealPi in runner/internal/runner/mcp_test.go).
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { git, type Host, idle, sleep, tempDir } from "./harness.ts";
@@ -222,11 +231,12 @@ test("a notice names the files of a main checkout that changed during a run", op
 
   // None of these gives a notice, and the last one shows that none was late.
   const n = notices(h).length;
+  put(join(x, "a"), "the person, between two runs\n"); // the notice before shows that the last run's check is over
   await results(h, bash("cat a; mkdir -p out; echo 1 >out/file; git status"));
-  put(join(x, "a"), "the person, between two runs\n");
   await results(h, bash("true"));
   session({ guardOff: true });
   await results(h, bash("echo 3 >a"));
+  await results(h, bash("true")); // its command waits for the check of the run before
   session({});
   assert.equal(await changed("echo 4 >b"), "b");
   assert.equal(notices(h).length, n + 1);
@@ -236,6 +246,34 @@ test("a notice names the files of a main checkout that changed during a run", op
   await h.client.waitFor(() => notices(h).length === n + 3, 10_000, "two notices");
   assert.match(notices(h).at(-2)!, new RegExp(`${x}: b$`));
   assert.match(notices(h).at(-1)!, new RegExp(`^Could not check .*${other}: `));
+});
+
+test("a guard that the person turns on after a run gives no notice about that run", opts, async (t) => {
+  const { root, x, h, session } = await chat(t);
+  const go = put(join(root, "go"));
+  const asked = join(root, "asked");
+  // `git status` runs this, so each snapshot waits for the file `go`. After an error, git looks at the files itself.
+  const hook = put(
+    join(root, "hook"),
+    `#!/bin/sh\necho >>${asked}\nuntil [ -e ${go} ] || [ ! -d ${root} ]; do sleep 0.05; done\nexit 1\n`,
+  );
+  chmodSync(hook, 0o755);
+  git(x, "config", "core.fsmonitor", hook);
+  const snapshots = async (n: number) => {
+    for (let i = 0; !existsSync(asked) || readFileSync(asked, "utf8").length < n; i++) {
+      assert.ok(i < 1000, `no snapshot ${n}`);
+      await sleep(20);
+    }
+  };
+  session({ guardOff: true });
+  await results(h, bash(`echo 1 >a; rm ${asked} ${go}`));
+  await snapshots(1); // the run has settled
+  session({});
+  const next = results(h, bash("true"));
+  await snapshots(2); // the extension has the message, and has read the setting again
+  put(go);
+  await next;
+  assert.deepEqual(notices(h), []);
 });
 
 test("the notice also tells of a change by a subagent, which the guard does not stop", withPackages, async (t) => {
