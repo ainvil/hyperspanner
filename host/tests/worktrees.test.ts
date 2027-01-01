@@ -253,11 +253,17 @@ test("a guard that the person turns on after a run gives no notice about that ru
   const go = put(join(root, "go"));
   const asked = join(root, "asked");
   // `git status` runs this, so each snapshot waits for the file `go`. After an error, git looks at the files itself.
-  const hook = put(join(root, "hook"), `#!/bin/sh\necho >>${asked}\nuntil [ -e ${go} ]; do sleep 0.05; done\nexit 1\n`);
+  const hook = put(
+    join(root, "hook"),
+    `#!/bin/sh\necho >>${asked}\nuntil [ -e ${go} ] || [ ! -d ${root} ]; do sleep 0.05; done\nexit 1\n`,
+  );
   chmodSync(hook, 0o755);
   git(x, "config", "core.fsmonitor", hook);
   const snapshots = async (n: number) => {
-    while (!existsSync(asked) || readFileSync(asked, "utf8").length < n) await sleep(20);
+    for (let i = 0; !existsSync(asked) || readFileSync(asked, "utf8").length < n; i++) {
+      assert.ok(i < 1000, `no snapshot ${n}`);
+      await sleep(20);
+    }
   };
   session({ guardOff: true });
   await results(h, bash(`echo 1 >a; rm ${asked} ${go}`));
