@@ -266,6 +266,8 @@ test("an agent asks for a machine to be deleted, the person says no and then yes
   await m.join();
   await s.ask(m.token(), "PATCH", `/api/machines/${m.id}`, { reachesOthers: true });
   await m.makeSession("tidy");
+  // The request names the session by its title, which the host writes once pi has started.
+  await expect.poll(() => m.host("tidy").phase, { timeout: 30_000 }).toBe("idle");
   await s.ask(m.token(), "PATCH", "/api/settings", { sleepAfter: "never" });
   const ask = async (tool: string) => JSON.parse(await m.callTool("tidy", tool, { machine: box.id }));
 
