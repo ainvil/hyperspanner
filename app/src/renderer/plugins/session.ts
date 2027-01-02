@@ -1,6 +1,6 @@
 // How a plugin reads the session on screen, and what it can do there.
 
-import type { Item, Project, Session } from "../../shared/api.ts";
+import type { Item, Session } from "../../shared/api.ts";
 import { EMPTY } from "../chat.ts";
 import * as store from "../store.ts";
 import type { SessionState } from "./api.ts";
@@ -9,11 +9,6 @@ import { fromHere } from "./problems.ts";
 /** The session on screen. */
 export function useSession(): Session | null {
   return store.useApp(store.onScreen);
-}
-
-/** The person's projects, by their names. The folder of each is `~/projects/` with its name, on its `machine`. */
-export function useProjects(): Project[] {
-  return store.useApp((s) => s.projects);
 }
 
 /**

@@ -15,6 +15,8 @@ projects/
     teardown     takes back what the setup has made outside of the project's folder
 ```
 
+The app's panel “Projects” adds a project for you, with its repos and a `setup`. For the rest, push a branch to your repo.
+
 All scripts are optional, and can be in any language.
 Git has to know that they are programs, so make them executable with `chmod +x` before you commit them.
 
@@ -43,6 +45,7 @@ You can have only one `personal/setup`, so put the lines of both into it if you 
 
 One script runs at a time.
 Meanwhile, you can use the machine and start sessions.
+The folder `~/projects/<name>/` of each project is there from the start, so a session can also work in it after a step has failed, and repair the script.
 
 **If a step fails,** the later ones wait.
 Without the repo or `personal/setup`, no project is set up.
@@ -52,6 +55,7 @@ If a project fails, the others go on.
 
 The runner works out when something is due, also while it has no connection to the server.
 You choose for each project whether it updates itself, and after how many days. The same goes for `personal/`.
+The app's panel “Projects” has these settings, and shows how far each setup is and what its script prints.
 Without a choice, it is a week.
 
 | What happens                                                  | What runs                                            |
@@ -117,8 +121,8 @@ To change a script, work in [a clone of your own](../../app/docs/plugins.md#keep
 - **Do not store a login for your secrets in the repo.**
   A script can [log in with the identity of the machine](../../server/docs/identity.md#in-the-script-setup-of-a-project).
 - **Do not print a secret.**
-  The output of each script's last run is in a file on the machine.
-  If the script fails, the server keeps the end of the output, and your apps can read it.
+  The output of each script's last run is in a file on the machine, and your apps can read its end.
+  If the script fails, the server also keeps some of the output.
 - **All that it starts ends with it, and it shares its memory with the sessions.**
   The [scripts of a session](scripts.md#rules-for-a-script) have the same two rules.
   So start a service with systemd or Docker, in such a way that it also starts with the machine: no script runs then.

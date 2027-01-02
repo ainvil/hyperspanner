@@ -16,12 +16,7 @@
   },
   "overrides": [
     {
-      "includes": [
-        "app/src/renderer/cards/**",
-        "app/src/renderer/commands/**",
-        "app/src/renderer/machines/**",
-        "app/src/renderer/terminals/**"
-      ],
+      "includes": ["app/src/renderer/cards/**", "app/src/renderer/commands/**", "app/src/renderer/machines/**"],
       "linter": {
         "rules": {
           "style": {

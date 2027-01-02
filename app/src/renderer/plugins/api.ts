@@ -11,11 +11,13 @@ import type {
   Item,
   ItemOf,
   JoinCommand,
+  Leaving,
   Loss,
   Machine,
   MachineSize,
   MachineStatus,
   Need,
+  NewProject,
   NewSession,
   Plugin,
   PluginChanges,
@@ -23,12 +25,16 @@ import type {
   PluginState,
   Project,
   RepoRemote,
+  ScriptOutput,
   ServerPart,
   Session,
+  Setup,
   SignedInApp,
   SleepAfter,
   Terminal,
   TerminalPlace,
+  UpdateEvery,
+  UpdateTimes,
 } from "../../shared/api.ts";
 
 export type {
@@ -39,11 +45,13 @@ export type {
   FileChange,
   Item,
   JoinCommand,
+  Leaving,
   Loss,
   Machine,
   MachineSize,
   MachineStatus,
   Need,
+  NewProject,
   NewSession,
   Plugin,
   PluginChanges,
@@ -51,12 +59,16 @@ export type {
   PluginState,
   Project,
   RepoRemote,
+  ScriptOutput,
   ServerPart,
   Session,
+  Setup,
   SignedInApp,
   SleepAfter,
   Terminal,
   TerminalPlace,
+  UpdateEvery,
+  UpdateTimes,
 };
 /** What the session's chat host says about it, such as its phase, its model and its queue (host/docs/protocol.md). */
 export type SessionState = ClientState;
@@ -73,6 +85,8 @@ export type Entry = (app: Hyperspanner) => void | (() => void);
 export type Hyperspanner = {
   addToolCard(card: ToolCard): void;
   addPanel(panel: Panel): void;
+  /** Brings the plugin's panel with this `id` to the front, also if the person has hidden the panels. */
+  showPanel(id: string): void;
   addCommand(command: Command): void;
   addTheme(theme: Theme): void;
   addTimelineItem(item: TimelineItem): void;

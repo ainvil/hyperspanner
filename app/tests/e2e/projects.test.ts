@@ -89,6 +89,7 @@ test("the sessions are grouped by project, also after it has moved, and one star
   await expect(startButton(page)).toBeDisabled();
   await ask("PUT", "idea", first); // where nobody can clone its repo
   await expect(dialog(page)).toContainText("The setup of “idea” has failed");
+  await field(page, "Repo").selectOption("idea");
   await startButton(page).click();
   await expect(dialog(page).getByRole("alert")).toContainText("does not exist");
   await page.keyboard.press("Escape");

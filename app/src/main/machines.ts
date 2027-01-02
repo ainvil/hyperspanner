@@ -7,6 +7,7 @@ import type {
   SavedList,
   Session,
   SessionOp,
+  Setup,
   TerminalInput,
   TerminalPlace,
 } from "../shared/api.ts";
@@ -28,7 +29,7 @@ export class Machines {
   private emit: (event: AppEvent) => void;
   private shared: Shared;
   /** By the machine's ID, in the order of the server's list. */
-  private machines = new Map<string, { name: string; asks: boolean; client: Client }>();
+  private machines = new Map<string, { name: string; asks: boolean; setup: Setup | null; client: Client }>();
   /** Whether the server has sent its list. */
   private known = false;
   /** The pictures read last, by their reference, the newest at the end. */
@@ -70,13 +71,13 @@ export class Machines {
     const before = this.machines;
     const added: Client[] = [];
     this.machines = new Map(
-      list.map(({ id, name, asks = false }) => {
+      list.map(({ id, name, asks = false, setup = null }) => {
         let client = before.get(id)?.client;
         if (!client) {
           client = new Client(id, (events) => this.linkTo(id, events), this.shared);
           added.push(client);
         }
-        return [id, { name, asks, client }];
+        return [id, { name, asks, setup, client }];
       }),
     );
     this.known = true;
@@ -264,10 +265,11 @@ export class Machines {
   }
 
   private emitMachines(): void {
-    const machines = [...this.machines].map(([id, { name, asks, client }]) => ({
+    const machines = [...this.machines].map(([id, { name, asks, setup, client }]) => ({
       id,
       name,
       asks,
+      setup,
       connection: client.connection,
     }));
     this.emit({ type: "machines", machines });

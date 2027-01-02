@@ -168,7 +168,7 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     for (const [name, text] of Object.entries(files)) {
       const file = join(this.home, "repo", name);
       mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, text);
+      writeFileSync(file, text, { mode: text.startsWith("#!") ? 0o700 : 0o600 });
     }
     this.git("repo", "add", ".");
     this.git("repo", "commit", "--quiet", "--message=A change");

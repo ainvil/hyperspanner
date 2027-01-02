@@ -1,5 +1,4 @@
-// The app's own panel with the terminals. It is a plugin like any other, which imports from `hyperspanner` only (biome.json
-// checks it).
+// The app's own panel with the terminals.
 
 import {
   closeTerminal,
@@ -17,9 +16,20 @@ import {
 } from "hyperspanner";
 import { type KeyboardEvent, useEffect, useSyncExternalStore } from "react";
 
-export default function terminals(app: Hyperspanner): void {
+let show = (): void => {};
+
+export function addTerminals(app: Hyperspanner): void {
   app.addPanel({ id: "terminal", title: "Terminal", Panel: Terminals });
+  show = () => app.showPanel("terminal");
 }
+
+/** Opens a terminal in the folder of a project, from another panel. */
+export function openInProject(project: string, machine: string): void {
+  show();
+  void open(machine, { machine, folder: folderOf(project) });
+}
+
+const folderOf = (project: string) => `~/projects/${project}`;
 
 /** A terminal, and where to open another one like it. */
 type Chosen = { id: string; machine: string; place: TerminalPlace };
@@ -229,7 +239,7 @@ function Places() {
         const on = machine && nameOf(machine);
         if (!on) return null;
         return (
-          <button type="button" key={name} onClick={opens(machine, { machine, folder: `~/projects/${name}` })}>
+          <button type="button" key={name} onClick={opens(machine, { machine, folder: folderOf(name) })}>
             {name} on {on}
           </button>
         );

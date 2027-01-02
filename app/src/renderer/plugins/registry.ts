@@ -1,6 +1,7 @@
 // What the plugins have added. The app's own tool cards and commands are plugins too (cards/, commands/).
 
 import { useMemo } from "react";
+import { panelKey, setLayout } from "../panel/layout.ts";
 import { createState } from "../state.ts";
 import {
   API_VERSION,
@@ -122,6 +123,11 @@ export function loadPlugin(plugin: Loadable, entry: Entry, origin = OWN): () => 
       needText(panel.title, "the `title` of a panel");
       needNoOther(places.get().panels, (p) => p.id === panel.id, `panels with the ID "${panel.id}"`);
       addPanel(panel);
+    },
+    showPanel: (id) => {
+      const panel = places.get().panels.find((added) => mine.has(added) && added.value.id === id);
+      if (!panel) throw new Error(`The plugin “${name}” has no panel with the ID "${id}".`);
+      setLayout({ open: true, selected: panelKey(panel) });
     },
     addCommand: (command) => {
       needText(command.name, "the `name` of a command");

@@ -1,19 +1,17 @@
 import { expect, test } from "vitest";
-import { groupSessions } from "../../src/renderer/sessions/projects.ts";
-import type { MachineStatus, Project, Session } from "../../src/shared/api.ts";
+import { groupSessions, isCloned, setupProblem } from "../../src/renderer/sessions/projects.ts";
+import type { MachineStatus, Project, Session, Setup } from "../../src/shared/api.ts";
 
 const machine = (id: string): MachineStatus => ({
   id,
   name: `box ${id}`,
   asks: false,
+  setup: null,
   connection: { state: "asleep" },
 });
 const project = (name: string, machines: string[]): Project => ({
-  name,
-  folders: [],
-  machine: null,
-  machines,
-  setup: null,
+  ...{ name, repos: [], folders: [], size: null, machine: null, machines },
+  ...{ setup: null, updateEvery: null, leaving: null },
 });
 const session = (id: string, machine: string, project?: string) => ({ id, machine, project }) as Session;
 
@@ -35,4 +33,21 @@ test("each session is in the group of its project, or else in that of its machin
     [false, "box m1", "5", "4"],
     [false, "box m3", "3"],
   ]);
+});
+
+test("what can be missing in a project, and whether its repos are there", () => {
+  const of = (setup: Partial<Setup> | null) => {
+    const full = setup && { state: "waiting" as const, outOfDate: false, ...setup };
+    return [setupProblem("shop", full)?.split(",")[0], isCloned({ ...project("shop", []), setup: full })];
+  };
+  const ran = "2027-01-01T12:00:00Z";
+  expect(of(null)).toEqual(["“shop” is not set up yet", false]);
+  expect(of({})).toEqual(["“shop” is not set up yet", false]);
+  expect(of({ state: "running", step: "clone" })).toEqual(["“shop” is not set up yet", false]);
+  expect(of({ state: "running", step: "setup" })).toEqual(["“shop” is not set up yet", true]);
+  expect(of({ state: "failed", step: "clone" })).toEqual(["The setup of “shop” has failed", false]);
+  expect(of({ state: "failed", step: "setup" })).toEqual(["The setup of “shop” has failed", true]);
+  expect(of({ state: "failed", step: "update", ran })).toEqual(["The last update of “shop” has failed", true]);
+  expect(of({ state: "running", step: "update", ran })).toEqual([undefined, true]);
+  expect(of({ state: "done" })).toEqual([undefined, true]);
 });

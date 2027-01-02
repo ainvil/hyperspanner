@@ -89,6 +89,12 @@ test("the person opens a terminal from a session, a project and a machine, and h
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await expect(list(page)).toHaveCount(0);
   await expect(places(page)).toBeVisible();
+
+  await page.getByRole("tab", { name: "Projects" }).click();
+  await page.getByRole("tabpanel").getByRole("button", { name: "shop", exact: true }).click();
+  await page.getByRole("button", { name: "Open a terminal" }).click();
+  await expect(screen(page)).toContainText("$");
+  await folderIs(page, join(m.home, "projects/shop"));
 });
 
 test("two apps show the same terminal, in the size of the one that the person used last", async ({
