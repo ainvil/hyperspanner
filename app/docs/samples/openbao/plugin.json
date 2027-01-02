@@ -1,0 +1,7 @@
+{
+  "name": "OpenBao",
+  "description": "Shows whether the plugins can read their secret from OpenBao",
+  "api": 2,
+  "app": "index.tsx",
+  "server": "server.ts"
+}

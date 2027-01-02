@@ -1,0 +1,6 @@
+{
+  "name": "Messages to the phone",
+  "description": "Sends a message with ntfy when an agent asks something or is done",
+  "api": 2,
+  "server": "server.ts"
+}
