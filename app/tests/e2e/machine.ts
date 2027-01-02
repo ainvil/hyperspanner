@@ -111,8 +111,11 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
   /** Saves files of the plugin in this folder of `~/plugins`. */
   writePlugin(folder: string, files: Record<string, string>): void {
     const dir = join(this.home, "plugins", folder);
-    mkdirSync(dir, { recursive: true });
-    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    for (const [name, text] of Object.entries(files)) {
+      const file = join(dir, name);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+    }
   }
 
   /** Saves the files too, and links the folder without a question to the person. */

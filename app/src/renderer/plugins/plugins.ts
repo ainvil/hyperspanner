@@ -85,6 +85,11 @@ export function allowMachinePart(plugin: string): Promise<boolean> {
   return fromHere(() => window.hyperspanner.allowMachinePart(plugin));
 }
 
+/** The same for its part for the agent, which pi then has in each session that starts on a machine of the person. */
+export function allowAgentPart(plugin: string): Promise<boolean> {
+  return fromHere(() => window.hyperspanner.allowAgentPart(plugin));
+}
+
 /** The states that the plugin has had on the branch `main` of the person's repo, the newest one first. */
 export function pluginHistory(plugin: string): Promise<PluginState[]> {
   return fromHere(() => window.hyperspanner.pluginHistory(plugin));

@@ -363,7 +363,7 @@ func (s *server) askForLink(w http.ResponseWriter, r *http.Request, m Machine) {
 		fail(w, refusedFolder)
 		return
 	}
-	if !repo.ValidPluginID(path.Base(q.Folder)) {
+	if !wire.ValidRepoFolder(path.Base(q.Folder)) {
 		fail(w, refusedPluginID)
 		return
 	}

@@ -11,6 +11,14 @@ export function useSession(): Session | null {
   return store.useApp(store.onScreen);
 }
 
+/**
+ * The sessions of all machines that are not archived, the newest one last. Null until the app has heard of them. For a
+ * machine that sleeps or is not connected, they are as the server last had them.
+ */
+export function useSessions(): Session[] | null {
+  return store.useApp((s) => s.sessions);
+}
+
 /** Null until the session's chat host has answered. */
 export function useSessionState(): SessionState | null {
   return store.useApp((s) => s.chats[s.selected ?? ""]?.state ?? null);
