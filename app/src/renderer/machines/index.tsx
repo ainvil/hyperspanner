@@ -22,10 +22,10 @@ import {
   updateMachine,
 } from "hyperspanner";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { time } from "./again.ts";
 import { Created, NewMachine, SleepSelect, stateOf } from "./created.tsx";
 import { Plugins } from "./plugins.tsx";
 import { Projects } from "./projects.tsx";
-import { time } from "./shared.tsx";
 
 export default function machines(app: Hyperspanner): void {
   app.addPanel({ id: "machines", title: "Machines and apps", Panel: MachinesAndApps });

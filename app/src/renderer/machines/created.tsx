@@ -15,7 +15,7 @@ import {
   stopMachine,
 } from "hyperspanner";
 import { type FormEvent, type ReactNode, useState } from "react";
-import { TimeSelect } from "./shared.tsx";
+import { TimeSelect } from "./times.tsx";
 
 /** The other steps wait for the person, or for what the server can tell them. The machine goes on as before in these. */
 const DELETING: Partial<Record<Deletion["step"], string>> = {

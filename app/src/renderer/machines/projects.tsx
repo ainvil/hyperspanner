@@ -24,8 +24,9 @@ import {
   useProjects,
 } from "hyperspanner";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { time, useAgain } from "./again.ts";
 import { SizeFields, stateOf, toSize, USUAL_SIZE } from "./created.tsx";
-import { TimeSelect, time, useAgain } from "./shared.tsx";
+import { TimeSelect } from "./times.tsx";
 
 /** What the script begins with that the person writes. As long as it is only that, the project has no script. */
 const EMPTY_SCRIPT = "#!/bin/bash\nset -eu\n";

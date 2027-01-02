@@ -44,6 +44,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   Machines push other branches (`git.go`), and `main` moves only after the person's yes.
   The person sees what a branch changes, and the agents learn of the answer (`requests.go`). An agent can also ask for the link of a folder there.
   The package `internal/repo/` reads and writes the objects of a repo.
+  The server pushes `main` to the person's remote, and brings what others push there as the branch `remote/main` (`remote.go`). Its Git client is in `internal/remote/`.
   The person publishes a linked folder there, or takes a plugin back to an earlier state (`publish.go`).
   The server builds the plugins on `main`, and those in linked folders, which run in place of them (`plugins.go`).
   It reads the projects on `main`, adds a new one there, and knows on which machine each one is and how far its setup is (`projects.go`).
@@ -106,7 +107,7 @@ The one for S3 needs the AWS CLI, and Docker for its S3 server.
 One test of `runner/` also needs the real Pi, whose program the variable `PI_BIN` names, and skips without it.
 The tests of `host/` below show how to install it.
 
-The tests of `server/` need Docker, in which they start a PostgreSQL and an OpenBao.
+The tests of `server/` need Docker, in which they start a PostgreSQL, an OpenBao and a Gitea.
 They sign in through [`server/tests/fake-login/`](server/tests/fake-login/main.go), a login provider that believes everybody.
 Some of them also start a real runner with its chat hosts, so they need what the tests of `runner/` need.
 
@@ -154,6 +155,7 @@ Never point one at `~/.local/state` or `~/.pi`: chats that the user has open liv
 - **A web address takes a request only from its own pages,** or a link to one. All other addresses are elsewhere, also the other web addresses and the server's own. The web server on the machine never gets the cookie of the login.
 - **Code of a plugin runs in an app, in the plugin host or on a machine beside its runner,** and never in the server. On a machine, the code runs only after the person has said yes to the machine part or to the part for the agent, which pi loads, or to the commit on `main` that has this part. The plugin host reaches neither the database nor the server's own port, and its key opens only the addresses below `/api/plugin-host`.
 - **Logs and the database do not hold a token, a code, a key or the secret of a cookie.** The database holds only the SHA-256 of each.
+  The logins for remotes come from a file that the environment names, and are not in the database at all.
   The private key for identities comes from a file that the environment names, and is not in the database at all.
 - **The app's token stays in its main process.** It opens all machines of the person, so neither the window nor a plugin may get it, also not in the text of an error.
 - **The main process asks before a change that a plugin must not make alone,** such as removing a machine, putting a project on one, linking or publishing the folder of a plugin, or accepting a branch (`management.ts`).

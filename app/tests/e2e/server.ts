@@ -91,6 +91,13 @@ export class TestServer {
     }
   }
 
+  /** Starts the server anew, with this variable too. */
+  async restartWith(name: string, value: string): Promise<void> {
+    await this.stop();
+    this.env[name] = value;
+    await this.start();
+  }
+
   /** The address of a web server on this port of a machine with this short name. A browser finds such a name on its own computer. */
   webAddress(machine: string, port: number): string {
     return `http://${port}--${machine}.apps.localhost:${new URL(this.address).port}`;

@@ -26,8 +26,9 @@ import {
   usePlugins,
 } from "hyperspanner";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { time, useAgain } from "./again.ts";
+import { Remote } from "./remote.tsx";
 import { Files, Request, requestKey } from "./requests.tsx";
-import { time, useAgain } from "./shared.tsx";
 
 export function Plugins() {
   const plugins = usePlugins();
@@ -56,7 +57,7 @@ export function Plugins() {
       )}
       {plugins && (
         <>
-          {requests.length > 0 && <h2>Requests of agents</h2>}
+          {requests.length > 0 && <h2>Requests that wait for you</h2>}
           {requests.map((q) => (
             <Request key={requestKey(q)} request={q} />
           ))}
@@ -90,6 +91,7 @@ export function Plugins() {
           </ul>
           <h2>Link a plugin’s folder</h2>
           <LinkForm machines={machines ?? []} onLink={(...to) => run(() => linkPlugin(...to))} />
+          <Remote />
         </>
       )}
     </div>
