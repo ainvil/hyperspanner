@@ -588,7 +588,7 @@ Until you end the link, every program that runs as your user on the plugin's mac
 
 ## Manage sessions
 
-Each part of a plugin can list the sessions, and start, read, message, stop, close and archive them.
+Each part of a plugin can list the sessions, and start, read, message, stop and archive them.
 This `server.ts` has an agent look at the failed builds each morning, and keeps what it says:
 
 ```ts
@@ -632,7 +632,6 @@ In the two other parts, all of them come from the module `hyperspanner/program`.
 | `readSession(session, { before, wake }?)`                  | The end of the conversation, or what comes before an item, and what the session asks       |
 | `sendMessage(session, text, { afterRun }?)`                | Sends a message, which goes into a run that is going on, or after it with `afterRun`       |
 | `stopRun(session)`                                         | Stops what the agent does now                                                              |
-| `closeSession(session)`                                    | Ends the session's chat host                                                               |
 | `archiveSession(session)`                                  | Archives the session, and returns warnings. It fails if work would be lost                 |
 
 **What to know about them:**
@@ -641,9 +640,11 @@ In the two other parts, all of them come from the module `hyperspanner/program`.
   The agent sees too that the message is not from you.
 - **For what you do yourself in a plugin,** such as a message that you write in its panel, the part for the app takes `startSession` and `sendMessage` from the module `hyperspanner`.
   Those count as yours.
-- **A list wakes no machine.** It comes from your server, and can be a second old.
+- **A list wakes no machine.** Your server answers with what each machine last told it.
+  For a machine without a connection, that can be days old.
   Reading wakes a machine only with `wake: true`, and everything else always does.
-- **The limits** hold for each plugin on each machine. It can have eight sessions of its own open, and can start sessions and send messages 100 times within an hour.
+- **The limits** hold for each plugin on each machine.
+  It can have eight sessions of its own open, and can start sessions and send messages 100 times within an hour.
   A session takes no more messages of plugins after 100 runs without a message from you.
 - **The part for your machines** reaches the sessions of its own machine.
   It reaches those of the others only if you let that machine reach them, in the panel “Machines and apps”.

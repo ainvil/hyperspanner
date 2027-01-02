@@ -12,6 +12,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
 // ProtocolVersion is the `v` of the runner's welcome (runner/docs/protocol.md).
@@ -265,7 +267,7 @@ func (c *client) asker(by *ref) (*ref, error) {
 		return nil, nil
 	}
 	if by.Plugin != "" {
-		if !validPlugin.MatchString(by.Plugin) {
+		if !wire.ValidRepoFolder(by.Plugin) {
 			return nil, errNoPlugin
 		}
 		return &ref{Plugin: by.Plugin}, nil
@@ -347,7 +349,7 @@ func (c *client) do(q request) (any, error) {
 	case "read_session":
 		return c.r.readSession(q)
 	case "send_message":
-		if err := c.r.countPlugin(q.By); err != nil {
+		if err := c.r.countMessage(q); err != nil {
 			return nil, err
 		}
 		return c.r.sendMessage(q)

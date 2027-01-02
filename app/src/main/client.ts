@@ -28,6 +28,8 @@ import { Refused as ServerRefused } from "./socket.ts";
 /** `ProtocolVersion` in runner/internal/runner/client.go. */
 export const RUNNER_VERSION = 2;
 
+const ASLEEP = "The machine is asleep.";
+
 /** The wait before the app attaches again to a host that let it go. */
 const ATTACH_AGAIN_MS = 1000;
 
@@ -85,9 +87,12 @@ type Kind = {
   repeat: boolean;
   /** The person waits for it, so a machine that sleeps starts for it. */
   wakes: boolean;
+  /** It fails once the machine turns out to sleep, and does not wait until something else wakes it. */
+  awakeOnly?: boolean;
 };
 const WAKE: Kind = { repeat: true, wakes: true };
 const KEEP: Kind = { repeat: true, wakes: false };
+const AWAKE: Kind = { repeat: true, wakes: false, awakeOnly: true };
 const ONCE: Kind = { repeat: false, wakes: false };
 type Request = Kind & {
   rec: Record<string, unknown>;
@@ -294,7 +299,7 @@ export class Client {
     if (this.connection.state === "connected") await this.ask({ op: "close_saved_sessions" }, KEEP);
   }
 
-  // For a plugin. With IDs of the app's own, a request that goes out twice does nothing twice.
+  // For a plugin. With IDs of the app's own, a repeat neither starts a second session nor sends a message twice.
 
   async pluginStartsSession(plugin: string, { folder, message, title = "", model = "" }: NewSession): Promise<string> {
     checkSize(message);
@@ -308,9 +313,9 @@ export class Client {
     session: string,
     { before = "", wake = false }: { before?: string; wake?: boolean },
   ): Promise<Conversation> {
-    if (!wake && this.slept) throw new Error("The machine is asleep.");
+    if (!wake && this.slept) throw new Error(ASLEEP);
     const request = { op: "read_session", session, before, by: { plugin } };
-    const answer = (await this.ask(request, wake ? WAKE : KEEP)) as RunnerConversation;
+    const answer = (await this.ask(request, wake ? WAKE : AWAKE)) as RunnerConversation;
     const items = answer.items.map(({ fromSession, ...item }) =>
       fromSession ? { ...item, fromSessionId: this.idOf(fromSession) } : item,
     );
@@ -323,7 +328,7 @@ export class Client {
     await this.ask({ op: "send_message", session, message: randomUUID(), text, ...mode, by: { plugin } }, WAKE);
   }
 
-  async pluginEndsSession(plugin: string, op: "stop_run" | "close" | "archive", session: string): Promise<string[]> {
+  async pluginEndsSession(plugin: string, op: "stop_run" | "archive", session: string): Promise<string[]> {
     const data = (await this.ask({ op, session, by: { plugin } }, WAKE)) as { warnings?: string[] } | undefined;
     return data?.warnings ?? [];
   }
@@ -428,6 +433,9 @@ export class Client {
       if (request.givenUp !== undefined) {
         this.requests.delete(id);
         request.answer({ ok: false, error: request.givenUp });
+      } else if (sleeps && request.awakeOnly) {
+        this.requests.delete(id);
+        request.answer({ ok: false, error: ASLEEP });
       } else if (!request.repeat) this.requests.delete(id);
       else delete request.rec.lose; // see `archive`
     // The runner ends the connection if the machine goes to sleep, which the next try shows.

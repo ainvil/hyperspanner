@@ -191,8 +191,6 @@ func TestServerPartManagesSessions(t *testing.T) {
 	})
 	equal(t, sleeper.stops(), stops)
 
-	m.must(nil, "closeSession", started)
-	eventually(t, 10*time.Second, "it is closed", func() bool { _, all := m.sessions(); return !all[started].Open })
 	m.must(nil, "archiveSession", started)
 	eventually(t, 10*time.Second, "it is archived", func() bool { ids, _ := m.sessions(); return !slices.Contains(ids, started) })
 
@@ -202,6 +200,7 @@ func TestServerPartManagesSessions(t *testing.T) {
 	m.refused("is missing", "startSession", args{"machine": awake.id, "folder": "~", "message": " "})
 	m.refused("does-not-exist", "startSession", args{"machine": awake.id, "folder": "~/does-not-exist", "message": "x"})
 	m.refused("none/none", "startSession", args{"machine": awake.id, "folder": "~", "message": "x", "model": "none/none"})
+	m.refused("Only the person", "startSession", args{"machine": awake.id, "folder": "~", "message": "/compact"})
 	m.refused("Only the person", "sendMessage", mine, "/compact")
 	m.refused("is not the ID", "readSession", "mine")
 	time.Sleep(1500 * time.Millisecond) // longer than it takes until the server has the list
@@ -261,7 +260,6 @@ func TestMachinePartManagesSessions(t *testing.T) {
 			"readSession":    {b},
 			"sendMessage":    {b, "hello"},
 			"stopRun":        {b},
-			"closeSession":   {b},
 			"archiveSession": {b},
 		} {
 			m.refused("does not allow this machine", function, in...)
@@ -304,13 +302,16 @@ func TestLimitsOfAPlugin(t *testing.T) {
 	m.must(&last, "startSession", start)
 
 	// One that goes on for ever is stopped too, also if it ends what it has started.
+	again := `"op":"send_message","session":"mine","message":"again","text":"long","by":{"plugin":"` + p.ID + `"}`
+	b.local(again)
 	sent, problem := 0, ""
 	for ; sent < 200 && problem == ""; sent++ {
 		problem = m.try(nil, "sendMessage", b.id+"/mine", "long")
 	}
-	if !strings.Contains(problem, "100 times within an hour") || sent > 100-9+1 {
+	if !strings.Contains(problem, "100 times within an hour") || sent > 100-9 {
 		t.Errorf("after %d messages, the error is %q", sent, problem)
 	}
+	b.local(again) // a repeat of a message that has arrived
 	m.must(nil, "archiveSession", last)
 	m.refused("100 times within an hour", "startSession", start)
 	// The person goes on.

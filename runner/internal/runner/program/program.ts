@@ -171,7 +171,7 @@ async function manage<T>(op: string, value: object = {}): Promise<T> {
   return (await ask(op, undefined, jsonOf(value, MAX_VALUE, "The request"))) as T;
 }
 
-const the = (session: string) => ({ session: textOf(session, "The ID of the session") });
+const sessionValue = (session: string) => ({ session: textOf(session, "The ID of the session") });
 
 /** Lists the person's machines. It wakes none. */
 export async function listMachines(): Promise<Machine[]> {
@@ -179,7 +179,8 @@ export async function listMachines(): Promise<Machine[]> {
 }
 
 /**
- * Lists the sessions of all machines, or of one. It comes from the server and wakes no machine, so it can be a second old.
+ * Lists the sessions of all machines, or of one. It wakes none: the server answers with what each machine last told
+ * it. That is at most a few seconds old for a machine with a connection, and can be days old for any other.
  * A machine part gets those of other machines only if the person lets its machine reach them, which holds for all
  * functions below too.
  */
@@ -217,7 +218,7 @@ export async function readSession(
   session: string,
   options: { before?: string; wake?: boolean } = {},
 ): Promise<Conversation> {
-  return manage("read_session", { ...the(session), before: options.before, wake: options.wake === true });
+  return manage("read_session", { ...sessionValue(session), before: options.before, wake: options.wake === true });
 }
 
 /**
@@ -231,23 +232,18 @@ export async function sendMessage(
   options: { afterRun?: boolean } = {},
 ): Promise<void> {
   await manage("send_message", {
-    ...the(session),
+    ...sessionValue(session),
     message: textOf(message, "The message"),
     afterRun: options.afterRun === true,
   });
 }
 
-/** Stops what the agent of a session does now. A machine that sleeps wakes up, as for the next two. */
+/** Stops what the agent of a session does now. A machine that sleeps wakes up, as for the next function. */
 export async function stopRun(session: string): Promise<void> {
-  await manage("stop_run", the(session));
-}
-
-/** Ends the chat host of a session, which the person can open again. */
-export async function closeSession(session: string): Promise<void> {
-  await manage("close_session", the(session));
+  await manage("stop_run", sessionValue(session));
 }
 
 /** Archives a session, and returns what the person should know about its worktrees, if anything. */
 export async function archiveSession(session: string): Promise<string[]> {
-  return (await manage<string[] | null>("archive_session", the(session))) ?? [];
+  return (await manage<string[] | null>("archive_session", sessionValue(session))) ?? [];
 }

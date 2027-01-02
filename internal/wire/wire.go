@@ -260,6 +260,12 @@ func (c *Conn) Close() error {
 	return nil
 }
 
+var repoFolder = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+// ValidRepoFolder says whether the folder of a plugin or a project in the person's repo can have this name, which is a plugin's ID.
+// The name is also a part of addresses, and has to differ from the others on a Mac too.
+func ValidRepoFolder(name string) bool { return repoFolder.MatchString(name) }
+
 // ValidName refuses what could make a name look like another one, such as marks that turn the direction of text.
 func ValidName(name string) bool {
 	return validText(name, 100)

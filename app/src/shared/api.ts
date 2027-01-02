@@ -485,17 +485,17 @@ export type Api = {
   callMachinePart(plugin: string, machine: string, wake: boolean, name: string, args: unknown[]): Promise<unknown>;
   /**
    * These four are for what a plugin does and not the person: the runner holds the plugin to its limits, and the session
-   * shows which plugin it was. They wait for a connection to the machine and wake it, as `startSession` does.
+   * shows which plugin it was. They wait for a connection to the machine, and wake it unless their comment says otherwise.
    * This one starts a session, sends its first message, and returns its ID.
    */
   pluginStartsSession(plugin: string, session: NewSession): Promise<string>;
-  /** Without `wake`, it fails if the machine sleeps. */
+  /** Without `wake`, it fails if the machine sleeps or falls asleep before the answer. */
   pluginReadsSession(
     plugin: string,
     session: string,
     options: { before?: string; wake?: boolean },
   ): Promise<Conversation>;
   pluginSendsMessage(plugin: string, session: string, text: string, afterRun: boolean): Promise<void>;
-  /** Ends the run of its agent, its chat host, or the session. Returns warnings, which only `archive` can have. */
-  pluginEndsSession(plugin: string, op: "stop_run" | "close" | "archive", session: string): Promise<string[]>;
+  /** Stops the run of the session's agent, or archives the session. Returns warnings, which only `archive` can have. */
+  pluginEndsSession(plugin: string, op: "stop_run" | "archive", session: string): Promise<string[]>;
 };

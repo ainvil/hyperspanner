@@ -87,7 +87,7 @@ export type Hyperspanner = {
    */
   onUpdate(listener: (value: unknown, machine: string | null) => void, missed?: () => void): () => void;
   /**
-   * These six are for what the plugin does by itself, and the hook `useSessions` lists the sessions. The app shows which plugin
+   * These five are for what the plugin does by itself, and the hook `useSessions` lists the sessions. The app shows which plugin
    * started a session or sent a message, and its agent sees that a plugin wrote to it. For what the person does with the plugin, such as
    * a message that they have written in it, take the functions of the module instead.
    * This one starts a session with a first message, and returns its ID. The app does not show it on screen.
@@ -107,8 +107,6 @@ export type Hyperspanner = {
   sendMessage(session: string, text: string, options?: { afterRun?: boolean }): Promise<void>;
   /** Stops what the agent does now. */
   stopRun(session: string): Promise<void>;
-  /** Ends the session's chat host. The person can open the session again. */
-  closeSession(session: string): Promise<void>;
   /** Returns what the person should know about the session's worktrees, if anything. It fails if work would be lost. */
   archiveSession(session: string): Promise<string[]>;
 };

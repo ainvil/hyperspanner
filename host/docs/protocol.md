@@ -485,6 +485,8 @@ type Queue = {
   followUpRemovable?: boolean[]; // whether the host can take it back now
   steeringFrom?: (string | null)[];
   followUpFrom?: (string | null)[]; // who sent it; null: the person
+  steeringPlugins?: (string | null)[];
+  followUpPlugins?: (string | null)[]; // the ID of the plugin that sent it, if one did
   steeringImages?: number[];
   followUpImages?: number[]; // how many images it has
 };

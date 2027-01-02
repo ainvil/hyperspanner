@@ -495,12 +495,12 @@ type LostWork = {
 
 ## Sessions and plugins
 
-A plugin can start, read, message, stop, close and archive sessions.
+A plugin can start, read, message, stop and archive sessions.
 It asks the runner in one of three ways, and each request has `"by":{"plugin":"<its ID>"}`:
 
 - **The app part** asks through its app.
 - **The server part** asks through the plugin host. The server says in its record `connect` that a connection is one of the plugin host.
-  The runner then does only the operations `start_session`, `read_session`, `send_message`, `stop_run`, `close` and `archive`, and only with a plugin in `by`.
+  The runner then does only the operations `start_session`, `read_session`, `send_message`, `stop_run` and `archive`, and only with a plugin in `by`.
   Such a connection cannot `attach`, since a message that goes to a chat host on that way could pass for one of the person.
 - **The machine part** asks its own runner, or the one of another machine if the person lets this machine [reach the others](#sessions-on-other-machines).
 
@@ -546,7 +546,8 @@ For the other operations:
 
 - The runner refuses a start while eight sessions that the plugin started are open.
 - It refuses a start or a message after 100 of them within an hour.
-  This stops a plugin that closes what it has started and goes on, and one that writes to an agent that never ends its run.
+  A repeat of a message that the host has does not count again.
+  This stops a plugin that archives what it has started and goes on, and one that writes to an agent that never ends its run.
   The runner forgets the count when it starts again.
 - A session takes no more messages of plugins and other sessions after [100 runs without the person](../../host/docs/protocol.md#messages-of-other-sessions-and-plugins).
 

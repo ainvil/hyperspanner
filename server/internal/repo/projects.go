@@ -4,6 +4,8 @@ import (
 	"slices"
 
 	"github.com/go-git/go-git/v5/plumbing"
+
+	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
 // projectsFolder holds a folder for each project.
@@ -40,7 +42,7 @@ func (r *Repo) Projects(commit Hash) (map[string][]byte, error) {
 	files, visits := map[string][]byte{}, 0
 	for _, f := range folders {
 		path := projectsFolder + "/" + f.name
-		if !folderName.MatchString(f.name) {
+		if !wire.ValidRepoFolder(f.name) {
 			return nil, errorf("the repo has a folder %q. The name of a project's folder %s", path, folderNameRule)
 		}
 		entries, err := r.tree(f.hash)

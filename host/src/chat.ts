@@ -133,7 +133,8 @@ const URGENT = new Set<keyof ChatState>(["phase", "dialog", "dialogsPending", "q
  * something: `…Ids` the host's message id (null = not the host's: it can't be
  * removed, moved or edited), `…Removable` whether the host can take it back
  * now, `…From` who sent it (null = the user;
- * present only when some entry has a sender), `…Images` how many images it has
+ * present only when some entry has a sender), `…Plugins` the ID of the plugin
+ * that sent it (present only when one did), `…Images` how many images it has
  * (present only when some entry has one).
  */
 export type Queue = {
@@ -145,6 +146,8 @@ export type Queue = {
   followUpRemovable?: boolean[];
   steeringFrom?: (string | null)[];
   followUpFrom?: (string | null)[];
+  steeringPlugins?: (string | null)[];
+  followUpPlugins?: (string | null)[];
   steeringImages?: number[];
   followUpImages?: number[];
 };
@@ -978,7 +981,7 @@ export class Chat {
     const ev = this.agentQueue;
     // A queued text in a sender's envelope shows without it, its sender in `…From`.
     const shown = (x: string, m?: Origin & { text: string }) =>
-      m && hasEnvelope(m) ? { text: m.text, from: m.from } : parseHcEnvelope(x);
+      m && hasEnvelope(m) ? { text: m.text, from: m.from, fromPlugin: m.fromPlugin } : parseHcEnvelope(x);
     const steeringEnv = ev.steering.map((x, i) => shown(x, this.unconfirmed.get(ev.steeringIds[i] ?? "")));
     const followUpEnv = [
       ...ev.followUp.map((x, i) => shown(x, this.unconfirmed.get(ev.followUpIds[i] ?? ""))),
@@ -1005,6 +1008,9 @@ export class Chat {
     const steeringFrom = steeringIds.map((id, i) => fromOf(id) ?? steeringEnv[i]!.from ?? null);
     const followUpFrom = followUpIds.map((id, i) => fromOf(id) ?? followUpEnv[i]!.from ?? null);
     if ([...steeringFrom, ...followUpFrom].some(Boolean)) Object.assign(q, { steeringFrom, followUpFrom });
+    const steeringPlugins = steeringEnv.map((e) => e.fromPlugin ?? null);
+    const followUpPlugins = followUpEnv.map((e) => e.fromPlugin ?? null);
+    if ([...steeringPlugins, ...followUpPlugins].some(Boolean)) Object.assign(q, { steeringPlugins, followUpPlugins });
     const imagesOf = (id: string | null): number =>
       ((id && (this.unconfirmed.get(id) ?? this.held.find((h) => h.id === id))?.images) || []).length;
     const steeringImages = steeringIds.map(imagesOf);

@@ -106,12 +106,7 @@ func (r *Runner) reachMachine(id string, wake bool) (*toolConn, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := newToolConn(conn)
-	if err := c.greet(); err != nil {
-		c.close()
-		return nil, err
-	}
-	return c, nil
+	return greeted(context.Background(), conn)
 }
 
 // listMachines returns what the server says about the person's machines, or an empty object if the runner has not joined one.

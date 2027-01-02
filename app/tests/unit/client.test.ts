@@ -404,6 +404,17 @@ test("after the person has shut the machine down, nothing from before starts it 
   }
 });
 
+test("a plugin cannot read a session of a machine that turns out to sleep, and does not wait for somebody to wake it", async () => {
+  const machine = new Machine();
+  machine.asleep = true;
+  const { client, settleAwake } = setUp(machine);
+  const early = expect(client.pluginReadsSession("triage", "m1/one", {})).rejects.toThrow("The machine is asleep.");
+  await settleAwake();
+  await early;
+  await expect(client.pluginReadsSession("triage", "m1/one", {})).rejects.toThrow("The machine is asleep.");
+  expect(machine.woken).toBe(0);
+});
+
 test("the app asks again for the server's list, and shows nothing of a sleeping machine as running", async () => {
   const machine = new Machine();
   machine.asleep = true;

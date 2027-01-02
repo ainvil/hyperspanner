@@ -65,6 +65,10 @@ test("a plugin lists the sessions, and the app names the plugin that started one
   await m.linkPlugin("triage", TRIAGE);
   const listed = page.getByRole("list", { name: "All sessions" }).getByRole("listitem");
   await expect(listed).toHaveText([/^delete the old logs, working, asks, by nobody else/]);
+  await listed.getByRole("button", { name: "Ask" }).click();
+  await expect(page.getByRole("list", { name: "Queued messages" })).toContainText(
+    "From the plugin “Morning triage”: Any news?",
+  );
 
   await page.getByRole("button", { name: "Triage now" }).click();
   await expect(listed).toHaveText([/^delete the old logs/, /^Overnight failures, idle, quiet, by triage/]);

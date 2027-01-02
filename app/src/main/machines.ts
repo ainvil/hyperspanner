@@ -195,7 +195,7 @@ export class Machines {
     await this.need(session).pluginSendsMessage(plugin, session, text, afterRun);
   }
 
-  async pluginEndsSession(plugin: string, op: "stop_run" | "close" | "archive", session: string): Promise<string[]> {
+  async pluginEndsSession(plugin: string, op: "stop_run" | "archive", session: string): Promise<string[]> {
     return this.need(session).pluginEndsSession(plugin, op, session);
   }
 

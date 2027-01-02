@@ -6,11 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -21,7 +19,7 @@ import (
 // The server lists the sessions and the machines. For all else, there is a connection to the runner of the session's machine.
 
 // aboutSessions are the operations of a program that sessionsFrom does (program/records.ts).
-var aboutSessions = []string{"machines", "sessions", "start_session", "read_session", "send_message", "stop_run", "close_session", "archive_session"}
+var aboutSessions = []string{"machines", "sessions", "start_session", "read_session", "send_message", "stop_run", "archive_session"}
 
 func isAboutSessions(op string) bool { return slices.Contains(aboutSessions, op) }
 
@@ -104,8 +102,6 @@ func (f sessionsFrom) ask(ctx context.Context, plugin string, q programRecord) (
 		}
 	case "read_session":
 		req["before"], wake = in.Before, in.Wake
-	case "close_session":
-		req["op"] = "close"
 	case "archive_session":
 		req["op"] = "archive"
 	}
@@ -185,7 +181,7 @@ func (f sessionsFrom) sessions(ctx context.Context, machine string) (json.RawMes
 }
 
 // askRunner asks the runner of a machine, on a connection of its own.
-// A machine that goes to sleep ends its connections. The IDs in the request make a repeat safe.
+// A machine that goes to sleep ends its connections. The IDs in the request let a repeat neither start a second session nor send a message twice.
 func (f sessionsFrom) askRunner(ctx context.Context, machine string, wake bool, req map[string]any) (data json.RawMessage, err error) {
 	for try := 1; ; try++ {
 		var c *toolConn
@@ -204,35 +200,23 @@ func (f sessionsFrom) askRunner(ctx context.Context, machine string, wake bool, 
 
 // reach connects to the runner of a machine.
 func (f sessionsFrom) reach(ctx context.Context, machine string, wake bool) (*toolConn, error) {
-	var conn io.ReadWriteCloser
-	var err error
-	switch {
-	case machine == "":
+	if machine == "" {
 		return nil, errors.New("the ID of the machine is missing")
-	case f.runner != nil && machine == f.self:
-		conn, err = net.Dial("unix", socketPath(f.runner.StateDir))
-	default:
-		conn, err = dialOther(ctx, f.server, f.below, machine, wake)
 	}
+	if f.runner != nil && machine == f.self {
+		return f.runner.reachSelf(ctx)
+	}
+	conn, err := dialOther(ctx, f.server, f.below, machine, wake)
 	if err != nil {
 		return nil, err
 	}
-	c := newToolConn(conn)
-	c.stop = context.AfterFunc(ctx, func() { conn.Close() })
-	if err := c.greet(); err != nil {
-		c.close()
-		return nil, err
-	}
-	return c, nil
+	return greeted(ctx, conn)
 }
 
 // What a runner does.
 
-// validPlugin are the IDs of plugins (ValidPluginID in server/internal/repo/plugins.go).
-var validPlugin = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
-
 // forPlugins is all that the plugin host can ask for. It cannot attach to a session: there, a message could pass for one of the person.
-var forPlugins = []string{"start_session", "read_session", "send_message", "stop_run", "close", "archive"}
+var forPlugins = []string{"start_session", "read_session", "send_message", "stop_run", "archive"}
 
 var (
 	errNoPlugin    = errors.New("`by` does not have the ID of a plugin")
@@ -241,7 +225,7 @@ var (
 
 const (
 	// maxPluginActs is how often a plugin can start a session or send a message on this machine within pluginActsTime.
-	// The limit of open sessions does not stop one that closes what it has started, nor the host's limit of runs one that writes to an agent that works.
+	// The limit of open sessions does not stop one that archives what it has started, nor the host's limit of runs one that writes to an agent that works.
 	maxPluginActs  = 100
 	pluginActsTime = time.Hour
 )
@@ -272,9 +256,24 @@ func (r *Runner) countPlugin(by *ref) error {
 	return nil
 }
 
+// countMessage is countPlugin for a message. A repeat does not count again, and the sender learns that the message has arrived.
+func (r *Runner) countMessage(q request) error {
+	if q.By == nil || q.By.Plugin == "" {
+		return nil
+	}
+	if m, _, err := r.whatBecame(q.Session, q.Message); err == nil && m.known {
+		return nil
+	}
+	return r.countPlugin(q.By)
+}
+
 // reachSelf connects to this runner, as a program on this machine does.
-func (r *Runner) reachSelf() (*toolConn, error) {
-	return sessionsFrom{runner: r, self: "."}.reach(context.Background(), ".", false)
+func (r *Runner) reachSelf(ctx context.Context) (*toolConn, error) {
+	conn, err := net.Dial("unix", socketPath(r.StateDir))
+	if err != nil {
+		return nil, err
+	}
+	return greeted(ctx, conn)
 }
 
 // startSession starts a session for a plugin and sends its first message, which has the ID of the session.
@@ -304,16 +303,16 @@ func (r *Runner) startSession(q request) error {
 	if err := r.countPlugin(q.By); err != nil {
 		return err
 	}
-	c, err := r.reachSelf()
+	c, err := r.reachSelf(context.Background())
 	if err != nil {
 		return err
 	}
 	defer c.close()
-	err = c.startSilent(q.Session, *q.By, startArgs{Folder: q.Folder, Title: q.Title, Model: q.Model})
-	if err == nil {
-		_, err = r.sendMessage(request{Session: q.Session, By: q.By, Message: q.Session, Text: q.Text})
-	}
-	if err == nil || arrived() {
+	if err = c.startSilent(q.Session, *q.By, startArgs{Folder: q.Folder, Title: q.Title, Model: q.Model}); err != nil {
+		if arrived() { // with another try of the same request
+			return nil
+		}
+	} else if _, err = r.sendMessage(request{Session: q.Session, By: q.By, Message: q.Session, Text: q.Text}); err == nil {
 		return nil
 	}
 	return errors.Join(err, r.remove(q.Session, nil))
@@ -324,15 +323,15 @@ const maxConversation = 512 << 10
 
 // conversation is a part of the timeline of a session, without what the agent thinks and without the output of tools.
 type conversation struct {
-	Title    *string      `json:"title"`
-	Phase    *string      `json:"phase"`
-	Question *string      `json:"question"` // that the session asks the person now
-	Items    []spokenItem `json:"items"`
-	HasOlder bool         `json:"hasOlder"`
+	Title    *string            `json:"title"`
+	Phase    *string            `json:"phase"`
+	Question *string            `json:"question"` // that the session asks the person now
+	Items    []conversationItem `json:"items"`
+	HasOlder bool               `json:"hasOlder"`
 }
 
-// spokenItem has the names of an item of the timeline (host/docs/protocol.md, "Item").
-type spokenItem struct {
+// conversationItem has the names of an item of the timeline (host/docs/protocol.md, "Item").
+type conversationItem struct {
 	ID            string    `json:"id"`
 	Kind          string    `json:"kind"`
 	Created       time.Time `json:"created"`
@@ -345,8 +344,8 @@ type spokenItem struct {
 	FromSessionID string    `json:"fromSessionId,omitempty"` // for a program, in place of FromSession
 }
 
-func (i item) spoken() (s spokenItem, ok bool) {
-	s = spokenItem{ID: i.ID, Kind: i.Kind, Created: time.UnixMilli(i.Time).UTC(), Text: i.Text, Error: i.Error}
+func (i item) forConversation() (s conversationItem, ok bool) {
+	s = conversationItem{ID: i.ID, Kind: i.Kind, Created: time.UnixMilli(i.Time).UTC(), Text: i.Text, Error: i.Error}
 	switch i.Kind {
 	case "user":
 		s.Text, s.From, s.FromPlugin, s.FromSession = i.written(), i.From, i.FromPlugin, i.FromSession
@@ -373,7 +372,7 @@ func (r *Runner) readSession(q request) (any, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	c, err := r.reachSelf()
+	c, err := r.reachSelf(context.Background())
 	if err != nil {
 		return nil, err
 	}
@@ -383,7 +382,7 @@ func (r *Runner) readSession(q request) (any, error) {
 		return nil, err
 	}
 	h, _ := r.readHost(q.Session)
-	answer := conversation{Title: h.Title, Phase: now.State.Phase, Items: []spokenItem{}, HasOlder: now.HasOlder}
+	answer := conversation{Title: h.Title, Phase: now.State.Phase, Items: []conversationItem{}, HasOlder: now.HasOlder}
 	if d := now.State.Dialog; d != nil {
 		answer.Question = &d.Title
 	}
@@ -404,7 +403,7 @@ func (r *Runner) readSession(q request) (any, error) {
 	}
 	size := 0
 	for _, i := range slices.Backward(items) {
-		s, ok := i.spoken()
+		s, ok := i.forConversation()
 		if !ok {
 			continue
 		}

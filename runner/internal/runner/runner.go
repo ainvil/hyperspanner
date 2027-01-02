@@ -440,7 +440,7 @@ func (r *Runner) add(s session) error {
 		}
 		r.mu.Unlock()
 		if open >= maxStartedSessions && s.StartedBy.Plugin != "" {
-			return fmt.Errorf("%d sessions that this plugin started are open on this machine, which is the limit. Close or archive one of them first", open)
+			return fmt.Errorf("%d sessions that this plugin started are open on this machine, which is the limit. Archive one of them first", open)
 		}
 		if open >= maxStartedSessions {
 			return fmt.Errorf("%d sessions that other sessions started are open on this machine, which is the limit. Close one of them first", open)

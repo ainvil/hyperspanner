@@ -943,7 +943,7 @@ The update names the machine, since the same part can run on several machines.
 
 ### Sessions for the programs of plugins
 
-The server part and the machine part of a plugin can list, start, read, message, stop, close and archive sessions.
+The server part and the machine part of a plugin can list, start, read, message, stop and archive sessions.
 
 **The lists** come from the server alone, so they wake no machine and work while a machine is not connected.
 The plugin host reads `GET /api/plugin-host/sessions`, and a runner `GET /api/runner/sessions`:

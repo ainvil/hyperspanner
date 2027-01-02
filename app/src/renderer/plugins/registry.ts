@@ -107,7 +107,7 @@ export function loadPlugin(plugin: Loadable, entry: Entry, origin = OWN): () => 
   const addTimelineItem = adder("timelineItems");
   const addComposerButton = adder("composerButtons");
   const addUpdateListener = adder("updateListeners");
-  const end = (op: "stop_run" | "close" | "archive", session: string) =>
+  const end = (op: "stop_run" | "archive", session: string) =>
     fromHere(() => {
       needText(session, "the ID of the session");
       return window.hyperspanner.pluginEndsSession(origin.id, op, session);
@@ -178,7 +178,6 @@ export function loadPlugin(plugin: Loadable, entry: Entry, origin = OWN): () => 
         return window.hyperspanner.pluginSendsMessage(origin.id, session, text, afterRun);
       }),
     stopRun: async (session) => void (await end("stop_run", session)),
-    closeSession: async (session) => void (await end("close", session)),
     archiveSession: (session) => end("archive", session),
   };
   const remove = () => {
