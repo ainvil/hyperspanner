@@ -271,6 +271,7 @@ test("before a project leaves its machine, a dialog of the system names what wou
 
   // The script teardown fails, so the project stays until the person takes it off without that.
   await button(page, "Take it off the machine…").click();
+  await expect(panel(page)).toContainText("since something would be lost"); // so the app has asked already
   m.answer("Take it off and lose it");
   await button(page, "Show what, and take it off…").click();
   await expect(panel(page)).toContainText("It could not leave the machine");
