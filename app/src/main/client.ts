@@ -20,12 +20,19 @@ import { hostId, type SessionPictureRef } from "../shared/pictures.ts";
 import type { Link, LinkEvents } from "./link.ts";
 import type { Outbox, PictureData } from "./outbox.ts";
 import { appInstallCommand, runnerInstallCommand } from "./settings.ts";
+import { Refused as ServerRefused } from "./socket.ts";
 
 /** `ProtocolVersion` in runner/internal/runner/client.go. */
 export const RUNNER_VERSION = 2;
 
 /** The wait before the app attaches again to a host that let it go. */
 const ATTACH_AGAIN_MS = 1000;
+
+/** The wait after the server did not give its list. */
+const READ_AGAIN_MS = 5000;
+
+/** The app tells the runner at most this often that the person uses a session, which counts for 90 seconds. */
+const USE_MS = 60_000;
 
 /** The host drops a larger record, and room for the rest of the request is needed too. */
 const MAX_TEXT_BYTES = MAX_RECORD_BYTES - 1024;
@@ -61,7 +68,24 @@ type RunnerRecord =
   | { t: "sessions"; sessions: RunnerSession[] }
   | ({ t: "res"; id: string } & Answer)
   | { t: "detached"; session: string };
-type Request = { rec: Record<string, unknown>; repeat: boolean; answer: (a: Answer) => void };
+type Kind = {
+  /** A request that gets no answer goes out again on the next connection. */
+  repeat: boolean;
+  /** The person waits for it, so a machine that sleeps starts for it. */
+  wakes: boolean;
+};
+const WAKE: Kind = { repeat: true, wakes: true };
+const KEEP: Kind = { repeat: true, wakes: false };
+const ONCE: Kind = { repeat: false, wakes: false };
+type Request = Kind & {
+  rec: Record<string, unknown>;
+  /** The person has given it up, for this reason. It still gets an answer if the connection lasts until then. */
+  givenUp?: string;
+  answer: (a: Answer) => void;
+};
+/** The server's list of a machine's sessions (server/docs/protocol.md). */
+export type ServerList = { sessions: RunnerSession[]; archived: ArchivedOnRunner[] };
+type ArchivedOnRunner = Omit<ArchivedSession, "machine">;
 type HostRequest = { session: string; rec: { op: string }; resolve(data: unknown): void; reject(e: Error): void };
 
 /**
@@ -76,6 +100,10 @@ export type Shared = {
   outbox: Outbox;
   /** The session on screen, of whichever machine. */
   selected: string | null;
+  /** The session that the person has just opened. If its machine sleeps, this wakes it, once. */
+  opened: string | null;
+  /** Reads the server's list of a machine's sessions. */
+  readList(machine: string): Promise<ServerList>;
   /** The address that gives out the installers. */
   server: string;
   emit(event: AppEvent): void;
@@ -99,6 +127,23 @@ export class Client {
   connection: MachineConnection = { state: "connecting", error: null };
   /** Null until the runner has sent its list. */
   sessions: Session[] | null = null;
+  /** The list has come from the runner, and not only from the server. */
+  private fromRunnerOnce = false;
+  /** The archived sessions in the server's list, or null if the app has not read one. */
+  private archivedOnServer: ArchivedOnRunner[] | null = null;
+  /** The app reads the server's list, and has to do so again if it is `"again"`. */
+  private reading: boolean | "again" = false;
+  private readAgain: NodeJS.Timeout | undefined;
+  /** The machine was asleep or started since the last connection. Its hosts have then ended. */
+  private slept = false;
+  /** The person wants the machine awake, without a session. */
+  private wakeWanted = false;
+  /** The sessions whose host the app has asked for. */
+  private opening = new Map<string, Promise<unknown>>();
+  /** Those that could not be opened. Their messages wait for the person, and do not wake the machine each time. */
+  private stuck = new Set<string>();
+  /** When the app has last said that the person uses a session. */
+  private used = new Map<string, number>();
   private attachments = new Map<string, Attachment>();
   private attachAgain = new Map<string, NodeJS.Timeout>();
   private nextId = 0;
@@ -112,13 +157,15 @@ export class Client {
   private delivering = new Set<string>();
   /** Ends when the last piece of a picture has its answer. */
   private lastPiece: Promise<unknown> = Promise.resolve();
+  private stopped = false;
 
   constructor(machine: string, connect: (events: LinkEvents) => Link, shared: Shared) {
     this.machine = machine;
     this.shared = shared;
     this.link = connect({
       record: (rec) => this.receive(rec),
-      down: (connection) => this.down(connection),
+      down: (connection, notStarted) => this.down(connection, notStarted),
+      wakes: () => this.wakeWanted || [...this.requests.values()].some((r) => r.wakes),
     });
   }
 
@@ -128,9 +175,11 @@ export class Client {
 
   /** The machine is gone, and nothing gets an answer from it any more. */
   stop(): void {
+    this.stopped = true;
     this.link.stop();
     this.connection = { state: "connecting", error: null };
     this.attachments.clear();
+    clearTimeout(this.readAgain);
     for (const timer of this.attachAgain.values()) clearTimeout(timer);
     for (const { answer } of this.requests.values()) answer({ ok: false, error: "The machine was removed." });
     this.requests.clear();
@@ -176,12 +225,13 @@ export class Client {
   async startSession(folder: string, file?: string): Promise<string> {
     // With an ID of the app's own, a start that goes out twice makes one session.
     const session = appSessionId(this.machine, randomUUID());
-    await this.ask({ op: "start", session, folder, file }, true);
+    await this.ask({ op: "start", session, folder, file }, WAKE);
     return session;
   }
 
   async sessionOp(op: SessionOp, session: string): Promise<string[]> {
-    const data = (await this.ask({ op, session }, true)) as { warnings?: string[] } | undefined;
+    const asked = op === "open" ? this.open(session) : this.ask({ op, session }, WAKE);
+    const data = (await asked) as { warnings?: string[] } | undefined;
     if (op === "remove") this.shared.outbox.remove((m) => m.session === session);
     return data?.warnings ?? [];
   }
@@ -194,7 +244,7 @@ export class Client {
   async archive(session: string, lose: boolean): Promise<Archiving> {
     const now = lose && this.connection.state === "connected";
     try {
-      return (await this.ask({ op: "archive", session, ...(now && { lose: true }) }, true)) as Archiving;
+      return (await this.ask({ op: "archive", session, ...(now && { lose: true }) }, WAKE)) as Archiving;
     } catch (e) {
       const data = e instanceof Refused ? (e.data as Archiving | undefined) : undefined;
       if (!data?.lost) throw e;
@@ -204,12 +254,15 @@ export class Client {
 
   /** Deletes an archived session for good. The runner refuses if the session was restored since `archived`. */
   async deleteArchived({ id, archived }: ArchivedSession): Promise<void> {
-    await this.ask({ op: "remove", session: id, archived }, true);
+    await this.ask({ op: "remove", session: id, archived }, WAKE);
     this.shared.outbox.remove((m) => m.session === id);
   }
 
   async archivedSessions(): Promise<ArchivedSession[]> {
-    const { sessions } = (await this.ask({ op: "archived_sessions" }, true)) as { sessions: ArchivedSession[] };
+    const sessions =
+      this.connection.state !== "connected" && this.archivedOnServer
+        ? this.archivedOnServer
+        : ((await this.ask({ op: "archived_sessions" }, KEEP)) as { sessions: ArchivedOnRunner[] }).sessions;
     return sessions.map(({ id, folder, title, archived, worktrees }) => ({
       ...{ id: appSessionId(this.machine, id), machine: this.machine },
       ...{ folder, title, archived, worktrees },
@@ -217,15 +270,16 @@ export class Client {
   }
 
   async setGuard(session: string, on: boolean): Promise<void> {
-    await this.ask({ op: "set_guard", session, on }, true);
+    await this.ask({ op: "set_guard", session, on }, WAKE);
   }
 
   savedSessions(query: string, refresh: boolean): Promise<SavedList> {
-    return this.ask({ op: "saved_sessions", query, refresh }, true) as Promise<SavedList>;
+    return this.ask({ op: "saved_sessions", query, refresh }, KEEP) as Promise<SavedList>;
   }
 
   async closeSavedSessions(): Promise<void> {
-    await this.ask({ op: "close_saved_sessions" }, true);
+    // Without a connection, the runner has none open.
+    if (this.connection.state === "connected") await this.ask({ op: "close_saved_sessions" }, KEEP);
   }
 
   hostOp(session: string, op: string, args: Record<string, unknown> = {}): Promise<unknown> {
@@ -233,12 +287,15 @@ export class Client {
     const attachment = this.attachments.get(session);
     // The app attaches to the selected session again, also if it is still letting go of it.
     const waits = session === this.shared.selected && attachment !== undefined && attachment !== "refused";
-    if (attachment !== "live" && !waits) throw new ConnectionLost("This session is not connected");
+    const wakes = op === "dialog_answer" && (this.slept || this.opening.has(session));
+    if (attachment !== "live" && !waits && !wakes) throw new ConnectionLost("This session is not connected");
     const id = `h${++this.nextId}`;
     const rec = { ...args, t: "req", id, op };
+    if (wakes) this.stuck.delete(session);
     return new Promise((resolve, reject) => {
       this.hostRequests.set(id, { session, rec, resolve, reject });
       if (attachment === "live") this.toHost(session, rec);
+      else if (wakes) this.reopen();
     });
   }
 
@@ -246,6 +303,8 @@ export class Client {
     if (Buffer.byteLength(JSON.stringify(message.text)) > MAX_TEXT_BYTES)
       throw new Error("This message is too large to send.");
     this.shared.outbox.add(session, message);
+    this.stuck.delete(session);
+    if (this.slept) this.reopen();
     void this.deliver(session);
   }
 
@@ -274,17 +333,20 @@ export class Client {
           });
           return;
         }
+        this.wakeWanted = false;
         this.setConnection({ state: "connected" });
         for (const { rec: request } of this.requests.values()) this.link.send({ rec: request });
         return;
       case "sessions":
-        this.sessions = rec.sessions.map((s) => ({
-          ...s,
-          id: appSessionId(this.machine, s.id),
-          machine: this.machine,
-          startedBy: s.startedBy && this.idOf(s.startedBy),
-        }));
-        this.shared.sessionsChanged();
+        this.fromRunnerOnce = true;
+        this.takeSessions(rec.sessions);
+        if (this.slept) {
+          this.slept = false;
+          this.reopen();
+        }
+        if (this.owns(this.shared.opened ?? "")) this.shared.opened = null;
+        for (const { session } of this.hostRequests.values())
+          if (!this.running(session) && !this.opening.has(session)) this.failHostRequests(session);
         // Another host may speak the app's version.
         for (const [session, attachment] of this.attachments)
           if (attachment === "refused" && !this.running(session)) this.attachments.delete(session);
@@ -300,29 +362,173 @@ export class Client {
         // While the app attaches, this is about the connection before.
         const session = appSessionId(this.machine, rec.session);
         const attachment = this.attachments.get(session);
-        if (attachment === "greeting" || attachment === "live") this.lost(session);
+        // The runner also says so if the machine is about to sleep. An answer of the person then goes out again.
+        if (attachment === "greeting" || attachment === "live") this.lost(session, this.running(session));
       }
     }
   }
 
-  private down(connection: MachineConnection): void {
+  private down(connection: MachineConnection, notStarted = false): void {
+    const before = this.connection.state;
+    const sleeps = connection.state === "asleep" || connection.state === "waking";
     this.setConnection(connection);
     this.attachments.clear();
+    if (sleeps) {
+      this.slept = true;
+      this.endAll();
+    }
+    if (notStarted && this.slept && connection.state === "connecting")
+      this.stopWaking(connection.error ?? "The machine did not start.");
     for (const [id, request] of this.requests)
-      if (!request.repeat) this.requests.delete(id);
+      if (request.givenUp !== undefined) {
+        this.requests.delete(id);
+        request.answer({ ok: false, error: request.givenUp });
+      } else if (!request.repeat) this.requests.delete(id);
       else delete request.rec.lose; // see `archive`
-    this.failHostRequests();
+    // The runner ends the connection if the machine goes to sleep, which the next try shows.
+    this.failHostRequests(undefined, before === "connected" || sleeps);
+    if (sleeps) {
+      for (const session of this.stuck) this.failHostRequests(session);
+      this.reopen();
+    }
+    if (connection.state === "asleep" && before !== "asleep") void this.readList();
   }
 
-  /** `repeat`: a request that gets no answer goes out again on the next connection. */
-  private ask(request: { op: string; session?: string } & Record<string, unknown>, repeat: boolean): Promise<unknown> {
+  // ---------------------------------------------------------------- a machine that sleeps
+
+  /** Has the machine start, as the person wants. */
+  wake(): void {
+    if (this.connection.state === "connected") return;
+    this.wakeWanted = true;
+    this.link.hurry();
+  }
+
+  /** Gives up what would wake the machine, since it did not start, or since the person stops it. */
+  stopWaking(why: string): void {
+    this.wakeWanted = false;
+    for (const { id } of this.sessions ?? []) if (this.waitsFor(id)) this.stuck.add(id);
+    for (const [id, request] of this.requests) {
+      if (!request.wakes) continue;
+      request.wakes = false;
+      request.givenUp = why;
+      if (this.connection.state === "connected") continue;
+      this.requests.delete(id);
+      request.answer({ ok: false, error: why });
+    }
+  }
+
+  /** Whether a message or an answer of the person waits for the session's host. */
+  private waitsFor(session: string): boolean {
+    return this.shared.outbox.waiting(session).length > 0 || this.requestsTo(session).length > 0;
+  }
+
+  /** Nothing runs on a machine that sleeps, whatever its last list says. */
+  private endAll(): void {
+    if (!this.sessions?.some((s) => s.running)) return;
+    this.sessions = this.sessions.map((s) => ({ ...s, running: false }));
+    this.shared.sessionsChanged();
+  }
+
+  /** The person opens the session, as `Shared.opened` says. Its host may also have ended while the machine slept before. */
+  personOpens(session: string): void {
+    this.stuck.delete(session);
+    if (this.slept) this.reopen();
+    else if (this.connection.state === "connected") {
+      this.reopen(session);
+      if (!this.running(session) || this.attachments.get(session) === "live") this.shared.opened = null;
+    }
+  }
+
+  /** Starts the hosts that have ended and for which something waits, or that of one session. This wakes the machine. */
+  private reopen(only?: string): void {
+    const connected = this.connection.state === "connected";
+    for (const { id, open, running, title } of this.sessions ?? []) {
+      const waits = id === this.shared.opened || this.waitsFor(id);
+      if (only !== undefined && id !== only) continue;
+      if (!open || !waits || (connected && running) || this.opening.has(id) || this.stuck.has(id)) continue;
+      this.open(id).catch((e: Error) => {
+        this.stuck.add(id);
+        const text = `The session “${title ?? "New session"}” did not open: ${e.message}`;
+        const rec = { t: "toast" as const, level: "error" as const, text };
+        this.shared.emit({ type: "host", session: id, rec });
+      });
+    }
+  }
+
+  /** Starts the session's host. */
+  private open(session: string): Promise<unknown> {
+    const asked = this.opening.get(session);
+    if (asked) return asked;
+    this.stuck.delete(session);
+    const answer = this.ask({ op: "open", session }, WAKE).finally(() => {
+      this.opening.delete(session);
+      if (!this.running(session)) this.failHostRequests(session);
+      this.takeOpening();
+    });
+    this.opening.set(session, answer);
+    this.takeOpening();
+    return answer;
+  }
+
+  private takeSessions(sessions: RunnerSession[]): void {
+    this.sessions = sessions.map((s) => ({
+      ...s,
+      id: appSessionId(this.machine, s.id),
+      machine: this.machine,
+      startedBy: s.startedBy && this.idOf(s.startedBy),
+    }));
+    this.takeOpening();
+  }
+
+  private takeOpening(): void {
+    this.sessions = this.sessions?.map((s) => ({ ...s, opening: this.opening.has(s.id) })) ?? null;
+    this.shared.sessionsChanged();
+  }
+
+  /** Reads the server's list. While the machine is only cut off, the runner's last one can be newer, and stays. */
+  async readList(): Promise<void> {
+    if (this.connection.state === "connected") return;
+    if (this.reading) {
+      this.reading = "again";
+      return;
+    }
+    do {
+      this.reading = true;
+      const list = await this.shared.readList(this.machine).catch((e: unknown) => {
+        // Without a list on the server, its first one is a change that the app hears of. Any other error can pass.
+        const none = e instanceof ServerRefused && e.code === "no_sessions";
+        clearTimeout(this.readAgain);
+        if (!none && !this.stopped) this.readAgain = setTimeout(() => void this.readList(), READ_AGAIN_MS);
+      });
+      if (!list || this.stopped || (this.connection.state as string) === "connected") continue;
+      this.archivedOnServer = list.archived;
+      if (this.slept || !this.fromRunnerOnce) this.takeSessions(list.sessions);
+      if (this.slept) {
+        this.endAll();
+        this.reopen();
+      }
+    } while ((this.reading as string | boolean) === "again");
+    this.reading = false;
+  }
+
+  /** The person uses the session, so the machine stays awake. */
+  use(session: string): void {
+    const now = Date.now();
+    if (this.connection.state !== "connected" || !this.running(session)) return;
+    if (now - (this.used.get(session) ?? Number.NEGATIVE_INFINITY) < USE_MS) return;
+    this.used.set(session, now);
+    this.ask({ op: "use", session }, ONCE).catch(() => {}); // an older runner does not know it
+  }
+
+  private ask(request: { op: string; session?: string } & Record<string, unknown>, kind: Kind): Promise<unknown> {
     const id = `r${++this.nextId}`;
     const { session } = request;
     const rec = { t: "req", id, ...request, ...(session && { session: this.runnerSessionId(session) }) };
     return new Promise((resolve, reject) => {
       const answer = (a: Answer) => (a.ok ? resolve(a.data) : reject(new Refused(a)));
-      this.requests.set(id, { rec, repeat, answer });
+      this.requests.set(id, { ...kind, rec, answer });
       if (this.connection.state === "connected") this.link.send({ rec });
+      else if (kind.wakes && this.connection.state === "asleep") this.link.hurry();
     });
   }
 
@@ -333,8 +539,7 @@ export class Client {
     if (this.connection.state !== "connected") return;
     for (const { id } of this.sessions ?? []) {
       const attachment = this.attachments.get(id);
-      const needed =
-        id === this.shared.selected || this.shared.outbox.waiting(id).length > 0 || this.requestsTo(id).length > 0;
+      const needed = id === this.shared.selected || this.waitsFor(id);
       if (needed && !attachment && this.running(id) && !this.attachAgain.has(id)) this.attach(id);
       if (!needed && attachment === "live") this.detach(id);
     }
@@ -346,7 +551,7 @@ export class Client {
 
   private attach(session: string): void {
     this.attachments.set(session, "attaching");
-    this.ask({ op: "attach", session }, false).then(
+    this.ask({ op: "attach", session }, ONCE).then(
       () => {
         this.attachments.set(session, "greeting");
         this.toHost(session, { t: "hello", v: HOST_VERSION, deltas: true, view: this.view });
@@ -360,19 +565,19 @@ export class Client {
 
   private detach(session: string): void {
     this.attachments.set(session, "detaching");
-    this.failHostRequests(session);
+    this.failHostRequests(session, true);
     const done = () => {
       this.attachments.delete(session);
       this.settle();
       if (!this.attachments.has(session)) this.failHostRequests(session); // its host has ended meanwhile
     };
-    this.ask({ op: "detach", session }, false).then(done, done);
+    this.ask({ op: "detach", session }, ONCE).then(done, done);
   }
 
   /** The host has let the app go, or could not be reached. */
-  private lost(session: string): void {
+  private lost(session: string, keepAnswers = false): void {
     this.attachments.delete(session);
-    this.failHostRequests(session);
+    this.failHostRequests(session, keepAnswers);
     const again = () => {
       this.attachAgain.delete(session);
       this.settle();
@@ -413,6 +618,8 @@ export class Client {
     this.shared.emit({ type: "host", session, rec });
     if (rec.t !== "welcome") return;
     this.attachments.set(session, "live");
+    // It is open now, so this click does not wake the machine again once that goes to sleep later.
+    if (session === this.shared.opened) this.shared.opened = null;
     this.hosts.set(session, hostId(rec.host));
     this.sent.set(session, new Set());
     for (const { rec: request } of this.requestsTo(session)) this.toHost(session, request);
@@ -504,8 +711,10 @@ export class Client {
     return [...this.hostRequests.values()].filter((r) => r.session === session);
   }
 
-  private failHostRequests(session?: string): void {
+  /** `keepAnswers`: the person's answers to questions wait, and go out once the app is attached again. */
+  private failHostRequests(session?: string, keepAnswers = false): void {
     for (const [id, request] of this.hostRequests) {
+      if (keepAnswers && request.rec.op === "dialog_answer") continue;
       if (session !== undefined && request.session !== session) continue;
       this.hostRequests.delete(id);
       request.reject(new ConnectionLost("The connection to the session ended"));

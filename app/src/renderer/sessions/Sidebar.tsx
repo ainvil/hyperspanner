@@ -1,9 +1,9 @@
 import type { Session } from "../../shared/api.ts";
-import { isConnected, select, useApp } from "../store.ts";
+import { isConnected, isReachable, machineOf, select, useApp } from "../store.ts";
 import { Archived } from "./Archived.tsx";
 import { LostMachines } from "./LostMachines.tsx";
 import { NewSession } from "./NewSession.tsx";
-import { folderName, sessionTitle, useMachineLabel, useSessionStatus } from "./names.ts";
+import { asksNow, folderName, sessionTitle, useMachineLabel, useSessionStatus } from "./names.ts";
 import { Resume } from "./Resume.tsx";
 import { SessionLink } from "./SessionLink.tsx";
 
@@ -31,6 +31,7 @@ function SessionRow({ session, selected }: { session: Session; selected: boolean
   const machineLabel = useMachineLabel(session);
   const status = useSessionStatus(session);
   const connected = useApp((s) => isConnected(s, session.machine));
+  const asks = useApp((s) => isReachable(machineOf(s, session.machine))) && asksNow(session);
   return (
     <li>
       <button
@@ -38,7 +39,7 @@ function SessionRow({ session, selected }: { session: Session; selected: boolean
         className="session"
         aria-current={selected || undefined}
         data-phase={connected && session.running ? session.phase : "stopped"}
-        data-asks={(connected && session.running && session.asks) || undefined}
+        data-asks={asks || undefined}
         onClick={() => select(session.id)}
       >
         <span className="session-title">{sessionTitle(session)}</span>

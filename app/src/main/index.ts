@@ -2,6 +2,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import type { Api, AppEvent, Connection } from "../shared/api.ts";
+import type { ServerList } from "./client.ts";
 import { Machines } from "./machines.ts";
 import { management, type Question } from "./management.ts";
 import { setAside } from "./outbox.ts";
@@ -83,7 +84,8 @@ function serve(machines: Machines | null, notConnected: Connection): void {
       machines?.windowReady();
       if (server?.mods) emit({ type: "mods", mods: server.mods });
     },
-    select: (session) => machines?.select(session),
+    select: (session, open) => machines?.select(session, open),
+    use: (session) => machines?.use(session),
     resync: (session) => need().resync(session),
     startSession: (machine, folder, file) => need().startSession(machine, folder, file),
     sessionOp: (op, session) => need().sessionOp(op, session),
@@ -134,11 +136,14 @@ else {
         connection: (connection) => emit({ type: "connection", connection }),
         appUpdate: (update) => emit({ type: "app-update", update }),
         machines: (list) => all.update(list),
+        sessionsChanged: (machine) => all.sessionsChanged(machine),
         mods: (mods) => emit({ type: "mods", mods }),
       });
       // In a folder of its own, so that the pictures of the messages before stay.
       const outbox = join(folder, "server", "outbox.json");
-      const all = new Machines(outbox, (machine, events) => link.linkTo(machine, events), emit, address);
+      const readList = (machine: string) =>
+        link.request("GET", `/api/machines/${encodeURIComponent(machine)}/sessions`) as Promise<ServerList>;
+      const all = new Machines(outbox, (machine, events) => link.linkTo(machine, events), emit, address, readList);
       server = link;
       machines = all;
       link.start();

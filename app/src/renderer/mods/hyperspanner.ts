@@ -11,6 +11,9 @@ export { SessionLink } from "../sessions/SessionLink.tsx";
 export type * from "./api.ts";
 export {
   addMachine,
+  createMachine,
+  deleteMachine,
+  keepMachine,
   letReachOthers,
   listApps,
   listMachines,
@@ -18,6 +21,11 @@ export {
   removeApp,
   removeMachine,
   renameMachine,
+  setMachineSleepAfter,
+  setSleepAfter,
+  sleepAfter,
+  startMachine,
+  stopMachine,
   updateMachine,
 } from "./machines.ts";
 export { linkMod, moveMod, removeMod, unlinkMod, useMods } from "./mods.ts";

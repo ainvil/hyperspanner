@@ -168,6 +168,15 @@ function SavedSessions({ onResumed }: { onResumed: () => void }) {
       <p className="saved-status" role="status">
         {connected ? list && statusOf(list, query) : machine && machineProblem(machine)}
         {connected && !list && !error && "Reading the sessions…"}
+        {machine?.connection.state === "asleep" && (
+          <button
+            type="button"
+            className="button small"
+            onClick={() => void window.hyperspanner.startMachine(machine.id).catch(report)}
+          >
+            Wake it now
+          </button>
+        )}
       </p>
     </Autocomplete.Root>
   );

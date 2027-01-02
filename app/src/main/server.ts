@@ -2,10 +2,21 @@ import { readFileSync, rmSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
 import type { AppUpdate, Connection, Mod } from "../shared/api.ts";
 import { writePrivate } from "./files.ts";
-import { type Link, type LinkEvents, RETRY_MS, recordFramer } from "./link.ts";
+import { type Link, type LinkEvents, RETRY_MS, recordFramer, WAKING_MS } from "./link.ts";
 import { appInstallCommand } from "./settings.ts";
 import { codeIn, SignIn } from "./signin.ts";
-import { ask, bearer, explain, fetchBytes, holdOpen, Refused, UPDATING } from "./socket.ts";
+import {
+  ASLEEP,
+  ask,
+  bearer,
+  explain,
+  fetchBytes,
+  holdOpen,
+  NOT_CONNECTED,
+  Refused,
+  UPDATING,
+  WAKING,
+} from "./socket.ts";
 
 /** `ProtocolVersion` in server/internal/server/control.go. */
 const SERVER_VERSION = 1;
@@ -36,6 +47,8 @@ type Events = {
   appUpdate(update: AppUpdate | null): void;
   /** Gets the list of machines, now and after each change, in the order in which the person added them. */
   machines(machines: NamedMachine[]): void;
+  /** The server has a new list of this machine's sessions. */
+  sessionsChanged(machine: string): void;
   /** The same for the mods. */
   mods(mods: Mod[]): void;
 };
@@ -198,6 +211,7 @@ export class ServerLink {
             this.mods = rec.mods as Mod[];
             this.events.mods(this.mods);
           }
+          if (rec?.t === "sessions_changed") this.events.sessionsChanged(String(rec.machine));
           if (rec?.t === "machines") this.events.machines(rec.machines as NamedMachine[]);
           if (rec?.t !== "welcome") return;
           if (rec.v !== SERVER_VERSION) {
@@ -221,7 +235,9 @@ export class ServerLink {
         },
       }).finally(() => open.abort());
     };
-    void this.keepTrying(signal, control, (e) => this.setConnection({ state: "connecting", error: explain(e) }));
+    void this.keepTrying(signal, control, (e) => {
+      this.setConnection({ state: "connecting", error: explain(e) });
+    });
   }
 
   private setConnection(connection: Connection): void {
@@ -233,15 +249,18 @@ export class ServerLink {
   linkTo(machine: string, events: LinkEvents): Link {
     const ended = new AbortController();
     let toRunner: ((data: string) => void) | null = null;
+    const pause = { end: () => {} };
     const connect = (token: string, signedIn: AbortSignal) => {
       const signal = AbortSignal.any([signedIn, ended.signal]);
       const address = this.address("ws", `/api/machines/${encodeURIComponent(machine)}/connect`);
+      let wake = false;
       const reach = (works: () => void) => {
+        wake = events.wakes();
         const framer = recordFramer((rec) => {
           works();
           if (!signal.aborted) events.record(rec); // one message can hold several, and the first can end the link
         });
-        return holdOpen(address, token, signal, {
+        return holdOpen(wake ? `${address}?wake=true` : address, token, signal, {
           open: (send) => {
             toRunner = send;
           },
@@ -251,10 +270,18 @@ export class ServerLink {
         });
       };
       const failed = (e: Error) => {
-        const updating = e instanceof Refused && e.code === UPDATING;
-        events.down(updating ? { state: "updating" } : { state: "connecting", error: explain(e) });
+        const code = e instanceof Refused ? e.code : "";
+        if (code === WAKING) {
+          events.down({ state: "waking" });
+          return WAKING_MS;
+        }
+        if (code === UPDATING) events.down({ state: "updating" });
+        else if (code === ASLEEP) {
+          events.down({ state: "asleep" });
+          if (events.wakes()) return RETRY_MS[0];
+        } else events.down({ state: "connecting", error: explain(e) }, wake && code === NOT_CONNECTED);
       };
-      void this.keepTrying(signal, reach, failed).then(() => {
+      void this.keepTrying(signal, reach, failed, pause).then(() => {
         if (!ended.signal.aborted) events.down({ state: "connecting", error: null }); // until the next sign-in
       });
     };
@@ -267,29 +294,39 @@ export class ServerLink {
         this.links.delete(connect);
         ended.abort();
       },
+      hurry: () => pause.end(),
       send: (rec) => toRunner?.(`${JSON.stringify(rec)}\n`),
     };
   }
 
-  /** Connects, now and again each time after the connection has ended, until `signal` ends. */
+  /**
+   * Connects, now and again each time after the connection has ended, until `signal` ends. `failed` can return the wait
+   * before the next try, and `pause.end` ends it.
+   */
   private async keepTrying(
     signal: AbortSignal,
     connect: (works: () => void) => Promise<never>,
-    failed: (e: Error) => void,
+    // biome-ignore lint/suspicious/noConfusingVoidType: most failures leave the wait to this function
+    failed: (e: Error) => number | undefined | void,
+    pause = { end: () => {} },
   ): Promise<void> {
     let failures = 0;
     const works = () => {
       failures = 0;
     };
     while (!signal.aborted) {
+      let ms: number | undefined;
       try {
         await connect(works);
       } catch (e) {
         if (signal.aborted) return;
         if (e instanceof Refused && DEAD_TOKEN.includes(e.code)) return this.forgetToken(e.message);
-        failed(e as Error);
+        ms = failed(e as Error) ?? undefined;
       }
-      await wait(RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)], null, { signal }).catch(() => {});
+      const ended = new AbortController();
+      pause.end = () => ended.abort();
+      ms ??= RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)];
+      await wait(ms, null, { signal: AbortSignal.any([signal, ended.signal]) }).catch(() => {});
     }
   }
 
@@ -306,7 +343,7 @@ export class ServerLink {
 
 function parse(
   text: string,
-): { t?: unknown; v?: unknown; version?: unknown; machines?: unknown; mods?: unknown } | null {
+): { t?: unknown; v?: unknown; version?: unknown; machine?: unknown; machines?: unknown; mods?: unknown } | null {
   try {
     return JSON.parse(text);
   } catch {

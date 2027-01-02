@@ -1,11 +1,14 @@
 import { expect, test } from "vitest";
 import type { Archiving } from "../../src/main/client.ts";
-import { management, type Question } from "../../src/main/management.ts";
-import type { Mod, Session } from "../../src/shared/api.ts";
+import { lossPages, management, type Question } from "../../src/main/management.ts";
+import type { LostWork, Machine, Mod, Session } from "../../src/shared/api.ts";
+import { random } from "./random.ts";
 
 const created = "2027-01-01T12:00:00Z";
 const questions: Question[] = [];
 let requests: string[] = [];
+/** What is special about the machine. */
+let special: Partial<Machine> = {};
 let answer: (yes: boolean) => void = () => {};
 
 const mod: Mod = {
@@ -17,7 +20,7 @@ const server = {
   server: "https://hyperspanner.example",
   request: async (method: string, path: string, body?: object) => {
     requests.push(
-      `${method} ${path}${(method === "PATCH" || path.startsWith("/api/mods")) && body ? ` ${JSON.stringify(body)}` : ""}`,
+      `${method} ${path}${(method === "PATCH" || path.startsWith("/api/mods") || special.backend) && body ? ` ${JSON.stringify(body)}` : ""}`,
     );
     const machine = {
       id: "m1",
@@ -28,6 +31,7 @@ const server = {
       unusedToken: false,
       reachesOthers: false,
       update: null,
+      ...special,
     };
     if (method === "POST") return { machine, token: "secret" };
     return path === "/api/machines" ? { machines: [machine] } : { apps: [], self: "" };
@@ -99,6 +103,131 @@ test("only a yes lets a machine reach the others, and taking that back needs no 
   await expect(all.letReachOthers("m2", true)).rejects.toThrow("no such machine");
 });
 
+const size = { cpus: 2, memoryMiB: 4096, diskGiB: 32 };
+const sent = () => requests.filter((r) => !r.startsWith("GET"));
+const loses = (path: string, count = 1): LostWork => ({
+  ...{ path, commits: [], problem: "" },
+  changes: Array.from({ length: count }, (_, i) => `?? ${i}`),
+});
+
+test("a machine is created, and its deletion starts, only after a yes", async () => {
+  special = { backend: "fake", state: "running", size };
+  const all = management(server, confirm, null);
+  const calls = [
+    {
+      call: () => all.createMachine("box", size),
+      question: { yes: "Create", message: "Create the machine “box”?" },
+      detail: "2 processors, 4096 MiB of memory and 32 GiB of disk",
+      request: `POST /api/machines ${JSON.stringify({ name: "box", size })}`,
+    },
+    {
+      call: () => all.deleteMachine("m1"),
+      question: { yes: "Delete", message: "Delete the machine “devbox” with its whole disk?" },
+      detail: "files that Git ignores",
+      request: "POST /api/machines/m1/deletion {}",
+    },
+  ];
+  for (const { call, question, detail, request } of calls)
+    for (const yes of [false, true]) {
+      requests = [];
+      questions.length = 0;
+      const done = call();
+      await expect.poll(() => questions).toMatchObject([question]);
+      expect(questions[0]?.detail).toContain(detail);
+      expect(sent()).toEqual([]);
+      answer(yes);
+      expect(await done).toBe(yes);
+      expect(sent()).toEqual(yes ? [request] : []);
+    }
+
+  questions.length = 0;
+  await expect(all.createMachine("a\nb", size)).rejects.toThrow("1 to 100 characters");
+  for (const wrong of [{ cpus: 0 }, { memoryMiB: 1.5 }, { diskGiB: "9\n" as unknown as number }])
+    await expect(all.createMachine("box", { ...size, ...wrong })).rejects.toThrow("whole numbers");
+  expect(questions).toEqual([]);
+  special = {};
+});
+
+test("before something is lost with a machine, the person sees all of it, and confirms this loss only", async () => {
+  const repos = Array.from({ length: 12 }, (_, i) => loses(`/home/ada/repo${i}`, 9));
+  const session = { id: "s", title: "Fix\nit", work: [], transcript: true, problem: "" };
+  const loss = { unchecked: "", forgets: false, sessions: [session], repos };
+  special = { backend: "fake", state: "running", deletion: { id: "d1", step: "asking", loss } };
+  const all = management(server, confirm, null);
+  const pages = lossPages(loss).length;
+  expect(pages).toBeGreaterThan(2);
+  // A no to any of the questions deletes nothing.
+  for (const last of [1, pages - 1, pages]) {
+    requests = [];
+    questions.length = 0;
+    const done = all.deleteMachine("m1");
+    for (let i = 1; i <= last; i++) {
+      await expect.poll(() => questions).toHaveLength(i);
+      expect(questions.at(-1)?.yes).toBe(i === pages ? "Delete and lose it" : "Next");
+      expect(sent()).toEqual([]);
+      answer(i < last);
+    }
+    expect(await done).toBe(false);
+    expect(sent()).toEqual([]);
+  }
+  questions.length = 0;
+  const done = all.deleteMachine("m1");
+  for (let i = 1; i <= pages; i++) {
+    await expect.poll(() => questions).toHaveLength(i);
+    answer(true);
+  }
+  expect(await done).toBe(true);
+  expect(sent()).toEqual(['POST /api/machines/m1/deletion {"confirm":"d1"}']);
+  const seen = questions.map((q) => q.detail).join("\n");
+  for (const text of ["“Fix it”\nIts chat is only on this machine.", ...repos.map((r) => `${r.path}\n`), "  ?? 8"])
+    expect(seen).toContain(text);
+
+  special = { ...special, deletion: { id: "d2", step: "archiving", loss: null } };
+  await expect(all.deleteMachine("m1")).rejects.toThrow("is deleting this machine");
+  special = {};
+});
+
+test("random losses: the dialogs name each place and each change, and stay short", () => {
+  for (let seed = 0; seed < 300; seed++) {
+    const below = random(seed);
+    let count = 0;
+    const work = () => Array.from({ length: below(4) }, () => loses(`/place${count++}/`, below(30)));
+    const sessions = Array.from({ length: below(12) }, (_, i) => ({
+      ...{ id: `${i}`, title: `/title${i}/`, work: work(), transcript: below(2) === 0, problem: "" },
+    }));
+    const loss = { unchecked: below(4) ? "" : "It is off.", forgets: false, sessions, repos: work() };
+    const pages = lossPages(loss);
+    const text = pages.join("\n");
+    const places = Array.from({ length: count }, (_, i) => `/place${i}/`);
+    for (const name of [...places, ...sessions.map((s) => s.title)]) expect(text, `seed ${seed}`).toContain(name);
+    const changes = [...sessions.flatMap((s) => s.work), ...loss.repos].flatMap((w) => w.changes);
+    expect(text.match(/\?\? \d+/g) ?? [], `seed ${seed}`).toEqual(changes);
+    for (const page of pages) expect(page.split("\n").length, `seed ${seed}`).toBeLessThanOrEqual(25);
+  }
+});
+
+test("starting, stopping and the time until it sleeps need no question", async () => {
+  special = { backend: "fake", needs: [{ kind: "recent", session: "s" }, { kind: "update" }] };
+  questions.length = 0;
+  requests = [];
+  const all = management(server, confirm, null);
+  expect((await all.listMachines())[0]?.needs).toEqual([{ kind: "recent", session: "m1/s" }, { kind: "update" }]);
+  await all.startMachine("m1");
+  await all.stopMachine("m1");
+  await all.keepMachine("m1");
+  await all.setMachineSleepAfter("m1", null);
+  await all.setSleepAfter("never");
+  expect(sent()).toEqual([
+    "POST /api/machines/m1/start",
+    "POST /api/machines/m1/stop",
+    "DELETE /api/machines/m1/deletion",
+    'PATCH /api/machines/m1 {"sleepAfter":null}',
+    'PATCH /api/settings {"sleepAfter":"never"}',
+  ]);
+  expect(questions).toEqual([]);
+  special = {};
+});
+
 test("without a server, nothing asks the person", async () => {
   questions.length = 0;
   const all = management(null, confirm, null);
@@ -135,7 +264,6 @@ test("each change of the mods asks the person first, and names the folder and th
       questions.length = 0;
       const done = call();
       await expect.poll(() => questions).toMatchObject([{ message: question }]);
-      const sent = () => requests.filter((r) => !r.startsWith("GET"));
       expect(sent()).toEqual([]);
       answer(yes);
       expect(await done).toBe(yes);
@@ -189,6 +317,8 @@ function oneSession(...answers: (Archiving | Error)[]) {
       asked.push(`delete ${id} of ${archived}`);
     },
     machineName: (machine: string) => `the ${machine}`,
+    wake: () => {},
+    stopWaking: () => {},
   };
   questions.length = 0;
   return { asked, session, all: management(null, confirm, sessions) };

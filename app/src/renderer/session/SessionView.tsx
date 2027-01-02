@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { ClientState, Session } from "../../shared/api.ts";
-import { report, useChat } from "../store.ts";
+import { machineOf, report, sleeps, useApp, useChat } from "../store.ts";
 import { Timeline } from "../timeline/Timeline.tsx";
 import { Composer } from "./Composer.tsx";
 import { InUse } from "./InUse.tsx";
@@ -15,6 +15,13 @@ import { Widgets } from "./Widgets.tsx";
 
 export function SessionView({ session }: { session: Session }) {
   const chat = useChat(session.id);
+  const machine = useApp((s) => machineOf(s, session.machine));
+  const asleep = sleeps(machine);
+  const { running } = session;
+  // While the machine sleeps, the person can still write, or answer what is on screen, which wakes it.
+  const live = running || (chat.state !== null && (asleep ? session.open : !!session.opening));
+  /** What the person does here keeps the machine awake. */
+  const use = () => void window.hyperspanner.use(session.id);
   const error = chat.unreachable ? `The app cannot reach this session: ${chat.unreachable}` : chat.state?.error;
   // The conflict that the host checks again. Until it has an answer, it reports none.
   const [checking, setChecking] = useState<ClientState["conflict"]>(null);
@@ -33,17 +40,17 @@ export function SessionView({ session }: { session: Session }) {
     }
   };
   return (
-    <section className="chat" aria-label="Chat">
+    <section className="chat" aria-label="Chat" onKeyDownCapture={use} onPointerDownCapture={use} onWheelCapture={use}>
       <SessionHeader session={session} />
       <SessionNote session={session.id} />
-      {session.running && chat.refused ? (
+      {running && chat.refused ? (
         <OtherVersion session={session} />
       ) : (
         <>
           <Timeline session={session} chat={chat} />
-          {session.running ? (
+          {live ? (
             <>
-              {error && (
+              {error && running && (
                 <p className="error chat-error" role="alert">
                   {error}
                 </p>
@@ -69,7 +76,7 @@ export function SessionView({ session }: { session: Session }) {
               )}
             </>
           ) : (
-            <Stopped session={session} />
+            <Stopped session={session} machine={machine} />
           )}
         </>
       )}

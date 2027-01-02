@@ -34,6 +34,8 @@ export type Session = {
   guard?: boolean;
   /** Those that are there, the oldest first. An older runner does not send them. */
   worktrees?: Worktree[];
+  /** The app has asked for the session's host, which can first have to wait for its machine to start. */
+  opening?: boolean;
 };
 
 /** `checkout`: the repo's main checkout. `branch`: the one that the worktree is on now, or empty if it is on none. */
@@ -86,6 +88,8 @@ export type Connection =
 export type MachineConnection =
   | { state: "connecting"; error: string | null }
   | { state: "updating" } // the runner restarts for an update, and the app connects again
+  | { state: "asleep" } // the server has shut it down, and starts it again once somebody needs it
+  | { state: "waking" }
   | { state: "connected" }
   /** The same for the runner's protocol. The commands update the app, and the runner on the machine. */
   | {
@@ -128,7 +132,38 @@ export type Machine = {
   unusedToken: boolean;
   reachesOthers: boolean;
   update: { version: string; error?: string } | null;
+  // The server's protocol says more about these. All are null for a machine that joined with a command.
+  /** The program that has created it. */
+  backend: string | null;
+  size: MachineSize | null;
+  wanted: "running" | "stopped" | null;
+  state: "creating" | "joining" | "running" | "stopped" | "gone" | null;
+  /** Why the last action failed. */
+  error: string | null;
+  /** The machine's own time, or null if it follows the one for all machines. */
+  sleepAfter: SleepAfter | null;
+  /** What keeps it awake, or null if the server does not know it. */
+  needs: Need[] | null;
+  deletion: Deletion | null;
 };
+export type MachineSize = { cpus: number; memoryMiB: number; diskGiB: number };
+/** How long after its last use a machine goes to sleep, in minutes. */
+export type SleepAfter = number | "never";
+/** `session`: the `id` of a `Session`. The runner's protocol lists the kinds, and what the `text` says for each. */
+export type Need = { kind: string; session?: string; text?: string };
+/** How far the deletion of a machine is. While it is `asking`, the person has not confirmed the `loss` yet. */
+export type Deletion = { id: string; step: "looking" | "asking" | "archiving" | "deleting"; loss: Loss | null };
+/** What would be lost with a machine (server/docs/protocol.md). */
+export type Loss = {
+  /** Why nobody could look at the machine, or empty. */
+  unchecked: string;
+  /** The server cannot delete the machine, and only takes it from the list. */
+  forgets: boolean;
+  sessions: { id: string; title: string | null; work: LostWork[]; transcript: boolean; problem: string }[];
+  repos: LostWork[];
+};
+/** A machine that was deleted, with the sessions that were archived before. `removed`: as an ISO time. */
+export type DeletedMachine = { id: string; name: string; removed: string; sessions: ArchivedSession[] };
 /** One of the person's signed-in apps. `used`: when it was connected last. `self`: it is this app. */
 export type SignedInApp = { id: string; name: string; created: string; used: string; self: boolean };
 /**
@@ -170,13 +205,19 @@ export type Api = {
   /** Asks for the current state, which comes as events. The window calls it once it listens. */
   ready(): Promise<void>;
   onEvent(listener: (event: AppEvent) => void): void;
-  /** Names the session on screen: the app is attached to that one. */
-  select(session: string | null): Promise<void>;
+  /**
+   * Names the session on screen: the app is attached to that one. `open`: the person has opened it, which wakes its
+   * machine.
+   */
+  select(session: string | null, open?: boolean): Promise<void>;
+  /** The person uses the session, such as with a key or a click, which keeps its machine awake for a while. */
+  use(session: string): Promise<void>;
   /** Asks for the session's snapshot again, after a record was missed. */
   resync(session: string): Promise<void>;
   /**
    * Starts a session in a folder of the machine, and returns its ID. `file`: the saved session to go on with. It fails
-   * with the runner's error text. While there is no connection to the machine, it waits for one.
+   * with the runner's error text. While there is no connection to the machine, it waits for one. A machine that sleeps
+   * wakes up for it.
    */
   startSession(machine: string, folder: string, file?: string): Promise<string>;
   /** Fails and waits in the same way. Returns warnings for the person, which only `open` and `restore` can have. */
@@ -186,7 +227,10 @@ export type Api = {
    * asks the person in a dialog of the system first, and returns null after a no.
    */
   archiveSession(session: string): Promise<string[] | null>;
-  /** The archived sessions of the machine, the one that was archived last first. */
+  /**
+   * The archived sessions of the machine, the one that was archived last first. Without a connection to the machine, they
+   * come from the server's last list.
+   */
   archivedSessions(machine: string): Promise<ArchivedSession[]>;
   /** Asks the person in a dialog of the system, and then deletes the archived session for good. Returns whether it did. */
   deleteArchivedSession(session: string): Promise<boolean>;
@@ -200,7 +244,7 @@ export type Api = {
   closeSavedSessions(machine: string): Promise<void>;
   /**
    * Any operation of the session's host but `send`. While the app attaches to the selected session, it waits. It fails
-   * if the connection ends.
+   * if the connection ends. An answer to a question wakes the session's machine, and waits until the host is there.
    */
   hostOp(session: string, op: string, args?: Record<string, unknown>): Promise<unknown>;
   send(session: string, message: { text: string; followUp?: boolean; pictures?: NewPicture[] }): Promise<void>;
@@ -222,6 +266,26 @@ export type Api = {
   updateMachine(machine: string): Promise<void>;
   /** Asks the person. */
   removeMachine(machine: string): Promise<boolean>;
+  /** Asks the person, and then has the server create the machine, which takes a while. Returns whether it does. */
+  createMachine(name: string, size: MachineSize): Promise<boolean>;
+  /** Starts a machine that the server has created, or has the server try again what has failed. */
+  startMachine(machine: string): Promise<void>;
+  /** Shuts it down, whatever runs there. */
+  stopMachine(machine: string): Promise<void>;
+  /**
+   * Deletes a machine that the server has created, in steps (server/docs/protocol.md). Asks the person before the first
+   * one, and again with the whole loss if the deletion is `asking`.
+   */
+  deleteMachine(machine: string): Promise<boolean>;
+  /** Gives up the deletion of a machine. */
+  keepMachine(machine: string): Promise<void>;
+  /** When the machines go to sleep that have no time of their own. */
+  sleepAfter(): Promise<SleepAfter>;
+  setSleepAfter(after: SleepAfter): Promise<void>;
+  /** Null: the machine follows the time for all machines. */
+  setMachineSleepAfter(machine: string, after: SleepAfter | null): Promise<void>;
+  /** The machines that were deleted and have archived sessions, the one that was deleted last first. */
+  deletedMachines(): Promise<DeletedMachine[]>;
   listApps(): Promise<SignedInApp[]>;
   /** Asks the person. */
   removeApp(app: string): Promise<boolean>;

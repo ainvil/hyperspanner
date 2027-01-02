@@ -1,10 +1,30 @@
-// The person's machines, signed-in apps and mods on the server, and archiving a session. Mods can call all of this, so the person has to say yes
-// in a dialog of the system before one is added or removed, before a machine gets a new command, which can replace its
-// runner, before the agents of a machine may reach the other machines, and before a folder is linked, whose code then
-// runs in all of the person's apps. The same holds before archiving a session loses work, and before an archived one is deleted. A dialog names what the ID stands for on the server. A mod can have renamed a machine
-// before, so the dialog also says when it was added.
+// The person's machines, signed-in apps and mods on the server, and archiving a session. Mods can call all of this, so
+// the person has to say yes in a dialog of the system before:
+//
+// - a machine, an app or a mod is added, created, removed or deleted,
+// - a machine gets a new command, which can replace its runner,
+// - the agents of a machine may reach the other machines,
+// - a folder is linked, whose code then runs in all of the person's apps,
+// - archiving a session loses work, or an archived one is deleted.
+//
+// A dialog names what the ID stands for on the server. A mod can have renamed a machine before, so the dialog also says
+// when it was added.
 
-import type { Api, JoinCommand, LostWork, Machine, Mod, SignedInApp } from "../shared/api.ts";
+import type {
+  Api,
+  ArchivedSession,
+  DeletedMachine,
+  Deletion,
+  JoinCommand,
+  Loss,
+  LostWork,
+  Machine,
+  MachineSize,
+  Mod,
+  SignedInApp,
+  SleepAfter,
+} from "../shared/api.ts";
+import { appSessionId } from "./client.ts";
 import type { Machines } from "./machines.ts";
 import type { ServerLink } from "./server.ts";
 import { runnerInstallCommand } from "./settings.ts";
@@ -21,6 +41,15 @@ type Management = Pick<
   | "newJoinCommand"
   | "updateMachine"
   | "removeMachine"
+  | "createMachine"
+  | "startMachine"
+  | "stopMachine"
+  | "deleteMachine"
+  | "keepMachine"
+  | "sleepAfter"
+  | "setSleepAfter"
+  | "setMachineSleepAfter"
+  | "deletedMachines"
   | "listApps"
   | "removeApp"
   | "linkMod"
@@ -35,6 +64,8 @@ type Management = Pick<
 const isName = (name: unknown): name is string =>
   typeof name === "string" && /^[\p{L}\p{M}\p{N}\p{P}\p{S} ]{1,100}$/u.test(name);
 
+const BAD_NAME = "The name has to have 1 to 100 characters, and no invisible ones.";
+
 /** The same for `ValidFolder`. A `..` could make the folder in the dialog look like another one. */
 const isFolder = (folder: unknown): folder is string =>
   typeof folder === "string" &&
@@ -48,6 +79,10 @@ const oneLine = (text: string, length = 100) => {
   const line = text.replace(/[^\p{L}\p{M}\p{N}\p{P}\p{S} ]+/gu, " ").trim();
   return line.length > length ? `${line.slice(0, length)}…` : line;
 };
+
+/** What a deletion loses without a question (server/docs/protocol.md). */
+const NOT_NAMED =
+  "All files go with the disk. Nobody looks for files that Git ignores, files outside of a repo, repos outside of your home folder that no session has used, and chats of pi that are not in the app's list.";
 
 /** How many worktrees and warnings a dialog names, so that its buttons stay on the screen. */
 const MAX_NAMED = 3;
@@ -69,13 +104,61 @@ function lostWork({ path, changes, commits, problem }: LostWork, max: number): s
   return lines.join("\n");
 }
 
+/** How many lines of a loss fit into one dialog, so that its buttons stay on the screen. */
+const MAX_LINES = 25;
+
+/** All that would be lost with a machine, in as many parts as need a dialog of their own. */
+export function lossPages({ unchecked, sessions, repos }: Loss): string[] {
+  const all = Number.POSITIVE_INFINITY;
+  const entries = [
+    ...sessions.flatMap(({ title, work, transcript, problem }) => {
+      const name = `The session “${oneLine(title ?? "New session")}”`;
+      const about = [
+        ...(transcript ? ["Its chat is only on this machine."] : []),
+        ...(problem ? [`It cannot be archived: ${oneLine(problem, 300)}`] : []),
+      ];
+      return [
+        ...(about.length || !work.length ? [[name, ...about].join("\n")] : []),
+        ...work.map((w) => `${name} has work in ${lostWork(w, all)}`),
+      ];
+    }),
+    ...repos.map((repo) => lostWork(repo, all)),
+  ];
+  if (unchecked)
+    entries.unshift(
+      `Nobody could look at the machine: ${oneLine(unchecked, 300)}\nSo the app cannot say what is on it. All sessions, chats and changes there would be lost.`,
+    );
+  const pages: string[][] = [[]];
+  let room = MAX_LINES;
+  for (const entry of entries) {
+    const [first = "", ...lines] = entry.split("\n");
+    // An entry that is too long for a dialog goes on in the next one, which names it again.
+    for (let more = false; !more || lines.length; more = true) {
+      if (room < MAX_LINES && room < lines.length + 2) {
+        pages.push([]);
+        room = MAX_LINES;
+      }
+      const part = [more ? `${first} (continued)` : first, ...lines.splice(0, MAX_LINES - 1)];
+      pages.at(-1)?.push(part.join("\n"));
+      room -= part.length + 1;
+    }
+  }
+  return pages.map((page) => page.join("\n\n"));
+}
+
+const isSize = (size: MachineSize) =>
+  [size?.cpus, size?.memoryMiB, size?.diskGiB].every((n) => Number.isInteger(n) && n > 0 && n < 1e9);
+
+const sizeText = ({ cpus, memoryMiB, diskGiB }: MachineSize) =>
+  `${cpus} ${cpus === 1 ? "processor" : "processors"}, ${memoryMiB} MiB of memory and ${diskGiB} GiB of disk`;
+
 /** `confirm`: asks the person. */
 export function management(
   server: Pick<ServerLink, "server" | "request" | "mods"> | null,
   confirm: (question: Question) => Promise<boolean>,
   sessions: Pick<
     Machines,
-    "session" | "archive" | "sessionOp" | "archivedSession" | "deleteArchived" | "machineName"
+    "session" | "archive" | "sessionOp" | "archivedSession" | "deleteArchived" | "machineName" | "wake" | "stopWaking"
   > | null,
 ): Management {
   const need = () => {
@@ -85,11 +168,13 @@ export function management(
 
   // With two dialogs at once, a click meant for one could answer the other.
   let asking = false;
-  const ask = async (question: Question) => {
+  /** Asks the questions one after the other. Only a yes to all of them is one. */
+  const ask = async (...questions: Question[]) => {
     if (asking) throw new Error("The app is already asking you something. Answer that first.");
     asking = true;
     try {
-      return await confirm(question);
+      for (const question of questions) if (!(await confirm(question))) return false;
+      return true;
     } finally {
       asking = false;
     }
@@ -97,7 +182,10 @@ export function management(
 
   const listMachines = async () => {
     const { machines } = (await need().request("GET", "/api/machines")) as { machines: Machine[] };
-    return machines;
+    return machines.map((m) => ({
+      ...m,
+      needs: m.needs?.map((n) => ({ ...n, ...(n.session && { session: appSessionId(m.id, n.session) }) })) ?? null,
+    }));
   };
   const listApps = async () => {
     const { apps, self } = (await need().request("GET", "/api/apps")) as {
@@ -184,13 +272,95 @@ export function management(
     return yes;
   };
 
+  const startDeletion = async ({ id, name, created, state, size }: Machine): Promise<boolean> => {
+    const joined = state !== "creating" && state !== "joining";
+    const yes = await ask({
+      yes: "Delete",
+      message: `Delete the machine “${name}” with its whole disk?`,
+      detail: [
+        `You added it on ${day(created)}.${size ? ` It has ${sizeText(size)}.` : ""} Nobody can bring it back.`,
+        joined
+          ? `The server first archives the sessions. If a chat or work in a repo would be lost, it stops, and the app asks you again. ${NOT_NAMED}`
+          : "It has not joined yet, so it has no sessions.",
+      ].join("\n\n"),
+    });
+    if (yes) await need().request("POST", `${pathOf(id)}/deletion`, {});
+    return yes;
+  };
+
+  /** Names the loss that the server has found, and sends the ID of this same one. */
+  const confirmLoss = async ({ id, name, created }: Machine, deletion: Deletion, loss: Loss): Promise<boolean> => {
+    const pages = lossPages(loss);
+    const questions = pages.map((page, i) => {
+      const last = i === pages.length - 1;
+      return {
+        yes: last ? "Delete and lose it" : "Next",
+        message: `Delete “${name}” and lose this?${pages.length > 1 ? ` (${i + 1} of ${pages.length})` : ""}`,
+        detail: last ? `${page}\n\nYou added this machine on ${day(created)}. ${NOT_NAMED}` : page,
+      };
+    });
+    const forget = {
+      yes: "Take it from the list",
+      message: `Take “${name}” from the list without deleting it?`,
+      detail: `You added this machine on ${day(created)}. The server cannot delete it: ${oneLine(loss.unchecked, 300)}\n\nThe machine itself can still exist, and the app cannot reach its sessions any more.`,
+    };
+    const yes = await ask(...(loss.forgets ? [forget] : questions));
+    if (yes) await need().request("POST", `${pathOf(id)}/deletion`, { confirm: deletion.id });
+    return yes;
+  };
+
   return {
+    createMachine: async (name, size) => {
+      need();
+      if (!isName(name)) throw new Error(BAD_NAME);
+      if (!isSize(size)) throw new Error("The size of a machine has to be in whole numbers above 0.");
+      const { cpus, memoryMiB, diskGiB } = size;
+      const yes = await ask({
+        yes: "Create",
+        message: `Create the machine “${name}”?`,
+        detail: `Your server makes a new machine with ${sizeText(size)}.`,
+      });
+      if (yes) await need().request("POST", "/api/machines", { name, size: { cpus, memoryMiB, diskGiB } });
+      return yes;
+    },
+    startMachine: async (id) => {
+      await need().request("POST", `${pathOf(id)}/start`);
+      sessions?.wake(id);
+    },
+    stopMachine: async (id) => {
+      need();
+      sessions?.stopWaking(id); // before the request, since a try of the app to connect could start the machine again
+      await need().request("POST", `${pathOf(id)}/stop`);
+    },
+    deleteMachine: async (id) => {
+      const machine = one(await listMachines(), id, "machine");
+      const { deletion } = machine;
+      if (deletion?.step === "asking" && deletion.loss) return confirmLoss(machine, deletion, deletion.loss);
+      if (deletion) throw new Error("The server is deleting this machine.");
+      return startDeletion(machine);
+    },
+    keepMachine: async (id) => {
+      await need().request("DELETE", `${pathOf(id)}/deletion`);
+    },
+    sleepAfter: async () => ((await need().request("GET", "/api/settings")) as { sleepAfter: SleepAfter }).sleepAfter,
+    setSleepAfter: async (sleepAfter) => {
+      await need().request("PATCH", "/api/settings", { sleepAfter });
+    },
+    setMachineSleepAfter: async (id, sleepAfter) => {
+      await need().request("PATCH", pathOf(id), { sleepAfter });
+    },
+    deletedMachines: async () => {
+      type Deleted = Omit<DeletedMachine, "sessions"> & { sessions: Omit<ArchivedSession, "machine">[] };
+      const { machines } = (await need().request("GET", "/api/archived")) as { machines: Deleted[] };
+      const sessionsOf = (m: Deleted) => m.sessions.map((s) => ({ ...s, id: appSessionId(m.id, s.id), machine: m.id }));
+      return machines.map((m) => ({ ...m, sessions: sessionsOf(m) }));
+    },
     archiveSession,
     deleteArchivedSession,
     listMachines,
     addMachine: async (name) => {
       need();
-      if (!isName(name)) throw new Error("The name has to have 1 to 100 characters, and no invisible ones.");
+      if (!isName(name)) throw new Error(BAD_NAME);
       const yes = await ask({
         yes: "Add",
         message: `Add the machine “${name}”?`,
@@ -228,11 +398,14 @@ export function management(
       await need().request("POST", `${pathOf(id)}/update`);
     },
     removeMachine: async (id) => {
-      const { name, created } = one(await listMachines(), id, "machine");
+      const { name, created, state } = one(await listMachines(), id, "machine");
       const yes = await ask({
         yes: "Remove",
         message: `Remove the machine “${name}”?`,
-        detail: `You added it on ${day(created)}. It loses its connection at once. Its sessions go on there, but the app cannot reach them any more. Mods from there stay as they were last built.`,
+        detail:
+          state === "gone"
+            ? `You added it on ${day(created)}. It does not exist any more, and this takes it from the list. Its archived sessions stay in theirs.`
+            : `You added it on ${day(created)}. It loses its connection at once. Its sessions go on there, but the app cannot reach them any more. Mods from there stay as they were last built.`,
       });
       if (yes) await need().request("DELETE", pathOf(id));
       return yes;

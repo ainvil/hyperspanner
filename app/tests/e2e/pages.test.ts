@@ -23,9 +23,7 @@ class Backend {
 
   static async create(folder: string): Promise<Backend> {
     mkdirSync(folder, { recursive: true });
-    const program = path.join(process.env.PROGRAMS ?? "", "fake-backend");
-    const env = { HYPERSPANNER_BACKEND: program, FAKE_BACKEND_DIR: folder };
-    return new Backend(await TestServer.create(env), folder);
+    return new Backend(await TestServer.create(folder), folder);
   }
 
   /** Has the runner of `m` join as the machine with this ID, as the service on a new machine does. */
@@ -74,6 +72,8 @@ const press = (page: Page, button: string) => page.getByRole("button", { name: b
 
 test("a person creates, stops, starts and deletes a machine", async ({ page, machine, backend }) => {
   test.setTimeout(120_000);
+  // The tests' server counts a minute as a second. So the machine must not follow the usual 30 minutes here, and its own time below is longer than this test can last.
+  await backend.server.ask(await backend.server.signInApp(), "PATCH", "/api/settings", { sleepAfter: "never" });
   await signIn(page, backend.server);
   await expect(page.getByText("You have not added a machine yet.")).toBeVisible();
   await fits(page);
@@ -95,9 +95,9 @@ test("a person creates, stops, starts and deletes a machine", async ({ page, mac
 
   await open(page, "Settings");
   await page.getByRole("radio", { name: "After this many minutes" }).check();
-  await page.getByLabel("Minutes", { exact: true }).fill("45");
+  await page.getByLabel("Minutes", { exact: true }).fill("300");
   await press(page, "Save");
-  await expect(page.getByText("After 45 minutes without use.")).toBeVisible();
+  await expect(page.getByText("After 300 minutes without use.")).toBeVisible();
 
   await press(page, "Stop");
   await expect(page.getByRole("status")).toHaveText("Stopped");

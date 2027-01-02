@@ -4,11 +4,11 @@ import { machineProblem } from "../ConnectionBar.tsx";
 import { Code } from "../components/Code.tsx";
 import { useApp } from "../store.ts";
 
-/** Below the list of sessions: each machine that the app is not connected to, and why. */
+/** Below the list of sessions: each machine that the app is not connected to, and why. One that sleeps is fine. */
 export function LostMachines() {
   const machines = useApp((s) => s.machines);
   const server = useApp((s) => s.connection.state === "connected");
-  const lost = machines?.filter((m) => m.connection.state !== "connected");
+  const lost = machines?.filter((m) => m.connection.state !== "connected" && m.connection.state !== "asleep");
   if (!server || !lost?.length) return null; // without the server, all of them are lost
   return (
     <ul className="lost-machines" aria-label="Machines without a connection">

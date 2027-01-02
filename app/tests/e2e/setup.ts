@@ -26,8 +26,15 @@ export default async function setUp(): Promise<() => void> {
       "./server/tests/fake-login",
       "./server/tests/fake-backend",
     ];
-    // A server looks after its backend's machines more often than a real one.
-    const flags = "-X main.version=test -X github.com/ainvil/hyperspanner/server/internal/server.pace=500ms";
+    // As in the server's own tests: its machines go to sleep after seconds instead of minutes.
+    const own = "github.com/ainvil/hyperspanner";
+    const times = { pace: "200ms", minute: "1s", startLasts: "30s" };
+    const variables = [
+      "main.version=test",
+      ...Object.entries(times).map(([name, time]) => `${own}/server/internal/server.${name}=${time}`),
+      `${own}/runner/internal/runner.useLasts=3s`,
+    ];
+    const flags = variables.map((v) => `-X ${v}`).join(" ");
     execFileSync("go", ["build", "-ldflags", flags, "-o", `${dir}/`, ...sources], {
       cwd: join(import.meta.dirname, "../../.."),
       stdio: "inherit",

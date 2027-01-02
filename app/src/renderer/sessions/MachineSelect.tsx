@@ -9,6 +9,12 @@ export function useChosenMachine(): [MachineStatus | undefined, (machine: string
   return [machines?.find((m) => m.id === chosen) ?? machines?.[0], setChosen];
 }
 
+const NOTES: Partial<Record<MachineStatus["connection"]["state"], string>> = {
+  connected: "",
+  asleep: " (asleep)",
+  waking: " (waking up)",
+};
+
 type Props = { machine: MachineStatus | undefined; onChoose: (machine: string) => void };
 
 /** Asks for the machine if the person has more than one. */
@@ -21,7 +27,7 @@ export function MachineSelect({ machine, onChoose }: Props) {
       <select id="machine" className="input" value={machine?.id} onChange={(e) => onChoose(e.target.value)}>
         {machines.map(({ id, name, connection }) => (
           <option key={id} value={id}>
-            {connection.state === "connected" ? name : `${name} (not connected)`}
+            {name + (NOTES[connection.state] ?? " (not connected)")}
           </option>
         ))}
       </select>

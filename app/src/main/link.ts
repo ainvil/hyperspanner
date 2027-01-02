@@ -7,16 +7,28 @@ export interface Link {
   start(): void;
   stop(): void;
   send(rec: object): void;
+  /** Ends the wait before the next try. */
+  hurry(): void;
 }
+
+type Down = Extract<MachineConnection, { state: "connecting" | "updating" | "asleep" | "waking" }>;
 
 export type LinkEvents = {
   record(rec: unknown): void;
-  /** The connection has ended, or did not come about. While it is `connecting`, the link tries again by itself. */
-  down(connection: Extract<MachineConnection, { state: "connecting" | "updating" }>): void;
+  /**
+   * The connection has ended, or did not come about. The link tries again by itself. `notStarted`: this try was one that
+   * wakes the machine, and its runner is not there.
+   */
+  down(connection: Down, notStarted?: boolean): void;
+  /** Whether the next try wakes the machine if it sleeps. */
+  wakes(): boolean;
 };
 
 /** The waits before the next tries. The last one repeats. */
 export const RETRY_MS = [500, 1000, 2000, 5000];
+
+/** The wait while the machine starts. */
+export const WAKING_MS = 1000;
 
 /** Splits what comes from the runner into its records. */
 export function recordFramer(record: (rec: unknown) => void): LineFramer {

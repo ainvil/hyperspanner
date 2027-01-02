@@ -245,22 +245,30 @@ These are for the person's machines, signed-in apps and mods on the server.
 Before most of them change something, the app asks the person in a dialog of the system.
 After a no, they return null or false.
 
-| Function                       | What it does                                                                   | Asks |
-| ------------------------------ | ------------------------------------------------------------------------------ | ---- |
-| `listMachines()`               | The machines, whether each is connected, and how the update of its runner goes | no   |
-| `addMachine(name)`             | Adds a machine, and returns the command that installs its runner and joins it  | yes  |
-| `renameMachine(id, name)`      | Renames a machine                                                              | no   |
-| `letReachOthers(id, allowed)`  | Lets the agents of a machine use the others. Asks only if `allowed` is true    | yes  |
-| `newJoinCommand(id)`           | Returns a new command for a machine, such as one that was set up anew          | yes  |
-| `updateMachine(id)`            | Has the runner try an update again that has failed                             | no   |
-| `removeMachine(id)`            | Removes a machine, which loses its connection                                  | yes  |
-| `listApps()`                   | The signed-in apps. The field `self` marks this one                            | no   |
-| `removeApp(id)`                | Removes an app, which loses its connection and has to sign in again            | yes  |
-| `useMods()`                    | The installed mods, in a component. Null until the server has sent the list    | no   |
-| `linkMod(machine, folder)`     | Installs the mod in this folder, or links it again                             | yes  |
-| `moveMod(id, machine, folder)` | Links a mod to another folder                                                  | yes  |
-| `unlinkMod(id)`                | Ends the link, and keeps the mod as it was last built                          | yes  |
-| `removeMod(id)`                | Removes a mod from all apps                                                    | yes  |
+| Function                          | What it does                                                                                | Asks |
+| --------------------------------- | ------------------------------------------------------------------------------------------- | ---- |
+| `listMachines()`                  | The machines, and how each is: connected, asleep, or what keeps it awake                    | no   |
+| `addMachine(name)`                | Adds a machine, and returns the command that installs its runner and joins it               | yes  |
+| `renameMachine(id, name)`         | Renames a machine                                                                           | no   |
+| `letReachOthers(id, allowed)`     | Lets the agents of a machine use the others. Asks only if `allowed` is true                 | yes  |
+| `newJoinCommand(id)`              | Returns a new command for a machine, such as one that was set up anew                       | yes  |
+| `updateMachine(id)`               | Has the runner try an update again that has failed                                          | no   |
+| `removeMachine(id)`               | Removes a machine, which loses its connection                                               | yes  |
+| `createMachine(name, size)`       | Has the server create a machine, which joins by itself                                      | yes  |
+| `startMachine(id)`                | Starts a machine that the server has created, or has the server try again what has failed   | no   |
+| `stopMachine(id)`                 | Shuts it down, whatever runs there                                                          | no   |
+| `deleteMachine(id)`               | Deletes it with its disk. If something would be lost, the next call asks again and names it | yes  |
+| `keepMachine(id)`                 | Gives up the deletion of a machine                                                          | no   |
+| `sleepAfter()`                    | After how many minutes without use machines go to sleep, or `"never"`                       | no   |
+| `setSleepAfter(after)`            | Changes that time                                                                           | no   |
+| `setMachineSleepAfter(id, after)` | Gives a machine a time of its own, or the one for all machines with null                    | no   |
+| `listApps()`                      | The signed-in apps. The field `self` marks this one                                         | no   |
+| `removeApp(id)`                   | Removes an app, which loses its connection and has to sign in again                         | yes  |
+| `useMods()`                       | The installed mods, in a component. Null until the server has sent the list                 | no   |
+| `linkMod(machine, folder)`        | Installs the mod in this folder, or links it again                                          | yes  |
+| `moveMod(id, machine, folder)`    | Links a mod to another folder                                                               | yes  |
+| `unlinkMod(id)`                   | Ends the link, and keeps the mod as it was last built                                       | yes  |
+| `removeMod(id)`                   | Removes a mod from all apps                                                                 | yes  |
 
 The components are `Card`, `Code`, `Diff`, `DiffCounts`, `Markdown`, `Output` and `SessionLink`, and the hook `useFullOutput` loads the whole output of a tool call.
 

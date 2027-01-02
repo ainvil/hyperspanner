@@ -1,0 +1,205 @@
+// The machines that the server creates: how the person creates, uses and deletes one, and what shows while it sleeps.
+// The fake backend stands in for the real one, and `playCreated` for the machine.
+
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, type Page } from "@playwright/test";
+import { type Machine, test } from "./machine.ts";
+import type { TestServer } from "./server.ts";
+import { expectTimeline, openPanel, screenshot, send, sessions, startSession, status } from "./window.ts";
+
+const SCENARIO = {
+  prompts: [
+    {
+      match: "^pick",
+      steps: [
+        { assistant: { tools: [{ id: "t1", name: "bash", args: { command: "git branch" } }] } },
+        { dialog: { method: "select", title: "Which branch?", options: ["main", "next"] } },
+      ],
+    },
+    { match: "^work", steps: [{ wait: 8000 }, { assistant: { text: "Built." } }] },
+  ],
+  default: [{ assistant: { text: "Fine." } }],
+};
+
+const row = (page: Page) => page.getByRole("list", { name: "Machines", exact: true }).getByRole("listitem");
+const button = (page: Page, name: string) => row(page).getByRole("button", { name });
+
+/** The app, signed in to a server that has created this machine, with the panel open. */
+async function open(
+  m: Machine,
+  server: (m: Machine, creates: "creates") => Promise<TestServer>,
+  after: number | "never" = "never",
+): Promise<Page> {
+  const s = await server(m, "creates");
+  const page = await m.open();
+  await m.signIn(page);
+  await s.ask(m.token(), "PATCH", "/api/settings", { sleepAfter: after });
+  await s.ask(m.token(), "POST", "/api/machines", { name: "box", size: { cpus: 2, memoryMiB: 4096, diskGiB: 32 } });
+  m.playCreated();
+  await openPanel(page);
+  await expect(row(page)).toContainText("Connected");
+  return page;
+}
+
+test("the person creates a machine, sees each step and why one fails, and starts a session on it", async ({
+  machine,
+  server,
+}) => {
+  const m = machine(SCENARIO);
+  await server(m, "creates");
+  const page = await m.open();
+  await m.signIn(page);
+  await openPanel(page);
+  await page.getByLabel("Name of a new machine").fill("box");
+  await page.getByText("Size of a machine that the server creates").click();
+  await page.getByLabel("Processors").fill("2");
+  await page.getByLabel("Memory in GiB").fill("3");
+
+  // Without an answer set, the stand-in for the dialog says no.
+  await page.getByRole("button", { name: "Create…" }).click();
+  await expect.poll(() => m.questions()).toHaveLength(1);
+  expect(m.questions()[0]?.detail).toContain("2 processors, 3072 MiB of memory and 40 GiB of disk");
+  await expect(page.getByText("You have not added a machine yet.")).toBeVisible();
+
+  m.fault("create made fail always");
+  m.answer("Create");
+  await page.getByRole("button", { name: "Create…" }).click();
+  await expect(row(page)).toContainText("Step 1 of 2: the server creates the machine");
+  await expect(row(page)).toContainText("The last step has failed: it failed at made");
+  await screenshot(page, "create-failed");
+
+  // The person gives this one up, and creates another.
+  m.answer("Delete");
+  await button(page, "Delete…").click();
+  await expect(page.getByText("You have not added a machine yet.")).toBeVisible();
+  m.answer("Create");
+  await page.getByLabel("Name of a new machine").fill("box2");
+  await page.getByRole("button", { name: "Create…" }).click();
+  await expect(row(page)).toContainText("The last step has failed");
+  // With its short pace, the tests' server soon tries again by itself as well.
+  await button(page, "Try again now").click();
+  m.fault(null);
+  await expect(row(page)).toContainText("Step 2 of 2: the machine starts and installs its runner");
+  await expect(row(page)).toContainText("An earlier try has failed: it failed at made");
+  await screenshot(page, "create-joining");
+
+  m.playCreated();
+  await expect(row(page)).toContainText("Connected");
+  await expect(row(page)).not.toContainText("failed");
+  await startSession(page);
+  await send(page, "hello");
+  await expectTimeline(page, ["user: hello", "assistant: Fine."]);
+});
+
+test("the app shows what keeps a machine awake, and its sessions while it sleeps, and a click wakes it", async ({
+  machine,
+  server,
+}) => {
+  test.setTimeout(120_000);
+  const m = machine(SCENARIO);
+  let page = await open(m, server);
+  await startSession(page);
+  await send(page, "work");
+  await expect(row(page)).toContainText("Kept awake by: ");
+  await expect(row(page)).toContainText("an agent that works in work");
+  await screenshot(page, "kept-awake");
+
+  // The person's time for this machine. The tests' server counts a minute as a second.
+  await row(page).getByLabel("Goes to sleep").selectOption("after 5 minutes without use");
+  await expect(row(page).getByLabel("Goes to sleep")).toHaveValue("5");
+  await expectTimeline(page, ["user: work", "assistant: Built."]);
+  await expect(row(page)).toContainText("Asleep");
+  await expect(sessions(page)).toContainText("Asleep");
+  await expect(page.getByText("“box” is asleep. It wakes up once you")).toBeVisible();
+  await expectTimeline(page, ["user: work", "assistant: Built."]);
+  await screenshot(page, "asleep");
+
+  // Neither the session that is still on screen nor a start of the app wakes it.
+  await m.quit();
+  page = await m.open();
+  await expect(sessions(page)).toContainText("Asleep");
+  await expect(page.getByText("“box” is asleep, and wakes up if you open the session.")).toBeVisible();
+  await page.waitForTimeout(3000);
+  expect([m.calls("start"), m.backendState()]).toEqual([0, "stopped"]);
+
+  m.fault("start begun slow");
+  await sessions(page).click();
+  await expect(page.getByText("“box” is waking up. Then the chat shows here.")).toBeVisible();
+  await expect(sessions(page)).toContainText("Waking up");
+  await screenshot(page, "waking");
+  await expectTimeline(page, ["user: work", "assistant: Built."]);
+  await expect(status(page)).toHaveText("Ready");
+  expect(m.calls("start")).toBe(1);
+
+  // A message wakes it too.
+  await expect(sessions(page)).toContainText("Asleep");
+  await send(page, "hello");
+  await expectTimeline(page, ["user: work", "assistant: Built.", "user: hello", "assistant: Fine."]);
+  expect(m.calls("start")).toBe(2);
+
+  await row(page).getByLabel("Goes to sleep").selectOption("never");
+  await button(page, "Shut down").click();
+  await expect(row(page)).toContainText("Asleep");
+  await button(page, "Start").click();
+  await expect(row(page)).toContainText("Connected");
+  await sessions(page).click();
+  await expect(status(page)).toHaveText("Ready");
+  expect([m.calls("stop"), m.calls("start")]).toEqual([3, 3]);
+  expect(m.questions()).toEqual([]);
+});
+
+test("the person answers a question while the machine sleeps, and the agent goes on", async ({ machine, server }) => {
+  const m = machine(SCENARIO);
+  const page = await open(m, server, 3);
+  await startSession(page);
+  await send(page, "pick");
+  const question = page.getByRole("dialog", { name: "Which branch?" });
+  await expect(question).toBeVisible();
+  await expect(row(page)).toContainText("Asleep");
+  await expect(sessions(page)).toContainText("Asks a question");
+  await screenshot(page, "asleep-question");
+  await question.getByRole("button", { name: "next" }).click();
+  await expect.poll(() => m.prompts().at(-1)).toContain("next");
+  await expect(question).toHaveCount(0);
+  await expect(page.locator('[data-kind="assistant"]').last()).toContainText("Fine.");
+  expect(m.calls("start")).toBe(1);
+});
+
+test("before a machine is deleted, a dialog of the system names what will be lost", async ({ machine, server }) => {
+  test.setTimeout(120_000);
+  const m = machine(SCENARIO);
+  m.makeRepo();
+  const page = await open(m, server);
+  await startSession(page);
+  await send(page, "hello");
+  await expectTimeline(page, ["user: hello", "assistant: Fine."]);
+  writeFileSync(join(m.home, "project/new.txt"), "");
+
+  await button(page, "Delete…").click();
+  await expect.poll(() => m.questions()).toHaveLength(1);
+  expect(m.questions()[0]?.message).toBe("Delete the machine “box” with its whole disk?");
+  m.answer("Delete");
+  await button(page, "Delete…").click();
+  await expect(row(page)).toContainText("The machine is not deleted yet, since something would be lost.");
+  await screenshot(page, "deletion-asks");
+
+  await button(page, "Show what, and delete…").click();
+  await expect.poll(() => m.questions()).toHaveLength(3);
+  const { message, detail } = m.questions()[2] ?? {};
+  expect(message).toBe("Delete “box” and lose this?");
+  expect(detail).toContain("The session “hello”\nIts chat is only on this machine.");
+  expect(detail).toContain(`${join(m.home, "project")}\nNot committed:\n  ?? new.txt`);
+  expect(m.backendState()).toBe("running"); // since the stand-in has said no
+  m.answer("Delete and lose it");
+  await button(page, "Show what, and delete…").click();
+  await expect(page.getByText("You have not added a machine yet.")).toBeVisible();
+  expect(m.backendState()).toBeUndefined();
+
+  await page.getByRole("button", { name: "Archived sessions" }).click();
+  const archived = page.getByRole("dialog").getByRole("listitem");
+  await expect(archived).toContainText("hello");
+  await expect(archived).toContainText("on box, which was deleted");
+  await expect(archived.getByRole("button")).toHaveCount(0);
+  await screenshot(page, "archived-of-deleted");
+});

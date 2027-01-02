@@ -111,3 +111,43 @@
 .machines li > .code {
   margin-bottom: 8px;
 }
+
+.machines-failed {
+  margin-bottom: 8px;
+}
+
+.machines-failed p {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+}
+
+.machines-power {
+  margin-bottom: 8px;
+}
+
+.machines-sleep {
+  display: block;
+  margin-bottom: 8px;
+}
+
+.machines-sleep select {
+  display: block;
+  max-width: 100%;
+}
+
+.machines .machines-new {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.machines-size {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.machines-size input {
+  width: 100%;
+}

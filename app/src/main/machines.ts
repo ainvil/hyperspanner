@@ -1,6 +1,6 @@
 import type { Api, AppEvent, ArchivedSession, SavedList, Session, SessionOp } from "../shared/api.ts";
 import type { PictureRef } from "../shared/pictures.ts";
-import { type Archiving, appSessionId, Client, namesMachine, type Shared } from "./client.ts";
+import { type Archiving, appSessionId, Client, namesMachine, type ServerList, type Shared } from "./client.ts";
 import type { Link, LinkEvents } from "./link.ts";
 import { Outbox, type PictureData } from "./outbox.ts";
 import type { NamedMachine } from "./server.ts";
@@ -23,18 +23,21 @@ export class Machines {
   /** The pictures read last, by their reference, the newest at the end. */
   private pictures = new Map<string, Promise<PictureData>>();
 
-  /** `server`: the address that gives out the installers. */
+  /** `server`: the address that gives out the installers. `readList`: reads the server's list of a machine's sessions. */
   constructor(
     outboxFile: string,
     linkTo: (machine: string, events: LinkEvents) => Link,
     emit: (event: AppEvent) => void,
     server: string,
+    readList: (machine: string) => Promise<ServerList>,
   ) {
     this.linkTo = linkTo;
     this.emit = emit;
     this.shared = {
       outbox: new Outbox(outboxFile, () => this.emitMessages()),
       selected: null,
+      opened: null,
+      readList,
       server,
       emit,
       connectionChanged: () => this.emitMachines(),
@@ -86,13 +89,35 @@ export class Machines {
     for (const client of this.clients()) client.windowReady();
   }
 
-  select(session: string | null): void {
+  /** `open`: the person opens it, which wakes its machine. */
+  select(session: string | null, open = false): void {
     this.shared.selected = session;
+    this.shared.opened = open ? session : null;
+    if (session && open) this.find(session)?.personOpens(session);
     for (const client of this.clients()) client.settle();
   }
 
   resync(session: string): void {
     this.find(session)?.resync(session);
+  }
+
+  use(session: string): void {
+    this.find(session)?.use(session);
+  }
+
+  /** The server has a new list of the machine's sessions. */
+  sessionsChanged(machine: string): void {
+    void this.machines.get(machine)?.client.readList();
+  }
+
+  /** The person has the machine start. */
+  wake(machine: string): void {
+    this.machines.get(machine)?.client.wake();
+  }
+
+  /** The person stops the machine. */
+  stopWaking(machine: string): void {
+    this.machines.get(machine)?.client.stopWaking("You have shut down the machine.");
   }
 
   async startSession(machine: string, folder: string, file?: string): Promise<string> {

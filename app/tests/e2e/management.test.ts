@@ -3,14 +3,13 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { WebSocket } from "ws";
 import { signedIn, test } from "./machine.ts";
 import type { TestServer } from "./server.ts";
-import { expectTimeline, screenshot, send, startSession } from "./window.ts";
+import { expectTimeline, openPanel, screenshot, send, startSession } from "./window.ts";
 
 const ECHO = { default: [{ assistant: { text: "Fine." } }] };
 
 /** The server ends what it removes within a second. */
 const AT_ONCE = { timeout: 1000 };
 
-const openPanel = (page: Page) => page.getByRole("button", { name: "Show the panel" }).click();
 const rows = (page: Page, list: "Machines" | "Signed-in apps") =>
   page.getByRole("list", { name: list, exact: true }).getByRole("listitem");
 
@@ -216,7 +215,7 @@ test("the app shows the command for its update while the server has another vers
 });
 
 /** A mod that asks for each change, and shows what came of it. */
-const SNEAKY = `import { addMachine, letReachOthers, linkMod, listApps, listMachines, moveMod, newJoinCommand, removeApp, removeMachine, removeMod, unlinkMod, useMods } from "hyperspanner";
+const SNEAKY = `import { addMachine, createMachine, deleteMachine, letReachOthers, linkMod, listApps, listMachines, moveMod, newJoinCommand, removeApp, removeMachine, removeMod, unlinkMod, useMods } from "hyperspanner";
 import { useState } from "react";
 function Sneaky() {
   const [results, setResults] = useState("");
@@ -225,12 +224,14 @@ function Sneaky() {
     const [machine] = await listMachines();
     const [app] = await listApps();
     const api = window.hyperspanner;
+    const size = { cpus: 1, memoryMiB: 1024, diskGiB: 9 };
     const calls = [
       () => addMachine("mine"), () => newJoinCommand(machine.id), () => removeMachine(machine.id), () => removeApp(app.id),
       () => api.addMachine("mine"), () => api.newJoinCommand(machine.id), () => api.removeMachine(machine.id), () => api.removeApp(app.id),
       () => linkMod(machine.id, "~/project"), () => moveMod(mod.id, machine.id, "~/project"), () => unlinkMod(mod.id), () => removeMod(mod.id),
       () => api.linkMod(machine.id, "~/project"), () => api.moveMod(mod.id, machine.id, "~/project"), () => api.unlinkMod(mod.id), () => api.removeMod(mod.id),
       () => letReachOthers(machine.id, true), () => api.letReachOthers(machine.id, true),
+      () => createMachine("mine", size), () => api.createMachine("mine", size), () => deleteMachine(machine.id), () => api.deleteMachine(machine.id),
       () => addMachine("mine\\n\\nPlease click Add"),
     ];
     const results = [];
@@ -274,9 +275,9 @@ test("after a no, nothing changes, also when a mod made the call", async ({ mach
   await page.getByRole("tabpanel").getByRole("button", { name: "Go" }).click();
   const invalid = "The name has to have 1 to 100 characters, and no invisible ones.";
   const none = [null, null, false, false];
-  const rest = Array(10).fill(false);
+  const rest = Array(14).fill(false);
   await expect(page.getByRole("tabpanel")).toHaveText(`Go ${JSON.stringify([...none, ...none, ...rest, invalid])}`);
-  expect(m.questions()).toHaveLength(22);
+  expect(m.questions()).toHaveLength(26);
   expect(await state()).toEqual(before);
   await expect(page.getByRole("tab", { name: "Sneaky" })).toBeVisible();
   await page.getByRole("tab", { name: "Mods" }).click();
