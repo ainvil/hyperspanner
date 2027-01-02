@@ -2,10 +2,16 @@
 # The values come from the file .env beside this one.
 name: hyperspanner
 
+# The logs of each service take 50 MB of the disk at most. Without a limit, requests from strangers could fill it, also for the database.
+x-logging: &logging
+  driver: local
+  options: { max-size: 10m, max-file: "5" }
+
 services:
   server:
     image: ghcr.io/ainvil/hyperspanner-server:${HYPERSPANNER_COMMIT:?}
     restart: unless-stopped
+    logging: *logging
     depends_on:
       database:
         condition: service_healthy # the server stops if it cannot reach the database
@@ -38,10 +44,12 @@ services:
     #   - ./identity.pem:/identity.pem:ro # the key for HYPERSPANNER_IDENTITY_KEY_FILE
     #   - ./logins.json:/logins.json:ro # the logins for HYPERSPANNER_REMOTE_LOGINS_FILE
     #   - ./pve-root-ca.pem:/pve-root-ca.pem:ro # the certificate for HYPERSPANNER_PROXMOX_CA_FILE
+    #   - ./own-ca.pem:/etc/ssl/certs/own-ca.pem:ro # your own certificate authority, which README.md explains
 
   database:
     image: postgres:17-alpine
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_USER: hyperspanner
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
@@ -58,6 +66,7 @@ services:
   plugins:
     image: ghcr.io/ainvil/hyperspanner-plugins:${HYPERSPANNER_COMMIT:?}
     restart: unless-stopped
+    logging: *logging
     environment:
       HYPERSPANNER_PUBLIC_URL: https://${HYPERSPANNER_HOST:?}
       HYPERSPANNER_PLUGIN_HOST_TOKEN: ${HYPERSPANNER_PLUGIN_HOST_TOKEN:-}
@@ -75,6 +84,7 @@ services:
   proxy:
     image: traefik:v3.8
     restart: unless-stopped
+    logging: *logging
     command:
       - --entrypoints.http.address=:80
       - --entrypoints.http.http.redirections.entrypoint.to=https
