@@ -1,9 +1,9 @@
-import { execFileSync, spawn } from "node:child_process";
-import { once } from "node:events";
+import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { type Machine, signedIn, test } from "./machine.ts";
+import { startProgram } from "./program.ts";
 import { signInOnPage, type TestServer } from "./server.ts";
 import { screenshot } from "./window.ts";
 
@@ -448,19 +448,14 @@ function guideServerPart(address: string): string {
 }
 
 /** Starts a plugin host for the person, as its container does, and returns what stops it. */
-function startPluginHost(m: Machine, s: TestServer): () => Promise<void> {
+function startPluginHost(m: Machine, s: TestServer): () => Promise<unknown> {
   const token = "the-token-of-a-plugin-host";
   s.sql(`INSERT INTO plugin_hosts (owner, token_hash, token_expires)
     SELECT id, sha256('${token}'), now() + interval '1 hour' FROM people`);
   const program = join(process.env.PROGRAMS ?? "", "hyperspanner-runner");
   const args = ["plugins", "--state-dir", join(m.home, "plugin-host"), "--node", process.execPath];
   const env = { HYPERSPANNER_PUBLIC_URL: s.runnerAddress, HYPERSPANNER_PLUGIN_HOST_TOKEN: token };
-  const host = spawn(program, args, { env, stdio: "ignore" });
-  return async () => {
-    const ended = once(host, "exit");
-    host.kill();
-    await ended;
-  };
+  return startProgram(program, args, { env, stderr: "ignore" }).stop;
 }
 
 test("a server part runs only after a yes of its own, and the panel shows how it is, its error and its log", async ({

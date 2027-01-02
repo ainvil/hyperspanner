@@ -1,7 +1,7 @@
 // The machine that the app connects to: a real runner as a systemd user service, with the real chat host and the fake
 // pi of the host's tests. Each test has one with a home folder of its own, and never sees the user's sessions.
 
-import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -16,6 +16,7 @@ import { test as base, type ElectronApplication, _electron as electron, expect, 
 import { jsonLines } from "../../../host/tests/json-lines.ts";
 import { piSession, text } from "../../../host/tests/pi-session.ts";
 import type { BranchChanges } from "../../src/shared/api.ts";
+import { startShell } from "./program.ts";
 import type { Network } from "./proxy.ts";
 import { TestServer } from "./server.ts";
 
@@ -24,6 +25,15 @@ const HOST = join(APP, "../host");
 /** Outside Electron, its package is the path of the program. */
 const electronProgram = createRequire(import.meta.url)("electron") as string;
 const runnerProgram = () => join(process.env.PROGRAMS ?? "", "hyperspanner-runner");
+
+/**
+ * Ends what does not end with this process: systemd runs the runner and its hosts, and Playwright starts the app in a
+ * process group of its own. After a test that ended normally, the app has closed already.
+ */
+const END_ONCE_INPUT_CLOSES = `cat >/dev/null
+pkill -KILL -f -- "--user-data-dir=$3"
+systemctl --user stop "$1" "$2"
+systemctl --user revert "$2" # the runner has set a limit for it`;
 
 process.env.XDG_RUNTIME_DIR ||= `/run/user/${process.getuid?.()}`;
 
@@ -37,6 +47,7 @@ export class Machine {
   readonly home = mkdtempSync(join(tmpdir(), "hs-"));
   readonly state = join(this.home, "state");
   private unit = `hyperspanner-test-${basename(this.home)}`;
+  private processes: { stop(): Promise<unknown> };
   private apps: ElectronApplication[] = [];
   /** The machine's ID on the server, after `join`. */
   id = "";
@@ -57,6 +68,9 @@ export class Machine {
 export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
 `,
     );
+    const args = [this.unit, this.slice, this.appFolder];
+    // A unit that has stopped is gone, and systemctl then fails.
+    this.processes = startShell(END_ONCE_INPUT_CLOSES, args, { stderr: "ignore" });
     this.startRunner();
   }
 
@@ -163,8 +177,12 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     await this.server?.ask(this.token(), "DELETE", `/api/plugins/${folder}`);
   }
 
+  private get appFolder(): string {
+    return join(this.home, "app");
+  }
+
   private get appArgs(): string[] {
-    return [APP, "--no-sandbox", "--disable-gpu", `--user-data-dir=${join(this.home, "app")}`];
+    return [APP, "--no-sandbox", "--disable-gpu", `--user-data-dir=${this.appFolder}`];
   }
 
   /** Opens the app, on the same settings each time. */
@@ -445,9 +463,7 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     await this.played.catch(() => {}); // the test has failed for the same reason
     for (const app of this.apps) await app.close();
     await this.server?.end();
-    // A unit that has stopped is gone, and systemctl then fails.
-    spawnSync("systemctl", ["--user", "stop", this.unit, this.slice]);
-    spawnSync("systemctl", ["--user", "revert", this.slice]); // the runner has set a limit for it
+    await this.processes.stop();
     rmSync(this.home, { recursive: true, force: true });
   }
 }
