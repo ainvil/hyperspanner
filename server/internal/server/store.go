@@ -455,7 +455,8 @@ func (s *store) changeMachine(ctx context.Context, owner, id string, name *strin
 func (s *store) removeMachine(ctx context.Context, owner, id string, deleted bool) (m Machine, err error) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var list []byte
-		err := tx.QueryRow(ctx, `SELECT sessions FROM machines WHERE owner = $1 AND id::text = $2 AND backend IS NOT NULL FOR UPDATE`, owner, id).Scan(&list)
+		// The next statement sees only what was there when it began. So wait here for a folder that comes to the machine just now.
+		err := tx.QueryRow(ctx, `SELECT CASE WHEN backend IS NOT NULL THEN sessions END FROM machines WHERE owner = $1 AND id::text = $2 FOR UPDATE`, owner, id).Scan(&list)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
