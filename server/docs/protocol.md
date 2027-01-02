@@ -158,7 +158,7 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 409    | `folder_taken`   | The folder is the one of another plugin                                                                               |
 | 409    | `plugin_changed` | The yes was for another link, other files or another commit of `main` than now, or the plugin has no server part      |
 | 409    | `no_source`      | The plugin has no linked folder, or the server has not got its files yet                                              |
-| 409    | `no_change`      | The branch `main` has the plugin like this already                                                                    |
+| 409    | `no_change`      | The branch `main` has the plugin like this, or all of the branch, already                                             |
 | 404    | `no_state`       | The branch `main` has no such commit with this plugin                                                                 |
 | 409    | `no_server_part` | The plugin has no server part, the person has not said yes to it, or the plugin is off                                |
 | 503    | `part_failed`    | The server part has ended, and starts again after a pause                                                             |
@@ -657,7 +657,8 @@ A push or a yes fetches packages and builds before its turn, for three minutes a
    type FileChange = {
      path: string;
      change: "added" | "removed" | "changed";
-     diff: string; // unified, or empty for a file that is no text or too long
+     diff: string; // unified, or empty
+     hidden: boolean; // the content differs without a diff here, since it is no text or too long
      kind: string; // empty for a plain file, and otherwise "program", "link" or "module", or what it was and is, as in "file → program"
    };
    type Changes = {
@@ -674,7 +675,7 @@ A push or a yes fetches packages and builds before its turn, for three minutes a
    };
    ```
 
-   All diffs together have at most 4 MiB. A file whose diff no longer fits comes without one.
+   All diffs together have at most 4 MiB. The app names the files that come without one.
 2. The app shows this to the person, and asks for their yes in a dialog of the system.
 3. It sends the yes to `POST /api/repo/main`, as `{"branch":"<name>","commit":"…","main":"…"}` with both commits from these changes.
 
@@ -689,6 +690,7 @@ The server refuses in these cases, and then changes nothing:
 - The branch lacks a commit of `main` (`behind_main`), since `main` only goes forward.
   Then merge `main` into the branch and push it again. The person has to look at the result.
   A branch that began before the first yes shares no commit with `main`, so `git merge` needs `--allow-unrelated-histories`.
+- The branch `main` has all of the branch already (`no_change`).
 - A project is not valid (`bad_project`).
 - A plugin cannot be built (`bad_source`), or the npm registry does not answer (`no_registry`).
 
@@ -762,7 +764,7 @@ Each is a new commit on `main` that changes the folder of this plugin only. The 
      main: string; // the commit that `main` has now, or empty before the first one
      to: string; // the hash of the linked folder's source, or the commit of the earlier state
      state: null | State; // the earlier state
-     files: { path: string; change: "added" | "removed" | "changed"; diff: string }[]; // the diff is unified, or empty for a file that is no text or too long
+     files: { path: string; change: "added" | "removed" | "changed"; diff: string; hidden: boolean }[]; // as for a branch
      packages: { name: string; before: string; after: string }[]; // those from npm that differ in the lock file, with an empty version on the side that lacks it
      parts: ("app" | "server")[]; // that the plugin has after the change
      problem: string; // why this cannot be done, or empty

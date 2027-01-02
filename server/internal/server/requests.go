@@ -145,9 +145,9 @@ func (s *server) changesOfBranch(ctx context.Context, owner, branch string) (*br
 	if err != nil {
 		return nil, err
 	}
-	room := maxDiffs
+	room := newDiffRoom()
 	for _, d := range differs {
-		c.Files = append(c.Files, viewChange(d, &room))
+		c.Files = append(c.Files, viewChange(d, room))
 	}
 	if c.Plugins, err = pluginsOfBranch(objects, saved.main, commit); err != nil {
 		return nil, err
@@ -160,13 +160,13 @@ func (s *server) changesOfBranch(ctx context.Context, owner, branch string) (*br
 	case branchBehind:
 		c.Problem = refusedBehind.Text
 	case branchOnMain:
-		c.Problem = "The branch main has all of this branch already."
+		c.Problem = refusedOnMain.Text
 	}
 	return c, err
 }
 
 // viewChange also shows a change of what kind of file it is. Such a change can be all that there is.
-func viewChange(d repo.Change, room *int) fileChange {
+func viewChange(d repo.Change, room *diffRoom) fileChange {
 	var old, now []byte
 	var was, is string
 	if d.Before != nil {
@@ -262,7 +262,7 @@ func projectsOfBranch(objects *repo.Repo, main, commit repo.Hash) ([]branchProje
 	})
 }
 
-// How a branch is to main.
+// How a branch is to main. The person's yes goes by the same.
 const (
 	branchAhead  = "ahead"   // the person can say yes
 	branchBehind = "behind"  // it lacks commits of main
@@ -462,7 +462,7 @@ type requestForAgent struct {
 }
 
 // pluginsForAgents has the plugins, the requests that wait, and the person's last answers.
-// An agent on a machine that may not reach the others sees no more of them than their repo shows.
+// Of a link on another machine, or a request for one, it has neither the folder nor the error.
 func (s *server) pluginsForAgents(w http.ResponseWriter, r *http.Request, m Machine) {
 	plugins, requests, err := s.forAgents(r.Context(), m)
 	var answers []personsAnswer

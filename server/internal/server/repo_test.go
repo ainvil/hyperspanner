@@ -577,6 +577,8 @@ func TestRepoInAnyOrder(t *testing.T) {
 			return func() {}, "no_branch"
 		case at != commit:
 			return func() {}, "other_commit"
+		case branches["main"] != "" && contains(branches["main"], commit):
+			return func() {}, "no_change"
 		case !contains(commit, branches["main"]):
 			return func() {}, "behind_main"
 		}

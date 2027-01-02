@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/json"
@@ -199,7 +200,7 @@ func TestWholeDifference(t *testing.T) {
 	last := g.commit(map[string]string{
 		"projects/shop/project.json": `{"repos": ["https://example.com/other.git"]}`,
 		"projects/site/notes.md":     "x", "projects/site/project.json": `{"repos": ["https://example.com/site.git"]}`,
-		"image.png": "\x89PNG\x00",
+		"image.png": "\x89PNG\x00", "empty": "",
 	})
 	g.run("push", "origin", "HEAD:all")
 	c := app.looksAt("all")
@@ -207,19 +208,23 @@ func TestWholeDifference(t *testing.T) {
 	equal(t, c.Main, main)
 	equal(t, c.Machine, "box")
 	equal(t, c.Problem, "")
-	var files []string
+	var files, hidden []string
 	diffs := map[string]string{}
 	for _, f := range c.Files {
+		if f.Hidden {
+			hidden = append(hidden, f.Path)
+		}
 		files = append(files, strings.TrimSpace(f.Path+" "+f.Change+" "+f.Kind))
 		diffs[f.Path] = f.Diff
 	}
 	equal(t, strings.Join(files, "\n"), strings.Join([]string{
-		"image.png added", "personal/link added link", "plugins/clock/index.ts changed",
+		"empty added", "image.png added", "personal/link added link", "plugins/clock/index.ts changed",
 		"plugins/new/.env added", "plugins/new/index.ts added", "plugins/new/package-lock.json added", "plugins/new/plugin.json added", "plugins/new/server.ts added",
 		"plugins/notes/index.ts removed", "plugins/notes/plugin.json removed",
 		"projects/shop/project.json changed", "projects/site/notes.md added", "projects/site/project.json added", "run.sh changed file → program",
 	}, "\n"))
 	equal(t, diffs["image.png"], "")
+	equal(t, strings.Join(hidden, " "), "image.png")
 	equal(t, strings.Contains(diffs["personal/link"], "+/etc/passwd"), true)
 	equal(t, strings.Contains(diffs["plugins/new/.env"], "+A=1"), true)
 	equal(t, fmt.Sprint(c.Plugins), "[{clock changed [app] []} {new added [app server] [{left  1.0.0}]} {notes removed [] []}]")
@@ -229,6 +234,26 @@ func TestWholeDifference(t *testing.T) {
 
 	equal(t, app.call("GET", "/api/repo/changes?branch=none").refusedWith(), "no_branch")
 	equal(t, s.signIn("alan", "Mac").call("GET", "/api/repo/changes?branch=all").refusedWith(), "no_branch")
+}
+
+// TestDiffRoom has more text than one answer holds, and counts what it leaves out.
+func TestDiffRoom(t *testing.T) {
+	long := bytes.Repeat([]byte("line\n"), 100_000)
+	room := newDiffRoom()
+	var shown, hidden int
+	for range 1000 {
+		if f := compareFile("x", nil, long, false, true, room); f.Hidden {
+			hidden++
+		} else {
+			shown++
+		}
+	}
+	if shown == 0 || hidden == 0 || room.diffs < 0 || shown*len(long) > maxDiffs {
+		t.Errorf("%d files show, and %d do not", shown, hidden)
+	}
+	equal(t, compareFile("y", nil, []byte("a\n"), false, true, newDiffRoom()).Hidden, false)
+	equal(t, compareFile("y", nil, []byte("a\n"), false, true, room).Hidden, true)
+	equal(t, compareFile("y", []byte("a"), []byte("a"), true, true, room).Hidden, false)
 }
 
 // Main can move in a way that changes what a branch would do, so the yes names both commits.

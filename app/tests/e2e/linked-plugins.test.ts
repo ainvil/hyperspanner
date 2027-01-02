@@ -233,6 +233,9 @@ test("the person says no to a branch of an agent, and yes to its next commit", a
   await button("Look at the changes").click();
   await expect(changes).toContainText('Panel: () => "three"');
   const last = await m.pushBranch("clock", repo("four"));
+  await expect(button("The branch has changed. Show the new changes")).toBeVisible();
+  await button("Say no").click(); // to what they have read, and not to the commit that they have not seen
+  await expect(requests).toContainText("has another commit");
   await button("The branch has changed. Show the new changes").click();
   await expect(changes).toContainText('Panel: () => "four"');
   await button("Accept these changes…").click();

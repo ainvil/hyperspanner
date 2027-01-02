@@ -292,12 +292,13 @@ func (s *server) acceptBranch(ctx context.Context, owner, branch string, commit 
 		if err != nil {
 			return nil, err
 		}
-		if !saved.main.IsZero() {
-			if forward, err := objects.Contains(commit, saved.main); err != nil {
-				return nil, err
-			} else if !forward {
-				return nil, refusedBehind
-			}
+		switch state, err := branchState(objects, saved.main, commit); {
+		case err != nil:
+			return nil, err
+		case state == branchBehind:
+			return nil, refusedBehind
+		case state == branchOnMain:
+			return nil, refusedOnMain
 		}
 		projects, err := projectsOf(objects, commit)
 		if err != nil {

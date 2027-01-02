@@ -106,10 +106,17 @@ export type PluginChanges = {
 };
 
 /**
- * A file that differs. `diff` is empty for one that is no text or too long. `kind` is empty for a plain file, and otherwise
- * "program", "link" or "module", or says what it was and is, as in "file → program".
+ * A file that differs. `hidden`: its content differs, but `diff` is empty, since it is no text or too long. `kind` is empty for
+ * a plain file, and otherwise "program", "link" or "module", or says what it was and is, as in "file → program". Only the changes
+ * of a branch have it.
  */
-export type FileChange = { path: string; change: "added" | "removed" | "changed"; diff: string; kind: string };
+export type FileChange = {
+  path: string;
+  change: "added" | "removed" | "changed";
+  diff: string;
+  hidden: boolean;
+  kind: string;
+};
 
 /** A package from npm that differs in the lock file. A version is empty on the side that lacks it. */
 export type PackageChange = { name: string; before: string; after: string };

@@ -84,7 +84,7 @@ func lastingProgram() (string, error) {
 		return os.Executable()
 	}
 	home, err := os.UserHomeDir()
-	return filepath.Join(home, ".local", "bin", "hyperspanner-runner"), err
+	return installedLink(home), err
 }
 
 var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./:@%+,-]+$`)

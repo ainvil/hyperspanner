@@ -363,6 +363,7 @@ var (
 	refusedNoBranch     = &refusal{http.StatusNotFound, "no_branch", "There is no such branch."}
 	refusedCommit       = &refusal{http.StatusConflict, "other_commit", "The branch has another commit by now. Look at that one first."}
 	refusedBehind       = &refusal{http.StatusConflict, "behind_main", "The branch main has commits that this branch lacks. Have an agent merge main into the branch, and push it again. If the branch began before main did, git merge needs --allow-unrelated-histories."}
+	refusedOnMain       = &refusal{http.StatusConflict, "no_change", "The branch main has all of this branch already."}
 	refusedOtherMain    = &refusal{http.StatusConflict, "other_main", "The branch main has changed since you looked at this branch. Look at it again."}
 	refusedNoRequest    = &refusal{http.StatusNotFound, "no_request", "This request does not wait for your answer any more."}
 	refusedManyRequests = &refusal{http.StatusConflict, "many_requests", "The person has not answered the last 20 requests of this machine yet."}

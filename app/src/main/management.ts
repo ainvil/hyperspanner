@@ -158,22 +158,28 @@ function changedFiles({ files, packages }: PluginChanges): string {
 const MAX_IN_BRANCH = 5;
 
 /** All that the yes to a branch changes, for the same reason. What runs on the server comes first, since a list can be cut. */
-function changedByBranch({ files, plugins, projects }: BranchChanges, linked: (plugin: string) => boolean): string[] {
+function changedByBranch(changes: BranchChanges, linked: (plugin: string) => boolean): string[] {
+  const { files, projects } = changes;
   const list = (title: string, all: string[]) =>
     all.length ? [[title, ...firstOnes(all, MAX_IN_BRANCH)].join("\n")] : [];
-  const onServer = (p: (typeof plugins)[number]) => p.parts.includes("server");
+  const onServer = (p: BranchChanges["plugins"][number]) => p.parts.includes("server");
+  const plugins = changes.plugins.toSorted((a, b) => Number(onServer(b)) - Number(onServer(a)));
   const named = [...plugins.map((p) => `plugins/${p.id}/`), ...projects.map((p) => `projects/${p.name}/`)];
   const other = files.filter(({ path }) => !named.some((folder) => path.startsWith(folder)));
+  const hidden = files.filter((file) => file.hidden);
   return [
+    ...(hidden.length
+      ? [
+          `The app cannot show what changes in ${hidden.length} of the files, such as “${oneLine(hidden[0].path)}”, since they are no text or too long.`,
+        ]
+      : []),
     ...list(
       "These plugins change:",
-      plugins
-        .toSorted((a, b) => Number(onServer(b)) - Number(onServer(a)))
-        .map((p) => {
-          const parts = [p.parts.includes("app") && "in your apps", onServer(p) && "on your server"].filter(Boolean);
-          const runs = parts.length ? `, runs ${parts.join(" and ")}` : "";
-          return `${changed(p.id, p.change)}${runs}${linked(p.id) ? ", but its linked folder runs in its place" : ""}`;
-        }),
+      plugins.map((p) => {
+        const parts = [p.parts.includes("app") && "in your apps", onServer(p) && "on your server"].filter(Boolean);
+        const runs = parts.length ? `, runs ${parts.join(" and ")}` : "";
+        return `${changed(p.id, p.change)}${runs}${linked(p.id) ? ", but its linked folder runs in its place" : ""}`;
+      }),
     ),
     ...list(
       "These packages from npm change:",
@@ -561,8 +567,10 @@ export function management(
       }
       const request = need().pluginRequests.find((q) => q.machine === machine && q.folder === folder);
       if (request?.folder === undefined) throw new Error("This request does not wait for your answer any more.");
-      const asks = `The session “${oneLine(request.title || "New session")}” on this machine asks you for this.\n\n`;
-      return link(machine, folder, answer, undefined, asks);
+      const session = `The session “${oneLine(request.title || "New session")}” on this machine asks you for this.`;
+      const installed = need().plugins?.find((p) => p.id === folder.split("/").at(-1));
+      const instead = installed && `The folder then runs in place of your plugin “${oneLine(installed.name)}”.`;
+      return link(machine, folder, answer, undefined, `${[session, instead].filter(Boolean).join(" ")}\n\n`);
     },
     branchChanges,
     acceptBranch: async (branch, seen) => {

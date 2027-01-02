@@ -399,7 +399,7 @@ test("the question about a server part says how long the yes counts, and the yes
 test("the yes to a commit on main names what the person has seen, and the dialog names all that changes", async () => {
   const changes: PluginChanges = {
     ...{ main: "aa", to: "bb", state: null, problem: "", parts: ["app"], packages: [] },
-    files: [{ path: "index.tsx", change: "changed", diff: "", kind: "" }],
+    files: [{ path: "index.tsx", change: "changed", diff: "", hidden: false, kind: "" }],
   };
   const state = { commit: "bb", time: created, author: "Ada", text: "A change\u202e", current: false };
   let now = changes;
@@ -442,7 +442,13 @@ test("the yes to a commit on main names what the person has seen, and the dialog
     ...changes,
     state,
     parts: ["app", "server"],
-    files: Array.from({ length: 20 }, (_, i) => ({ path: `f${i}\nx`, change: "added" as const, diff: "", kind: "" })),
+    files: Array.from({ length: 20 }, (_, i) => ({
+      path: `f${i}\nx`,
+      change: "added" as const,
+      diff: "",
+      hidden: false,
+      kind: "",
+    })),
     packages: [
       { name: "a", before: "", after: "1.0.0" },
       { name: "b", before: "1.0.0", after: "" },
@@ -488,7 +494,13 @@ test("the yes to a commit on main names what the person has seen, and the dialog
 });
 
 test("the yes to a branch names both commits that the person has seen, and the dialog names all that changes", async () => {
-  const file = (path: string, change: "added" | "changed" = "changed") => ({ path, change, diff: "", kind: "" });
+  const file = (path: string, change: "added" | "changed" = "changed") => ({
+    path,
+    change,
+    diff: "",
+    hidden: false,
+    kind: "",
+  });
   const many = Array.from({ length: 9 }, (_, i) => i);
   const changes: BranchChanges = {
     ...{
@@ -501,13 +513,16 @@ test("the yes to a branch names both commits that the person has seen, and the d
       problem: "",
     },
     files: [
-      file("plugins/c1/index.ts"),
+      { ...file("plugins/c1/index.ts"), hidden: true },
       file("projects/shop/project.json"),
       file("personal/a\nb.md", "added"),
       file("plugins/README.md"),
     ],
     plugins: [
-      ...many.map((i) => ({ id: `p${i}`, change: "added" as const, parts: ["app" as const], packages: [] })),
+      ...many.map((i) => ({
+        ...{ id: `p${i}`, change: "added" as const, parts: ["app" as const] },
+        packages: [{ name: `of${i}`, before: "", after: "1.0.0" }],
+      })),
       {
         id: "c1",
         change: "changed",
@@ -551,10 +566,11 @@ test("the yes to a branch names both commits that the person has seen, and the d
     for (const text of [
       "Its last commit is “A change”.",
       "4 files change",
+      "cannot show what changes in 1 of the files, such as “plugins/c1/index.ts”",
       // The part for the server is in the first lines, however many plugins there are.
       "These plugins change:\n  c1, runs in your apps and on your server, but its linked folder runs in its place\n  p0 (added), runs in your apps\n",
       "  and 5 more",
-      "  left 1.0.0 → 2.0.0, in c1",
+      "These packages from npm change:\n  left 1.0.0 → 2.0.0, in c1",
       "These projects change:\n  shop, with https://example.com/shop.git\n  blog (removed)",
       "These other files of your repo change:\n  personal/a b.md (added)\n  plugins/README.md",
       "Your yes counts for the parts on your server too.",
@@ -580,6 +596,7 @@ test("an agent's request for a link names its session, and only a yes asks the p
   const bodies: object[] = [];
   const answers = {
     ...server,
+    plugins: [{ ...plugin, id: "notes", name: "My notes", folder: null }],
     request: async (method: string, path: string, body?: object) => {
       if (method === "POST") bodies.push({ path, ...body });
       return server.request(method, path, body);
@@ -596,7 +613,9 @@ test("an agent's request for a link names its session, and only a yes asks the p
     await expect.poll(() => questions).toHaveLength(1);
     const question = questions.pop();
     expect(question?.message).toBe("Link the folder “/home/ada/notes” on “devbox”?");
-    expect(question?.detail).toContain("The session “Notes And more” on this machine asks you for this.\n\nYou added");
+    expect(question?.detail).toContain(
+      "The session “Notes And more” on this machine asks you for this. The folder then runs in place of your plugin “My notes”.\n\nYou added",
+    );
     expect(bodies).toEqual([]);
     answer(yes);
     expect(await done).toBe(yes);
