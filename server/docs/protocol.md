@@ -817,7 +817,7 @@ A push or a yes fetches packages and builds before its turn, for three minutes a
      machineName: string; // the machine that pushed the branch, or the host of the remote for `remote/main`
      files: FileChange[]; // all that differ in the repo, also those that no build reads, such as `.env`
      plugins: { id: string; change: FileChange["change"]; parts: ("app" | "server" | "machine" | "agent")[]; packages: PackageChange[] }[]; // the packages are as for publishing
-     projects: { name: string; change: FileChange["change"]; repos: string[] | null }[]; // the repos after the change, or null if they stay
+     projects: { name: string; change: FileChange["change"]; repos: string[] | null; scripts: { name: string; change: FileChange["change"] }[] }[]; // the repos after the change, or null if they stay, and the scripts that differ
      problem: string; // why the person cannot say yes, or empty
    };
    ```
@@ -1396,6 +1396,7 @@ type Setup = {
   // Only from the runner:
   folder?: string; // the hashes with which setup has worked last
   shared?: string;
+  asked?: string; // the last request for an update that is done, or empty
   left?: { id: string; step: string; loss?: Loss; error?: string }; // how a step of leaving has ended
 };
 ```
@@ -1520,8 +1521,9 @@ Those with `POST` have the `by` of [every request of an agent](#requests-of-agen
 - **The person's answer** goes to `POST /api/project-requests/answer`, as `{"project":"shop","machine":"<id>","yes":true}`.
   If the person puts the project on this machine in another way, that counts as a yes too.
   All requests for a project end once it is on a machine. They also end with the project, and with the machine that asks or that is asked for.
-- **An update** does not need a yes, since it runs only what is on `main`. Apart from that, it does what it does [for an app](#updating-a-project).
-- **The output** comes as `{"setup":Setup,"step":"setup","output":"…"}`, with the error in the `setup`.
+- **An update** does not need a yes, since it runs only what is on `main`. Otherwise, it works as [for an app](#updating-a-project).
+- **The output** comes as `{"setup":Setup,"pending":false,"step":"setup","output":"…"}`, with the error in the `setup`.
+  The field `pending` is true if somebody has asked for an update that has not begun. The rest is then about the run before it.
 
 An agent can update a project on its own machine, and read its output there.
 For another machine, the server refuses both with `no_permission`, unless the person lets the agent's machine reach the others.
@@ -1532,6 +1534,7 @@ The [control connection](#control-connection-of-an-app) brings each app the requ
 type ProjectRequest = {
   project: string;
   machine: string; // where the project is to go
+  machineName: string;
   asked: string;
   by: { machine: string; machineName: string; session: string; title: string };
 };

@@ -201,12 +201,13 @@ export type PluginRequest = { machine: string; machineName: string; asked: strin
 );
 
 /**
- * What an agent asks the person for: that a `project` comes to the machine with the ID `machine`, which can then read the project's
+ * What an agent asks the person for: that a `project` comes to the machine with the ID `machine` and this name, which can then read the project's
  * secrets. `by`: the session that asks, with the ID and the name of its own machine. `asked`: as an ISO time.
  */
 export type ProjectRequest = {
   project: string;
   machine: string;
+  machineName: string;
   asked: string;
   by: { machine: string; machineName: string; session: string; title: string };
 };
@@ -245,8 +246,13 @@ export type BranchChanges = {
     parts: PluginChanges["parts"];
     packages: PackageChange[];
   }[];
-  /** `repos`: those after the change, or null if they stay or the project goes. */
-  projects: { name: string; change: FileChange["change"]; repos: string[] | null }[];
+  /** `repos`: those after the change, or null if they stay or the project goes. `scripts`: those that differ. */
+  projects: {
+    name: string;
+    change: FileChange["change"];
+    repos: string[] | null;
+    scripts: { name: string; change: FileChange["change"] }[];
+  }[];
   /** Why the person cannot say yes, or empty. */
   problem: string;
 };

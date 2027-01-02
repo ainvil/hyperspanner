@@ -116,6 +116,13 @@ type branchProject struct {
 	Name   string   `json:"name"`
 	Change string   `json:"change"`
 	Repos  []string `json:"repos"` // after the change, or nil if they stay or the project goes
+
+	Scripts []scriptChange `json:"scripts"` // those that differ
+}
+
+type scriptChange struct {
+	Name   string `json:"name"`
+	Change string `json:"change"`
 }
 
 // showBranch compares main with the branch that the query names.
@@ -160,6 +167,9 @@ func (s *server) changesOfBranch(ctx context.Context, owner, branch string) (*br
 	var projects map[string]mainProject
 	if c.Plugins, err = pluginsOfBranch(objects, saved.main, commit); err == nil {
 		c.Projects, projects, err = projectsOfBranch(objects, saved.main, commit)
+		for i, p := range c.Projects {
+			c.Projects[i].Scripts = changedScripts(c.Files, p.Name)
+		}
 	}
 	if err != nil {
 		c.Plugins, c.Projects = []branchPlugin{}, []branchProject{}
@@ -179,6 +189,19 @@ func (s *server) changesOfBranch(ctx context.Context, owner, branch string) (*br
 		}
 	}
 	return c, err
+}
+
+// changedScripts returns the scripts of a project among the files that differ.
+func changedScripts(files []fileChange, project string) []scriptChange {
+	found := []scriptChange{}
+	for _, script := range []string{wire.StepSetup, wire.StepUpdate, wire.StepTeardown} {
+		for _, f := range files {
+			if f.Path == "projects/"+project+"/"+script {
+				found = append(found, scriptChange{script, f.Change})
+			}
+		}
+	}
+	return found
 }
 
 // viewChange also shows a change of what kind of file it is. Such a change can be all that there is.

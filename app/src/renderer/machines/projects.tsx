@@ -103,11 +103,7 @@ export function Projects() {
           <>
             {requests.length > 0 && <h2>Requests that wait for you</h2>}
             {requests.map((q) => (
-              <PlaceRequest
-                key={projectRequestKey(q)}
-                request={q}
-                name={machines.find((m) => m.id === q.machine)?.name ?? "a machine"}
-              />
+              <PlaceRequest key={projectRequestKey(q)} request={q} />
             ))}
             <h2>Projects</h2>
             {projects.length === 0 && (

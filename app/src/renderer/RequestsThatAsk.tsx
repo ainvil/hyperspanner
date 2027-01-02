@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode, useState } from "react";
-import type { PluginRequest, ProjectRequest } from "../shared/api.ts";
+import type { PluginRequest } from "../shared/api.ts";
 import { PlaceRequest, projectRequestKey, Request, requestKey } from "./machines/requests.tsx";
-import { pluginRequests, projectRequests, useApp } from "./store.ts";
+import { pluginRequests, projectRequests } from "./store.ts";
 
 /** How many notices show at once, so that the chat keeps its place. */
 const MOST = 3;
@@ -12,7 +12,6 @@ type Notice = { key: string; asked: string; name: string; show: (onLater: () => 
 export function RequestsThatAsk() {
   const forPlugins = pluginRequests.use((requests) => requests);
   const forProjects = projectRequests.use((requests) => requests);
-  const machines = useApp((s) => s.machines);
   /** Those that the person has put off. A new commit on a branch asks again. */
   const [later, setLater] = useState<string[]>([]);
   const all: Notice[] = [
@@ -26,7 +25,7 @@ export function RequestsThatAsk() {
       key: `project ${projectRequestKey(q)}`,
       asked: q.asked,
       name: `project ${projectRequestKey(q)} ${q.asked}`,
-      show: (onLater: () => void) => <PlaceRequest request={q} name={machineOf(q, machines)} onLater={onLater} />,
+      show: (onLater: () => void) => <PlaceRequest request={q} onLater={onLater} />,
     })),
   ];
   const now = all.filter(({ name }) => !later.includes(name)).sort((a, b) => Date.parse(a.asked) - Date.parse(b.asked));
@@ -42,6 +41,3 @@ export function RequestsThatAsk() {
 }
 
 const nameOf = (q: PluginRequest) => `${requestKey(q)} ${q.branch === undefined ? q.asked : q.commit}`;
-
-const machineOf = (q: ProjectRequest, machines: { id: string; name: string }[] | null) =>
-  machines?.find((m) => m.id === q.machine)?.name ?? "a machine";

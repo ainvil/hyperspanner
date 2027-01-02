@@ -290,7 +290,7 @@ test("starting, stopping and the time until it sleeps need no question", async (
 });
 
 const asksForShop: ProjectRequest = {
-  ...{ project: "shop", machine: "m1", asked: created },
+  ...{ project: "shop", machine: "m1", machineName: "devbox", asked: created },
   by: { machine: "m2", machineName: "laptop", session: "m2/s", title: "Shop\nAnd more\u202e" },
 };
 
@@ -730,7 +730,6 @@ test("the yes to a branch names both commits that the person has seen, and the d
       { ...file("plugins/c1/index.ts"), hidden: true },
       file("README.md"),
       file("projects/shop/project.json"),
-      file("projects/shop/setup"),
       file("personal/a\nb.md", "added"),
     ],
     plugins: [
@@ -752,8 +751,13 @@ test("the yes to a branch names both commits that the person has seen, and the d
       },
     ],
     projects: [
-      { name: "shop", change: "changed", repos: ["https://example.com/shop.git"] },
-      { name: "blog", change: "removed", repos: null },
+      {
+        name: "shop",
+        change: "changed",
+        repos: ["https://example.com/shop.git"],
+        scripts: [{ name: "setup", change: "changed" }],
+      },
+      { name: "blog", change: "removed", repos: null, scripts: [] },
     ],
   };
   let now = changes;
@@ -786,7 +790,7 @@ test("the yes to a branch names both commits that the person has seen, and the d
     expect(question?.message).toBe("Accept the branch “two” from “devbox”?");
     for (const text of [
       "Its last commit is “A change”.",
-      "5 files change",
+      "4 files change",
       "cannot show what changes in 1 of the files, such as “plugins/c1/index.ts”",
       // The parts for the machines and for the server are in the first lines, however many plugins there are.
       "These plugins change:\n  space (added), runs in your apps and on your machines\n  c1, runs in your apps and on your server, but its linked folder runs in its place\n  p0 (added), runs in your apps\n",

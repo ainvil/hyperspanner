@@ -83,14 +83,12 @@ export function Request({ request, onLater }: { request: PluginRequest; onLater?
 
 export const projectRequestKey = (q: ProjectRequest) => `${q.project} ${q.machine}`;
 
-/** The request to put a project on a machine, whose `name` the person knows. */
+/** The request to put a project on a machine. */
 export function PlaceRequest({
-  request: { project, machine, by },
-  name,
+  request: { project, machine, machineName, by },
   onLater,
 }: {
   request: ProjectRequest;
-  name: string;
   onLater?: () => void;
 }) {
   const [problem, setProblem] = useState("");
@@ -110,8 +108,8 @@ export function PlaceRequest({
       <div className="request-head">
         <p role="status">
           <SessionLink session={by.session} name={by.title || "New session"} /> on “{by.machineName}” asks to put the
-          project <b>{project}</b> on “{name}”. Its scripts then run there, and the machine can read the secrets of the
-          project. {problem}
+          project <b>{project}</b> on “{machineName}”. Its scripts then run there, and the machine can read the secrets
+          of the project. {problem}
         </p>
         <div className="machines-buttons">
           <button type="button" disabled={works} onClick={() => answer(true)}>
@@ -228,17 +226,8 @@ const PART = {
   agent: "with the agent, as your user",
 };
 
-/** Names the scripts of a project that differ, or is empty. */
-function scriptsText(project: string, files: FileChange[]): string {
-  const scripts = ["setup", "update", "teardown"].flatMap((script) => {
-    const file = files.find(({ path }) => path === `projects/${project}/${script}`);
-    return file ? [`${script} (${file.change})`] : [];
-  });
-  return scripts.length ? ` Scripts: ${scripts.join(", ")}.` : "";
-}
-
 /** The plugins and projects that change, before the files in them. */
-function Summary({ changes: { plugins, projects, files } }: { changes: BranchChanges }) {
+function Summary({ changes: { plugins, projects } }: { changes: BranchChanges }) {
   return (
     <ul aria-label="What changes">
       {plugins.map(({ id, change, parts, packages }) => (
@@ -248,10 +237,11 @@ function Summary({ changes: { plugins, projects, files } }: { changes: BranchCha
           {packages.length > 0 && ` Packages from npm: ${packages.map(packageText).join(", ")}.`}
         </li>
       ))}
-      {projects.map(({ name, change, repos }) => (
+      {projects.map(({ name, change, repos, scripts }) => (
         <li key={`project ${name}`}>
           The project <b>{name}</b> is {change}
-          {repos && repos.length > 0 && `, with the repos ${repos.join(", ")}`}.{scriptsText(name, files)}
+          {repos && repos.length > 0 && `, with the repos ${repos.join(", ")}`}.
+          {scripts.length > 0 && ` Scripts: ${scripts.map((s) => `${s.name} (${s.change})`).join(", ")}.`}
         </li>
       ))}
     </ul>

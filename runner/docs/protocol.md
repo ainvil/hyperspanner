@@ -813,6 +813,7 @@ A server with the name `hyperspanner` in the person's `mcp.json` takes its place
 - **Projects:** `list_projects` answers in the same way, with the `projects`, and with how the folder `personal/` is on each machine as `personal`.
   The text of `place_project` also tells the agent not to ask again after a no.
   The tool `read_project_output` answers with a line of JSON that has the `state`, the `step` and the `error` of the setup, and then with at most the last 20 KB of the output.
+  If a run that was asked for has not begun, the state is `waiting`, and the output is that of the run before it.
 - **Another machine:** with a `machine`, the tools for sessions work on the sessions of that one, as [above](#sessions-on-other-machines).
   Without it, or with the ID of the agent's own machine, they work on this one.
   The IDs of sessions on two machines can be the same.

@@ -51,7 +51,7 @@ func setupFor(said *wire.Setup, folder, shared string) *Setup {
 		return nil
 	}
 	s := &Setup{*said, said.Folder != "" && folder != "" && (said.Folder != folder || said.Shared != shared)}
-	s.Folder, s.Shared = "", "" // only for this
+	s.Folder, s.Shared, s.Asked = "", "", nil // only for the server
 	return s
 }
 

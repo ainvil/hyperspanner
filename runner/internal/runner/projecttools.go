@@ -91,6 +91,7 @@ func (t *tools) addProjectTools(s *mcp.Server, reads, adds *mcp.ToolAnnotations)
 			"Wait a few seconds, then see with read_project_output how it goes. "+aboutOthers)
 	add(s, "read_project_output", reads, t.readProjectOutput,
 		"Says how far the setup of a project is, why it has failed, and what its last script has printed, also while that runs. "+
+			"The state is `waiting` as long as a run that you have asked for has not begun. "+
 			"You get the last 20 KB. It does not start a machine that is asleep. "+aboutOthers)
 }
 
@@ -149,6 +150,7 @@ func (t *tools) updateProject(ctx context.Context, in scriptsArgs) (string, erro
 func (t *tools) readProjectOutput(ctx context.Context, in scriptsArgs) (string, error) {
 	var data struct {
 		Setup        *wire.Setup
+		Pending      bool // the run that somebody has asked for has not begun
 		Step, Output string
 	}
 	if err := t.askScripts(ctx, "read_project_output", in, &data); err != nil {
@@ -157,6 +159,11 @@ func (t *tools) readProjectOutput(ctx context.Context, in scriptsArgs) (string, 
 	setup := data.Setup
 	if setup == nil {
 		setup = &wire.Setup{State: "unknown"} // the runner there has not said it yet
+	}
+	begin := "The script " + data.Step
+	if data.Pending {
+		setup = &wire.Setup{State: wire.SetupWaits}
+		begin = "The run that was asked for has not begun yet. In the run before it, the script " + data.Step
 	}
 	why := setup.Error
 	if data.Output != "" && data.Step == setup.Step {
@@ -173,9 +180,9 @@ func (t *tools) readProjectOutput(ctx context.Context, in scriptsArgs) (string, 
 	case data.Step == "":
 		return line + "\nNo script has run yet.", nil
 	case data.Output == "":
-		return line + "\nThe script " + data.Step + " has printed nothing.", nil
+		return line + "\n" + begin + " has printed nothing.", nil
 	}
-	return line + "\nThe script " + data.Step + " has printed:\n" + lastBytes(data.Output, maxTranscript-len(line)-maxHeader), nil
+	return line + "\n" + begin + " has printed:\n" + lastBytes(data.Output, maxTranscript-len(line)-maxHeader), nil
 }
 
 // lastBytes returns the end of a text, with a mark if something is missing.

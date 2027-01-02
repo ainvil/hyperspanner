@@ -43,7 +43,7 @@ Write only what the person has asked for and what the project needs to work in i
 
 - **It can run again on the same machine,** also after it was cut off in the middle. So look first whether something is there already, as in the example.
 - **It asks nothing,** since nobody can answer.
-- **A service outlives it** only if systemd or Docker starts it. It also has to start with the machine, since no script runs then.
+- **A service outlives the script** only if systemd or Docker starts the service. Have it start with the machine too, since no script runs then.
 - **A secret does not belong in the repo,** and a script does not print one. It can [log in with the identity of the machine](../../../server/docs/identity.md#in-the-script-setup-of-a-project) and read the secret from there.
   If the person has written a secret in the chat, do not write it into any file, and tell them to replace it, since the session keeps it.
 - **If it makes something outside of the project's folder,** such as a database or a service, write a script `teardown` that takes that back. It runs when the project leaves the machine. Packages can stay, since other projects may use them.
@@ -55,18 +55,18 @@ Write only what the person has asked for and what the project needs to work in i
 1. Commit, and push the branch: `git push origin HEAD:<branch>`. If git prints why the server has refused it, repair that and push again.
 2. Tell the person in a few sentences what the project installs, and that the app shows them the whole difference. Then end your turn, since only they can go on. Do not wait for their answer in a loop.
 3. Once they write again, call `list_projects`. After their yes, the project is there.
-4. If they want it on a machine, call `place_project`. Without a `machine`, it is yours. This asks them for another yes, so end your turn again.
+4. If they want it on a machine, call `place_project`. If you leave out the `machine`, the project goes on yours. This asks them for another yes, so end your turn again.
    If the project is to have a new machine, the person can create that in the panel “Projects”. You can do it with `create_machine` if they let your machine manage the others.
 
-After a no, ask in the chat what they want instead. A wish for a change is not a yes to another request, so push the branch again or call `place_project` again only after they have told you to.
+After a no, ask in the chat what they want instead. If they want something changed, that is not yet a yes to another request. So push the branch again or call `place_project` again only after they have told you to.
 
 ## 4. See whether it works
 
 1. Wait a few seconds after the yes, and then call `read_project_output` with the project. It gives the state of the setup and the end of what the script has printed.
    If the state is `running`, look again later, and not more than once a minute.
 2. If the state is `failed`, read the output before you change a script. Find the line that failed, and its cause.
-   If the state is `waiting`, something before the project has failed. Call the tool without a project to read the output of `personal/setup`.
-3. Repair the script in your clone, and push a branch again. Nothing of it runs before the person's yes.
+   If the state stays `waiting`, call the tool without a project: `personal/setup` runs before all projects, and they wait if it has failed.
+3. Repair the script in your clone, and push a branch again. The repaired script runs only after the person's yes.
    Do not do by hand on the machine what the script lacks: the next machine would not have it.
 4. After the yes, call `update_project`. It runs the script at once, also if the person has turned automatic updates off.
 5. Once the state is `done`, call `update_project` once more and read the output again. Without a script `update`, this runs `setup` a second time, which shows that it can run again.

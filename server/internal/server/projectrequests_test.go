@@ -98,6 +98,7 @@ func TestAgentAddsAProject(t *testing.T) {
 	waits := me.projects().WaitingForThePerson
 	equal(t, fmt.Sprint(waits), "[{shop ahead  }]")
 	look := app.looksAt("shop")
+	equal(t, fmt.Sprint(look.Projects[0].Scripts), "[{setup added}]")
 	equal(t, app.accepts("shop", look.Commit, look.Main).StatusCode, http.StatusOK)
 	known = me.projects()
 	equal(t, known.LastAnswers[0].Branch, "shop")
@@ -112,7 +113,7 @@ func TestAgentAddsAProject(t *testing.T) {
 	}
 	eventually(t, 2*time.Second, "the app has the request", func() bool { return len(requests()) == 1 })
 	q := requests()[0]
-	equal(t, fmt.Sprint(q.Project, q.Machine, q.By.Machine, q.By.MachineName, q.By.Session), fmt.Sprint("shop", box.id, box.id, "box", "me"))
+	equal(t, fmt.Sprint(q.Project, q.Machine, q.Name, q.By.Machine, q.By.MachineName, q.By.Session), fmt.Sprint("shop", box.id, "box", box.id, "box", "me"))
 	waits = me.projects().WaitingForThePerson
 	equal(t, fmt.Sprint(waits), "[{  shop "+box.id+"}]")
 	nothingRuns()
@@ -145,6 +146,17 @@ func TestAgentAddsAProject(t *testing.T) {
 	me.must("update_project", args{"project": "shop"})
 	me.reads(args{"project": "shop"}, `{"state":"done"}`, "has printed:\nall is there\n")
 	box.hasRun("shop", "shop", "repaired")
+
+	// While another script holds up the one that the agent has asked for, it does not take the old result for the new one.
+	g.scripts(map[string]string{"personal/setup": "echo personal >>~/ran\nwhile [ ! -e ~/go ]; do sleep 0.1; done\n"})
+	g.commit(nil)
+	g.accepts(app)
+	eventually(t, 10*time.Second, "personal/setup runs", func() bool { return len(box.ran()) == 4 })
+	me.must("update_project", args{"project": "shop"})
+	me.reads(args{"project": "shop"}, "{\"state\":\"waiting\"}\nThe run that was asked for has not begun yet. In the run before it, the script setup has printed:\nall is there\n")
+	check(t, os.WriteFile(filepath.Join(filepath.Dir(box.state), "go"), nil, 0o600))
+	me.reads(args{"project": "shop"}, "{\"state\":\"done\"}\nThe script setup has printed:\nall is there\n")
+	box.hasRun("shop", "shop", "repaired", "personal", "repaired")
 }
 
 // An agent runs scripts and reads their output on its own machine, and on another one only with the person's permission.

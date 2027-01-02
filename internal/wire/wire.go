@@ -424,6 +424,8 @@ type Setup struct {
 	Folder string `json:"folder,omitempty"`
 	Shared string `json:"shared,omitempty"`
 	Left   *Left  `json:"left,omitempty"`
+	// Asked is the last request for an update that is done, or empty. An older runner does not say it.
+	Asked *string `json:"asked,omitempty"`
 }
 
 // The states of a Setup.

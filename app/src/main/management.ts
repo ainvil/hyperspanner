@@ -22,7 +22,6 @@ import type {
   BranchChanges,
   DeletedMachine,
   Deletion,
-  FileChange,
   JoinCommand,
   Leaving,
   Loss,
@@ -246,7 +245,7 @@ function changedByBranch(changes: BranchChanges, linked: (plugin: string) => boo
     ...list(
       "These projects change:",
       projects.map((p) => {
-        const scripts = changedScripts(p.name, files);
+        const scripts = p.scripts.map(({ name, change }) => changed(name, change));
         // The scripts come first, since a line can be cut.
         const more = [
           ...(scripts.length ? [`scripts: ${scripts.join(", ")}`] : []),
@@ -261,13 +260,6 @@ function changedByBranch(changes: BranchChanges, linked: (plugin: string) => boo
     ),
   ];
 }
-
-/** The scripts of a project that a branch changes, such as “setup (added)”. */
-const changedScripts = (project: string, files: FileChange[]): string[] =>
-  ["setup", "update", "teardown"].flatMap((script) => {
-    const file = files.find(({ path }) => path === `projects/${project}/${script}`);
-    return file ? [changed(script, file.change)] : [];
-  });
 
 /** How many lines of a loss fit into one dialog, so that its buttons stay on the screen. */
 const MAX_LINES = 25;

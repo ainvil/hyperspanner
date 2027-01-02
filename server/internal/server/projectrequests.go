@@ -20,6 +20,7 @@ import (
 type projectRequest struct {
 	Project string    `json:"project"`
 	Machine string    `json:"machine"` // where the project is to go
+	Name    string    `json:"machineName"`
 	Asked   time.Time `json:"asked"`
 	By      Agent     `json:"by"`
 }
@@ -27,11 +28,11 @@ type projectRequest struct {
 // projectRequests lists those that wait for the person's answer, the oldest one first.
 func (s *store) projectRequests(ctx context.Context, owner string) ([]projectRequest, error) {
 	rows, _ := s.db.Query(ctx, `
-		SELECT q.name, q.machine::text, asked, asker::text, askers.name, session, title
+		SELECT q.name, q.machine::text, machines.name, asked, asker::text, askers.name, session, title
 		FROM project_requests q JOIN machines ON machines.id = q.machine JOIN machines askers ON askers.id = asker
 		WHERE q.owner = $1 AND machines.removed IS NULL AND askers.removed IS NULL ORDER BY asked, q.name, q.machine`, owner)
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (q projectRequest, err error) {
-		err = row.Scan(&q.Project, &q.Machine, &q.Asked, &q.By.Machine, &q.By.MachineName, &q.By.Session, &q.By.Title)
+		err = row.Scan(&q.Project, &q.Machine, &q.Name, &q.Asked, &q.By.Machine, &q.By.MachineName, &q.By.Session, &q.By.Title)
 		return q, err
 	})
 }
@@ -315,23 +316,31 @@ func (s *server) outputForAgent(w http.ResponseWriter, r *http.Request, from Mac
 		sent, err = s.readOutput(r.Context(), from.owner, machine, project)
 	}
 	var setup *Setup
+	pending := false
 	if err == nil {
-		setup, err = s.store.setupOn(r.Context(), from.owner, machine, project)
+		setup, pending, err = s.store.setupOn(r.Context(), from.owner, machine, project)
 	}
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	answer(w, http.StatusOK, map[string]any{"setup": setup, "step": sent.step, "output": sent.text})
+	answer(w, http.StatusOK, map[string]any{"setup": setup, "pending": pending, "step": sent.step, "output": sent.text})
 }
 
-// setupOn returns nil if the runner has not said it.
-func (s *store) setupOn(ctx context.Context, owner, machine, project string) (*Setup, error) {
-	if project == "" {
-		m, err := s.machine(ctx, owner, machine)
-		return m.Setup, err
-	}
+// setupOn returns nil if the runner has not said it. A run is pending if somebody has asked for it and it has not begun.
+func (s *store) setupOn(ctx context.Context, owner, machine, project string) (setup *Setup, pending bool, err error) {
 	var said *wire.Setup
-	err := s.db.QueryRow(ctx, `SELECT setup->'projects'->$3 FROM machines WHERE owner = $1 AND id = $2`, owner, machine, project).Scan(&said)
-	return setupFor(said, "", ""), err
+	var asked string
+	if project == "" {
+		err = s.db.QueryRow(ctx, `SELECT setup->'machine', update_asked FROM machines WHERE owner = $1 AND id = $2`, owner, machine).Scan(&said, &asked)
+	} else {
+		err = s.db.QueryRow(ctx, `SELECT setup->'projects'->$3, project_machines.update_asked
+			FROM project_machines JOIN machines ON machines.id = machine WHERE project_machines.owner = $1 AND machine = $2 AND project_machines.name = $3`,
+			owner, machine, project).Scan(&said, &asked)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = refusedNotPlaced // it has left in the meantime
+	}
+	pending = asked != "" && said != nil && said.State != wire.SetupRuns && said.Asked != nil && *said.Asked != asked
+	return setupFor(said, "", ""), pending, err
 }
