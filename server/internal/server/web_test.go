@@ -115,6 +115,7 @@ func echo(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
+		conn.SetReadLimit(-1)
 		for {
 			kind, message, err := conn.Read(context.Background())
 			if err != nil || conn.Write(context.Background(), kind, message) != nil {
@@ -122,7 +123,7 @@ func echo(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	http.SetCookie(w, &http.Cookie{Name: "theme", Value: "dark"})
+	http.SetCookie(w, &http.Cookie{Name: "theme", Value: "dark", Path: "/"})
 	body, _ := io.ReadAll(r.Body)
 	json.NewEncoder(w).Encode(echoed{r.Method, r.Host, r.RequestURI, r.Header.Get("X-Forwarded-Proto"), strings.Join(r.Header["Cookie"], "|"), string(body)})
 }
