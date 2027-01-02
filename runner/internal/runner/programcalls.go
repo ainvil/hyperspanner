@@ -223,6 +223,12 @@ func (h *pluginHost) ask(ctx context.Context, plugin string, q programRecord) (j
 		_, err = fetch(ctx, h.server, http.MethodDelete, value, nil)
 	case "store_keys":
 		b, err = fetch(ctx, h.server, http.MethodGet, store, nil)
+	case "identity":
+		token, err := askIdentity(ctx, h.server, "/api/plugin-host/identity", q.Key)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(token)
 	default:
 		err = fmt.Errorf("the plugin host does not know %q", q.Op)
 	}

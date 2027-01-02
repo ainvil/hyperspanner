@@ -354,6 +354,11 @@ In [your repo](#keep-your-plugins-in-the-repo), your yes to a commit counts for 
 **It needs the plugin host,** a container beside your server.
 If there is none, the panel “Plugins” says so. [Deploy the server](../../server/docs/deploy/README.md#the-plugin-host) says how to add it.
 
+**It can log in to another service without a stored secret.**
+The function `identity` returns a token with which a service such as OpenBao can check that one of your server parts asks.
+It fails if your server has no identity set up.
+[This page](../../server/docs/identity.md#use-it-in-a-plugin) has the setup and an example.
+
 **What to know about it:**
 
 - **After a saved change,** the old version gets the signal `SIGTERM`, and has five seconds to end. Then the new version starts.
@@ -361,7 +366,7 @@ If there is none, the panel “Plugins” says so. [Deploy the server](../../ser
 - **It can use 256 MiB of memory,** together with the programs that it starts. With more, it is ended. Do not start a program with `detached`, since nothing ends that one with yours.
 - **Its log** is what it prints, of which the last 64 KiB stay. The panel “Plugins” shows it with “Show the log”, and the last error.
 - **Its folder is empty after each start,** so it cannot keep files there.
-- **It shares its container with all other server parts.** They can read its variables and files, so a plugin that you do not trust should not run there.
+- **It shares its container with all other server parts.** They can read its variables and files, and all have the same identity, so a plugin that you do not trust should not run there.
 
 ### Call the part for the server
 

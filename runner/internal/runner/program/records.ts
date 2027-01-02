@@ -11,8 +11,8 @@
 // - {"t":"error","error":"…"}: an error that nobody has caught, which ends the process.
 // - {"t":"answer","id":"…","value":…}, or with an "error": the answer to a `call`. Without both, it is `undefined`.
 // - {"t":"update","value":…}: for all apps that listen.
-// - {"t":"ask","id":"…","op":"store_get","key":"…"}: the other ones are "store_set", with a value, "store_delete", and
-//   "store_keys", which has no key.
+// - {"t":"ask","id":"…","op":"store_get","key":"…"}: the other ones are "store_set", with a value, "store_delete",
+//   "store_keys", which has no key, and "identity", whose key is the audience of the token.
 //
 // A program that the plugin starts gets neither file, so it cannot take a record or write between two.
 

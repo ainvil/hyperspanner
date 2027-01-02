@@ -1,0 +1,14 @@
+#!/bin/sh
+# Logs the session in to OpenBao with the identity of this machine, and gives it the token as BAO_TOKEN.
+# It needs the program bao, and the role devbox of server/docs/identity.md. Replace the two addresses and the role with your own.
+set -eu
+export BAO_ADDR="${BAO_ADDR:-https://openbao.example.com}"
+
+# The receiver has to be the one that the role expects.
+identity=$("$HOME/.local/bin/hyperspanner-runner" identity --audience https://openbao.example.com)
+
+# Over the input, since other users can see the arguments of a program.
+token=$(printf %s "$identity" | bao write -field=token auth/hyperspanner/login role=devbox jwt=-)
+
+echo "BAO_ADDR=$BAO_ADDR" >>"$HYPERSPANNER_ENV_FILE"
+echo "BAO_TOKEN=$token" >>"$HYPERSPANNER_ENV_FILE"

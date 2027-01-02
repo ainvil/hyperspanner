@@ -31,10 +31,12 @@ type Config struct {
 	Backend     string // the program that creates and controls machines, or empty
 	MaxMachines int    // that the server makes
 
+	Identity *identity // nil if the server gives out no signed identities
+
 	NPMRegistry *url.URL // where the packages of plugins come from
 }
 
-// ReadConfig reads the environment through lookup, and fails if a variable is missing, other than the two for the backend and the one for npm.
+// ReadConfig reads the environment through lookup, and fails if a variable is missing, other than the two for the backend, the one for the identity and the one for npm.
 func ReadConfig(lookup func(string) (string, bool)) (Config, error) {
 	var errs []error
 	get := func(name string) string {
@@ -99,6 +101,12 @@ func ReadConfig(lookup func(string) (string, bool)) (Config, error) {
 		var err error
 		if c.MaxMachines, err = strconv.Atoi(most); err != nil || c.MaxMachines < 0 {
 			errs = append(errs, errors.New("HYPERSPANNER_MAX_MACHINES has to be a number, and not below 0"))
+		}
+	}
+	if file, _ := lookup("HYPERSPANNER_IDENTITY_KEY_FILE"); file != "" && c.Public != nil {
+		var err error
+		if c.Identity, err = newIdentity(file, c.Public.String()); err != nil {
+			errs = append(errs, fmt.Errorf("HYPERSPANNER_IDENTITY_KEY_FILE: %w", err))
 		}
 	}
 	registry, _ := lookup("HYPERSPANNER_NPM_REGISTRY")

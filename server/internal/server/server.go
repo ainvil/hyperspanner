@@ -111,6 +111,8 @@ func (s *server) routes() []route {
 		{pattern: "GET /install-runner.sh", open: s.installer("install-runner.sh")},
 		{pattern: "GET /release/" + linuxArchive, open: s.archive(linuxArchive)},
 		{pattern: "GET /release/" + macArchive, open: s.archive(macArchive)},
+		{pattern: "GET /.well-known/openid-configuration", open: s.identityDiscovery},
+		{pattern: "GET " + keysPath, open: s.identityKeys},
 		{pattern: "GET /login", open: s.login},
 		{pattern: "GET /login/browser", open: s.loginBrowser},
 		{pattern: "GET /login/callback", open: s.callback},
@@ -180,6 +182,7 @@ func (s *server) routes() []route {
 		{pattern: "GET /api/runner/plugins", runner: s.runnerPlugins},
 		{pattern: "PUT /api/runner/plugins/{id}/source", runner: s.saveSource},
 		{pattern: "PUT /api/runner/plugins/{id}/error", runner: s.saveError},
+		{pattern: "POST /api/runner/identity", runner: s.machineIdentity},
 		{pattern: "GET /repo.git/info/refs", git: s.listBranches},
 		{pattern: "POST /repo.git/git-upload-pack", git: s.sendCommits},
 		{pattern: "POST /repo.git/git-receive-pack", git: s.takeBranches},
@@ -194,6 +197,7 @@ func (s *server) routes() []route {
 		{pattern: "GET /api/plugin-host/plugins/{id}/store/value", host: s.storedValue},
 		{pattern: "PUT /api/plugin-host/plugins/{id}/store/value", host: s.setStored},
 		{pattern: "DELETE /api/plugin-host/plugins/{id}/store/value", host: s.deleteStored},
+		{pattern: "POST /api/plugin-host/identity", host: s.pluginsIdentity},
 	}
 }
 
@@ -353,6 +357,9 @@ var (
 	refusedTooManyCalls   = &refusal{http.StatusTooManyRequests, "too_many_calls", "The server part has not answered the last 100 calls yet."}
 	refusedTooLong        = &refusal{http.StatusRequestEntityTooLarge, "too_long", "The arguments of a call can have at most 1 MiB."}
 	refusedStoreFull      = &refusal{http.StatusConflict, "store_full", "The store of a plugin can have at most 1 MiB, with its keys."}
+
+	refusedNoIdentity = &refusal{http.StatusNotFound, "no_identity", "This server has no identity set up, so it signs no tokens. Whoever runs it has to set HYPERSPANNER_IDENTITY_KEY_FILE."}
+	refusedAudience   = &refusal{http.StatusBadRequest, "bad_audience", "The receiver of the token has to have 1 to 1000 characters, and no invisible ones."}
 
 	refusedNoRelease = &refusal{http.StatusNotFound, "no_release", "This server does not have a release, as one from the source."}
 

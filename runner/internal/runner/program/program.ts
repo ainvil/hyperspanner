@@ -62,3 +62,15 @@ export const store = {
     return (await inTurn("store_keys")) as string[];
   },
 };
+
+/**
+ * Returns a token with which another service, such as OpenBao, can check that it speaks with a server part of this person's plugins.
+ * The audience is the name that this service expects in a token for it, such as its address. The token is valid for five minutes.
+ */
+export async function identity(audience: string): Promise<string> {
+  // The plugin host takes only a text, and would never answer another request.
+  if (typeof audience !== "string" || audience.length > 1000) {
+    throw new Error("The receiver of the token has to be a text of at most 1000 characters.");
+  }
+  return (await ask("identity", audience)) as string;
+}

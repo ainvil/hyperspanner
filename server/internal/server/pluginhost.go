@@ -261,7 +261,11 @@ func (s *server) pluginHostPage(w http.ResponseWriter, r *http.Request, app App)
 		showRefusal(w, err, "/")
 		return
 	}
-	show(w, http.StatusOK, "Plugin host", "/", "plugin-host", standing)
+	page := struct{ Standing, Identity string }{Standing: standing}
+	if s.Identity != nil {
+		page.Identity = pluginHost{app.owner}.identity()
+	}
+	show(w, http.StatusOK, "Plugin host", "/", "plugin-host", page)
 }
 
 // pluginHostTokenOnPage shows a new token the only time that anybody sees it.
