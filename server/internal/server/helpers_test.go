@@ -194,7 +194,7 @@ func newServerWith(t *testing.T, allowed string, more map[string]string) *testSe
 	check(t, err)
 	t.Cleanup(func() { db.Close(ctx) })
 
-	listen := ownAddress(t)
+	listen := fmt.Sprintf("127.0.0.1:%d", ownPort(t))
 	s := &testServer{t: t, url: "http://" + listen, db: db, log: &safeBuffer{}, env: map[string]string{
 		"HYPERSPANNER_LISTEN":             listen,
 		"HYPERSPANNER_PUBLIC_URL":         "http://" + listen,
@@ -216,10 +216,10 @@ func newServerWith(t *testing.T, allowed string, more map[string]string) *testSe
 	return s
 }
 
-// ownAddress returns an address on which a program of this test can listen, and listen again after a restart.
-// Until the test ends, a socket holds the port without listening on it, so Linux gives it to nobody who asks for a free one.
+// ownPort returns a port of 127.0.0.1 on which a program of this test can listen, and listen again after a restart.
+// On Linux, a socket holds the port without listening on it until the test ends, so nobody who asks for a free port gets it.
 // The program can still listen there, since Go sets SO_REUSEADDR on its sockets, as this one does.
-func ownAddress(t *testing.T) string {
+func ownPort(t *testing.T) int {
 	t.Helper()
 	syscall.ForkLock.RLock()
 	socket, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
@@ -232,13 +232,13 @@ func ownAddress(t *testing.T) string {
 	if runtime.GOOS == "linux" {
 		t.Cleanup(release)
 	} else {
-		defer release() // elsewhere, the program could not listen beside it
+		defer release() // another program can take the port, but this one could not listen beside the socket
 	}
 	check(t, syscall.SetsockoptInt(socket, syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1))
 	check(t, syscall.Bind(socket, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}))
 	address, err := syscall.Getsockname(socket)
 	check(t, err)
-	return fmt.Sprintf("127.0.0.1:%d", address.(*syscall.SockaddrInet4).Port)
+	return address.(*syscall.SockaddrInet4).Port
 }
 
 func (s *testServer) start() {

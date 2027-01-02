@@ -48,7 +48,7 @@ type openBao struct {
 
 func newOpenBao(t *testing.T) *openBao {
 	t.Helper()
-	listen := ownAddress(t)
+	listen := fmt.Sprintf("127.0.0.1:%d", ownPort(t))
 	root := rand.Text()
 	container, stop, err := dockertest.Start([]string{"BAO_DEV_ROOT_TOKEN_ID=" + root},
 		[]string{"--network", "host", "--env", "BAO_DEV_ROOT_TOKEN_ID", "--env", "BAO_DEV_LISTEN_ADDRESS=" + listen}, "openbao/openbao:2.7.4", "server", "-dev", "-dev-no-store-token")
