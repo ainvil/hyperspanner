@@ -230,7 +230,10 @@ func TestEvents(t *testing.T) {
 	list := app.followPlugins()
 	p := app.installs(author, "/ears", withServer("Ears", ears))
 	serverPart(t, list, p.ID, wire.ProgramRuns)
-	guide := app.installs(author, "/guide", withServer("Guide", guideExample(t, "import { addFunction, listSessions, onEvent, type Program }")))
+	guide := app.installs(author, "/guide", map[string]string{
+		"plugin.json": guideExample(t, `{ "name": "Status page"`),
+		"server.ts":   guideExample(t, "import { addFunction, listSessions, onEvent, type Program }"),
+	})
 	serverPart(t, list, guide.ID, wire.ProgramRuns)
 	// It never reads what the plugin host tells it.
 	hangs := app.installs(author, "/hangs", withServer("Hangs", `import { addFunction, onEvent } from "hyperspanner/program";

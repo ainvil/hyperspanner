@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
+import { guideExample } from "./guide.ts";
 import { test } from "./machine.ts";
 import { screenshot, send, startSession, status } from "./window.ts";
 
@@ -48,8 +49,7 @@ test("the guide's example adds a panel and a card while the app is open", async 
 });
 
 test("the guide's example for the cleanup stops its timer", async ({ machine }) => {
-  const text = readFileSync(join(import.meta.dirname, "../../docs/plugins.md"), "utf8");
-  const code = text.slice(text.indexOf('import { showToast } from "hyperspanner";')).split("```")[0] ?? "";
+  const code = guideExample('import { showToast } from "hyperspanner";');
   const m = machine(ECHO);
   const page = await m.open();
   const often = code

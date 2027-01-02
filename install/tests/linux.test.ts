@@ -427,6 +427,17 @@ test("the skill's script checks the guide's examples with the types in the archi
   assert.equal(examples.length, guide.match(/^ *```ts/gm)?.length);
   for (const [i, [, , code = ""]] of examples.entries()) writeFileSync(join(plugin, `example${i}.tsx`), code);
   writeFileSync(join(plugin, "plugin.json"), "{}");
+  // What the guide says without an example.
+  const extension = `import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import css from "./style.css";
+export default (pi: ExtensionAPI) =>
+  pi.registerTool({
+    name: "css", label: "CSS", description: css, parameters: Type.Object({}),
+    execute: async () => ({ content: [{ type: "text", text: css }], details: {} }),
+  });
+`;
+  writeFileSync(join(plugin, "extension.ts"), extension);
   const right = check();
   assert.equal(right.status, 0, right.stdout + right.stderr);
 
@@ -435,6 +446,17 @@ test("the skill's script checks the guide's examples with the types in the archi
   const found = check();
   assert.equal(found.status, 1, found.stderr);
   assert.match(found.stdout, /^wrong\.tsx\(2,.*Property 'waits' does not exist on type 'Session'/);
+
+  // It never says that all is well if it could not check.
+  const offline = spawnSync("bash", [script, plugin], {
+    encoding: "utf8",
+    env: { ...process.env, npm_config_offline: "true", npm_config_cache: join(dir, "no-cache") },
+  });
+  assert.equal(offline.status, 2, offline.stdout);
+  const skills = join(dir, "skills");
+  mkdirSync(skills);
+  writeFileSync(join(skills, "plugin.json"), "{}");
+  assert.equal(spawnSync("bash", [script, skills], { encoding: "utf8" }).stdout, "The plugin has no TypeScript\n");
 });
 
 /** Sends its input to the runner over the Unix socket, and prints the answers. */
