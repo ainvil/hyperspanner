@@ -64,5 +64,6 @@ export {
   timelineOf,
   useSession,
   useSessionState,
+  useSessions,
   useTimeline,
 } from "./session.ts";

@@ -382,3 +382,25 @@ func (s *store) allowPart(ctx context.Context, owner, id string, kind partKind, 
 	}
 	return refusedOtherPart
 }
+
+// pluginHostMachines lists the person's machines for the server parts of plugins.
+func (s *server) pluginHostMachines(w http.ResponseWriter, r *http.Request, h pluginHost) {
+	list, err := s.otherMachines(r.Context(), h.owner)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	answer(w, http.StatusOK, map[string]any{"machines": list})
+}
+
+// connectPluginHost joins the plugin host to the runner of one of the person's machines, for a server part.
+// The runner lets it do only what a plugin may do with sessions.
+func (s *server) connectPluginHost(w http.ResponseWriter, r *http.Request, h pluginHost) {
+	m, err := s.store.machine(r.Context(), h.owner, r.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	check := func() error { _, err := s.authorizePluginHost(r); return err }
+	s.connect(w, r, asker{key: h.key(), check: check, record: map[string]any{"plugins": true}, needs: knowsPlugins}, m)
+}

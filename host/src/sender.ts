@@ -6,13 +6,18 @@ export const EXTENSION_SENDER = "an extension";
 
 /** A session that sends a message: its ID on its machine, and the machine's ID, which is empty for the host's own machine. */
 export type SessionRef = { machine: string; session: string };
-export type Sender = { from?: string; fromSession?: SessionRef };
+/** `fromPlugin`: the ID of the plugin that sends it. */
+export type Sender = { from?: string; fromSession?: SessionRef; fromPlugin?: string };
 
-/** After this many runs in a row without a message of the person, a chat takes no more messages of other sessions. */
+/** Whether a session or a plugin sends the message. The agent then gets it in an envelope, and not as the person's. */
+export const hasEnvelope = (s: Sender | undefined): boolean => Boolean(s?.fromSession || s?.fromPlugin);
+
+/** After this many runs in a row without a message of the person, a chat takes no more messages of other sessions and plugins. */
 export const MAX_RUNS_WITHOUT_PERSON = 100;
 
-/** What the agent reads about a message of another session. The parser drops it. */
+/** What the agent reads about such a message. The parser drops it. */
 const NOTE = "Sent by another agent session, not by the user.";
+const PLUGIN_NOTE = "Sent by a plugin of the user, not by the user.";
 
 // An attribute ends at a quote, and the envelope's tag at a ">".
 const ESCAPES: [string, string][] = [
@@ -30,15 +35,22 @@ const body = (s: string) => s.replace(/&((?:amp;)*lt;)(?=\/hc)/gi, "&amp;$1").re
 const fromBody = (s: string) =>
   s.replace(/&(amp;)?((?:amp;)*lt;)(?=\/hc)/gi, (_all, more, rest) => (more ? `&${rest}` : "<"));
 
-/** A message of another session, as the agent gets it. */
-export function hcEnvelope(text: string, from: string, { machine, session }: SessionRef): string {
-  const attributes = { from, ...(machine ? { machine } : {}), session, note: NOTE };
+/** A message of another session or of a plugin, as the agent gets it. */
+export function hcEnvelope(text: string, { from = "", fromSession, fromPlugin }: Sender): string {
+  const attributes: Record<string, string> = fromSession
+    ? {
+        from,
+        ...(fromSession.machine ? { machine: fromSession.machine } : {}),
+        session: fromSession.session,
+        note: NOTE,
+      }
+    : { from, plugin: fromPlugin ?? "", note: PLUGIN_NOTE };
   const tag = Object.entries(attributes).map(([k, v]) => ` ${k}="${attribute(v)}"`);
   return `<hc${tag.join("")}>\n${body(text)}\n</hc>`;
 }
 
 /**
- * Takes a message out of its envelope. An envelope with a `session` is one of `hcEnvelope`, and its name and text come out
+ * Takes a message out of its envelope. An envelope with a `session` or a `plugin` is one of `hcEnvelope`, and its name and text come out
  * as they went in. Any other, such as `<hc from="t7 review" reach="…">text</hc>`, is one of the command `hc send`, which
  * doesn't escape anything.
  */
@@ -48,11 +60,14 @@ export function parseHcEnvelope(text: string): { text: string } & Sender {
   const of = (name: string) => new RegExp(`\\s${name}="([^"]*)"`).exec(m[1]!)?.[1];
   const from = of("from");
   const session = of("session");
-  if (!from || !session) return { text: m[2]!.trim(), ...(from ? { from } : {}) };
+  const plugin = of("plugin");
+  if (!from || !(session || plugin)) return { text: m[2]!.trim(), ...(from ? { from } : {}) };
   return {
     text: fromBody(m[2]!.replace(/^\n|\n$/g, "")),
     from: fromAttribute(from),
-    fromSession: { machine: fromAttribute(of("machine") ?? ""), session: fromAttribute(session) },
+    ...(session
+      ? { fromSession: { machine: fromAttribute(of("machine") ?? ""), session: fromAttribute(session) } }
+      : { fromPlugin: fromAttribute(plugin!) }),
   };
 }
 
@@ -76,4 +91,12 @@ export function sessionRef(v: unknown, from: string | undefined): SessionRef | u
     throw new Error("`fromSession` needs `machine`, which is empty for this machine, and `session`");
   if (!from) throw new Error("A message with `fromSession` needs `from`, the sender's name");
   return { machine, session };
+}
+
+/** The `fromPlugin` of a `send` request. It throws as `sessionRef` does. */
+export function pluginRef(v: unknown, from: string | undefined): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "string" || !v) throw new Error("`fromPlugin` has to be the ID of a plugin");
+  if (!from) throw new Error("A message with `fromPlugin` needs `from`, the sender's name");
+  return v;
 }

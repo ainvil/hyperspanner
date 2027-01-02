@@ -50,7 +50,8 @@ type toolRecord struct {
 // snapshot is what the tools read of a chat host's snapshot or patch (host/docs/protocol.md).
 type snapshot struct {
 	State struct {
-		HistoryPending *bool `json:"historyPending"`
+		Phase          *string `json:"phase"`
+		HistoryPending *bool   `json:"historyPending"`
 		Dialog         *struct {
 			Title string `json:"title"`
 		} `json:"dialog"`
@@ -86,13 +87,19 @@ func (t *tools) reach(ctx context.Context) (*toolConn, error) {
 	if err != nil {
 		return nil, fmt.Errorf("could not reach the runner of this machine, which may be starting again: %w. Try again in a few seconds", err)
 	}
+	c, err := greeted(ctx, conn)
+	if err == errOtherVersion {
+		err = refusal("the runner was updated, and does not know these tools any more. The person has to close this session and open it again")
+	}
+	return c, err
+}
+
+// greeted makes a connection to a runner ready for requests. It ends with the context.
+func greeted(ctx context.Context, conn io.ReadWriteCloser) (*toolConn, error) {
 	c := newToolConn(conn)
 	c.stop = context.AfterFunc(ctx, func() { conn.Close() })
 	if err := c.greet(); err != nil {
 		c.close()
-		if err == errOtherVersion {
-			err = refusal("the runner was updated, and does not know these tools any more. The person has to close this session and open it again")
-		}
 		return nil, err
 	}
 	return c, nil

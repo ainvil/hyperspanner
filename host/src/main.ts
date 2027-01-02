@@ -112,6 +112,7 @@ async function serve(a: Args): Promise<void> {
     processes: 0,
     lastMessageAt: 0,
     runsWithoutPerson: previous?.runsWithoutPerson ?? 0,
+    takesPlugins: true,
     questions,
   };
   // Only the chat's claim holder writes the registry: none after the claim is released.
