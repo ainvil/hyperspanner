@@ -563,6 +563,41 @@ func TestSetupsInAnyOrder(t *testing.T) {
 
 const personalName = "personal"
 
+// Each way in which main moves reaches the runners, whose clones of the person's repo follow it.
+func TestRunnerFollowsMain(t *testing.T) {
+	s := newServer(t, "ada")
+	app := s.signIn("ada", "Mac")
+	box := app.addMachine("box").join().connect()
+	eventually(t, 5*time.Second, "the runner hears of its projects", func() bool { return box.projects.Load() == 1 })
+	before := ""
+	moves := func(what string, change func() reply) {
+		t.Helper()
+		heard := box.projects.Load()
+		equal(t, change().StatusCode, http.StatusNoContent)
+		eventually(t, 5*time.Second, what+" reaches the runner", func() bool { return box.projects.Load() > heard })
+		req, _ := http.NewRequest("GET", s.url+"/api/runner/projects", nil)
+		req.Header.Set("Authorization", "Bearer "+box.key)
+		var list wire.MachineProjects
+		check(t, json.Unmarshal([]byte(do(t, http.DefaultClient, req).body), &list))
+		if list.Main == before || list.Main == "" {
+			t.Errorf("%s: the list names the commit %q, and named %q before", what, list.Main, before)
+		}
+		before = list.Main
+	}
+	app.link(box.id, "/clock")
+	publish := func(text string) func() reply {
+		return func() reply {
+			equal(t, box.sendsSource("clock", "/clock", sourceOf("Clock", text)).StatusCode, http.StatusNoContent)
+			return app.publishes("clock", app.changes("clock", ""))
+		}
+	}
+	moves("a publication", publish("one"))
+	first := before
+	moves("another one", publish("two"))
+	moves("going back", func() reply { return app.backTo("clock", before, first) })
+	moves("the removal", func() reply { return app.call("DELETE", "/api/plugins/clock", "") })
+}
+
 func TestSetupsOfARunner(t *testing.T) {
 	s := newServer(t, "ada,alan")
 	ada, alan := s.signIn("ada", "Mac"), s.signIn("alan", "Mac")

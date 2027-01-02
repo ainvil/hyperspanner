@@ -43,6 +43,12 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `DELETE /api/plugins/<id>/link`            | an app's token          | Ends the [link](#plugins) of a plugin. It answers 204                                                                                       |
 | `DELETE /api/plugins/<id>`                 | an app's token          | Removes a plugin, also from the [repo](#the-git-repo). It answers 204                                                                       |
 | `GET /api/plugins/<id>/<hash>`             | an app's token          | Gives out the code of a plugin's build                                                                                                      |
+| `GET /api/plugins/<id>/history`            | an app's token          | Lists the [states](#publishing-and-going-back) that a plugin has had on `main`                                                              |
+| `GET /api/plugins/<id>/changes`            | an app's token          | Compares a plugin on `main` with its linked folder or with an [earlier state](#publishing-and-going-back)                                   |
+| `POST /api/plugins/<id>/publish`           | an app's token          | [Publishes](#publishing-and-going-back) the linked folder. It answers 204                                                                   |
+| `POST /api/plugins/<id>/back`              | an app's token          | Takes a plugin back to an [earlier state](#publishing-and-going-back). It answers 204                                                       |
+| `POST /api/plugins/<id>/off`               | an app's token          | Turns a plugin [off](#plugins). It answers 204                                                                                              |
+| `POST /api/plugins/<id>/on`                | an app's token          | Turns it on again. It answers 204                                                                                                           |
 | `POST /api/plugins/<id>/server`            | an app's token          | Takes the person's yes to the [server part](#server-parts) of a plugin. It answers 204                                                      |
 | `GET /api/plugins/<id>/server/log`         | an app's token          | Gives out the end of what the server part has printed, as `{"log":"…"}`                                                                     |
 | `POST /api/plugins/<id>/server/call`       | an app's token          | [Calls a function](#calls-and-updates) of the server part, and answers with what it returns                                                 |
@@ -147,8 +153,11 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 400    | `bad_plugin`     | The folder's name cannot be the ID of a plugin                                                                        |
 | 409    | `linked`         | The plugin with this folder's name is linked to another folder                                                        |
 | 409    | `folder_taken`   | The folder is the one of another plugin                                                                               |
-| 409    | `plugin_changed` | The person has said yes to another link of this plugin than it has now, or it has no server part any more             |
-| 409    | `no_server_part` | The plugin has no server part, or the person has not said yes to it                                                   |
+| 409    | `plugin_changed` | The yes was for another link, other files or another commit of `main` than now, or the plugin has no server part      |
+| 409    | `no_source`      | The plugin has no linked folder, or the server has not got its files yet                                              |
+| 409    | `no_change`      | The branch `main` has the plugin like this already                                                                    |
+| 404    | `no_state`       | The branch `main` has no such commit with this plugin                                                                 |
+| 409    | `no_server_part` | The plugin has no server part, the person has not said yes to it, or the plugin is off                                |
 | 503    | `part_failed`    | The server part has ended, and starts again after a pause                                                             |
 | 504    | `call_timeout`   | The server part did not answer the call within a minute                                                               |
 | 429    | `too_many_calls` | A hundred calls of this plugin wait for their answers                                                                 |
@@ -206,7 +215,8 @@ An app that does not wait for a code sends it to the server too, which uses it u
 
 The server has pages of its own, on which the person manages their machines and signed-in apps in a browser, such as on a phone.
 They offer what the app's panel “Machines and apps” offers, and use the same functions of the server as the addresses for the apps.
-They show neither a session nor a plugin.
+They do not show a session.
+The page “Plugins” lists the person's plugins, and can only turn one [off](#plugins), in case it keeps the app from working.
 The page “Plugin host” is there only: it says whether the [plugin host](#the-plugin-host) is connected, and gives out a token for it.
 
 **The sign-in:**
@@ -525,13 +535,15 @@ type Plugin = {
   id: string; // the name of its folder, such as "clock"
   name: string; // from plugin.json, or the ID before the first build
   api: number; // the version of the plugin API that the build is for, which is 1 for a mod
-  hash: string | null; // names the app part of the build that runs, or null if there is none
+  hash: string | null; // names the app part of the build that runs, or null if there is none or the plugin is off
   changed: string | null; // when that build came
   created: string; // when the plugin was installed
   machine: string | null; // the ID of the linked folder's machine, or null without a link
   folder: string | null; // the full path of the linked folder
   error: string | null; // why the files in the linked folder as they are now cannot be built, for the person
   stays: boolean; // whether the plugin goes on once the link ends
+  off: boolean; // whether the person has turned the plugin off
+  // Null also if the plugin is off.
   server: null | {
     state: "asks" | "no_host" | "not_connected" | "starting" | "running" | "failed";
     error: string; // why its program has ended, if it has failed
@@ -552,6 +564,12 @@ type Plugin = {
   The field `stays` says which, so that the app can tell the person before.
   Removing the machine also ends the links of its folders.
 - **Removing** a plugin ends its link too. If `main` has the plugin, the server adds a commit there that removes its folder.
+- **Turning a plugin off** stops all of its parts at once, in each app and in the plugin host.
+  The plugin stays in the list without a `hash` and a `server`, so an app that does not know the field `off` stops it too.
+  The server does not give out its code either.
+  A linked folder still sends its source, and the person can still publish it or go back.
+  The plugin stays off until the person turns it on, also if it goes with its link and comes back later. Only removing it ends that.
+  The app asks the person before it turns a plugin on, but not before it turns one off.
 - **Order:** the list begins with the plugin that was installed first.
   Where only one of two plugins can win, the later one does.
 
@@ -571,7 +589,7 @@ type Plugin = {
    After `bad_source`, it does so at once, and does not send the same source again.
 4. The server builds the plugin with esbuild, from nothing but the source, into one ES module for each part.
    The one for the app imports `react`, `react/jsx-runtime` and `hyperspanner`, and the one for the server `hyperspanner/program` and the modules of Node.
-   It keeps the builds and the hash of the source, and sends each of the person's apps the new list.
+   It keeps the builds and the source, which the person can [publish](#publishing-and-going-back), and sends each of the person's apps the new list.
 5. Each app gets the code from `GET /api/plugins/<id>/<hash>`.
    This hash has 16 hexadecimal digits, and changes with the code, the name and the API's version.
 
@@ -612,7 +630,7 @@ The repo can have other folders, such as `personal/`, which mean nothing to the 
   So the key is neither in the address nor in the clone.
 - **The protocol** is version 0 of [Git's protocol over HTTP](https://git-scm.com/docs/http-protocol), without shallow clones.
   Errors are texts, which git prints.
-- **The branch `main`** is what runs. Nobody can push it. The server moves it only when [the person says yes](#the-yes) or removes a plugin.
+- **The branch `main`** is what runs. Nobody can push it. The server moves it only when [the person says yes](#the-yes), [publishes a folder, goes back](#publishing-and-going-back) or removes a plugin.
   A new repo is empty, and the first yes makes `main`.
 - **Other branches** are open to each machine of the person, which can push, move and delete them.
   A branch's name has at most 100 characters. The server takes no tags.
@@ -644,6 +662,55 @@ The server refuses in these cases, and then changes nothing:
 
 Only an app's token can say this yes, and never a machine's key.
 The app's window has no function for it yet.
+
+### Publishing and going back
+
+The person can commit the files of a linked folder to `main`, and can take a plugin back to an earlier state.
+Each is a new commit on `main` that changes the folder of this plugin only. The history stays.
+
+1. The address `GET /api/plugins/<id>/changes` says what would change if the person published the folder.
+   With `?commit=<commit>`, it says so for going back to the state in that commit:
+
+   ```ts
+   type Changes = {
+     main: string; // the commit that `main` has now, or empty before the first one
+     to: string; // the hash of the linked folder's source, or the commit of the earlier state
+     state: null | State; // the earlier state
+     files: { path: string; change: "added" | "removed" | "changed"; diff: string }[]; // the diff is unified, or empty for a file that is no text or too long
+     packages: { name: string; before: string; after: string }[]; // those from npm that differ in the lock file, with an empty version on the side that lacks it
+     parts: ("app" | "server")[]; // that the plugin has after the change
+     problem: string; // why this cannot be done, or empty
+   };
+   ```
+
+2. The app shows this to the person, and asks for their yes in a dialog of the system.
+3. It sends `{"main":"…","to":"…"}` with both values from these changes, to `POST /api/plugins/<id>/publish` or `POST /api/plugins/<id>/back`.
+   If `main` or the folder has changed since, the server refuses with `plugin_changed`, so the yes counts only for what the person has seen.
+4. The server builds the plugin, as for [a yes to a branch](#the-yes), and refuses in the same cases if it cannot.
+   Then it adds the commit and sends each app the new list.
+   The yes also counts for the plugin's [server part](#server-parts).
+
+- **What it publishes** is the source of the last build, so what the folder runs. If the files cannot be built as they are now, it is the last version that could.
+  After the person has linked another folder, the server refuses with `no_source` until that one has a build.
+  It leaves `node_modules` out. If the plugin uses packages and has no `package-lock.json`, `problem` says so, and the server refuses with `bad_source`.
+- **What the folder cannot show stays on `main`:** files whose names begin with a dot, links, and which files are programs.
+- **After publishing,** the folder stays linked, and goes on running in place of `main`.
+- **Going back ends the link,** since the folder would otherwise run in place of the earlier state. The folder itself stays as it is.
+  The commit has to be one of `main`, and the plugin gets exactly the folder that it had there.
+
+The address `GET /api/plugins/<id>/history` answers with `{"states":[State, …]}`: the last 100 commits of `main` that changed the plugin, the newest one first.
+
+```ts
+type State = {
+  commit: string;
+  time: string;
+  author: string; // as whoever made the commit wrote it, like the text
+  text: string; // the first line of the message
+  current: boolean; // whether `main` has the plugin like this now
+};
+```
+
+The server makes its own commits as `Hyperspanner`.
 
 ### Packages from npm
 
@@ -720,6 +787,7 @@ It takes this from the `server` of the [plugin](#plugins), whose state has to be
 The server keeps a JSON value for each key of a plugin that has a server part.
 Values and keys have at most 1 MiB together for each plugin, and a key has 1 to 1000 bytes.
 The store goes once neither `main` nor a linked folder has the plugin, since another plugin can get the same ID later.
+It stays while the plugin is off, and after the person goes back to an earlier state.
 Every other change leaves it as it is, such as the end of a link while `main` has the plugin.
 
 | Address below `/api/plugin-host/plugins/<id>` | What it does                                                         |
@@ -827,7 +895,7 @@ type Project = {
 
 The [docs of the runner](../../runner/docs/projects.md) say how it sets up a machine and its projects with the scripts in the person's repo.
 
-1. The server sends the runner of each of the person's machines the record `projects`: after the welcome, and after each change of `main` by a yes and of the machine of a project.
+1. The server sends the runner of each of the person's machines the record `projects`: after the welcome, and after each change of `main` and of the machine of a project.
 2. The runner reads its list with `GET /api/runner/projects`:
 
    ```jsonc

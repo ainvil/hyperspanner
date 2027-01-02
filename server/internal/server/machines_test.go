@@ -109,10 +109,11 @@ type testRunner struct {
 		Asleep             bool
 		Machine            namedMachine
 	}
-	v       int // the version in its hello, or 0 for the newest
-	apps    chan connectRecord
-	lost    chan error
-	plugins atomic.Pointer[[]wire.LinkedPlugin] // the newest list
+	v        int // the version in its hello, or 0 for the newest
+	apps     chan connectRecord
+	lost     chan error
+	plugins  atomic.Pointer[[]wire.LinkedPlugin] // the newest list
+	projects atomic.Int32                        // counts how often the server has said that the projects have changed
 }
 
 type connectRecord struct {
@@ -182,6 +183,7 @@ func (r *testRunner) tryConnect() error {
 			case "plugins":
 				r.readPlugins()
 			case "projects": // it sets up none
+				r.projects.Add(1)
 			case "folder":
 				answer := findFolder(q.Folder)
 				answer["t"], answer["id"] = "folder", q.ID
