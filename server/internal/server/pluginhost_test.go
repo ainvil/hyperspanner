@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
@@ -143,14 +144,16 @@ func withServer(name, code string) map[string]string {
 
 func (r *testRunner) saves(p Plugin, files map[string]string) {
 	r.s.t.Helper()
-	if res := r.sendsSource(p.ID, p.Folder, files); res.StatusCode != http.StatusNoContent {
+	if res := r.sendsSource(p.ID, *p.Folder, files); res.StatusCode != http.StatusNoContent {
 		r.s.t.Fatalf("the server does not take the source: %s", res.body)
 	}
 }
 
-func (a testApp) allowServer(p Plugin, linked bool) reply {
+// allowServer says yes to the server part of a plugin with this link, or without one if it has none.
+func (a testApp) allowServer(p Plugin) reply {
 	a.s.t.Helper()
-	return a.call("POST", "/api/plugins/"+p.ID+"/server", fmt.Sprintf(`{"machine":%q,"folder":%q,"linked":%v}`, p.Machine, p.Folder, linked))
+	body, _ := json.Marshal(map[string]*string{"machine": p.Machine, "folder": p.Folder})
+	return a.call("POST", "/api/plugins/"+p.ID+"/server", string(body))
 }
 
 // installs links a folder with these files, and says yes to the server part.
@@ -158,7 +161,7 @@ func (a testApp) installs(box *testRunner, folder string, files map[string]strin
 	a.s.t.Helper()
 	p := a.link(box.id, folder)
 	box.saves(p, files)
-	equal(a.s.t, a.allowServer(p, true).StatusCode, http.StatusNoContent)
+	equal(a.s.t, a.allowServer(p).StatusCode, http.StatusNoContent)
 	return p
 }
 
@@ -215,12 +218,12 @@ func TestServerPart(t *testing.T) {
 	serverPart(t, list, plugin.ID, partAsks)
 
 	// Only the yes of the same person to this same link counts.
-	equal(t, s.signIn("alan", "Mac").allowServer(plugin, true).refusedWith(), "no_plugin")
-	equal(t, app.allowServer(plugin, false).refusedWith(), "plugin_changed")
-	elsewhere := plugin
-	elsewhere.Folder = "/other"
-	equal(t, app.allowServer(elsewhere, true).refusedWith(), "plugin_changed")
-	equal(t, app.allowServer(plugin, true).StatusCode, http.StatusNoContent)
+	equal(t, s.signIn("alan", "Mac").allowServer(plugin).refusedWith(), "no_plugin")
+	equal(t, app.allowServer(Plugin{ID: plugin.ID}).refusedWith(), "plugin_changed")
+	elsewhere, other := plugin, "/other"
+	elsewhere.Folder = &other
+	equal(t, app.allowServer(elsewhere).refusedWith(), "plugin_changed")
+	equal(t, app.allowServer(plugin).StatusCode, http.StatusNoContent)
 	serverPart(t, list, plugin.ID, wire.ProgramRuns)
 	seen.goesOn(t, "one")
 
@@ -263,6 +266,25 @@ func TestServerPart(t *testing.T) {
 		left, _ := filepath.Glob(filepath.Join(host.state, "programs", "*"))
 		return len(left) == 0
 	})
+
+	// The yes to a commit counts for the server parts in it. A linked folder still needs its own, and ends with its machine.
+	g := app.addMachine("second").join().git().clone()
+	commit := g.commit(inRepo("hello", withServer("Hello", signsAs("main"))))
+	g.run("push", "origin", "HEAD:change")
+	equal(t, app.says("change", commit).StatusCode, http.StatusOK)
+	seen.goesOn(t, "main")
+	plugin = app.link(box.id, "/hello")
+	seen.goesOn(t, "main")
+	box.saves(plugin, withServer("Hello", signsAs("folder")))
+	serverPart(t, list, plugin.ID, partAsks)
+	eventually(t, 10*time.Second, "the program ends", func() bool { return len(seen.of("main", time.Now().Add(-500*time.Millisecond))) == 0 })
+	equal(t, app.allowServer(plugin).StatusCode, http.StatusNoContent)
+	seen.goesOn(t, "folder", "main")
+	equal(t, app.call("DELETE", "/api/machines/"+box.id).StatusCode, http.StatusNoContent)
+	seen.goesOn(t, "main")
+	eventually(t, 10*time.Second, "the program of the folder ends", func() bool { return len(seen.of("folder", time.Now().Add(-500*time.Millisecond))) == 0 })
+	equal(t, app.call("DELETE", "/api/plugins/"+plugin.ID).StatusCode, http.StatusNoContent)
+	eventually(t, 10*time.Second, "the program ends", func() bool { return len(seen.of("main", time.Now().Add(-500*time.Millisecond))) == 0 })
 	if text := s.log.String() + host.log.String(); strings.Contains(text, token) {
 		t.Error("a log has the token")
 	}
@@ -321,7 +343,7 @@ func TestServerPartThatCrashes(t *testing.T) {
 		"a promise":  {`export default () => { setTimeout(() => Promise.reject(new Error("later")), 50) }`, "later"},
 		"long":       {`export default () => { throw new Error("\u0001".repeat(1e6)) }`, "Error: "},
 	} {
-		p := app.installs(box, "/"+what, withServer(what, c.code))
+		p := app.installs(box, "/"+strings.ReplaceAll(what, " ", "-"), withServer(what, c.code))
 		if got := serverPart(t, list, p.ID, wire.ProgramFailed); !strings.Contains(got.Error, c.want) {
 			t.Errorf("%s: %q", what, got.Error)
 		}
@@ -439,7 +461,7 @@ func TestTokenOfAPluginHost(t *testing.T) {
 	}
 }
 
-// TestYesToServerParts links, saves, answers and moves in random orders, and compares what the plugin host gets with a model.
+// TestYesToServerParts links, saves, answers, moves, and accepts and removes what main has, in random orders, and compares what the plugin host gets with a model.
 func TestYesToServerParts(t *testing.T) {
 	s := newServer(t, "ada")
 	app := s.signIn("ada", "Mac")
@@ -461,71 +483,167 @@ func TestYesToServerParts(t *testing.T) {
 		check(t, err)
 		hashOf[i] = built.ServerHash
 	}
-	p := app.link(box.id, "/a")
-	linked, yes, part := true, "", 0
+	g := app.addMachine("second").join().git().clone()
+
+	// built is a build that the server has: none if there is not one, or else the number of its source.
+	const none = -1
+	type built struct {
+		part int
+		yes  string // the person's yes to its server part
+	}
+	var folder string // the linked one
+	linked, stays := built{none, ""}, built{none, ""}
+	onMain := false // what stays comes from main, and not from a mod
+	place := func() Plugin {
+		if folder == "" {
+			return Plugin{ID: "hello"}
+		}
+		return Plugin{ID: "hello", Machine: &box.id, Folder: &folder}
+	}
+	running := func() built {
+		if folder != "" && linked.part != none {
+			return linked
+		}
+		return stays
+	}
+	// asks says whether an answer with the plugin has a server part that waits for the yes.
+	asks := func(p Plugin) bool { return p.Server != nil && p.Server.State == partAsks }
+	folders := []string{"/a/hello", "/b/hello"}
+
 	seed := uint64(time.Now().UnixNano())
 	t.Logf("seed %d", seed)
 	r := rand.New(rand.NewPCG(seed, 0))
 	for step := range 400 {
 		what := ""
-		switch r.IntN(5) {
+		var got *Plugin
+		switch r.IntN(8) {
 		case 0:
-			what = "link"
-			equal(t, app.link(box.id, p.Folder).ID, p.ID)
-			linked = true
+			to := folders[r.IntN(2)]
+			what = "link " + to
+			res := app.call("POST", "/api/plugins", placeOf(box.id, to))
+			if folder != "" && folder != to {
+				equal(t, res.refusedWith(), "linked")
+				break
+			}
+			p := pluginIn(t, res)
+			folder, got = to, &p
 		case 1:
 			what = "unlink"
-			equal(t, app.call("DELETE", "/api/plugins/"+p.ID+"/link").StatusCode, http.StatusNoContent)
-			linked = false
-			if yes != "" {
-				yes = "build"
-			}
+			equal(t, app.call("DELETE", "/api/plugins/hello/link").StatusCode == http.StatusNoContent, folder != "")
+			folder, linked = "", built{none, ""}
 		case 2:
-			what = "move"
-			p = pluginIn(t, app.call("PATCH", "/api/plugins/"+p.ID, placeOf(box.id, []string{"/a", "/b"}[r.IntN(2)])))
-			linked = true
-			if yes != "" {
-				yes = "build"
+			to := folders[r.IntN(2)]
+			what = "move to " + to
+			res := app.call("PATCH", "/api/plugins/hello", placeOf(box.id, to))
+			if folder == "" && stays.part == none {
+				equal(t, res.refusedWith(), "no_plugin")
+				break
+			}
+			p := pluginIn(t, res)
+			folder, got = to, &p
+			if linked.yes != "" {
+				linked.yes = "build"
 			}
 		case 3:
-			asked := r.IntN(4) > 0 == linked
-			what = fmt.Sprintf("a yes with linked=%v", asked)
-			worked := app.allowServer(p, asked).StatusCode == http.StatusNoContent
-			equal(t, worked, asked == linked && part > 0)
-			if worked {
-				yes = map[bool]string{true: "link", false: "build"}[linked]
+			what = "a yes"
+			asked := place()
+			if r.IntN(4) == 0 {
+				what = "a yes to another place"
+				asked.Machine, asked.Folder = nil, nil
+				if folder == "" {
+					asked = Plugin{ID: "hello", Machine: &box.id, Folder: &folders[0]}
+				}
+			}
+			worked := app.allowServer(asked).StatusCode == http.StatusNoContent
+			if folder != "" {
+				equal(t, worked, what == "a yes" && linked.part > 0)
+				if worked {
+					linked.yes = "link"
+				}
+			} else {
+				equal(t, worked, what == "a yes" && stays.part > 0)
+				if worked {
+					stays.yes = "build"
+				}
+			}
+		case 4:
+			next := r.IntN(len(sources)+1) - 1
+			what = fmt.Sprintf("main gets %d", next)
+			if g.onServer()["main"] != "" {
+				g.run("pull", "--quiet", "--ff-only", "origin", "main")
+			}
+			check(t, os.RemoveAll(filepath.Join(g.dir, "plugins")))
+			files := map[string]string{"notes.md": fmt.Sprint(step)}
+			if next != none {
+				maps.Copy(files, inRepo("hello", sources[next]))
+			}
+			commit := g.commit(files)
+			g.run("push", "--quiet", "origin", "HEAD:change")
+			equal(t, app.says("change", commit).StatusCode, http.StatusOK)
+			if next != none {
+				stays, onMain = built{next, "build"}, true
+			} else if onMain {
+				stays, onMain = built{none, ""}, false
+			}
+		case 5:
+			if r.IntN(3) > 0 {
+				break
+			}
+			what = "remove"
+			equal(t, app.call("DELETE", "/api/plugins/hello").StatusCode == http.StatusNoContent, folder != "" || stays.part != none)
+			folder, linked, stays, onMain = "", built{none, ""}, built{none, ""}, false
+			if r.IntN(2) == 0 {
+				what = "only an old build is there"
+				s.sql(`INSERT INTO plugins (owner, id, name, api, changed, server_hash, server_code) SELECT id, 'hello', 'Hello', 2, now(), $1, 'old' FROM people`, hashOf[1])
+				stays = built{1, ""}
 			}
 		default:
 			next := r.IntN(len(sources))
 			what = fmt.Sprintf("save %d", next)
-			if !linked {
-				equal(t, box.sendsSource(p.ID, p.Folder, sources[next]).refusedWith(), "no_plugin")
+			if folder == "" {
+				equal(t, box.sendsSource("hello", folders[0], sources[next]).refusedWith(), "no_plugin")
 				break
 			}
-			box.saves(p, sources[next])
-			if next != part && yes == "build" {
-				yes = ""
+			box.saves(place(), sources[next])
+			if next != linked.part && linked.yes == "build" {
+				linked.yes = ""
 			}
-			part = next
+			linked.part = next
 		}
-		if part == 0 && yes == "build" {
-			yes = ""
+		for _, b := range []*built{&linked, &stays} {
+			if b.part <= 0 && b.yes == "build" {
+				b.yes = ""
+			}
 		}
+		runs := running()
 		want := []wire.ServerPart{}
-		if part > 0 && yes != "" {
-			want = append(want, wire.ServerPart{ID: p.ID, Hash: hashOf[part]})
+		if runs.part > 0 && runs.yes != "" {
+			want = append(want, wire.ServerPart{ID: "hello", Hash: hashOf[runs.part]})
+		}
+		if got != nil && asks(*got) != (linked.part > 0 && linked.yes == "") {
+			t.Fatalf("step %d, %s: the app gets %+v", step, what, got.Server)
 		}
 		req, err := http.NewRequest("GET", s.url+"/api/plugin-host/plugins", nil)
 		check(t, err)
 		req.Header.Set("Authorization", "Bearer "+host.Key)
-		var got struct{ Plugins []wire.ServerPart }
-		check(t, json.Unmarshal([]byte(do(t, http.DefaultClient, req).body), &got))
-		if !slices.Equal(got.Plugins, want) {
-			t.Fatalf("step %d, %s: the plugin host gets %v, and not %v", step, what, got.Plugins, want)
+		var list struct{ Plugins []wire.ServerPart }
+		check(t, json.Unmarshal([]byte(do(t, http.DefaultClient, req).body), &list))
+		if !slices.Equal(list.Plugins, want) {
+			t.Fatalf("step %d, %s: the plugin host gets %v, and not %v", step, what, list.Plugins, want)
 		}
-		if part > 0 && yes == "" {
-			req.URL.Path += "/" + p.ID + "/" + hashOf[part]
-			equal(t, do(t, http.DefaultClient, req).refusedWith(), "no_plugin")
+		path := req.URL.Path
+		for i := 1; i < len(sources); i++ {
+			req.URL.Path = path + "/hello/" + hashOf[i]
+			equal(t, do(t, http.DefaultClient, req).StatusCode == http.StatusOK, len(want) > 0 && i == runs.part)
 		}
 	}
+}
+
+// inRepo puts the files of a plugin where the repo has them.
+func inRepo(id string, files map[string]string) map[string]string {
+	in := map[string]string{}
+	for name, text := range files {
+		in["plugins/"+id+"/"+name] = text
+	}
+	return in
 }

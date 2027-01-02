@@ -121,7 +121,7 @@ func TestWithoutToken(t *testing.T) {
 		method, path, _ := strings.Cut(route.pattern, " ")
 		// The secret that works here, and those that work only elsewhere.
 		secrets, id := []string{app.token, runner.key, "the-key-of-a-plugin-host"}, app.id
-		if route.runner != nil {
+		if route.runner != nil || route.git != nil {
 			secrets[0], secrets[1] = secrets[1], secrets[0]
 		}
 		if route.host != nil {
@@ -132,7 +132,8 @@ func TestWithoutToken(t *testing.T) {
 			id = runner.id
 		}
 		path = strings.NewReplacer("{id}", id, "{$}", "").Replace(path)
-		for _, header := range []string{"", "Bearer", "Bearer wrong", "Basic " + secret, secret, "Bearer " + secrets[1], "Bearer " + secrets[2]} {
+		for _, header := range []string{"", "Bearer", "Bearer wrong", "Basic " + secret, secret, "Bearer " + secrets[1], "Bearer " + secrets[2],
+			"Basic " + base64.StdEncoding.EncodeToString([]byte(secret+":")), "Basic " + base64.StdEncoding.EncodeToString([]byte("hyperspanner:"+secrets[1]))} {
 			// A secret in the address does not count.
 			req, err := http.NewRequest(method, s.url+path+"?token="+secret+"&access_token="+secret+"&key="+secret, nil)
 			check(t, err)
@@ -146,6 +147,9 @@ func TestWithoutToken(t *testing.T) {
 				if !strings.Contains(res.body, `href="/login/browser"`) || strings.Contains(res.body, ">box<") {
 					t.Errorf("%s with %q shows\n%s", route.pattern, header, res.body)
 				}
+			} else if route.git != nil {
+				want = http.StatusUnauthorized
+				equal(t, res.Header.Get("WWW-Authenticate"), `Basic realm="hyperspanner"`)
 			} else if !ok {
 				want = http.StatusUnauthorized
 				if code := res.refusedWith(); !slices.Contains([]string{"no_token", "unknown_token", "no_key", "unknown_key"}, code) {
@@ -558,6 +562,7 @@ func TestReadConfig(t *testing.T) {
 	}
 	equal(t, c.Backend, "")
 	equal(t, c.MaxMachines, 10)
+	equal(t, c.NPMRegistry.String(), "https://registry.npmjs.org")
 	for name := range good {
 		env := maps.Clone(good)
 		delete(env, name)
@@ -573,6 +578,7 @@ func TestReadConfig(t *testing.T) {
 		{"HYPERSPANNER_BACKEND", "/no/such/program"},
 		{"HYPERSPANNER_MAX_MACHINES", "-1"},
 		{"HYPERSPANNER_MAX_MACHINES", "many"},
+		{"HYPERSPANNER_NPM_REGISTRY", "http://npm.example"},
 	} {
 		env := maps.Clone(good)
 		env[bad[0]] = bad[1]

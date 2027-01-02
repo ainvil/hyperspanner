@@ -28,6 +28,8 @@ hyperspanner-runner join <address> [--state-dir <dir>]
   Connects the running runner to the server at this address. It reads the machine's token, which the server gave out, from its input.
 hyperspanner-runner mcp --session <id> [--state-dir <dir>]
   Gives the agent of this session tools that manage other sessions. It is an MCP server over stdin and stdout, which the chat host hands to the agent.
+hyperspanner-runner credential [--state-dir <dir>] get
+  Gives git the login for the person's repo on the server. It is a credential helper, which git itself calls (server/docs/protocol.md).
 hyperspanner-runner plugins --state-dir <dir> [--node <path>]
   Runs the server parts of a person's plugins, until it is stopped. This is the program of the container beside the server (server/docs/deploy/README.md).
   The variable HYPERSPANNER_PUBLIC_URL has the address of the server, and HYPERSPANNER_PLUGIN_HOST_TOKEN the token from its page.
@@ -89,6 +91,9 @@ func main() {
 		session := flags.String("session", "", "")
 		flags.Parse(os.Args[2:])
 		err = runner.ServeMCP(stateFolder(*stateDir), *session, version)
+	case "credential":
+		flags.Parse(os.Args[2:])
+		err = runner.Credential(stateFolder(*stateDir), flags.Arg(0), os.Stdin, os.Stdout)
 	case "plugins":
 		c := runner.PluginHostConfig{Server: os.Getenv("HYPERSPANNER_PUBLIC_URL"), Token: os.Getenv(runner.PluginHostToken), Version: version}
 		flags.StringVar(&c.Node, "node", "node", "")
