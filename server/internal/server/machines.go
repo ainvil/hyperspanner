@@ -31,8 +31,10 @@ const (
 	fromMachines = 2
 	// runsParts is the one from which on a runner runs the machine parts of plugins.
 	runsParts = 3
+	// servesPorts is the one from which on a runner looks at what a connection is for, and can connect to a port.
+	servesPorts = 4
 	// knowsPlugins is the one from which on a runner can tell that a plugin asks for something.
-	knowsPlugins = 4
+	knowsPlugins = 5
 )
 
 // The reasons for which the server ends one side of a joined connection after the other.
@@ -452,6 +454,15 @@ func (s *server) readRunner(c *runnerLink, m Machine) {
 				answer.(chan found) <- found{q.Folder, q.Error}
 			}
 		}
+		if q.T == "connect" {
+			if waiting := s.calls.take(q.ID, m.ID); waiting != nil {
+				err := refusedNoPort
+				if q.Error != "" {
+					err = &refusal{http.StatusBadGateway, "no_connection", "The machine could not connect: " + q.Error}
+				}
+				waiting.failed <- err
+			}
+		}
 		if q.T == "plugin_update" {
 			// Any program on the machine can use the key of its runner, so the app gets the machine with the update.
 			s.updates.send(m.owner, q.Plugin, m.ID, q.Value)
@@ -504,6 +515,7 @@ func (s *server) notConnected(m Machine) error {
 type call struct {
 	machine string
 	runner  chan *link
+	failed  chan error    // has a value if the runner could not connect
 	gone    chan struct{} // closed once nobody waits any more
 }
 
@@ -518,7 +530,7 @@ func (cs *calls) add(machine string) (id string, c *call) {
 	if cs.waiting == nil {
 		cs.waiting = map[string]*call{}
 	}
-	id, c = newSecret(), &call{machine, make(chan *link), make(chan struct{})}
+	id, c = newSecret(), &call{machine, make(chan *link), make(chan error, 1), make(chan struct{})}
 	cs.waiting[id] = c
 	return id, c
 }
@@ -691,34 +703,46 @@ func (s *server) endBoth(from, runner *link, m Machine) {
 
 // callRunner has the machine's runner open a connection for the asker, which waits with l.
 func (s *server) callRunner(ctx context.Context, l *link, m Machine, from asker) (*link, error) {
+	if c := s.runners.get(m.ID); c != nil && c.v < from.needs {
+		return nil, refusedNoPlugins
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(l.ctx, cancel)()
+	runner, err := s.askRunner(ctx, m, from.record)
+	if err != nil && l.ctx.Err() != nil {
+		if err := from.check(); err != nil {
+			return nil, err
+		}
+		return nil, refusedStop
+	}
+	return runner, err
+}
+
+// askRunner has the machine's runner open a connection, and adds what the record says to the request.
+func (s *server) askRunner(ctx context.Context, m Machine, what map[string]any) (*link, error) {
 	c := s.runners.get(m.ID)
 	if c == nil {
 		return nil, s.notConnected(m)
 	}
-	if c.v < from.needs {
-		return nil, refusedNoPlugins
-	}
 	id, waiting := s.calls.add(m.ID)
 	defer s.calls.end(id, waiting)
 	record := map[string]any{"t": "connect", "id": id}
-	maps.Copy(record, from.record)
+	maps.Copy(record, what)
 	if err := c.conn.WriteRecord(record); err != nil {
 		return nil, s.notConnected(m)
 	}
 	select {
 	case runner := <-waiting.runner:
 		return runner, nil
+	case err := <-waiting.failed:
+		return nil, err
 	case <-time.After(answerTimeout):
 		return nil, refusedNoAnswer
 	case <-c.ctx.Done():
 		return nil, s.notConnected(m)
 	case <-ctx.Done():
 		return nil, refusedRequest // nobody is there to read it
-	case <-l.ctx.Done():
-		if err := from.check(); err != nil {
-			return nil, err
-		}
-		return nil, refusedStop
 	}
 }
 
