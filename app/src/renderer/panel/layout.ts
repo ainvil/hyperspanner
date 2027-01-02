@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import type { Panel } from "../plugins/api.ts";
 import { keyLabel } from "../plugins/keys.ts";
 import { type Added, allPanels, useCommands } from "../plugins/registry.ts";
-import { composerField } from "../session/composerField.ts";
+import { focusMain } from "../session/composerField.ts";
 import { createState } from "../state.ts";
 
 type Layout = {
@@ -69,16 +69,26 @@ export function togglePanel(): boolean {
   if (shownPanel(panels, layout.get())) hidePanels();
   else {
     flushSync(() => openPanels(panels));
-    document.querySelector<HTMLElement>(".panels [role=tab][aria-selected=true]")?.focus();
+    focusTab();
   }
   return true;
 }
+
+/** Shows one of the app's own panels, with the focus on its tab. */
+export function showOwnPanel(id: string): void {
+  const panel = allPanels().find((added) => !added.id && added.value.id === id);
+  if (!panel) return;
+  flushSync(() => setLayout({ open: true, selected: panelKey(panel) }));
+  focusTab();
+}
+
+const focusTab = () => document.querySelector<HTMLElement>(".panels [role=tab][aria-selected=true]")?.focus();
 
 /** The focus must not get lost with the column. */
 export function hidePanels(): void {
   const inside = document.querySelector(".panels")?.contains(document.activeElement);
   setLayout({ open: false });
-  if (inside) composerField()?.focus();
+  if (inside) focusMain();
 }
 
 /** The key of the app's command `panel`, for a tooltip. A plugin can have a command of that name in its place. */

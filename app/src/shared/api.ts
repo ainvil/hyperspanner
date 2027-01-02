@@ -341,12 +341,14 @@ export type MachineConnection =
 /**
  * One of the person's machines, and how the app is connected to it. `asks`: its deletion waits for the person's answer.
  * `setup`: how far it is with what comes before all projects, or null if its runner has not said it.
+ * `web`: the form of its web addresses, with `{port}` in place of the port, or null if the server has none.
  */
 export type MachineStatus = {
   id: string;
   name: string;
   asks: boolean;
   setup: Setup | null;
+  web: string | null;
   connection: MachineConnection;
 };
 
@@ -560,7 +562,7 @@ export type Api = {
   /** Asks the person. */
   removeMachine(machine: string): Promise<boolean>;
   /** Asks the person, and then has the server create the machine, which takes a while. Returns whether it does. */
-  createMachine(name: string, size: MachineSize): Promise<boolean>;
+  createMachine(name: string, size: MachineSize): Promise<string | null>;
   /** Starts a machine that the server has created, or has the server try again what has failed. */
   startMachine(machine: string): Promise<void>;
   /** Shuts it down, whatever runs there. */

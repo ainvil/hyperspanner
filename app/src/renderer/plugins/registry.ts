@@ -9,6 +9,7 @@ import {
   type ComposerButton,
   type Entry,
   type Hyperspanner,
+  type MachineSection,
   type Panel,
   THEME_COLORS,
   type Theme,
@@ -31,6 +32,7 @@ type Places = {
   themes: Added<Theme>[];
   timelineItems: Added<TimelineItem>[];
   composerButtons: Added<ComposerButton>[];
+  machineSections: Added<MachineSection>[];
   updateListeners: Added<UpdateListener>[];
 };
 
@@ -45,6 +47,7 @@ const places = createState<Places>({
   themes: [],
   timelineItems: [],
   composerButtons: [],
+  machineSections: [],
   updateListeners: [],
 });
 
@@ -107,6 +110,7 @@ export function loadPlugin(plugin: Loadable, entry: Entry, origin = OWN): () => 
   const addTheme = adder("themes");
   const addTimelineItem = adder("timelineItems");
   const addComposerButton = adder("composerButtons");
+  const addMachineSection = adder("machineSections");
   const addUpdateListener = adder("updateListeners");
   const end = (op: "stop_run" | "archive", session: string) =>
     fromHere(() => {
@@ -152,6 +156,12 @@ export function loadPlugin(plugin: Loadable, entry: Entry, origin = OWN): () => 
       needText(button.label, "the `label` of a button");
       needNoOther(places.get().composerButtons, (b) => b.id === button.id, `buttons with the ID "${button.id}"`);
       addComposerButton(button);
+    },
+    addMachineSection: (section) => {
+      needText(section.id, "the `id` of a section");
+      needText(section.title, "the `title` of a section");
+      needNoOther(places.get().machineSections, (s) => s.id === section.id, `sections with the ID "${section.id}"`);
+      addMachineSection(section);
     },
     callServer: <T>(name: string, ...args: unknown[]) =>
       fromHere(() => {
@@ -263,4 +273,9 @@ export const updateListeners = (plugin: string): Added<UpdateListener>[] =>
 
 export function useComposerButtons(): Added<ComposerButton>[] {
   return places.use((all) => all.composerButtons);
+}
+
+/** The app's own come first, since they count as installed before all others. */
+export function useMachineSections(): Added<MachineSection>[] {
+  return places.use((all) => all.machineSections);
 }

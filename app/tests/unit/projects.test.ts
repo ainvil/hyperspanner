@@ -7,6 +7,7 @@ const machine = (id: string): MachineStatus => ({
   name: `box ${id}`,
   asks: false,
   setup: null,
+  web: null,
   connection: { state: "asleep" },
 });
 const project = (name: string, machines: string[]): Project => ({

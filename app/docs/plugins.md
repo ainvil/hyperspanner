@@ -185,7 +185,7 @@ After your yes to the branch `both`, the server can push again.
 - **React:** the app's own, as `react`.
 - **Packages:** those that you install in the plugin's folder with `npm install`, if they are ES modules.
   A package with native code does not work, and neither does one that is only a link, as `npm link` and pnpm make them.
-- **Styles:** plain elements in a panel look like the app.
+- **Styles:** plain elements in a panel or on the page of a machine look like the app.
   The app's colours are CSS variables, such as `var(--quiet)`, whose names are those of `ThemeColor` in the types.
   For a style sheet, `import css from "./style.css"` gives its text, and `<style>{css}</style>` applies it.
 
@@ -199,7 +199,7 @@ The app also refuses all else for which a browser asks the person, such as the l
 
 The entry function gets an object with one function for each place, and with two for the plugin's [part for the server](#call-the-part-for-the-server).
 The [types of the API](../src/renderer/plugins/api.ts) describe each field.
-The [app's own cards](../src/renderer/cards/), its [own commands](../src/renderer/commands/) and its [panels for machines, apps, projects, plugins and terminals](../src/renderer/machines/) are built with the same API.
+The [app's own cards](../src/renderer/cards/), its [own commands](../src/renderer/commands/), its [sections on the page of a machine](../src/renderer/machines/page.tsx) and its [panels for apps, projects, plugins and terminals](../src/renderer/machines/) are built with the same API.
 The four samples below are small plugins in [`samples/`](samples/), beside four [larger ones](#larger-samples): to try one, copy its folder to a machine and link it.
 
 | Function            | What it adds                                        | If several want one place                                                         |
@@ -210,6 +210,7 @@ The four samples below are small plugins in [`samples/`](samples/), beside four 
 | `addCommand`        | A command in the slash menu, with a key if you like | A plugin's command wins over the app's own and pi's, for its name and for its key |
 | `addTimelineItem`   | Something below items of the timeline               | All show                                                                          |
 | `addComposerButton` | A button next to the text box                       | All show                                                                          |
+| `addMachineSection` | A section on the page of each machine               | All show, below the app's own                                                     |
 
 Where one of two plugins wins, it is the one that you installed last.
 The object's function `showPanel(id)` brings a panel of the plugin to the front, such as after a click in the chat.
@@ -304,6 +305,28 @@ export default function planFirst(app: Hyperspanner) {
 }
 ```
 
+### A section on the page of a machine
+
+A click on a machine in the sidebar opens its page, which shows in place of the chat.
+The app's own sections there, such as “Overview” and “Settings”, are built with the same function.
+The section gets the `machine` as `listMachines()` returns it, and the app draws it again after each change.
+If the section throws an error, the error shows in its place, and the rest of the page stays usable.
+
+```tsx
+import type { Hyperspanner, Machine } from "hyperspanner";
+
+function Age({ machine }: { machine: Machine }) {
+  const days = Math.floor((Date.now() - Date.parse(machine.created)) / 86_400_000);
+  return <p>Added {days} days ago</p>;
+}
+
+export default function machineAge(app: Hyperspanner) {
+  app.addMachineSection({ id: "age", title: "Age", Section: Age });
+}
+```
+
+The function `showMachine(id)` of the module `hyperspanner` opens the page of a machine, such as after a click in a panel.
+
 ## Read and change the app
 
 These come from the module `hyperspanner`.
@@ -353,6 +376,7 @@ After a no, they return null or false.
 | Function                                   | What it does                                                                                 | Asks |
 | ------------------------------------------ | -------------------------------------------------------------------------------------------- | ---- |
 | `useMachines()`                            | The machines in a component, each with this app's connection to it. Null at first            | no   |
+| `showMachine(id)`                          | Shows the page of a machine in place of the chat, to which the person can go back            | no   |
 | `machineProblem(machine)`                  | Why the app is not connected to one of them, in a sentence, or the empty text                | no   |
 | `listMachines()`                           | The machines, and how each is: connected, asleep, or what keeps it awake                     | no   |
 | `addMachine(name)`                         | Adds a machine, and returns the command that installs its runner and joins it                | yes  |
@@ -361,7 +385,7 @@ After a no, they return null or false.
 | `newJoinCommand(id)`                       | Returns a new command for a machine, such as one that was set up anew                        | yes  |
 | `updateMachine(id)`                        | Has the runner try an update again that has failed                                           | no   |
 | `removeMachine(id)`                        | Removes a machine, which loses its connection                                                | yes  |
-| `createMachine(name, size)`                | Has the server create a machine, which joins by itself                                       | yes  |
+| `createMachine(name, size)`                | Has the server create a machine, which joins by itself. Returns its ID                       | yes  |
 | `startMachine(id)`                         | Starts a machine that the server has created, or has the server try again what has failed    | no   |
 | `stopMachine(id)`                          | Shuts it down, whatever runs there                                                           | no   |
 | `deleteMachine(id)`                        | Deletes it with its disk. If something would be lost, the next call asks again and names it  | yes  |
@@ -845,7 +869,7 @@ In the two other parts, all of them come from the module `hyperspanner/program`.
   It can have eight sessions of its own open, and can start sessions and send messages 100 times within an hour.
   A session takes no more messages of plugins after 100 runs without a message from you.
 - **The part for your machines** reaches the sessions of its own machine.
-  It reaches those of the others only if you let that machine reach them, in the panel “Machines and apps”.
+  It reaches those of the others only if you let that machine reach them, in the settings on its page.
 - **Only you answer a question** of a session. A plugin can read it.
 
 ### Hear what happens

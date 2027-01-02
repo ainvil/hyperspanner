@@ -108,8 +108,15 @@ test("the server's address is https://, or one of this computer", () => {
 
 test("a session counts as removed only if the app is connected to its machine, or if that one is gone", () => {
   const machines = [
-    { id: "m1", name: "one", asks: false, setup: null, connection: { state: "connected" as const } },
-    { id: "m2", name: "two", asks: false, setup: null, connection: { state: "connecting" as const, error: null } },
+    { id: "m1", name: "one", asks: false, setup: null, web: null, connection: { state: "connected" as const } },
+    {
+      id: "m2",
+      name: "two",
+      asks: false,
+      setup: null,
+      web: null,
+      connection: { state: "connecting" as const, error: null },
+    },
   ];
   expect(whyMissing({ machines }, "m1/s")).toBe("archived or removed");
   expect(whyMissing({ machines }, "m2/s")).toBe("unreachable");

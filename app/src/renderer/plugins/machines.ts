@@ -9,12 +9,25 @@ import type {
   SleepAfter,
   SSHSetup,
 } from "../../shared/api.ts";
-import { useApp } from "../store.ts";
+import { readMachines } from "../machine/details.ts";
+import * as store from "../store.ts";
 import { fromHere } from "./problems.ts";
+
+/** Runs a change, and then has the sidebar and the machine's page show what came of it. */
+async function change<T>(run: () => Promise<T>): Promise<T> {
+  const result = await fromHere(run);
+  await readMachines();
+  return result;
+}
 
 /** The machines with this app's connection to each, in the order in which the person added them. Null until the server has sent them. */
 export function useMachines(): MachineStatus[] | null {
-  return useApp((s) => s.machines);
+  return store.useApp((s) => s.machines);
+}
+
+/** Shows the page of this machine in the main area. The chat stays as it is below it, and the person can go back to it. */
+export function showMachine(machine: string): void {
+  store.showMachine(machine);
 }
 
 export function listMachines(): Promise<Machine[]> {
@@ -23,11 +36,11 @@ export function listMachines(): Promise<Machine[]> {
 
 /** Asks the person in a dialog of the system. Returns null after a no. */
 export function addMachine(name: string): Promise<JoinCommand | null> {
-  return fromHere(() => window.hyperspanner.addMachine(name));
+  return change(() => window.hyperspanner.addMachine(name));
 }
 
 export function renameMachine(machine: string, name: string): Promise<void> {
-  return fromHere(() => window.hyperspanner.renameMachine(machine, name));
+  return change(() => window.hyperspanner.renameMachine(machine, name));
 }
 
 /**
@@ -35,7 +48,7 @@ export function renameMachine(machine: string, name: string): Promise<void> {
  * them, it asks the person in a dialog of the system. Returns false after a no.
  */
 export function letReachOthers(machine: string, allowed: boolean): Promise<boolean> {
-  return fromHere(() => window.hyperspanner.letReachOthers(machine, allowed));
+  return change(() => window.hyperspanner.letReachOthers(machine, allowed));
 }
 
 /**
@@ -43,35 +56,35 @@ export function letReachOthers(machine: string, allowed: boolean): Promise<boole
  * The machine's runner stays connected until another one joins with the new token.
  */
 export function newJoinCommand(machine: string): Promise<JoinCommand | null> {
-  return fromHere(() => window.hyperspanner.newJoinCommand(machine));
+  return change(() => window.hyperspanner.newJoinCommand(machine));
 }
 
 /** Has the runner of a machine try an update again that has failed. */
 export function updateMachine(machine: string): Promise<void> {
-  return fromHere(() => window.hyperspanner.updateMachine(machine));
+  return change(() => window.hyperspanner.updateMachine(machine));
 }
 
 /** Asks the person in a dialog of the system. Returns false after a no. */
 export function removeMachine(machine: string): Promise<boolean> {
-  return fromHere(() => window.hyperspanner.removeMachine(machine));
+  return change(() => window.hyperspanner.removeMachine(machine));
 }
 
 /**
  * Has the server create a machine, which joins by itself after a while. Asks the person in a dialog of the system first,
- * and returns false after a no.
+ * and returns null after a no, or else the ID of the machine.
  */
-export function createMachine(name: string, size: MachineSize): Promise<boolean> {
-  return fromHere(() => window.hyperspanner.createMachine(name, size));
+export function createMachine(name: string, size: MachineSize): Promise<string | null> {
+  return change(() => window.hyperspanner.createMachine(name, size));
 }
 
 /** Starts a machine that the server has created, or has the server try again what has failed. */
 export function startMachine(machine: string): Promise<void> {
-  return fromHere(() => window.hyperspanner.startMachine(machine));
+  return change(() => window.hyperspanner.startMachine(machine));
 }
 
 /** Shuts down a machine that the server has created, whatever runs there. Its `needs` say what does. */
 export function stopMachine(machine: string): Promise<void> {
-  return fromHere(() => window.hyperspanner.stopMachine(machine));
+  return change(() => window.hyperspanner.stopMachine(machine));
 }
 
 /**
@@ -80,12 +93,12 @@ export function stopMachine(machine: string): Promise<void> {
  * asked for the deletion, it stops there too, and the dialog names the agent's session.
  */
 export function deleteMachine(machine: string): Promise<boolean> {
-  return fromHere(() => window.hyperspanner.deleteMachine(machine));
+  return change(() => window.hyperspanner.deleteMachine(machine));
 }
 
 /** Gives up the deletion of a machine. An agent that has asked for it can then learn that the person said no. */
 export function keepMachine(machine: string): Promise<void> {
-  return fromHere(() => window.hyperspanner.keepMachine(machine));
+  return change(() => window.hyperspanner.keepMachine(machine));
 }
 
 /** How long after their last use the machines go to sleep that the server has created. */
@@ -99,7 +112,7 @@ export function setSleepAfter(after: SleepAfter): Promise<void> {
 
 /** Gives one machine a time of its own, or with null the one for all machines again. */
 export function setMachineSleepAfter(machine: string, after: SleepAfter | null): Promise<void> {
-  return fromHere(() => window.hyperspanner.setMachineSleepAfter(machine, after));
+  return change(() => window.hyperspanner.setMachineSleepAfter(machine, after));
 }
 
 export function listApps(): Promise<SignedInApp[]> {

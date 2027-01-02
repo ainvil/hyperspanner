@@ -117,7 +117,7 @@ func (t *tools) addMachineTools(s *mcp.Server, reads, adds *mcp.ToolAnnotations)
 			"Nobody has to do this: a machine that nothing needs goes to sleep by itself after a while. "+aboutJoined+aboutPermission)
 	add(s, "delete_machine", nil, t.deleteMachine,
 		"Asks the person whether to delete a machine with its disk, and returns at once. Nothing is deleted before they say yes. "+
-			"They see the request with your session and with what would be lost, in their app's panel “Machines and apps” or on their server's pages. Tell them that it is there. "+
+			"They see the request with your session and with what would be lost, on the machine's page in their app or on their server's pages. Tell them that it is there. "+
 			"The tool get_machine says later what they have answered. "+
 			"A second request does not ask them again while the first one waits. If they have said no, do not ask again unless they tell you to. "+aboutJoined+aboutPermission)
 }

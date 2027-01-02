@@ -135,16 +135,18 @@ test("a machine is created, and its deletion starts, only after a yes", async ()
       call: () => all.createMachine("box", size),
       question: { yes: "Create", message: "Create the machine “box”?" },
       detail: "2 processors, 4096 MiB of memory and 32 GiB of disk",
+      result: { yes: "m1", no: null },
       request: `POST /api/machines ${JSON.stringify({ name: "box", size })}`,
     },
     {
       call: () => all.deleteMachine("m1"),
       question: { yes: "Delete", message: "Delete the machine “devbox” with its whole disk?" },
       detail: "files that Git ignores",
+      result: { yes: true, no: false },
       request: "POST /api/machines/m1/deletion {}",
     },
   ];
-  for (const { call, question, detail, request } of calls)
+  for (const { call, question, detail, result, request } of calls)
     for (const yes of [false, true]) {
       requests = [];
       questions.length = 0;
@@ -153,7 +155,7 @@ test("a machine is created, and its deletion starts, only after a yes", async ()
       expect(questions[0]?.detail).toContain(detail);
       expect(sent()).toEqual([]);
       answer(yes);
-      expect(await done).toBe(yes);
+      expect(await done).toBe(yes ? result.yes : result.no);
       expect(sent()).toEqual(yes ? [request] : []);
     }
 

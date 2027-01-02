@@ -274,7 +274,7 @@ An app that does not wait for a code sends it to the server too, which uses it u
 ## Pages
 
 The server has pages of its own, on which the person manages their machines and signed-in apps in a browser, such as on a phone.
-They offer what the app's panel “Machines and apps” offers, and use the same functions of the server as the addresses for the apps.
+They offer what the app offers for machines and apps, and use the same functions of the server as the addresses for the apps.
 They do not show a session.
 The page “Plugins” lists the person's plugins, and can only turn one [off](#plugins), in case it keeps the app from working.
 The page “Plugin host” is there only: it says whether the [plugin host](#the-plugin-host) is connected, and gives out a token for it.

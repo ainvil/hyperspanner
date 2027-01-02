@@ -406,7 +406,7 @@ var (
 	refusedNoAnswer       = &refusal{http.StatusGatewayTimeout, "no_answer", "The machine did not answer."}
 	refusedSameKey        = &refusal{http.StatusConflict, "same_key", "Another runner with the same key is connected."}
 	refusedNoCall         = &refusal{http.StatusNotFound, "no_call", "Nobody waits for this connection."}
-	refusedNoPermission   = &refusal{http.StatusForbidden, "no_permission", "The person does not allow this machine to reach their other machines. Only they can change that, in the app's panel “Machines and apps”."}
+	refusedNoPermission   = &refusal{http.StatusForbidden, "no_permission", "The person does not allow this machine to reach their other machines. Only they can change that, in the app, in the settings on this machine's page."}
 	refusedOwnMachine     = &refusal{http.StatusBadRequest, "own_machine", "This is the machine that asks."}
 	refusedOldRunner      = &refusal{http.StatusServiceUnavailable, "old_runner", "The runner of this machine is too old for connections of other machines."}
 

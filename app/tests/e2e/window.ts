@@ -20,6 +20,19 @@ export async function startSession(
 }
 
 export const openPanel = (page: Page) => page.getByRole("button", { name: "Show the panel" }).click();
+/** The machines in the sidebar. */
+export const machines = (page: Page) =>
+  page.getByRole("region", { name: "Machines", exact: true }).getByRole("listitem");
+/** The page of the machine on screen. */
+export const machinePage = (page: Page) => page.getByRole("region", { name: /^Machine / });
+/** Opens the page of the machine with this name, or of the only one. */
+export async function openMachine(page: Page, name?: string): Promise<Locator> {
+  const named = name === undefined ? {} : { has: page.getByText(name, { exact: true }) };
+  await machines(page).filter(named).getByRole("button").click();
+  await expect(machinePage(page).getByRole("region", { name: "Overview" })).toBeVisible();
+  return machinePage(page);
+}
+
 /** The sessions in the list. */
 export const sessions = (page: Page) => page.getByRole("navigation").locator(".session");
 

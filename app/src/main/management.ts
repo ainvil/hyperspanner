@@ -767,8 +767,10 @@ export function management(
         message: `Create the machine “${name}”?`,
         detail: `Your server makes a new machine with ${sizeText(size)}.`,
       });
-      if (yes) await need().request("POST", "/api/machines", { name, size: { cpus, memoryMiB, diskGiB } });
-      return yes;
+      if (!yes) return null;
+      const body = { name, size: { cpus, memoryMiB, diskGiB } };
+      const { machine } = (await need().request("POST", "/api/machines", body)) as { machine: Machine };
+      return machine.id;
     },
     startMachine: async (id) => {
       await need().request("POST", `${pathOf(id)}/start`);
