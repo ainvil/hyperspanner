@@ -114,7 +114,16 @@ test("the newest worktree and the variables reach the commands, also after a res
       h,
       bash(show),
       agent([bash(`echo "$LIB" >${out}/subagent`)]),
-      { tool: "process", args: { action: "start", name: "p", command: `sh -c 'echo "$LIB" >${out}/process'` } },
+      // Without `ignore`, a message about the end of the process could come before the last call, and the model would not make it.
+      {
+        tool: "process",
+        args: {
+          action: "start",
+          name: "p",
+          command: `sh -c 'echo "$LIB" >${out}/process'`,
+          notify: { onSuccess: "ignore" },
+        },
+      },
       bash(`until [ -s ${out}/process ]; do sleep 0.1; done`),
     );
     assert.equal(own.output.trim(), `${second} kept <a b>`);
