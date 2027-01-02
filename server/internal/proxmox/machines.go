@@ -194,7 +194,7 @@ func (b *backend) create(ctx context.Context, r request) error {
 	}
 	if m.State != "running" {
 		b.log.Info("sets the size", "vmid", m.vmid, "cpus", r.Size.CPUs, "memoryMiB", r.Size.MemoryMiB, "diskGiB", r.Size.DiskGiB)
-		err := b.unlocked(ctx, func() error {
+		err := b.retryWhileLocked(ctx, func() error {
 			return b.call(ctx, http.MethodPut, m.path+"/config", url.Values{
 				"sockets": {"1"},
 				"cores":   {strconv.Itoa(r.Size.CPUs)},
@@ -339,10 +339,10 @@ func (b *backend) delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// unlocked repeats a change that Proxmox refuses since something else holds the machine's lock.
+// retryWhileLocked repeats a change that Proxmox refuses since something else holds the machine's lock.
 // After a machine's power is off, Proxmox cleans up. If the machine has started again by then,
 // the cleanup keeps the lock for 30 seconds, and no task names it.
-func (b *backend) unlocked(ctx context.Context, change func() error) error {
+func (b *backend) retryWhileLocked(ctx context.Context, change func() error) error {
 	for end := time.Now().Add(lockLimit); ; {
 		err := change()
 		if err == nil || !strings.Contains(err.Error(), "can't lock file") || time.Now().After(end) {
@@ -357,7 +357,7 @@ func (b *backend) unlocked(ctx context.Context, change func() error) error {
 
 // do makes a call that starts a task, and waits for the task.
 func (b *backend) do(ctx context.Context, method, path string, params url.Values) error {
-	return b.unlocked(ctx, func() error { return b.try(ctx, method, path, params) })
+	return b.retryWhileLocked(ctx, func() error { return b.try(ctx, method, path, params) })
 }
 
 func (b *backend) try(ctx context.Context, method, path string, params url.Values) error {
