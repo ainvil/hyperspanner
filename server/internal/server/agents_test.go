@@ -449,6 +449,44 @@ func TestRequestToDeleteWithoutALook(t *testing.T) {
 	eventually(t, 20*time.Second, "the yes takes it from the list", func() bool { return !app.has(silent.id) })
 }
 
+// The person says no and an agent asks again before the server has seen that the first request has ended.
+func TestNextRequestToDeleteWaitsForTheRunnerAgain(t *testing.T) {
+	s, app, f := newBackendServer(t)
+	boss := app.asker()
+	silent := app.created(f, "silent")
+	boss.asksToDelete(silent.id)
+
+	// The machine's row is locked, so that the server's question and the person's no come right after each other.
+	ctx := context.Background()
+	tx, err := s.db.Begin(ctx)
+	check(t, err)
+	t.Cleanup(func() { tx.Rollback(ctx) }) // the server could not stop otherwise
+	_, err = tx.Exec(ctx, `SELECT FROM machines WHERE id = $1 FOR UPDATE`, silent.id)
+	check(t, err)
+	// The backend's list changes the row too, so each of the two is known by what it sets.
+	waits := func(change string) func() bool {
+		return func() (found bool) {
+			_, err := tx.Exec(ctx, `SELECT pg_stat_clear_snapshot()`) // a transaction reads the same activity again otherwise
+			check(t, err)
+			check(t, tx.QueryRow(ctx, `
+				SELECT EXISTS (SELECT FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock' AND strpos(query, 'UPDATE machines SET deletion = ' || $1) > 0)`, change).Scan(&found))
+			return found
+		}
+	}
+	eventually(t, 20*time.Second, "the server asks the person", waits("$3"))
+	no := make(chan reply, 1)
+	go func() { no <- app.call("DELETE", "/api/machines/"+silent.id+"/deletion") }()
+	eventually(t, 5*time.Second, "the person says no", waits("NULL"))
+	check(t, tx.Commit(ctx))
+	equal(t, (<-no).StatusCode, http.StatusOK)
+	equal(t, boss.asksToDelete(silent.id).Deletion.Step, stepChecking)
+
+	f.rounds(5)
+	equal(t, app.machine(silent.id).Deletion.Step, stepChecking)
+	equal(t, strings.Contains(app.asks(silent.id).Loss.Unchecked, "does not connect"), true)
+}
+
 // An agent reads that the person has said no only if an agent had asked.
 func TestAgentLearnsOnlyOfTheAnswerToAnAgent(t *testing.T) {
 	_, app, f := newBackendServer(t)

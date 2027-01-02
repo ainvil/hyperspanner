@@ -326,7 +326,8 @@ func (s *server) delete(id string) {
 	if err != nil {
 		panic(err) // a wrong build
 	}
-	heard := time.Now() // from the runner, or the beginning
+	var heard time.Time // from the runner, or the beginning of the request
+	request := ""       // the ID of the deletion in the last round
 	handed := false     // the rest is for the machine's loop
 	for ; b.ctx.Err() == nil; b.pause() {
 		m, err := s.store.createdMachine(b.ctx, id)
@@ -335,6 +336,9 @@ func (s *server) delete(id string) {
 		}
 		if err == nil && m.Deletion.waits() {
 			return
+		}
+		if err == nil && m.Deletion.ID != request { // the last one can have ended, and the next begun, since the last round
+			request, heard = m.Deletion.ID, time.Now()
 		}
 		if err == nil && m.Deletion.Step == stepDeleting {
 			if !handed {
