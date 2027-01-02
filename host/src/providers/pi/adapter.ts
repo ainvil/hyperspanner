@@ -508,6 +508,7 @@ export class PiAdapter {
     this.probe(3000);
   }
 
+  /** The runner's installer refuses a Pi that is older than the one this warns of (`minPi` in runner/internal/runner/install.go). */
   private probeVersion(host: AdapterHost): void {
     execFile(
       this.opts.command,

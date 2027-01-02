@@ -13,6 +13,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -35,7 +37,23 @@ RestartSec=2
 WantedBy=default.target
 `
 	minNode = 24
+	// The oldest pi that works. The chat host warns of an older one too (`probeVersion` in adapter.ts).
+	minPi = "1.5.0"
+
+	// What to do about a program that is missing or too old.
+	nodeHelp = "If the packages of this system have an older one, get Node 24 from NodeSource. On Debian and Ubuntu:\n" +
+		"  curl -fsSL https://deb.nodesource.com/setup_24.x | sudo bash - && sudo apt-get install -y nodejs\n" +
+		"https://nodejs.org/en/download has other ways"
+	piHelp = "This installs the newest one, with sudo in front if node comes from the packages of this system:\n" +
+		"  npm install --global --ignore-scripts @earendil-works/pi-coding-agent"
+	gitHelp = "Install it with the packages of this system. On Debian and Ubuntu: sudo apt-get install -y git"
+	// A login shell reads ~/.bashrc only through a file such as ~/.profile, and most end early there, since nobody types in it.
+	pathHelp = "Hyperspanner does not read ~/.bashrc or ~/.zshrc as your terminal does, so what nvm or another program has put there does not count. " +
+		"Set the PATH in a start file for a login, such as ~/.profile, or ~/.zprofile for zsh"
 )
+
+// versionIn finds the version in what a program prints, as the chat host does for pi.
+var versionIn = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
 
 // reachTimeout is how long a new runner has to reach the server after an update.
 const reachTimeout = time.Minute
@@ -123,7 +141,7 @@ func Install(version, stateDir string) error {
 		return err
 	}
 	defer r.lock.Close()
-	if err := r.check(); err != nil {
+	if err := r.check(true); err != nil {
 		return err
 	}
 	if err := r.start(); err != nil {
@@ -148,7 +166,7 @@ func Update(version, wanted, stateDir string) error {
 	if version != wanted {
 		return failed(fmt.Errorf("the server says that it is version %s, and gives out version %s", wanted, version))
 	}
-	if err := r.check(); err != nil {
+	if err := r.check(false); err != nil {
 		return failed(err)
 	}
 	old, err := os.Readlink(r.program)
@@ -180,8 +198,9 @@ func Update(version, wanted, stateDir string) error {
 }
 
 // check looks for what the runner needs on this machine.
-func (r *release) check() error {
-	if err := checkPrograms(); err != nil {
+// An update is not strict: it only needs what every older runner needed too, so that each of them can update itself.
+func (r *release) check(strict bool) error {
+	if err := checkPrograms(strict); err != nil {
 		return err
 	}
 	return linger()
@@ -225,34 +244,55 @@ func restartService() error {
 	return nil
 }
 
-// checkPrograms looks for node and pi as the runner does each time it starts a chat host.
-func checkPrograms() error {
+// checkPrograms looks for node, pi and git in the environment of the login shell, in which the runner starts each chat host and git.
+// Only a strict check needs git and a pi that is new enough.
+func checkPrograms(strict bool) error {
 	env, err := loginEnv()
 	if err != nil {
 		return err
 	}
-	run := func(program string) (string, error) {
+	run := func(program, help string) (string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "/usr/bin/env", program, "--version") // it searches the PATH of its environment
 		cmd.Env = env
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return "", fmt.Errorf("%s does not run in your login shell on this machine: %w: %s\n"+
-				"The shell's start files for a login, such as ~/.profile, have to put it on the PATH", program, err, tail(out))
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr // a warning can name a version too
+		if err := cmd.Run(); err != nil {
+			return "", fmt.Errorf("%s does not run in your login shell on this machine: %w: %s\n%s\n%s", program, err, tail(append(stdout.Bytes(), stderr.Bytes()...)), help, pathHelp)
 		}
-		return strings.TrimSpace(string(out)), nil
+		return strings.TrimSpace(stdout.String()), nil
 	}
-	node, err := run("node")
+	node, err := run("node", nodeHelp)
 	if err != nil {
 		return err
 	}
 	major, _, _ := strings.Cut(strings.TrimPrefix(node, "v"), ".")
 	if n, err := strconv.Atoi(major); err != nil || n < minNode {
-		return fmt.Errorf("node in your login shell on this machine is %s, and Hyperspanner needs %d or newer", node, minNode)
+		return fmt.Errorf("node in your login shell on this machine is %s, and Hyperspanner needs %d or newer\n%s\n%s", node, minNode, nodeHelp, pathHelp)
 	}
-	_, err = run("pi")
+	pi, err := run("pi", piHelp)
+	if err != nil || !strict {
+		return err
+	}
+	if !piWorks(pi) {
+		return fmt.Errorf("pi in your login shell on this machine is %s, and Hyperspanner needs %s or newer\n%s\n%s", pi, minPi, piHelp, pathHelp)
+	}
+	_, err = run("git", gitHelp)
 	return err
+}
+
+// piWorks says whether the output of `pi --version` names a version that is new enough.
+func piWorks(output string) bool {
+	version := func(text string) (numbers []int) {
+		for _, part := range versionIn.FindStringSubmatch(text) {
+			if n, err := strconv.Atoi(part); err == nil { // the first part is the whole version
+				numbers = append(numbers, n)
+			}
+		}
+		return numbers
+	}
+	return slices.Compare(version(output), version(minPi)) >= 0
 }
 
 // linger keeps the user's services and scopes alive while the user is not logged in.

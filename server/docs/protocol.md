@@ -162,7 +162,7 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 401    | `expired`            | The app was not used for 90 days                                                                                      |
 | 403    | `not_allowed`        | The person is not on the server's list                                                                                |
 | 401    | `no_key`             | The header has no key                                                                                                 |
-| 401    | `unknown_key`        | No machine or plugin host has this key, or another one has joined with a newer token                                  |
+| 401    | `unknown_key`        | No machine or plugin host has this key. Another one may have joined with a newer token, or the database was lost      |
 | 403    | `bad_code`           | The code was used already, is older than a minute, or has another verifier                                            |
 | 404    | `no_release`         | This server does not have a release, as one from the source                                                           |
 | 404    | `no_app`             | The person has no app with this ID                                                                                    |

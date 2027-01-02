@@ -540,8 +540,10 @@ func TestNewerDatabase(t *testing.T) {
 		cmd.Env = append(cmd.Env, name+"="+value)
 	}
 	out, err := cmd.CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "its tables have version 1000") {
-		t.Fatalf("the server says %v:\n%s", err, out)
+	for _, text := range []string{"its tables have version 1000", "Run that version again, or restore a backup of the database from before the update"} {
+		if err == nil || !strings.Contains(string(out), text) {
+			t.Fatalf("the server says %v, without %q:\n%s", err, text, out)
+		}
 	}
 }
 
