@@ -33,5 +33,5 @@ export function TerminalView({ terminal, focus = false }: { terminal: string; fo
     return () => dark.removeEventListener("change", take);
   }, [screen, theme]);
 
-  return <div className="terminal" ref={box} />;
+  return <div className="terminal-view" ref={box} />;
 }

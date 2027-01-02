@@ -12,6 +12,16 @@ export function toScreen(terminal: string, rec: TerminalRecord): void {
   screens.get(terminal)?.take(rec);
 }
 
+/**
+ * What xterm.js answers to a program: where the cursor is, what the terminal can do and has set, its size, or a colour.
+ * The text that the person types comes from the same event, and must never get lost.
+ */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: each answer begins with the character ESC
+const ANSWER = /^\x1b(\[[?>]?[\d;]*(\$y|[Rcnt])|[P\]])/;
+
+/** What a person does in a terminal to use it. */
+const USES = ["focusin", "pointerdown", "keydown"];
+
 /** The wait after a change of the panel's size, since a program draws itself anew for each size. */
 const RESIZED_MS = 100;
 
@@ -54,7 +64,7 @@ export class Screen {
    * used last gives the size. All others show it in that size too.
    */
   private claims = true;
-  /** What xterm.js reads now has been on a screen before, and the questions in it have their answers. */
+  /** What xterm.js reads now is `seen`, so the questions in it get no answer from here. */
   private seen = false;
   private ended = false;
 
@@ -82,9 +92,9 @@ export class Screen {
     this.takeColors();
     this.xterm.open(box);
     this.xterm.onData((text) => {
-      if (!this.seen) this.send({ t: "input", text });
+      if (!this.seen || !ANSWER.test(text)) this.send({ t: "input", text });
     });
-    for (const event of ["focusin", "keydown"]) box.addEventListener(event, this.claim, true);
+    for (const event of USES) box.addEventListener(event, this.claim, true);
     box.addEventListener("paste", this.paste, true);
     this.observer = new ResizeObserver(() => {
       clearTimeout(this.resized);
@@ -99,7 +109,7 @@ export class Screen {
     this.ended = true;
     this.observer.disconnect();
     clearTimeout(this.resized);
-    for (const event of ["focusin", "keydown"]) this.box.removeEventListener(event, this.claim, true);
+    for (const event of USES) this.box.removeEventListener(event, this.claim, true);
     this.box.removeEventListener("paste", this.paste, true);
     this.xterm.dispose();
     if (screens.get(this.terminal) !== this) return;

@@ -293,8 +293,9 @@ A program sends `attach_terminal` with the ID of the `terminal`, and then gets a
   For a `reset`, the program clears its terminal, also its modes, and then shows the `data`.
   The `data` is bytes, and can end in the middle of a character.
 - **Questions in the output:** a program in the terminal can ask something, such as where the cursor is, and reads the answer as if the person had typed it.
-  An `output` with `seen` has `data` that was sent before, to this program or to another one.
-  Do not answer the questions in it: each one gets one answer, and none gets an answer again after the next `attach_terminal`.
+  An `output` with `seen` has `data` for which a program has sent an `ack`, or which another program has got that is still attached.
+  Do not answer the questions in it, so that each one gets one answer.
+  Send the `ack` for a question after its answer: if the program goes before its `ack`, the next one gets the question without `seen`.
 - **Acknowledgements:** a program that has 128 KiB of `data` without an `ack` gets no more until it sends one.
   So the records of chats on the same connection never wait behind more than that of each terminal.
 - **A slow program:** the terminal waits for nobody.

@@ -1,5 +1,6 @@
 // The module `hyperspanner`: all that a plugin can import from the app. The app's own cards and commands import nothing else of it.
 
+export { machineProblem } from "../ConnectionBar.tsx";
 export { Card } from "../components/Card.tsx";
 export { Code } from "../components/Code.tsx";
 export { Diff, DiffCounts } from "../components/Diff.tsx";

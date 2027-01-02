@@ -53,8 +53,8 @@ export type Terminal = { id: string; machine: string; folder: string; session?: 
 export type TerminalPlace = { machine: string; folder: string } | { session: string };
 
 /**
- * What a terminal sends. `reset`: clear all before this `data`. `seen`: a window has had this data before, and has
- * answered the questions of programs in it.
+ * What a terminal sends. `reset`: clear all before this `data`. `seen`: another window answers, or has answered, the
+ * questions of programs in this data.
  */
 export type TerminalRecord =
   { t: "size"; cols: number; rows: number } | { t: "output"; reset?: boolean; seen?: boolean; data: Uint8Array };

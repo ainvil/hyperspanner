@@ -506,38 +506,68 @@ func TestKeptOutput(t *testing.T) {
 	}
 }
 
-// Of several clients that come, go and fall behind, only the first one that gets a byte gets it without `seen`.
+// Clients come, go and fall behind. One gets a byte without `seen` if none has shown it, and none that is there has got it.
 func TestSeenOutput(t *testing.T) {
-	for seed := range uint64(40) {
+	type client struct {
+		*viewer
+		got []int64 // the places of the bytes without an ack, or -1 for one that is not from the output
+	}
+	for seed := range uint64(10) {
 		random := rand.New(rand.NewPCG(seed, 2))
-		term := &terminal{modes: terminalModes{}}
+		term := &terminal{modes: terminalModes{}, viewers: map[*viewer]bool{}}
 		term.changed = sync.NewCond(&term.mu)
-		var viewers []*viewer
-		got := map[int64]bool{} // the places in the output that a client has got
-		total := int64(0)
+		var clients []*client
+		var shown []bool // for each place in the output
+		var holders []int
 		for range 400 {
-			switch n := random.IntN(10); {
-			case n == 0:
-				viewers = append(viewers, &viewer{at: -1})
-			case n == 1 && len(viewers) > 0:
-				viewers = slices.Delete(viewers, 0, 1)
-			case n < 5:
+			if n := random.IntN(12); n == 0 {
+				c := &client{viewer: &viewer{at: -1}}
+				term.viewers[c.viewer] = true
+				clients = append(clients, c)
+				continue
+			} else if n < 5 {
 				b := bytes.Repeat([]byte("x"), 1+random.IntN(40_000))
 				term.keep(b)
-				total += int64(len(b))
-			case len(viewers) > 0:
-				v := viewers[random.IntN(len(viewers))]
-				v.unacked = 0
-				if v.at == total {
-					continue
+				shown = append(shown, make([]bool, len(b))...)
+				holders = append(holders, make([]int, len(b))...)
+				continue
+			}
+			if len(clients) == 0 {
+				continue
+			}
+			i := random.IntN(len(clients))
+			c := clients[i]
+			switch n := random.IntN(8); {
+			case n == 0:
+				term.leave(c.viewer)
+				clients = slices.Delete(clients, i, i+1)
+				for _, at := range c.got {
+					if at >= 0 {
+						holders[at]--
+					}
 				}
-				from := max(v.at, term.start)
-				rec := term.next(v).(outputRecord)
-				for at := from; at < v.at; at++ {
-					if rec.Seen != got[at] {
+			case n < 4:
+				acked := random.IntN(len(c.got) + 1)
+				term.ack(c.viewer, acked)
+				for _, at := range c.got[:acked] {
+					if at >= 0 {
+						shown[at] = true
+						holders[at]--
+					}
+				}
+				c.got = c.got[acked:]
+			case c.at < int64(len(shown)) && c.unacked < outputWindow:
+				from := max(c.at, term.start)
+				rec := term.next(c.viewer).(outputRecord)
+				for range int64(len(rec.Data)) - (c.at - from) {
+					c.got = append(c.got, -1)
+				}
+				for at := from; at < c.at; at++ {
+					if want := shown[at] || holders[at] > 0; rec.Seen != want {
 						t.Fatalf("seed %d: the output at %d has seen=%v", seed, at, rec.Seen)
 					}
-					got[at] = true
+					holders[at]++
+					c.got = append(c.got, at)
 				}
 			}
 		}

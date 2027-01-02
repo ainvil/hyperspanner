@@ -7,10 +7,13 @@ import { expectTimeline, openPanel, screenshot, send, sessionId, startSession } 
 
 const ECHO = { default: [{ assistant: { text: "Fine." } }] };
 
+/** On Linux, the program in the terminal gets Ctrl+V. */
+const PASTE = process.platform === "darwin" ? "Meta+v" : "Control+Shift+v";
+
 /** What the terminal shows, without the spaces at the end of its lines. */
 const screen = (page: Page) => page.locator(".xterm-rows");
 const places = (page: Page) => page.getByRole("region", { name: "New terminal" });
-const list = (page: Page) => page.getByLabel("Terminal", { exact: true });
+const list = (page: Page) => page.getByRole("combobox", { name: "Terminal" });
 const says = (page: Page) => page.getByRole("tabpanel").getByRole("status");
 
 async function showTerminals(page: Page): Promise<void> {
@@ -29,7 +32,7 @@ async function open(page: Page, place: string): Promise<void> {
 
 /** Types a command, and waits until the terminal shows this. It must not be in the command itself. */
 async function run(page: Page, command: string, shows: string): Promise<void> {
-  await page.locator(".terminal").click();
+  await page.locator(".terminal-view").click();
   await page.keyboard.type(`${command}\n`);
   await expect(screen(page)).toContainText(shows);
 }
@@ -59,7 +62,7 @@ test("the person opens a terminal from a session, a project and a machine, and h
   await m.server?.ask(m.token(), "PUT", "/api/projects/shop/machine", { machine: m.id });
   await showTerminals(page);
 
-  await open(page, "New session");
+  await open(page, "Pi");
   await folderIs(page, worktree);
   await open(page, "shop on devbox");
   await folderIs(page, join(m.home, "projects/shop"));
@@ -111,7 +114,7 @@ test("two apps show the same terminal, in the size of the one that the person us
     return Number([...text.matchAll(/now \d+ (\d+) end/g)].at(-1)?.[1]);
   };
   const width = async () => {
-    const box = await page.locator(".terminal").boundingBox();
+    const box = await page.locator(".terminal-view").boundingBox();
     const cell = await page.locator(".xterm-screen").evaluate((el) => el.getBoundingClientRect().width);
     return { box: box?.width ?? 0, cell };
   };
@@ -123,8 +126,14 @@ test("two apps show the same terminal, in the size of the one that the person us
   await expect.poll(() => columns(page)).toBeLessThan(wide);
   const narrow = await columns(page);
   await expect.poll(() => columns(other)).toBe(narrow);
-  await other.locator(".terminal").click();
+  await other.locator(".terminal-view").click();
   await expect.poll(() => columns(page)).toBeGreaterThan(narrow);
+
+  // A new terminal shows only where the person has opened it.
+  const stays = await list(other).inputValue();
+  await open(page, "devbox");
+  await expect(list(other).getByRole("option")).toHaveCount(2);
+  await expect(list(other)).toHaveValue(stays);
 });
 
 test("a program in the terminal gets one answer to a question, and neither the clipboard nor a link", async ({
@@ -141,7 +150,7 @@ test("a program in the terminal gets one answer to a question, and neither the c
   await expect(screen(other)).toContainText("$");
 
   // It asks for the cursor's place, and counts the answers. Any more would come to the shell.
-  const ask = `printf '\\033[6n'; IFS= read -rsd R a; IFS= read -rsd R -t 2 b; echo "\${#a}-\${#b}-do''ne"`;
+  const ask = `printf '\\033[6n'; IFS= read -rsd R a; IFS= read -rsd R -t 2 b; echo "\${#a}-\${#b}"-do''ne`;
   await run(page, ask, "-0-done");
   await m.quit();
   page = await m.open();
@@ -158,15 +167,15 @@ test("a program in the terminal gets one answer to a question, and neither the c
   await run(page, "printf '\\033]8;;https://example.com/there\\007he''re\\033]8;;\\007\\n'", "here");
   expect(m.links().filter((url) => url.includes("example.com"))).toEqual([]);
   const link = screen(page).getByText("here", { exact: true });
-  await link.hover();
-  await expect(page.locator(".terminal")).toHaveAttribute("title", "https://example.com/there");
-  await link.click();
+  await link.hover({ force: true }); // xterm.js takes the mouse in a layer above the text
+  await expect(page.locator(".terminal-view")).toHaveAttribute("title", "https://example.com/there");
+  await link.click({ force: true });
   await expect.poll(() => m.links()).toContain("https://example.com/there");
 
   // What the person pastes waits for their Enter, also if it pretends to have ended.
   await m.copy("echo pas''ted\x1b[201~\necho more");
-  await page.locator(".terminal").click();
-  await page.keyboard.press("ControlOrMeta+v");
+  await page.locator(".terminal-view").click();
+  await page.keyboard.press(PASTE);
   await expect(screen(page)).toContainText("echo more");
   await page.waitForTimeout(500);
   await expect(screen(page)).not.toContainText("pasted");
@@ -200,7 +209,7 @@ test("a terminal wakes its machine, and after a sleep a key opens a new one in i
   await expect(says(page)).toContainText("“box” is asleep, which has ended this terminal.");
   await expect(screen(page)).toContainText("before");
   await screenshot(page, "terminal-asleep");
-  await page.locator(".terminal").click();
+  await page.locator(".terminal-view").click();
   await page.keyboard.type("x");
   await expect(screen(page)).not.toContainText("before", { timeout: 40_000 });
   await expect(screen(page)).toContainText("$");
@@ -214,9 +223,11 @@ test("a terminal wakes its machine, and after a sleep a key opens a new one in i
   await expect(says(page)).toContainText("“box” is asleep");
   await page.waitForTimeout(1000);
   expect(m.backendState()).toBe("stopped");
-  await page.locator(".terminal").click();
-  await page.keyboard.press("Enter");
+  await m.copy("something");
+  await page.locator(".terminal-view").click();
+  await page.keyboard.press(PASTE);
   await expect(screen(page)).toContainText("$", { timeout: 40_000 });
+  await expect(screen(page)).not.toContainText("something");
   await folderIs(page, m.home);
 });
 
@@ -228,7 +239,7 @@ test("while a terminal prints without an end, the chat stays quick and the app's
   await startSession(page);
   await showTerminals(page);
   await open(page, "devbox");
-  await page.locator(".terminal").click();
+  await page.locator(".terminal-view").click();
   await page.keyboard.type("yes 'a line that never ends'\n");
   await page.waitForTimeout(3000);
   const before = await m.appMemory();
@@ -251,12 +262,11 @@ test("while a terminal prints without an end, the chat stays quick and the app's
   await expectTimeline(page, ["user: hello", "assistant: Fine."]);
   const answer = Date.now() - began;
   const after = await m.appMemory();
-  console.log({ slowest, answer, before, after });
   expect(slowest).toBeLessThan(500);
   expect(answer).toBeLessThan(3000);
   expect(after).toBeLessThan(before + 150);
 
-  await page.locator(".terminal").click();
+  await page.locator(".terminal-view").click();
   await page.keyboard.press("Control+c");
   await run(page, "clear; echo sto''pped", "stopped");
 });

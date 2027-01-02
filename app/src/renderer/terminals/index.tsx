@@ -5,6 +5,7 @@ import {
   closeTerminal,
   type Hyperspanner,
   type MachineStatus,
+  machineProblem,
   openTerminal,
   type Terminal,
   type TerminalPlace,
@@ -14,7 +15,7 @@ import {
   useSession,
   useTerminals,
 } from "hyperspanner";
-import { type KeyboardEvent, useSyncExternalStore } from "react";
+import { type KeyboardEvent, useEffect, useSyncExternalStore } from "react";
 
 export default function terminals(app: Hyperspanner): void {
   app.addPanel({ id: "terminal", title: "Terminal", Panel: Terminals });
@@ -28,9 +29,9 @@ type State = {
   chosen: Chosen | null;
   /** The person looks for a place for another terminal. */
   choosing: boolean;
-  /** The ID of the machine on which a terminal is about to open, which can first have to wake up. */
-  opening: string | null;
-  /** The ID of the terminal that the person has just opened. */
+  /** For each terminal that is about to open, the ID of its machine, which can first have to wake up. */
+  opening: string[];
+  /** The ID of the terminal that the person has just opened, and that takes the keyboard. */
   opened: string | null;
   error: string;
 };
@@ -46,7 +47,9 @@ function kept(): Chosen | null {
 }
 
 /** It outlives the panel, which the app mounts only while it shows. */
-let state: State = { chosen: kept(), choosing: false, opening: null, opened: null, error: "" };
+let state: State = { chosen: kept(), choosing: false, opening: [], opened: null, error: "" };
+/** Counts what the person chooses. A terminal that opens late does not replace what they have chosen since. */
+let choices = 0;
 const listeners = new Set<() => void>();
 
 function set(patch: Partial<State>): void {
@@ -61,14 +64,21 @@ const subscribe = (listener: () => void) => {
 };
 
 async function open(machine: string, place: TerminalPlace): Promise<void> {
-  if (state.opening) return;
-  set({ opening: machine, choosing: false, error: "" });
+  const choice = ++choices;
+  const at = document.activeElement;
+  set({ opening: [...state.opening, machine], choosing: false, error: "" });
+  let result: Partial<State> = {};
   try {
     const id = await openTerminal(place);
-    set({ chosen: { id, machine, place }, opening: null, opened: id });
+    // By now, the person can be typing somewhere else. A button that has gone leaves the focus to the body.
+    const stays = document.activeElement === at || document.activeElement === document.body;
+    if (choice === choices) result = { chosen: { id, machine, place }, opened: stays ? id : null };
   } catch (e) {
-    set({ opening: null, error: `The terminal did not open: ${(e as Error).message}` });
+    result = { error: `The terminal did not open: ${(e as Error).message}` };
   }
+  const opening = [...state.opening];
+  opening.splice(opening.indexOf(machine), 1);
+  set({ ...result, opening });
 }
 
 const chosenOf = ({ id, machine, folder, session }: Terminal): Chosen => ({
@@ -80,22 +90,12 @@ const isAsleep = (machine: MachineStatus | undefined) =>
   machine?.connection.state === "asleep" || machine?.connection.state === "waking";
 
 /** Why the terminal does not go on now, or empty. */
-function problemOf({ id, name, connection }: MachineStatus, opening: string | null): string {
-  switch (connection.state) {
-    case "connected":
-      return "";
-    case "connecting":
-      return connection.error ? `No connection to “${name}”. Trying again.` : `Connecting to “${name}”.`;
-    case "updating":
-      return `“${name}” is updating its runner. Its terminals go on.`;
-    case "asleep":
-      if (opening === id) return `“${name}” is about to wake up.`;
-      return `“${name}” is asleep, which has ended this terminal. Type to open a new one in the same place.`;
-    case "waking":
-      return `“${name}” is waking up. This can take a few minutes.`;
-    case "wrong-version":
-      return `The runner on “${name}” has another version than the app.`;
-  }
+function problemOf(machine: MachineStatus, opening: string[]): string {
+  const { id, name, connection } = machine;
+  if (connection.state === "updating") return `“${name}” is updating its runner. Its terminals go on.`;
+  if (connection.state !== "asleep") return machineProblem(machine);
+  if (opening.includes(id)) return `“${name}” is about to wake up.`;
+  return `“${name}” is asleep, which has ended this terminal. Type to open a new one in the same place.`;
 }
 
 function Terminals() {
@@ -108,13 +108,19 @@ function Terminals() {
   const isThere = ({ id, machine }: Chosen) => {
     if (all.some((t) => t.id === id) || !machines) return true;
     const on = machines.find((m) => m.id === machine);
-    return on !== undefined && (!running[machine] || isAsleep(on) || opening === machine);
+    return on !== undefined && (!running[machine] || isAsleep(on) || opening.includes(machine));
   };
   const last = all.at(-1);
   const shown = chosen && isThere(chosen) ? chosen : last ? chosenOf(last) : null;
+  // What shows stays, also if a newer terminal opens in another app or the machine goes to sleep.
+  const fallback = shown && shown.id !== chosen?.id ? shown : null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each rendering makes the object anew
+  useEffect(() => {
+    if (fallback) set({ chosen: fallback });
+  }, [fallback?.id]);
   const machine = machines?.find((m) => m.id === shown?.machine);
   const problem = machine ? problemOf(machine, opening) : "";
-  const waits = opening && machines?.find((m) => m.id === opening);
+  const waits = machines?.find((m) => m.id === opening.at(-1));
   const isListed = all.some((t) => t.id === shown?.id);
 
   const label = ({ machine, folder, created }: Terminal) => {
@@ -123,10 +129,15 @@ function Terminals() {
     return `${name}${on}, ${new Date(created).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
   };
 
-  /** A key in a terminal that has ended with its machine's sleep. The new shell does not get it. */
+  /** The person types or pastes in a terminal that has ended with its machine's sleep. The new shell does not get it. */
+  const onText = () => {
+    if (!shown || isListed || !isAsleep(machine) || opening.includes(shown.machine)) return;
+    void open(shown.machine, shown.place);
+  };
   const onKey = (e: KeyboardEvent) => {
-    const types = (e.key.length === 1 || e.key === "Enter") && !e.ctrlKey && !e.metaKey && !e.altKey;
-    if (shown && types && !isListed && isAsleep(machine)) void open(shown.machine, shown.place);
+    // With Option on a Mac, and with AltGr, a key types another character.
+    const isShortcut = e.metaKey || (e.ctrlKey && !e.getModifierState("AltGraph"));
+    if ((e.key.length === 1 || e.key === "Enter") && !isShortcut) onText();
   };
 
   return (
@@ -138,7 +149,9 @@ function Terminals() {
             value={shown.id}
             onChange={(e) => {
               const terminal = all.find((t) => t.id === e.target.value);
-              if (terminal) set({ chosen: chosenOf(terminal), choosing: false, error: "" });
+              if (!terminal) return;
+              choices++;
+              set({ chosen: chosenOf(terminal), choosing: false, error: "" });
             }}
           >
             {!isListed && <option value={shown.id}>{isAsleep(machine) ? "Ended" : "…"}</option>}
@@ -181,7 +194,12 @@ function Terminals() {
       )}
       {(choosing || !shown) && <Places />}
       {shown && (
-        <div className="terminals-screen" onKeyDownCapture={onKey}>
+        <div
+          className="terminals-screen"
+          onKeyDownCapture={onKey}
+          onPasteCapture={onText}
+          onCompositionStartCapture={onText}
+        >
           <TerminalView key={shown.id} terminal={shown.id} focus={shown.id === opened} />
         </div>
       )}

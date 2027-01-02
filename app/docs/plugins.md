@@ -352,6 +352,7 @@ After a no, they return null or false.
 | Function                          | What it does                                                                                | Asks |
 | --------------------------------- | ------------------------------------------------------------------------------------------- | ---- |
 | `useMachines()`                   | The machines in a component, each with this app's connection to it. Null at first           | no   |
+| `machineProblem(machine)`         | Why the app is not connected to one of them, in a sentence, or the empty text               | no   |
 | `listMachines()`                  | The machines, and how each is: connected, asleep, or what keeps it awake                    | no   |
 | `addMachine(name)`                | Adds a machine, and returns the command that installs its runner and joins it               | yes  |
 | `renameMachine(id, name)`         | Renames a machine                                                                           | no   |

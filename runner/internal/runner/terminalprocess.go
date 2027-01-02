@@ -81,7 +81,8 @@ type terminal struct {
 	output  []byte        // the last part of it
 	start   int64         // the place of its first byte in the whole output
 	modes   terminalModes // those at start
-	shown   int64         // up to here, a client has got the output
+	acked   int64         // up to here, a client has shown the output
+	sent    int64         // up to here, a client has shown the output, or one that is still there has got it
 	size    terminalSize
 	viewers map[*viewer]bool
 	ended   bool // no more output comes
@@ -350,17 +351,31 @@ func (t *terminal) serve(conn net.Conn) {
 			t.resize(q.terminalSize)
 		case "ack":
 			t.mu.Lock()
-			v.unacked = max(0, v.unacked-max(0, q.Bytes))
-			t.changed.Broadcast()
+			t.ack(v, q.Bytes)
 			t.mu.Unlock()
 		}
 	}
 	conn.Close()
 	t.mu.Lock()
+	t.leave(v)
+	t.mu.Unlock()
+}
+
+func (t *terminal) ack(v *viewer, bytes int) {
+	v.unacked = max(0, v.unacked-max(0, bytes))
+	t.acked = max(t.acked, v.at-int64(v.unacked))
+	t.changed.Broadcast()
+}
+
+// leave ends the output for a client. What it got but did not show can hold questions that nobody has answered.
+func (t *terminal) leave(v *viewer) {
 	v.gone = true
 	delete(t.viewers, v)
+	t.sent = t.acked
+	for other := range t.viewers {
+		t.sent = max(t.sent, other.at)
+	}
 	t.changed.Broadcast()
-	t.mu.Unlock()
 }
 
 // show sends a client the output from the last part on.
@@ -389,7 +404,7 @@ func (t *terminal) show(v *viewer) {
 type outputRecord struct {
 	T     string `json:"t"`
 	Reset bool   `json:"reset,omitempty"`
-	Seen  bool   `json:"seen,omitempty"` // a client has got this data before
+	Seen  bool   `json:"seen,omitempty"` // see terminal.sent
 	Data  []byte `json:"data"`           // in Base64
 }
 
@@ -429,15 +444,15 @@ func (t *terminal) next(v *viewer) any {
 	}
 }
 
-// take returns the next piece for a client, and whether one has got it before. A piece never holds both kinds of output.
+// take returns the next piece for a client, and whether it was sent before. A piece never holds both kinds of output.
 func (t *terminal) take(v *viewer, room int) (piece []byte, seen bool) {
 	rest := t.output[v.at-t.start:]
-	if v.at < t.shown {
-		seen, rest = true, rest[:t.shown-v.at]
+	if v.at < t.sent {
+		seen, rest = true, rest[:t.sent-v.at]
 	}
 	piece = rest[:min(len(rest), room, outputPiece)]
 	v.at += int64(len(piece))
-	t.shown = max(t.shown, v.at)
+	t.sent = max(t.sent, v.at)
 	return piece, seen
 }
 

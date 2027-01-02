@@ -44,7 +44,7 @@
 }
 
 /* A plugin can show a terminal too. The screen can be larger than its place, if another app gives the size. */
-.terminal {
+.terminal-view {
   height: 100%;
   overflow: hidden;
   font:
