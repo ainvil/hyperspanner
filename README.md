@@ -29,6 +29,9 @@ These conditions must hold for the machine:
 - Its login shell finds Node 24 or newer and `pi`.
   The runner reads the environment of that shell each time it starts a chat host.
 - It reaches the server. It does not need an open port.
+- To reach it over SSH through the server, it needs OpenSSH's `sshd`, which Debian and Ubuntu have in the package `openssh-server`.
+  This package also starts an `sshd` of the machine's own, which listens on port 22.
+  Hyperspanner does not need that one, so you can turn it off: `sudo systemctl disable --now ssh.socket ssh.service`.
 
 The panel “Machines and apps” in the app lists your machines and your signed-in apps.
 ⌘J opens the panels to the right of the chat, and so does the button at the top right.

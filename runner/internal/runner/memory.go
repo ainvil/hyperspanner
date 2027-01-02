@@ -46,6 +46,20 @@ func (r *Runner) runInScope(scope, oomPolicy string, properties ...string) []str
 // The host's extension hyperspanner-memory.ts does the same for what pi starts.
 var endFirst = []string{"/bin/sh", "-c", `echo 1000 2>/dev/null >/proc/self/oom_score_adj; exec "$0" "$@"`}
 
+// endAfterCommands has Linux end this program, the MCP server of a session, only after the commands of the agent, and still before pi.
+// It got the same value as the commands from the host's extension, so Linux would otherwise end it before a smaller program of a command.
+// Where pi did not raise the value, this one must not raise it either.
+func endAfterCommands() {
+	const path = "/proc/self/oom_score_adj"
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return // not on Linux
+	}
+	if value, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && value > 900 {
+		os.WriteFile(path, []byte("900"), 0) // without it, the server works too
+	}
+}
+
 // limitMemory limits what all sessions can use together.
 // If they need more, Linux ends the largest of the programs with endFirst.
 // The error says why there is no limit. The sessions work without one too.

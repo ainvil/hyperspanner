@@ -102,6 +102,10 @@ func Serve(ctx context.Context, c Config) error {
 	case <-ctx.Done():
 	}
 	slog.Info("stopping")
+	if s.backend != nil {
+		// Before the runners are gone: what follows from their absence now must not count.
+		s.backend.cancel()
+	}
 	s.conns.shut()
 	ending, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -179,6 +183,7 @@ func (s *server) routes() []route {
 		{pattern: "POST /api/machines/{id}/start", app: s.want(stateRunning)},
 		{pattern: "POST /api/machines/{id}/stop", app: s.want(stateStopped)},
 		{pattern: "GET /api/machines/{id}/connect", app: s.connectMachine},
+		{pattern: "GET /api/machines/{id}/ssh", app: s.connectSSH},
 		{pattern: "GET /api/machines/{id}/sessions", app: s.machineSessions},
 		{pattern: "GET /api/archived", app: s.archivedSessions},
 		{pattern: "POST /api/plugins", app: s.linkPlugin},
@@ -395,6 +400,9 @@ var (
 
 	refusedOldForPorts = &refusal{http.StatusServiceUnavailable, "old_runner", "The runner of this machine is too old for web addresses."}
 	refusedNoPort      = &refusal{http.StatusBadGateway, "no_port", "Nothing listens on this port of the machine."}
+
+	refusedOldForSSH = &refusal{http.StatusServiceUnavailable, "old_runner", "The runner of this machine is too old for SSH."}
+	refusedSSHKey    = &refusal{http.StatusBadRequest, "bad_key", "This is not the public part of a key for SSH."}
 
 	refusedNoBackend = &refusal{http.StatusConflict, "no_backend", "The server has no backend that could do this. A machine that joined with a command cannot be started or stopped."}
 	refusedSize      = &refusal{http.StatusBadRequest, "bad_size", "A machine needs at least one processor, one MiB of memory and one GiB of disk."}

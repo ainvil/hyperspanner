@@ -315,6 +315,23 @@ A program sends `attach_terminal` with the ID of the `terminal`, and then gets a
 A terminal's process is `hyperspanner-runner terminal`, in a systemd scope of its own in the slice of the sessions.
 If there is no memory left, Linux ends the programs in a terminal before pi and the chat hosts, as it does with those that an agent starts.
 
+## SSH
+
+For each [SSH connection](../../server/docs/protocol.md#ssh-connection-to-a-machine) that comes through the server, the runner starts OpenSSH's `sshd` as its own user.
+This `sshd` talks over a socket that the runner hands it, so it does not listen on a port.
+
+- **Who gets in:** only whoever has the key that came with this connection. There are no passwords.
+- **Settings of its own:** it does not read those of the machine's own `sshd`, nor anything in `~/.ssh`.
+  Commands, terminals, SFTP, and the forwarding of ports, sockets and agents work.
+- **The environment:** the shell gets the `HOME` and the `XDG_RUNTIME_DIR` of the runner, and `LANG` and `LC_*` from the client.
+  PAM does not run, so what a machine sets through it, such as in `/etc/environment`, is missing.
+- **The end:** the `sshd` and a shell in a terminal end with the connection.
+  A program that was started with `nohup` goes on, as does a command without a terminal that does not notice the end of its input.
+- **An update of the runner** ends the connections, since they go through the runner.
+- **Memory:** the `sshd` and what it starts run in the slice of the sessions, in a scope of their own, `<id>.ssh`.
+
+The runner finds `sshd` on its `PATH`, in `/usr/sbin` or in `/usr/local/sbin`, and needs `ssh-keygen` for the host key.
+
 ## Archiving
 
 The request `{"op":"archive","session":"<id>"}` does this:
@@ -528,7 +545,7 @@ type Need = {
 | `operation` | The runner works on a request, such as Git for a worktree                                                                            | The operation         |
 | `use`       | The person uses the session in an app                                                                                                |                       |
 | `terminal`  | A command runs in a [terminal](#terminals), also in the background, or the person has just typed in one                              | The command, if any   |
-| `ssh`       | Somebody is logged in over SSH                                                                                                       | How many logins       |
+| `ssh`       | Somebody is logged in over SSH, through the server or the machine's own `sshd`                                                       | How many logins       |
 | `report`    | A report is on its way, or the runner has yet to ask another machine for one                                                         | The machine           |
 | `update`    | The runner updates itself                                                                                                            | The version           |
 | `unknown`   | The runner cannot find out whether something needs the machine                                                                       | Why                   |
@@ -541,6 +558,8 @@ type Need = {
   The runner takes that to be all that runs when the person first presses Enter, and what is in the shell's own process group.
   A daemon that a command has started does not count either, since it has left the shell's session.
   A key counts for five seconds, and after that the server's time begins.
+- **SSH:** a connection through the server counts until it ends, also if nobody types.
+  What it has left running does not count.
 - **Before the machine sleeps,** the runner asks each host and each machine that it waits for, and does not rely on what they said last.
   While it asks, nothing new begins.
 - **Once the machine is about to sleep,** the runner ends the connection of a program that asks for something new, without an answer, and passes nothing more on to a host.
@@ -559,7 +578,7 @@ It refuses all other operations that change something, with an `error` that says
 This lasts until the connection ends, or until another connection sends `hold`.
 
 **The operation `find_loss`** looks at the whole machine.
-With `"stop":true`, it first ends all agents and what they started, and all terminals, and waits for what else the runner was working on.
+With `"stop":true`, it first ends all agents and what they started, all terminals, and all [SSH connections](#ssh) through the server with what they have left running. It then waits for what else the runner was working on.
 The sessions stay open then, so their agents start again if the machine is not deleted.
 The terminals do not.
 The `data` is this:
@@ -868,6 +887,8 @@ The file `reports.json` has the messages that each session waits for, and the re
 For a message on another machine, it also has what that machine has said so far.
 A message is in it from before the runner sends it until pi has taken the report about its end.
 What a host prints goes to `logs/<id>.out`.
+The file `ssh_host_key` is the key by which a program with [SSH](#ssh) knows the machine, and `ssh_host_key.pub` is its public part.
+The settings and the key for a connection are in a folder in `$XDG_RUNTIME_DIR` until it ends.
 The file `server.json` has the address of the server that the runner has joined, and the key for it.
 Whoever has this key can take the machine's place on the server and get its identity, so only the user can read the file.
 
