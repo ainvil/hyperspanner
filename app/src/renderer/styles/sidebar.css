@@ -79,7 +79,7 @@
   color: var(--amber);
 }
 
-/* A session that another one started names it, in the list and in the header of the chat. */
+/* A session that another one or a plugin started names it, in the list and in the header of the chat. */
 .started-by {
   display: block;
   overflow: hidden;

@@ -31,6 +31,8 @@ const (
 	fromMachines = 2
 	// runsParts is the one from which on a runner runs the machine parts of plugins.
 	runsParts = 3
+	// knowsPlugins is the one from which on a runner can tell that a plugin asks for something.
+	knowsPlugins = 4
 )
 
 // The reasons for which the server ends one side of a joined connection after the other.
@@ -580,28 +582,39 @@ func (s *server) connectOther(w http.ResponseWriter, r *http.Request, from Machi
 
 // runnerMachines lists the machines of the person whose machine asks.
 func (s *server) runnerMachines(w http.ResponseWriter, r *http.Request, m Machine) {
-	machines, err := s.store.machines(r.Context(), m.owner)
+	list, err := s.otherMachines(r.Context(), m.owner)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	type other struct {
-		namedMachine
-		Connected bool `json:"connected"`
-		Asleep    bool `json:"asleep"`
-	}
-	list := make([]other, len(machines))
-	for i, o := range machines {
-		list[i] = other{namedMachine{ID: o.ID, Name: o.Name}, s.runners.get(o.ID) != nil, s.backend.has(o) && *o.Wanted == stateStopped}
-	}
 	answer(w, http.StatusOK, map[string]any{"machines": list, "self": m.ID, "allowed": m.ReachesOthers})
 }
 
-// asker is an app or a machine that wants a connection to a machine's runner.
+type otherMachine struct {
+	namedMachine
+	Connected bool `json:"connected"`
+	Asleep    bool `json:"asleep"`
+}
+
+// otherMachines lists a person's machines for a runner or a plugin host.
+func (s *server) otherMachines(ctx context.Context, owner string) ([]otherMachine, error) {
+	machines, err := s.store.machines(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
+	list := make([]otherMachine, len(machines))
+	for i, o := range machines {
+		list[i] = otherMachine{namedMachine{ID: o.ID, Name: o.Name}, s.runners.get(o.ID) != nil, s.backend.has(o) && *o.Wanted == stateStopped}
+	}
+	return list, nil
+}
+
+// asker is an app, a machine or a plugin host that wants a connection to a machine's runner.
 type asker struct {
 	key    string         // of its connections in conns
 	check  func() error   // whether it still has the right to one
 	record map[string]any // what the runner gets to know about it
+	needs  int            // the version of the runner's protocol that it needs, if not every one will do
 }
 
 // reach calls do for a machine that may run. With wake, one that sleeps starts, and refusedWaking says to ask again.
@@ -681,6 +694,9 @@ func (s *server) callRunner(ctx context.Context, l *link, m Machine, from asker)
 	c := s.runners.get(m.ID)
 	if c == nil {
 		return nil, s.notConnected(m)
+	}
+	if c.v < from.needs {
+		return nil, refusedNoPlugins
 	}
 	id, waiting := s.calls.add(m.ID)
 	defer s.calls.end(id, waiting)

@@ -50,7 +50,8 @@ type toolRecord struct {
 // snapshot is what the tools read of a chat host's snapshot or patch (host/docs/protocol.md).
 type snapshot struct {
 	State struct {
-		HistoryPending *bool `json:"historyPending"`
+		Phase          *string `json:"phase"`
+		HistoryPending *bool   `json:"historyPending"`
 		Dialog         *struct {
 			Title string `json:"title"`
 		} `json:"dialog"`

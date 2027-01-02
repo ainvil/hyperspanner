@@ -27,7 +27,7 @@
   border-radius: 6px;
 }
 
-/* A message of another session must not look like one of the person. */
+/* A message of another session or of a plugin must not look like one of the person. */
 .session-message {
   display: grid;
   gap: 4px;

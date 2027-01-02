@@ -1,4 +1,13 @@
-import type { Api, AppEvent, ArchivedSession, SavedList, Session, SessionOp } from "../shared/api.ts";
+import type {
+  Api,
+  AppEvent,
+  ArchivedSession,
+  Conversation,
+  NewSession,
+  SavedList,
+  Session,
+  SessionOp,
+} from "../shared/api.ts";
 import type { PictureRef } from "../shared/pictures.ts";
 import { type Archiving, appSessionId, Client, namesMachine, type ServerList, type Shared } from "./client.ts";
 import type { Link, LinkEvents } from "./link.ts";
@@ -168,6 +177,26 @@ export class Machines {
 
   async hostOp(session: string, op: string, args?: Record<string, unknown>): Promise<unknown> {
     return this.need(session).hostOp(session, op, args);
+  }
+
+  async pluginStartsSession(plugin: string, session: NewSession): Promise<string> {
+    return this.clientOf(session.machine).pluginStartsSession(plugin, session);
+  }
+
+  async pluginReadsSession(
+    plugin: string,
+    session: string,
+    options: { before?: string; wake?: boolean },
+  ): Promise<Conversation> {
+    return this.need(session).pluginReadsSession(plugin, session, options);
+  }
+
+  async pluginSendsMessage(plugin: string, session: string, text: string, afterRun: boolean): Promise<void> {
+    await this.need(session).pluginSendsMessage(plugin, session, text, afterRun);
+  }
+
+  async pluginEndsSession(plugin: string, op: "stop_run" | "close" | "archive", session: string): Promise<string[]> {
+    return this.need(session).pluginEndsSession(plugin, op, session);
   }
 
   send(session: string, message: Parameters<Api["send"]>[1]): void {

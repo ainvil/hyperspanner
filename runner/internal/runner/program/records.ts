@@ -14,7 +14,9 @@
 // - {"t":"update","value":…}: for all apps that listen.
 // - {"t":"ask","id":"…","op":"store_get","key":"…"}: the other ones are "store_set", with a value, "store_delete",
 //   "store_keys", which has no key, "identity", whose key is the audience of the token, and "machine_call", whose value
-//   is {"machine":"…","wake":false,"function":"…","args":[…]}.
+//   is {"machine":"…","wake":false,"function":"…","args":[…]}. Those about sessions and machines have at most a value:
+//   "machines", "sessions", "start_session", "read_session", "send_message", "stop_run", "close_session" and
+//   "archive_session" (../pluginsessions.go).
 //
 // A program that the plugin starts gets neither file, so it cannot take a record or write between two.
 

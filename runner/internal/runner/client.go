@@ -47,6 +47,7 @@ type origin struct {
 	app     string // its name on the server, if it is an app
 	machine named  // empty unless it is the runner of another machine
 	server  bool   // it is the server itself
+	plugins bool   // it is the plugin host: a server part of a plugin asks, and can do no more than forPlugins
 }
 
 // hostConn is a client's own connection to a session's host.
@@ -75,7 +76,7 @@ type request struct {
 
 	Archived *time.Time `json:"archived"` // for remove: which archive of the session the person wants to delete
 
-	By        *ref   `json:"by"` // the session that asks, or nil if the person does
+	By        *ref   `json:"by"` // the session or the plugin that asks, or nil if the person does
 	Message   string `json:"message"`
 	Text      string `json:"text"`
 	Mode      string `json:"mode"`
@@ -90,6 +91,11 @@ type request struct {
 	Attempt string          `json:"attempt"`
 	Name    string          `json:"name"`
 	Size    json.RawMessage `json:"size"`
+
+	// These are for start_session and read_session.
+	Title  string `json:"title"`
+	Model  string `json:"model"`
+	Before string `json:"before"`
 
 	turn turn
 }
@@ -222,7 +228,7 @@ func (c *client) answer(q request, data any, err error) {
 		if lost, ok := errors.AsType[lostWorkError](err); ok {
 			res["data"] = lost
 		}
-	} else if slices.Contains([]string{"start", "open", "close", "remove", "archive", "restore", "create_worktree", "set_guard", "send_message", "stop_run", "create_machine", "start_machine", "stop_machine", "delete_machine"}, q.Op) {
+	} else if slices.Contains([]string{"start", "open", "close", "remove", "archive", "restore", "create_worktree", "set_guard", "start_session", "send_message", "stop_run", "create_machine", "start_machine", "stop_machine", "delete_machine"}, q.Op) {
 		log.Printf("%s %q%s", q.Op, q.Session, c.by())
 	}
 	// As with a host, the client has an operation's effects before its answer.
@@ -243,17 +249,26 @@ func (o origin) who() string {
 	if o.server {
 		return "the server"
 	}
+	if o.plugins {
+		return "the plugin host"
+	}
 	if o.machine.ID != "" {
 		return fmt.Sprintf("the machine %q", o.machine.Name)
 	}
 	return fmt.Sprintf("the app %q", o.app)
 }
 
-// asker returns the session that asks for something.
+// asker returns the session or the plugin that asks for something.
 // Its machine is the one that the server named for this connection, whatever the request says.
 func (c *client) asker(by *ref) (*ref, error) {
 	if by == nil {
 		return nil, nil
+	}
+	if by.Plugin != "" {
+		if !validPlugin.MatchString(by.Plugin) {
+			return nil, errNoPlugin
+		}
+		return &ref{Plugin: by.Plugin}, nil
 	}
 	if c.machine.ID == "" && by.Machine != "" {
 		return nil, errors.New("the session that asks for this has to be on this machine")
@@ -261,7 +276,7 @@ func (c *client) asker(by *ref) (*ref, error) {
 	if c.machine.ID != "" && !validID.MatchString(by.Session) {
 		return nil, errNoAsker
 	}
-	return &ref{c.machine.ID, by.Session}, nil
+	return &ref{Machine: c.machine.ID, Session: by.Session}, nil
 }
 
 // do returns the answer's data.
@@ -269,6 +284,9 @@ func (c *client) do(q request) (any, error) {
 	var err error
 	if q.By, err = c.asker(q.By); err != nil {
 		return nil, err
+	}
+	if c.plugins && (!slices.Contains(forPlugins, q.Op) || q.By == nil || q.By.Plugin == "") {
+		return nil, errOnlyPlugins
 	}
 	if q.Machine != "" {
 		return c.doOnMachine(q)
@@ -314,7 +332,14 @@ func (c *client) do(q request) (any, error) {
 		return c.r.doWithWarnings(q)
 	case "archived_sessions":
 		return map[string]any{"sessions": c.r.archivedSessions()}, nil
+	case "start_session":
+		return struct{}{}, c.r.startSession(q)
+	case "read_session":
+		return c.r.readSession(q)
 	case "send_message":
+		if err := c.r.countPlugin(q.By); err != nil {
+			return nil, err
+		}
 		return c.r.sendMessage(q)
 	case "await_message":
 		return c.awaitMessage(q)

@@ -67,6 +67,10 @@ const api = {
   allowMachinePart: call("allowMachinePart"),
   callMachinePart: call("callMachinePart"),
   removePlugin: call("removePlugin"),
+  pluginStartsSession: call("pluginStartsSession"),
+  pluginReadsSession: call("pluginReadsSession"),
+  pluginSendsMessage: call("pluginSendsMessage"),
+  pluginEndsSession: call("pluginEndsSession"),
 } as Api;
 
 contextBridge.exposeInMainWorld("hyperspanner", api);

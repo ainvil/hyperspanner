@@ -31,7 +31,15 @@ import { AgentError } from "./providers/types.ts";
 import { answerMessage, OTHER, type Question, withoutTimeout } from "./questions.ts";
 import type { LockInfo } from "./registry.ts";
 import { releaseLock, takeLock } from "./registry.ts";
-import { hcEnvelope, MAX_RUNS_WITHOUT_PERSON, parseHcEnvelope, type Sender, sessionRef } from "./sender.ts";
+import {
+  hasEnvelope,
+  hcEnvelope,
+  MAX_RUNS_WITHOUT_PERSON,
+  parseHcEnvelope,
+  pluginRef,
+  type Sender,
+  sessionRef,
+} from "./sender.ts";
 import type { SessionList } from "./sessions.ts";
 import { SessionCatalog } from "./sessions.ts";
 import type { SkillLead, SkillRef } from "./skill.ts";
@@ -184,11 +192,12 @@ export type ChatOptions = {
  * `message`: the ID that its client gave it. `answers`: it has the answers to the questions in `asked`.
  */
 type Origin = Sender & { own?: boolean; view?: string; message?: string; answers?: boolean };
-const originOf = ({ own, from, fromSession, view, message, answers }: Origin): Origin => ({
+const originOf = ({ own, from, fromSession, fromPlugin, view, message, answers }: Origin): Origin => ({
   ...(own ? { own } : {}),
   ...(answers ? { answers } : {}),
   ...(from ? { from } : {}),
   ...(fromSession ? { fromSession } : {}),
+  ...(fromPlugin ? { fromPlugin } : {}),
   view,
   message,
 });
@@ -969,7 +978,7 @@ export class Chat {
     const ev = this.agentQueue;
     // A queued text in a sender's envelope shows without it, its sender in `…From`.
     const shown = (x: string, m?: Origin & { text: string }) =>
-      m?.fromSession ? { text: m.text, from: m.from } : parseHcEnvelope(x);
+      m && hasEnvelope(m) ? { text: m.text, from: m.from } : parseHcEnvelope(x);
     const steeringEnv = ev.steering.map((x, i) => shown(x, this.unconfirmed.get(ev.steeringIds[i] ?? "")));
     const followUpEnv = [
       ...ev.followUp.map((x, i) => shown(x, this.unconfirmed.get(ev.followUpIds[i] ?? ""))),
@@ -1106,11 +1115,11 @@ export class Chat {
 
   /**
    * Unsent messages go back to the composer that they came from (`forComposer`), after any not yet acknowledged. Those of
-   * other sessions don't: there they would look like the person's own text.
+   * other sessions and plugins don't: there they would look like the person's own text.
    */
   private returnToComposer(messages: Unsent[]): void {
     const texts = messages
-      .filter((m) => !m.fromSession && !m.answers)
+      .filter((m) => !hasEnvelope(m) && !m.answers)
       .map(({ text, images, view }) => ({ text, images, view: view ?? null }));
     if (texts.length) this.changeEditorTexts((t) => t.add(texts));
   }
@@ -1531,7 +1540,10 @@ export class Chat {
     const builtins = this.state.commands.filter((c) => c.source === "builtin");
     const builtin = imagePaths.length ? null : parseBuiltin(text, builtins);
     // Here and not only once it runs: a held follow-up's sender has its answer already.
-    if (builtin && args.fromSession) throw new Error(`Only the person can run /${builtin.name}, not another session.`);
+    if (builtin && hasEnvelope(args))
+      throw new Error(
+        `Only the person can run /${builtin.name}, not ${args.fromPlugin ? "a plugin" : "another session"}.`,
+      );
     const waits = this.waitsForAnswer(args) && this.state.phase !== "conflict"; // which refuses the message below
     // A follow-up while working: the host holds it (a command too: it runs after the run) and sends it when the run settles.
     if (waits || (args.mode === "followUp" && this.busy && this.adapter.alive)) {
@@ -1549,7 +1561,7 @@ export class Chat {
     if (this.state.phase === "starting") await this.whenStarted();
     const agent = this.requireAgent();
     // The agent expands only what stands in front of an envelope, so the host has to know its skills first.
-    if (args.fromSession && /^\s*\//.test(text)) await this.commandsRead;
+    if (hasEnvelope(args) && /^\s*\//.test(text)) await this.commandsRead;
     let message = text;
     let images: ImageBlock[] = imagePaths.length
       ? (await loadImages(imagePaths)).map((i) => ({ data: i.data, mimeType: i.mimeType }))
@@ -1566,8 +1578,8 @@ export class Chat {
     const sent: Sent = { ...originOf(args), source, text, images: imagePaths };
     // One split: the pills shown and the skills the agent gets.
     let lead = this.skillLead(message);
-    if (args.from && args.fromSession) {
-      const envelope = hcEnvelope(lead ? lead.rest : message, args.from, args.fromSession);
+    if (hasEnvelope(args)) {
+      const envelope = hcEnvelope(lead ? lead.rest : message, args);
       if (lead) lead = { ...lead, rest: envelope };
       message = typedText(envelope, lead?.skills);
     }
@@ -1760,7 +1772,10 @@ export class Chat {
   /** queue_edit: the message leaves the queue and goes to the composer of `view`, which asked. Sending it again queues it again. */
   async queueEdit(id: string, view?: string): Promise<Record<string, never>> {
     const queued = this.held.find((h) => h.id === id) ?? this.unconfirmed.get(id);
-    if (queued?.fromSession) throw new Error("Another session sent this message, so you can only move or remove it.");
+    if (hasEnvelope(queued))
+      throw new Error(
+        `${queued?.fromPlugin ? "A plugin" : "Another session"} sent this message, so you can only move or remove it.`,
+      );
     if (queued?.answers) throw new Error("Remove this message to answer the question again.");
     const m = await this.takeQueued(id);
     this.opts.messages.end(m.message, "lost");
@@ -1974,6 +1989,7 @@ export class Chat {
       case "send": {
         const from = typeof a.from === "string" ? a.from : undefined;
         const fromSession = sessionRef(a.fromSession, from);
+        const fromPlugin = pluginRef(a.fromPlugin, from);
         const own = a.source !== "external" && !from; // the person's draft, not another sender's message
         const text = String(a.text ?? "");
         const images = Array.isArray(a.images) ? a.images.map(String) : [];
@@ -1986,9 +2002,9 @@ export class Chat {
               }
             : undefined;
         // Not under the message's ID, so that its sender can send it again once the person has written.
-        if (fromSession && this.state.refusesSessions && !(message && this.opts.messages.has(message)))
+        if ((fromSession || fromPlugin) && this.state.refusesSessions && !(message && this.opts.messages.has(message)))
           throw new Error(
-            `This session had ${MAX_RUNS_WITHOUT_PERSON} runs in a row without a message of the person. It takes messages of other sessions again once the person has written to it.`,
+            `This session had ${MAX_RUNS_WITHOUT_PERSON} runs in a row without a message of the person. It takes messages of other sessions and plugins again once the person has written to it.`,
           );
         const send = () => {
           if (own) {
@@ -2004,6 +2020,7 @@ export class Chat {
               own,
               from,
               fromSession,
+              fromPlugin,
               view: own ? view : undefined,
               message,
             },

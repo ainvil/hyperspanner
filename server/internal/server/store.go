@@ -675,6 +675,20 @@ func (s *store) sessions(ctx context.Context, owner, id string) (list []byte, er
 	return list, err
 }
 
+// openSessions are the sessions of a machine that are not archived, as its runner has sent them.
+type openSessions struct {
+	Machine  string          `json:"id"`
+	Sessions json.RawMessage `json:"sessions"`
+}
+
+// openSessions returns those of the person's machines that have a list, or of one of them if machine is not empty.
+func (s *store) openSessions(ctx context.Context, owner, machine string) ([]openSessions, error) {
+	rows, _ := s.db.Query(ctx, `
+		SELECT id, sessions->'sessions' FROM machines
+		WHERE owner = $1 AND ($2 = '' OR id::text = $2) AND removed IS NULL AND sessions IS NOT NULL ORDER BY created, id`, owner, machine)
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[openSessions])
+}
+
 // sessionsVersion grows with each list of a machine.
 type sessionsVersion struct {
 	Machine string

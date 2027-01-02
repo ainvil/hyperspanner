@@ -24,7 +24,7 @@ import (
 // That also finds a host that crashed, which writes nothing.
 const watchInterval = 500 * time.Millisecond
 
-// maxStartedSessions is how many sessions that other sessions started can be open at once.
+// maxStartedSessions is how many sessions that other sessions started can be open at once. Each plugin can have as many.
 const maxStartedSessions = 8
 
 type Config struct {
@@ -46,7 +46,7 @@ type session struct {
 	Open      bool      `json:"open"`
 	Created   time.Time `json:"created"`
 	File      string    `json:"file,omitempty"`      // the agent's file, if the session began as a saved one
-	StartedBy *ref      `json:"startedBy,omitempty"` // the session that started it, or nil if the person did
+	StartedBy *ref      `json:"startedBy,omitempty"` // the session or the plugin that started it, or nil if the person did
 
 	Dir       string            `json:"dir,omitempty"`       // holds the worktrees and what their setup makes, or empty before the first one
 	Worktrees []worktree        `json:"worktrees,omitempty"` // oldest first
@@ -105,6 +105,7 @@ type Runner struct {
 	leave   func()     // ends the connections to the server, or nil if there is none
 
 	parts    *machineParts
+	acts     pluginActs
 	updates  updates
 	awake    awake
 	projects projects
@@ -359,10 +360,10 @@ var validID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
 // A repeat makes no second session, and leaves a closed one closed.
 // It starts the host of an open one if none runs, since the first start may have been cut off by
 // the runner's end.
-// If by is not nil, another session starts it, and the runner refuses more than maxStartedSessions.
+// If by is not nil, another session or a plugin starts it, and the runner refuses more than maxStartedSessions.
 func (r *Runner) start(id, folder, file string, by *ref) error {
-	if by != nil && by.Session == "" {
-		return errors.New("`by` has to name the session that starts this one")
+	if by != nil && by.Session == "" && by.Plugin == "" {
+		return errors.New("`by` has to name the session or the plugin that starts this one")
 	}
 	folder, err := absFolder(folder)
 	if err != nil {
@@ -399,7 +400,7 @@ func (r *Runner) start(id, folder, file string, by *ref) error {
 	return nil
 }
 
-// add puts a new session on the list, unless another session starts it and too many of those are open.
+// add puts a new session on the list, unless another session or a plugin starts it and too many of those are open.
 func (r *Runner) add(s session) error {
 	if s.StartedBy != nil {
 		r.starting.Lock()
@@ -407,11 +408,14 @@ func (r *Runner) add(s session) error {
 		open := 0
 		r.mu.Lock()
 		for _, other := range r.sessions {
-			if other.Open && other.StartedBy != nil {
+			if other.Open && other.StartedBy != nil && other.StartedBy.Plugin == s.StartedBy.Plugin {
 				open++
 			}
 		}
 		r.mu.Unlock()
+		if open >= maxStartedSessions && s.StartedBy.Plugin != "" {
+			return fmt.Errorf("%d sessions that this plugin started are open on this machine, which is the limit. Close or archive one of them first", open)
+		}
 		if open >= maxStartedSessions {
 			return fmt.Errorf("%d sessions that other sessions started are open on this machine, which is the limit. Close one of them first", open)
 		}

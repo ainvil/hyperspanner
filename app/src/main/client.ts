@@ -7,10 +7,13 @@ import type {
   Api,
   AppEvent,
   ArchivedSession,
+  Conversation,
+  ConversationItem,
   HostRecord,
   LostWork,
   MachineConnection,
   Message,
+  NewSession,
   Picture,
   SavedList,
   Session,
@@ -37,6 +40,10 @@ const USE_MS = 60_000;
 /** The host drops a larger record, and room for the rest of the request is needed too. */
 const MAX_TEXT_BYTES = MAX_RECORD_BYTES - 1024;
 
+function checkSize(text: string): void {
+  if (Buffer.byteLength(JSON.stringify(text)) > MAX_TEXT_BYTES) throw new Error("This message is too large to send.");
+}
+
 /**
  * A session's ID in the app is the ID of its machine, a slash and the runner's ID, which has none. Two machines can have
  * sessions with the same IDs, as after a VM was cloned.
@@ -62,7 +69,12 @@ class Refused extends Error {
 export type Archiving = { warnings: string[]; lost?: LostWork[] };
 
 type Answer = { ok: boolean; data?: unknown; error?: string };
-type RunnerSession = Omit<Session, "machine" | "startedBy"> & { startedBy?: SessionRef | null };
+type RunnerSession = Omit<Session, "machine" | "startedBy" | "startedByPlugin"> & {
+  startedBy?: (SessionRef & { plugin?: string }) | null;
+};
+type RunnerConversation = Omit<Conversation, "items"> & {
+  items: (ConversationItem & { fromSession?: SessionRef })[];
+};
 type RunnerRecord =
   | { t: "welcome"; v: number }
   | { t: "sessions"; sessions: RunnerSession[] }
@@ -282,6 +294,40 @@ export class Client {
     if (this.connection.state === "connected") await this.ask({ op: "close_saved_sessions" }, KEEP);
   }
 
+  // For a plugin. With IDs of the app's own, a request that goes out twice does nothing twice.
+
+  async pluginStartsSession(plugin: string, { folder, message, title = "", model = "" }: NewSession): Promise<string> {
+    checkSize(message);
+    const session = appSessionId(this.machine, randomUUID());
+    await this.ask({ op: "start_session", session, folder, text: message, title, model, by: { plugin } }, WAKE);
+    return session;
+  }
+
+  async pluginReadsSession(
+    plugin: string,
+    session: string,
+    { before = "", wake = false }: { before?: string; wake?: boolean },
+  ): Promise<Conversation> {
+    if (!wake && this.slept) throw new Error("The machine is asleep.");
+    const request = { op: "read_session", session, before, by: { plugin } };
+    const answer = (await this.ask(request, wake ? WAKE : KEEP)) as RunnerConversation;
+    const items = answer.items.map(({ fromSession, ...item }) =>
+      fromSession ? { ...item, fromSessionId: this.idOf(fromSession) } : item,
+    );
+    return { ...answer, items };
+  }
+
+  async pluginSendsMessage(plugin: string, session: string, text: string, afterRun: boolean): Promise<void> {
+    checkSize(text);
+    const mode = afterRun ? { mode: "followUp" } : {};
+    await this.ask({ op: "send_message", session, message: randomUUID(), text, ...mode, by: { plugin } }, WAKE);
+  }
+
+  async pluginEndsSession(plugin: string, op: "stop_run" | "close" | "archive", session: string): Promise<string[]> {
+    const data = (await this.ask({ op, session, by: { plugin } }, WAKE)) as { warnings?: string[] } | undefined;
+    return data?.warnings ?? [];
+  }
+
   hostOp(session: string, op: string, args: Record<string, unknown> = {}): Promise<unknown> {
     if (op === "send") throw new Error("A message goes through the outbox");
     const attachment = this.attachments.get(session);
@@ -300,8 +346,7 @@ export class Client {
   }
 
   send(session: string, message: Parameters<Api["send"]>[1]): void {
-    if (Buffer.byteLength(JSON.stringify(message.text)) > MAX_TEXT_BYTES)
-      throw new Error("This message is too large to send.");
+    checkSize(message.text);
     this.shared.outbox.add(session, message);
     this.stuck.delete(session);
     if (this.slept) this.reopen();
@@ -475,7 +520,8 @@ export class Client {
       ...s,
       id: appSessionId(this.machine, s.id),
       machine: this.machine,
-      startedBy: s.startedBy && this.idOf(s.startedBy),
+      startedBy: s.startedBy && !s.startedBy.plugin ? this.idOf(s.startedBy) : null,
+      startedByPlugin: s.startedBy?.plugin ?? null,
     }));
     this.takeOpening();
   }
