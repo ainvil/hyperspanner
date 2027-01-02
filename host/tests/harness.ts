@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
 import { execFileSync, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { ChatClient } from "../src/client.ts";
 import { PiProcess } from "../src/providers/pi/rpc.ts";
 import { readRegistry } from "../src/registry.ts";
+import { jsonLines } from "./json-lines.ts";
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const FAKE_PI = join(ROOT, "tests", "fake-pi", "fake-pi.mjs");
@@ -87,15 +88,6 @@ export async function fakeRunner(
 
 export function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
-}
-
-/** The records of a file with one JSON object per line: none if the file doesn't exist. */
-export function jsonLines(path: string): Record<string, any>[] {
-  if (!existsSync(path)) return [];
-  return readFileSync(path, "utf8")
-    .split("\n")
-    .filter(Boolean)
-    .map((l) => JSON.parse(l));
 }
 
 /** This process's environment without the variables of a chat or a terminal app that the tests may run in. */
@@ -396,6 +388,7 @@ export const became = (h: Host, id: string) =>
 export const ended = (h: Host, id: string) => () => messageLines(h).some((l) => l.id === id && l.end);
 
 export { piSession, text } from "./pi-session.ts";
+export { jsonLines };
 
 /** The variables that our Pi extensions read. */
 export type ExtensionEnv = {

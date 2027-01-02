@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto"
 	"crypto/rsa"
 	"crypto/x509"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/ainvil/hyperspanner/internal/wire"
 )
@@ -61,6 +63,14 @@ func newIdentity(file, issuer string) (*identity, error) {
 	return &identity{issuer, signer, jose.JSONWebKeySet{Keys: []jose.JSONWebKey{private.Public()}}}, nil
 }
 
+// identityClaims is what a token says.
+type identityClaims struct {
+	jwt.Claims
+	// Owner is the ID of the machine's person. Another person can have a project with the same name, so a rule for a project needs both.
+	Owner    string   `json:"owner,omitempty"`
+	Projects []string `json:"projects,omitempty"` // the names of the projects on the machine
+}
+
 // identityOfMachine is the `sub` of a machine's tokens.
 func identityOfMachine(id string) string { return "machine:" + id }
 
@@ -68,8 +78,9 @@ func identityOfMachine(id string) string { return "machine:" + id }
 // It names the person, since the plugins of another person on this server are not theirs.
 func (h pluginHost) identity() string { return "plugins:" + h.owner }
 
-// giveIdentity answers with a token for the subject, which the caller has proved to be, and the audience in the request.
-func (s *server) giveIdentity(w http.ResponseWriter, r *http.Request, subject string) {
+// giveIdentity answers with a token for the audience in the request.
+// The claims have the subject, which the caller has proved to be, and what else the token says of it.
+func (s *server) giveIdentity(w http.ResponseWriter, r *http.Request, claims identityClaims) {
 	if s.Identity == nil {
 		fail(w, refusedNoIdentity)
 		return
@@ -84,27 +95,35 @@ func (s *server) giveIdentity(w http.ResponseWriter, r *http.Request, subject st
 		return
 	}
 	now := time.Now()
-	token, err := jwt.Signed(s.Identity.signer).Claims(jwt.Claims{
-		Issuer:   s.Identity.issuer,
-		Subject:  subject,
-		Audience: jwt.Audience{q.Audience},
-		IssuedAt: jwt.NewNumericDate(now),
-		Expiry:   jwt.NewNumericDate(now.Add(identityLasts)),
-	}).Serialize()
+	claims.Issuer = s.Identity.issuer
+	claims.Audience = jwt.Audience{q.Audience}
+	claims.IssuedAt, claims.Expiry = jwt.NewNumericDate(now), jwt.NewNumericDate(now.Add(identityLasts))
+	token, err := jwt.Signed(s.Identity.signer).Claims(claims).Serialize()
 	if err != nil {
 		fail(w, fmt.Errorf("could not sign a token: %w", err))
 		return
 	}
-	slog.Info("identity given out", "subject", subject, "audience", q.Audience)
+	slog.Info("identity given out", "subject", claims.Subject, "audience", q.Audience)
 	answer(w, http.StatusOK, map[string]any{"token": token})
 }
 
 func (s *server) machineIdentity(w http.ResponseWriter, r *http.Request, m Machine) {
-	s.giveIdentity(w, r, identityOfMachine(m.ID))
+	projects, err := s.store.projectsOn(r.Context(), m.ID)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	s.giveIdentity(w, r, identityClaims{Claims: jwt.Claims{Subject: identityOfMachine(m.ID)}, Owner: m.owner, Projects: projects})
+}
+
+// projectsOn returns the names of the projects on a machine.
+func (s *store) projectsOn(ctx context.Context, machine string) ([]string, error) {
+	rows, _ := s.db.Query(ctx, `SELECT name FROM project_machines WHERE machine = $1 ORDER BY name`, machine)
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 func (s *server) pluginsIdentity(w http.ResponseWriter, r *http.Request, h pluginHost) {
-	s.giveIdentity(w, r, h.identity())
+	s.giveIdentity(w, r, identityClaims{Claims: jwt.Claims{Subject: h.identity()}})
 }
 
 // identityDiscovery says where the public key is, with the fields of OpenID Connect Discovery 1.0 that a service needs for that.

@@ -993,7 +993,8 @@ The server signs tokens with which a machine or a server part logs in to another
 
 - A runner or the plugin host sends `{"audience":"<receiver>"}`, and the answer is `{"token":"<JWT>"}`.
   The token is valid for five minutes.
-- The request does not name a machine or a person: the key that comes with it decides the subject.
+- The request does not name a machine, a person or a project: the key that comes with it decides the subject.
+  For a machine, the token also names its owner and the projects that are on it at this moment.
   So a runner can only get a token for its own machine, and a removed one gets none.
 - The private key is in the file that `HYPERSPANNER_IDENTITY_KEY_FILE` names, and never in the database.
   The server reads it when it starts, and does not start if it cannot use it.
