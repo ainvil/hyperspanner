@@ -1,9 +1,22 @@
 // The types of the mod API. A mod imports them from the module `hyperspanner`.
 
 import type { ComponentType } from "react";
-import type { ClientState, Item, ItemOf, JoinCommand, Machine, Mod, Session, SignedInApp } from "../../shared/api.ts";
+import type {
+  ClientState,
+  Deletion,
+  Item,
+  ItemOf,
+  JoinCommand,
+  Machine,
+  MachineSize,
+  Mod,
+  Need,
+  Session,
+  SignedInApp,
+  SleepAfter,
+} from "../../shared/api.ts";
 
-export type { Item, JoinCommand, Machine, Mod, Session, SignedInApp };
+export type { Deletion, Item, JoinCommand, Machine, MachineSize, Mod, Need, Session, SignedInApp, SleepAfter };
 /** What the session's chat host says about it, such as its phase, its model and its queue (host/docs/protocol.md). */
 export type SessionState = ClientState;
 export type ToolItem = ItemOf<"tool">;

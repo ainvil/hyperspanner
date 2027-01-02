@@ -24,8 +24,18 @@ export default async function setUp(): Promise<() => void> {
       "./runner/cmd/hyperspanner-runner",
       "./server/cmd/hyperspanner-server",
       "./server/tests/fake-login",
+      "./server/tests/fake-backend",
     ];
-    execFileSync("go", ["build", "-ldflags", "-X main.version=test", "-o", `${dir}/`, ...sources], {
+    // As in the server's own tests: its machines go to sleep after seconds instead of minutes.
+    const own = "github.com/ainvil/hyperspanner";
+    const times = { pace: "200ms", minute: "1s", startLasts: "30s" };
+    const variables = [
+      "main.version=test",
+      ...Object.entries(times).map(([name, time]) => `${own}/server/internal/server.${name}=${time}`),
+      `${own}/runner/internal/runner.useLasts=3s`,
+    ];
+    const flags = variables.map((v) => `-X ${v}`).join(" ");
+    execFileSync("go", ["build", "-ldflags", flags, "-o", `${dir}/`, ...sources], {
       cwd: join(import.meta.dirname, "../../.."),
       stdio: "inherit",
     });

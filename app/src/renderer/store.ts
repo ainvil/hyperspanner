@@ -81,6 +81,14 @@ export const sessionOnScreen = (): Session | null => onScreen(state.get());
 export const machineOf = ({ machines }: State, machine: string | undefined): MachineStatus | undefined =>
   machines?.find((m) => m.id === machine);
 
+/** Whether the machine sleeps, or is about to be awake. */
+export const sleeps = (machine: MachineStatus | undefined): boolean =>
+  machine?.connection.state === "asleep" || machine?.connection.state === "waking";
+
+/** Whether the person can go on with the machine's sessions: the app is connected to it, or wakes it. */
+export const isReachable = (machine: MachineStatus | undefined): boolean =>
+  machine?.connection.state === "connected" || sleeps(machine);
+
 export const isConnected = (state: State, machine: string | undefined): boolean =>
   machineOf(state, machine)?.connection.state === "connected";
 
@@ -102,7 +110,7 @@ export async function startSession(
 ): Promise<void> {
   const on = machineOf(state.get(), machine);
   if (!on) throw new Error(machine ? "This machine is not in your list of machines." : "You have no machine yet.");
-  if (on.connection.state !== "connected") throw new Error(`The app is not connected to “${on.name}”.`);
+  if (!isReachable(on)) throw new Error(`The app is not connected to “${on.name}”.`);
   const id = await window.hyperspanner.startSession(on.id, folder, file);
   if (wanted()) select(id);
 }
@@ -120,7 +128,7 @@ export function listen(): void {
   window.addEventListener("unhandledrejection", (e) => mods.uncaught(e.reason));
   window.hyperspanner.onEvent(receive);
   void window.hyperspanner.ready();
-  select(localStorage.getItem(SELECTED));
+  select(localStorage.getItem(SELECTED), false); // the start of the app does not wake a machine
 }
 
 function receive(event: AppEvent): void {
@@ -164,13 +172,14 @@ function setChat(session: string, chat: Chat): void {
   set({ chats: { ...state.get().chats, [session]: chat } });
 }
 
-export function select(session: string | null): void {
+/** Shows the session. `open`: the person has chosen it, which wakes its machine. */
+export function select(session: string | null, open = true): void {
   set({ selected: session });
   if (session) localStorage.setItem(SELECTED, session);
   else localStorage.removeItem(SELECTED);
   const machine = sessionOnScreen()?.machine;
   if (machine) localStorage.setItem(LAST_MACHINE, machine);
-  void window.hyperspanner.select(session);
+  void window.hyperspanner.select(session, open);
 }
 
 export function setResuming(resuming: boolean): void {

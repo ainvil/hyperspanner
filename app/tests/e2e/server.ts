@@ -23,7 +23,14 @@ export class TestServer {
   /** The port on which the server itself listens, without a network in between. */
   readonly port: number;
 
-  private constructor(port: number, toApp: Network, toRunner: Network, address: string, runnerAddress: string) {
+  private constructor(
+    port: number,
+    toApp: Network,
+    toRunner: Network,
+    address: string,
+    runnerAddress: string,
+    backend?: string,
+  ) {
     this.toApp = toApp;
     this.toRunner = toRunner;
     this.address = address;
@@ -41,17 +48,22 @@ export class TestServer {
       HYPERSPANNER_OIDC_CLIENT_SECRET: process.env.OIDC_SECRET ?? "",
       HYPERSPANNER_OIDC_SCOPES: "openid",
       HYPERSPANNER_ALLOWED_SUBS: "ada",
+      ...(backend && {
+        HYPERSPANNER_BACKEND: join(process.env.PROGRAMS ?? "", "fake-backend"),
+        FAKE_BACKEND_DIR: backend,
+      }),
     };
   }
 
-  static async create(): Promise<TestServer> {
+  /** `backend`: the folder of the fake backend (server/tests/fake-backend), with which the server creates machines. */
+  static async create(backend?: string): Promise<TestServer> {
     const free = createServer().listen(0, "127.0.0.1");
     await once(free, "listening");
     const { port } = free.address() as { port: number };
     await new Promise((r) => free.close(r));
     const toApp = new Network(port);
     const toRunner = new Network(port);
-    const server = new TestServer(port, toApp, toRunner, await toApp.listen(), await toRunner.listen());
+    const server = new TestServer(port, toApp, toRunner, await toApp.listen(), await toRunner.listen(), backend);
     await server.start();
     return server;
   }

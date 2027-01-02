@@ -1,4 +1,4 @@
-import { type State, select, useApp } from "../store.ts";
+import { isReachable, type State, select, useApp } from "../store.ts";
 import { sessionTitle } from "./names.ts";
 
 type Props = {
@@ -26,5 +26,5 @@ type Why = "archived or removed" | "unreachable";
 /** Why a session is not in the list. It counts as removed if its machine is gone. */
 export function whyMissing({ machines }: Pick<State, "machines">, session: string): Why {
   const machine = machines?.find((m) => session.startsWith(`${m.id}/`));
-  return !machines || (machine && machine.connection.state !== "connected") ? "unreachable" : "archived or removed";
+  return !machines || (machine && !isReachable(machine)) ? "unreachable" : "archived or removed";
 }

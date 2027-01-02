@@ -65,7 +65,7 @@ xvfb-run -a npm run e2e                # builds the app, and drives it with Play
 
 The tests of `runner/` start the runner and the chat hosts through the systemd user manager, so they need Linux with one.
 So do the Playwright tests in `app/tests/e2e/`, which also build the runner and the server.
-Like the tests of `server/`, they need Docker and use the fake login provider.
+Like the tests of `server/`, they need Docker, and use the fake login provider and the fake backend.
 
 The tests of the examples for scripts skip a language that the machine lacks, except in CI.
 The one for S3 needs the AWS CLI, and Docker for its S3 server.

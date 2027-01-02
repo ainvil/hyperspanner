@@ -4,7 +4,7 @@ import { expect, type Page } from "@playwright/test";
 import { type Machine, test } from "./machine.ts";
 import type { Network } from "./proxy.ts";
 import { DONE, run } from "./run.ts";
-import { expectTimeline, noConnection, screenshot, send, startSession, status } from "./window.ts";
+import { expectTimeline, noConnection, screenshot, send, sessions, startSession, status } from "./window.ts";
 
 const SCENARIO = {
   prompts: [
@@ -22,7 +22,6 @@ const SCENARIO = {
   default: [{ assistant: { text: "Fine." } }],
 };
 
-const sessions = (page: Page) => page.getByRole("navigation").locator(".session");
 const lost = (page: Page) => page.getByRole("list", { name: "Machines without a connection" }).getByRole("listitem");
 const dialog = (page: Page) => page.getByRole("dialog");
 
@@ -163,7 +162,7 @@ test("two machines with the same session IDs and files, as after a VM was cloned
   page = await first.open();
   await expect(of("devbox")).toBeVisible();
   await expect(lost(page)).toContainText("“workshop”");
-  await expect(of("workshop")).toHaveCount(0);
+  await expect(of("workshop")).toContainText("Not connected"); // the server still has its last list
   await of("devbox").click();
   await expectTimeline(page, ["user: to the first", "assistant: Fine."]);
   await send(page, "more");

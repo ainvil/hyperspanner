@@ -202,7 +202,13 @@ class Machine {
     const options = { server: this.server.address, tokenFile: join(this.folder, "token.json"), ...NO_SIGN_IN };
     const server = new ServerLink(options, { ...NO_EVENTS, machines: (list) => machines.update(list) });
     const outbox = join(this.folder, "outbox.json");
-    const machines = new Machines(outbox, (id, events) => server.linkTo(id, events), emit, this.server.address);
+    const machines = new Machines(
+      outbox,
+      (id, events) => server.linkTo(id, events),
+      emit,
+      this.server.address,
+      () => Promise.reject(new Error("no list")),
+    );
     server.start();
     ends.push(() => server.stop());
     return { machines, stop: () => server.stop() };
@@ -223,7 +229,13 @@ class Machine {
 
 type ShownMachine = { id: string; connected: boolean; update: { version: string; error?: string } | null };
 const NO_SIGN_IN = { name: "", version: "dev", openBrowser: async () => {} };
-const NO_EVENTS = { connection: () => {}, appUpdate: () => {}, machines: () => {}, mods: () => {} };
+const NO_EVENTS = {
+  connection: () => {},
+  appUpdate: () => {},
+  machines: () => {},
+  sessionsChanged: () => {},
+  mods: () => {},
+};
 
 type Rec = Record<string, unknown> & { t: string };
 
@@ -243,7 +255,7 @@ class App {
         ...NO_EVENTS,
         machines: ([machine]) => {
           if (this.link || !machine) return;
-          this.link = this.server.linkTo(machine.id, { record, down: () => {} });
+          this.link = this.server.linkTo(machine.id, { record, down: () => {}, wakes: () => false });
           this.link.start();
         },
       },

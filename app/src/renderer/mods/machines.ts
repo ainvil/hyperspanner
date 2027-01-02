@@ -1,6 +1,6 @@
 // What a mod can do with the person's machines and signed-in apps on the server. Without a server in the settings, all of it fails.
 
-import type { JoinCommand, Machine, SignedInApp } from "../../shared/api.ts";
+import type { JoinCommand, Machine, MachineSize, SignedInApp, SleepAfter } from "../../shared/api.ts";
 import { fromHere } from "./session.ts";
 
 export function listMachines(): Promise<Machine[]> {
@@ -40,6 +40,51 @@ export function updateMachine(machine: string): Promise<void> {
 /** Asks the person in a dialog of the system. Returns false after a no. */
 export function removeMachine(machine: string): Promise<boolean> {
   return fromHere(() => window.hyperspanner.removeMachine(machine));
+}
+
+/**
+ * Has the server create a machine, which joins by itself after a while. Asks the person in a dialog of the system first,
+ * and returns false after a no.
+ */
+export function createMachine(name: string, size: MachineSize): Promise<boolean> {
+  return fromHere(() => window.hyperspanner.createMachine(name, size));
+}
+
+/** Starts a machine that the server has created, or has the server try again what has failed. */
+export function startMachine(machine: string): Promise<void> {
+  return fromHere(() => window.hyperspanner.startMachine(machine));
+}
+
+/** Shuts down a machine that the server has created, whatever runs there. Its `needs` say what does. */
+export function stopMachine(machine: string): Promise<void> {
+  return fromHere(() => window.hyperspanner.stopMachine(machine));
+}
+
+/**
+ * Deletes a machine that the server has created, with its disk. Asks the person in a dialog of the system. If something
+ * would be lost, the deletion stops at the step `asking`, and the next call asks again, with all of that.
+ */
+export function deleteMachine(machine: string): Promise<boolean> {
+  return fromHere(() => window.hyperspanner.deleteMachine(machine));
+}
+
+/** Gives up the deletion of a machine. */
+export function keepMachine(machine: string): Promise<void> {
+  return fromHere(() => window.hyperspanner.keepMachine(machine));
+}
+
+/** How long after their last use the machines go to sleep that the server has created. */
+export function sleepAfter(): Promise<SleepAfter> {
+  return fromHere(() => window.hyperspanner.sleepAfter());
+}
+
+export function setSleepAfter(after: SleepAfter): Promise<void> {
+  return fromHere(() => window.hyperspanner.setSleepAfter(after));
+}
+
+/** Gives one machine a time of its own, or with null the one for all machines again. */
+export function setMachineSleepAfter(machine: string, after: SleepAfter | null): Promise<void> {
+  return fromHere(() => window.hyperspanner.setMachineSleepAfter(machine, after));
 }
 
 export function listApps(): Promise<SignedInApp[]> {

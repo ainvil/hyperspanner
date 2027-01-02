@@ -22,6 +22,8 @@ let links: Map<string, Link>;
 let machines: NamedMachine[];
 /** All that the link tells the rest of the app. */
 let events: unknown[];
+/** Whether the app wants to wake its machines. */
+let wakes = false;
 /** The commands for an update of the app that the link has told it. */
 let appUpdates: (AppUpdate | null)[];
 /** The address that the app opened in the browser. */
@@ -144,6 +146,7 @@ function open(server: string): void {
     {
       connection: (server: Connection) => events.push({ server }),
       appUpdate: (update) => appUpdates.push(update),
+      sessionsChanged: (changed) => events.push({ changed }),
       mods: (mods) => hashes.push(mods[0]?.hash),
       machines: (list) => {
         machines = list;
@@ -151,7 +154,8 @@ function open(server: string): void {
           if (links.has(machine)) continue;
           const to = link.linkTo(machine, {
             record: (record) => events.push({ machine, record }),
-            down: (down) => events.push({ machine, down }),
+            down: (down, notStarted) => events.push({ machine, down, ...(notStarted && { notStarted }) }),
+            wakes: () => wakes,
           });
           links.set(machine, to);
           to.start();
@@ -170,6 +174,7 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "hs-server-"));
   fake = new FakeServer();
   events = [];
+  wakes = false;
   hashes = [];
   appUpdates = [];
   opened = null;
@@ -366,6 +371,33 @@ test("a machine whose runner updates itself is no error", async () => {
   fake.toApp[1]?.close(1001, "the other side has ended");
   await vi.waitFor(() => expect(lastOf("down")).toEqual(down({ error: expect.stringContaining("1001") })), 3000);
 });
+
+test("only a try that wakes says so, and the app tries again soon while the machine starts", async () => {
+  save(address);
+  const only = "/api/machines/m1/connect";
+  const refuse = (code: string, only: string) => {
+    fake.refusal = { status: 503, body: JSON.stringify({ code, error: `It is ${code}.` }), only };
+  };
+  refuse("asleep", only);
+  open(address);
+  await vi.waitFor(() => expect(events.filter((e) => JSON.stringify(e).includes("asleep"))).toHaveLength(3), 5000);
+  expect(fake.requests.some((r) => r.url.includes("wake"))).toBe(false);
+  // The app does not wait for its next try.
+  refuse("waking", `${only}?wake=true`);
+  wakes = true;
+  links.get("m1")?.hurry();
+  await vi.waitFor(() => expect(events.at(-1)).toEqual({ machine: "m1", down: { state: "waking" } }), 500);
+  const count = () => fake.requests.filter((r) => r.url === `${only}?wake=true`).length;
+  await vi.waitFor(() => expect(count()).toBe(4), 4000);
+  refuse("not_connected", `${only}?wake=true`);
+  const failed = { machine: "m1", down: { state: "connecting", error: "It is not_connected." }, notStarted: true };
+  await vi.waitFor(() => expect(events.at(-1)).toEqual(failed), 2000);
+  fake.refusal = null;
+  await vi.waitFor(() => expect(fake.toApp).toHaveLength(1), 6000);
+
+  fake.control?.send(JSON.stringify({ t: "sessions_changed", machine: "m1" }));
+  await vi.waitFor(() => expect(events.at(-1)).toEqual({ changed: "m1" }));
+}, 20_000);
 
 test("records arrive whole, wherever the messages split them", async () => {
   save(address);

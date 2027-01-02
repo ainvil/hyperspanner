@@ -12,6 +12,10 @@ export async function startSession(page: Page, folder = "~/project", machine?: s
   await expect(status(page)).toHaveText("Ready");
 }
 
+export const openPanel = (page: Page) => page.getByRole("button", { name: "Show the panel" }).click();
+/** The sessions in the list. */
+export const sessions = (page: Page) => page.getByRole("navigation").locator(".session");
+
 /** The state of the open session, in its header. */
 export const status = (page: Page) => page.locator(".chat-status");
 

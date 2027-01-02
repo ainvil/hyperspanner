@@ -4,6 +4,7 @@
 import {
   addMachine,
   Code,
+  createMachine,
   type Hyperspanner,
   type JoinCommand,
   letReachOthers,
@@ -15,9 +16,13 @@ import {
   removeMachine,
   renameMachine,
   type SignedInApp,
+  type SleepAfter,
+  setSleepAfter,
+  sleepAfter,
   updateMachine,
 } from "hyperspanner";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { Created, NewMachine, SleepSelect, stateOf } from "./created.tsx";
 import { Mods } from "./mods.tsx";
 
 export default function machines(app: Hyperspanner): void {
@@ -33,7 +38,7 @@ type Offer = JoinCommand & { until: number };
 /** The last command that the person got. It outlives the panel, which the app mounts only while it shows. */
 let lastOffer: Offer | null = null;
 
-type Lists = { machines: Machine[]; apps: SignedInApp[] };
+type Lists = { machines: Machine[]; apps: SignedInApp[]; after: SleepAfter };
 
 function MachinesAndApps() {
   const [lists, setLists] = useState<Lists | null>(null);
@@ -48,8 +53,8 @@ function MachinesAndApps() {
   const read = useCallback(async () => {
     const offered = lastOffer;
     try {
-      const [machines, apps] = await Promise.all([listMachines(), listApps()]);
-      setLists({ machines, apps });
+      const [machines, apps, after] = await Promise.all([listMachines(), listApps(), sleepAfter()]);
+      setLists({ machines, apps, after });
       setUnread(null);
       // The token was used, or has ended. A list from before the last command says nothing about it.
       if (offered && offered === lastOffer && !machines.some((m) => m.id === offered.machine && m.unusedToken))
@@ -114,6 +119,8 @@ function MachinesAndApps() {
               <MachineRow
                 key={machine.id}
                 machine={machine}
+                after={lists.after}
+                run={run}
                 offer={offer?.machine === machine.id ? offer : null}
                 onClose={() => setOffer(null)}
                 onRename={(name) => run(() => renameMachine(machine.id, name))}
@@ -124,7 +131,23 @@ function MachinesAndApps() {
               />
             ))}
           </ul>
-          <AddMachine onAdd={add} />
+          {lists.machines.some((m) => m.backend) && (
+            <SleepSelect
+              label="Machines go to sleep"
+              value={lists.after}
+              onChoose={(after) => after !== null && void run(() => setSleepAfter(after))}
+            />
+          )}
+          <NewMachine
+            onAdd={add}
+            onCreate={async (name, size) => {
+              let created = false;
+              await run(async () => {
+                created = await createMachine(name, size);
+              });
+              return created;
+            }}
+          />
           <h2>Signed-in apps</h2>
           <ul aria-label="Signed-in apps">
             {lists.apps.map((app) => (
@@ -149,6 +172,8 @@ const time = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyl
 
 type RowProps = {
   machine: Machine;
+  after: SleepAfter;
+  run(action: () => Promise<unknown>): Promise<boolean>;
   offer: Offer | null;
   onClose(): void;
   onRename(name: string): Promise<boolean>;
@@ -159,7 +184,7 @@ type RowProps = {
 };
 
 function MachineRow(props: RowProps) {
-  const { machine, offer, onClose, onRename, onReachOthers, onNewCommand, onUpdate, onRemove } = props;
+  const { machine, after, run, offer, onClose, onRename, onReachOthers, onNewCommand, onUpdate, onRemove } = props;
   const [name, setName] = useState<string | null>(null);
   const rename = async (e: FormEvent) => {
     e.preventDefault();
@@ -187,7 +212,7 @@ function MachineRow(props: RowProps) {
           </button>
         </form>
       )}
-      <p className="machines-quiet">{updating ?? (machine.connected ? "Connected" : "Not connected")}</p>
+      <p className="machines-quiet">{updating ?? stateOf(machine)}</p>
       {machine.update?.error && (
         <div className="machines-update">
           <p className="machines-warning">
@@ -208,6 +233,7 @@ function MachineRow(props: RowProps) {
           clone as a machine of its own.
         </p>
       )}
+      {machine.backend && <Created machine={machine} after={after} run={run} />}
       <label className="machines-others">
         <input type="checkbox" checked={machine.reachesOthers} onChange={(e) => onReachOthers(e.target.checked)} />
         Its agents may use my other machines
@@ -216,12 +242,17 @@ function MachineRow(props: RowProps) {
         <button type="button" onClick={() => setName(name === null ? machine.name : null)}>
           {name === null ? "Rename" : "Cancel"}
         </button>
-        <button type="button" onClick={onNewCommand}>
-          New command…
-        </button>
-        <button type="button" onClick={onRemove}>
-          Remove…
-        </button>
+        {/* The server gives one that it creates its token itself. */}
+        {machine.state !== "creating" && machine.state !== "joining" && machine.state !== "gone" && (
+          <button type="button" onClick={onNewCommand}>
+            New command…
+          </button>
+        )}
+        {(!machine.backend || machine.state === "gone") && (
+          <button type="button" onClick={onRemove}>
+            Remove…
+          </button>
+        )}
       </div>
       {offer && <Command offer={offer} onClose={onClose} />}
     </li>
@@ -241,28 +272,5 @@ function Command({ offer, onClose }: { offer: Offer; onClose(): void }) {
         Close
       </button>
     </section>
-  );
-}
-
-function AddMachine({ onAdd }: { onAdd(name: string): Promise<boolean> }) {
-  const [name, setName] = useState("");
-  const add = async (e: FormEvent) => {
-    e.preventDefault();
-    if (name.trim() && (await onAdd(name.trim()))) setName("");
-  };
-  return (
-    <form onSubmit={add}>
-      <input
-        aria-label="Name of a new machine"
-        placeholder="Name of a new machine"
-        value={name}
-        maxLength={100}
-        spellCheck={false}
-        onChange={(e) => setName(e.target.value)}
-      />
-      <button type="submit" disabled={!name.trim()}>
-        Add…
-      </button>
-    </form>
   );
 }

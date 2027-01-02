@@ -1,7 +1,8 @@
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { Dialog } from "@base-ui/react/dialog";
 import { useEffect, useRef, useState } from "react";
-import { report, startSession, useApp } from "../store.ts";
+import { machineProblem } from "../ConnectionBar.tsx";
+import { isReachable, report, sleeps, startSession, useApp } from "../store.ts";
 import { MachineSelect, useChosenMachine } from "./MachineSelect.tsx";
 
 export function NewSession() {
@@ -32,7 +33,7 @@ function FolderForm({ onStarted }: { onStarted: () => void }) {
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const connected = machine?.connection.state === "connected";
+  const reachable = isReachable(machine);
   /** Counts up with each start, and once the person goes on with another machine or without the dialog. */
   const attempt = useRef(0);
   useEffect(
@@ -50,7 +51,7 @@ function FolderForm({ onStarted }: { onStarted: () => void }) {
 
   const start = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (starting || !connected) return;
+    if (starting || !machine || !reachable) return;
     setStarting(true);
     setError(null);
     const mine = ++attempt.current;
@@ -93,6 +94,13 @@ function FolderForm({ onStarted }: { onStarted: () => void }) {
           </Autocomplete.Positioner>
         </Autocomplete.Portal>
       </Autocomplete.Root>
+      {machine && sleeps(machine) && (
+        <p className="machine-sleeps" role="status">
+          {machine.connection.state === "waking"
+            ? machineProblem(machine)
+            : `“${machine.name}” is asleep. It wakes up for the session.`}
+        </p>
+      )}
       {error && (
         <p className="error" role="alert">
           {error}
@@ -100,7 +108,7 @@ function FolderForm({ onStarted }: { onStarted: () => void }) {
       )}
       <div className="dialog-buttons">
         <Dialog.Close className="button">Cancel</Dialog.Close>
-        <button type="submit" className="button primary" disabled={starting || !connected || !folder.trim()}>
+        <button type="submit" className="button primary" disabled={starting || !reachable || !folder.trim()}>
           {starting ? "Starting…" : "Start"}
         </button>
       </div>

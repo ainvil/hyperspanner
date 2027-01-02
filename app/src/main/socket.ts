@@ -14,6 +14,11 @@ const ANSWER_MS = 15_000;
 /** The code of a refusal, and the reason for the end of a connection, while the machine's runner updates itself. */
 export const UPDATING = "updating";
 
+/** The codes of refusals about a machine that sleeps, that starts, or whose runner is not there. */
+export const ASLEEP = "asleep";
+export const WAKING = "waking";
+export const NOT_CONNECTED = "not_connected";
+
 /** More than a refusal of the server has. */
 const MAX_REFUSAL = 4096;
 

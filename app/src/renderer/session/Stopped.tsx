@@ -1,9 +1,9 @@
 import { useState } from "react";
-import type { Session, SessionOp } from "../../shared/api.ts";
-import { openSession, report, useApp } from "../store.ts";
+import type { MachineStatus, Session, SessionOp } from "../../shared/api.ts";
+import { openSession, report, sleeps, useApp } from "../store.ts";
 
 /** Below the timeline of a session whose host does not run. */
-export function Stopped({ session }: { session: Session }) {
+export function Stopped({ session, machine }: { session: Session; machine: MachineStatus | undefined }) {
   const busy = useApp((s) => s.busy[session.id]);
   if (busy)
     return (
@@ -11,9 +11,17 @@ export function Stopped({ session }: { session: Session }) {
         <p>The app is {busy} this session, which can take minutes.</p>
       </div>
     );
+  const asleep = machine && sleeps(machine) ? machine : null;
+  if (session.opening)
+    return (
+      <div className="stopped" role="status">
+        <p>{asleep ? `“${asleep.name}” is waking up. Then the chat shows here.` : "The session opens."}</p>
+      </div>
+    );
+  const why = session.open ? (asleep ? "" : "This session is not running.") : "This session is closed.";
   return (
     <SessionButton session={session} label="Open" ops={["open"]}>
-      {session.open ? "This session is not running." : "This session is closed."}
+      {why} {asleep && `“${asleep.name}” is asleep, and wakes up if you open the session.`}
     </SessionButton>
   );
 }

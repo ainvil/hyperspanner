@@ -8,6 +8,10 @@ export function machineProblem({ name, connection }: MachineStatus): string {
       return connection.error ? `No connection to “${name}”. Trying again.` : `Connecting to “${name}”.`;
     case "updating":
       return `“${name}” is updating its runner. Its sessions go on.`;
+    case "asleep":
+      return `“${name}” is asleep. It wakes up once you open a session or send a message.`;
+    case "waking":
+      return `“${name}” is waking up. This can take a few minutes.`;
     case "wrong-version":
       return `The runner on “${name}” has another version than the app.`;
     case "connected":

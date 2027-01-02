@@ -113,3 +113,8 @@
 .saved-state {
   color: var(--petrol);
 }
+
+.machine-sleeps {
+  margin-top: 8px;
+  color: var(--quiet);
+}

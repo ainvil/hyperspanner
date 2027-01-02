@@ -1,5 +1,5 @@
 import type { Session } from "../../shared/api.ts";
-import { isConnected, machineOf, useApp } from "../store.ts";
+import { machineOf, sleeps, useApp } from "../store.ts";
 
 export function folderName(folder: string): string {
   return folder.split("/").findLast(Boolean) ?? folder;
@@ -42,14 +42,25 @@ const BUSY = { archiving: "Archiving", restoring: "Restoring", deleting: "Deleti
 /** What the session does, in a word or a few. The app does not know it while it is not connected to the machine. */
 export function useSessionStatus(session: Session): string {
   return useApp((s) => {
-    if (!isConnected(s, session.machine)) return "Not connected";
+    const machine = machineOf(s, session.machine);
     const busy = s.busy[session.id];
+    if (sleeps(machine)) {
+      if (session.opening || busy) return "Waking up";
+      return asksNow(session) ? ASKS : session.open ? "Asleep" : "Closed";
+    }
+    if (machine?.connection.state !== "connected") return "Not connected";
     return busy ? BUSY[busy] : sessionStatus(session);
   });
 }
 
+const ASKS = "Asks a question";
+
+/** Whether a question waits for the person. Without a host, the next one asks it again. */
+export const asksNow = (session: Session): boolean => session.asks && (session.open || session.running);
+
 function sessionStatus(session: Session): string {
+  if (session.opening && !session.running) return "Opening";
+  if (asksNow(session)) return ASKS;
   if (!session.running) return session.open ? "Not running" : "Closed";
-  if (session.asks) return "Asks a question";
   return PHASES[session.phase ?? "starting"] ?? session.phase ?? "";
 }

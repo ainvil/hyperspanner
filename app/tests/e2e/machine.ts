@@ -4,12 +4,13 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout as wait } from "node:timers/promises";
 import { test as base, type ElectronApplication, _electron as electron, expect, type Page } from "@playwright/test";
 import { piSession, text } from "../../../host/tests/pi-session.ts";
 import type { Network } from "./proxy.ts";
@@ -38,6 +39,10 @@ export class Machine {
   id = "";
   /** The IDs of the mods, by their folders. */
   private mods = new Map<string, string>();
+  /** The folder of the fake backend, if the test's server creates machines. */
+  readonly backend = join(this.home, "backend");
+  private ended = false;
+  private played: Promise<void> = Promise.resolve();
   /** The fixture `server` sets one, and then the test signs in and joins. Otherwise `open` does all of that. */
   server: TestServer | null = null;
 
@@ -51,6 +56,10 @@ export class Machine {
 export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
 `,
     );
+    this.startRunner();
+  }
+
+  private startRunner(): void {
     const serve = ["serve", "--state-dir", this.state, "--node", process.execPath];
     const programs = ["--host", join(HOST, "src/main.ts"), "--pi", join(HOST, "tests/fake-pi/fake-pi.mjs")];
     const service = ["--user", "--collect", "--quiet", `--unit=${this.unit}`];
@@ -280,6 +289,55 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     execFileSync("systemctl", ["--user", "stop", this.unit]);
   }
 
+  /** The slice of this runner's hosts (`slice` in runner/internal/runner/memory.go). */
+  private get slice(): string {
+    return `hyperspanner-${createHash("sha256").update(this.state).digest("hex").slice(0, 8)}.slice`;
+  }
+
+  /** From now on, this is the machine that the fake backend creates: it joins, and runs while the backend says so. */
+  playCreated(): void {
+    this.played = this.play();
+  }
+
+  private async play(): Promise<void> {
+    let runs = true;
+    for (; !this.ended; await wait(100)) {
+      const file = readdirSync(this.backend).find((name) => name.endsWith(".json"));
+      if (!file) continue;
+      this.id = file.replace(".json", "");
+      const should = this.backendState() === "running";
+      if (runs && !should) {
+        // Not with execFileSync, since the network between the runner and the server is in this process.
+        await once(spawn("systemctl", ["--user", "stop", this.unit, this.slice], { stdio: "ignore" }), "exit");
+      } else if (!runs && should) this.startRunner();
+      runs = should;
+      const token = join(this.backend, `${this.id}.token`);
+      if (!runs || !existsSync(token)) continue;
+      const [, secret = ""] = readFileSync(token, "utf8").split("\n");
+      rmSync(token);
+      await this.joinWith(secret);
+    }
+  }
+
+  /** What the fake backend says about the machine that it has created. */
+  backendState(): string | undefined {
+    const file = join(this.backend, `${this.id}.json`);
+    return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).state : undefined;
+  }
+
+  /** How often the server has called this action of the backend. */
+  calls(action: string): number {
+    const lines = readFileSync(join(this.backend, "calls"), "utf8").split("\n");
+    return lines.filter((line) => line.startsWith(`${action} `)).length;
+  }
+
+  /** Has a step of the backend go wrong, as the fake backend describes, or none any more. */
+  fault(fault: string | null): void {
+    const file = join(this.backend, "fault");
+    if (fault) writeFileSync(file, fault);
+    else rmSync(file, { force: true });
+  }
+
   async quit(): Promise<void> {
     await this.apps.pop()?.close();
   }
@@ -335,21 +393,24 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
   }
 
   async end(): Promise<void> {
+    this.ended = true;
+    await this.played.catch(() => {}); // the test has failed for the same reason
     for (const app of this.apps) await app.close();
     await this.server?.end();
-    // The slice of this runner's hosts (`slice` in runner/internal/runner/memory.go), for which the runner has set a limit.
-    const hash = createHash("sha256").update(this.state).digest("hex").slice(0, 8);
     // A unit that has stopped is gone, and systemctl then fails.
-    spawnSync("systemctl", ["--user", "stop", this.unit, `hyperspanner-${hash}.slice`]);
-    spawnSync("systemctl", ["--user", "revert", `hyperspanner-${hash}.slice`]);
+    spawnSync("systemctl", ["--user", "stop", this.unit, this.slice]);
+    spawnSync("systemctl", ["--user", "revert", this.slice]); // the runner has set a limit for it
     rmSync(this.home, { recursive: true, force: true });
   }
 }
 
-/** A test that gets `machine`, a function that sets one up, and `server`, which starts one for the machine. */
+/**
+ * A test that gets `machine`, a function that sets one up, and `server`, which starts one for the machine. With
+ * `creates`, that server creates machines with the fake backend.
+ */
 export const test = base.extend<{
   machine: (scenario: object) => Machine;
-  server: (machine: Machine) => Promise<TestServer>;
+  server: (machine: Machine, creates?: "creates") => Promise<TestServer>;
 }>({
   // biome-ignore lint/correctness/noEmptyPattern: Playwright reads the names of the fixtures from this pattern
   machine: async ({}, use) => {
@@ -363,8 +424,9 @@ export const test = base.extend<{
   },
   // biome-ignore lint/correctness/noEmptyPattern: as above
   server: async ({}, use) => {
-    await use(async (machine) => {
-      machine.server = await TestServer.create();
+    await use(async (machine, creates) => {
+      if (creates) mkdirSync(machine.backend);
+      machine.server = await TestServer.create(creates && machine.backend);
       return machine.server;
     });
   },
