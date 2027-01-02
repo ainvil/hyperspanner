@@ -10,14 +10,14 @@ Look at the old machine and at what has set it up.
 A new machine has Docker, Node, Git, `gh` and pi.
 Everything else has to come from you:
 
-| What         | How to find it on the old machine                                                                               | Where it goes                                                                                                     |
-| ------------ | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| The repos    | `git remote --verbose` in each clone                                                                            | `repos` in `project.json`                                                                                         |
-| The tools    | Your old script or template, `apt-mark showmanual`, and files such as `.tool-versions`                          | The project's `setup`                                                                                             |
+| What         | How to find it on the old machine                                                                                 | Where it goes                                                                                                     |
+| ------------ | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| The repos    | `git remote --verbose` in each clone                                                                              | `repos` in `project.json`                                                                                         |
+| The tools    | Your old script or template, `apt-mark showmanual`, and files such as `.tool-versions`                            | The project's `setup`                                                                                             |
 | The services | `systemctl list-units --type=service`, `systemctl --user list-units --type=service`, `docker ps` and `crontab -l` | The project's `setup`, so that they also start with the machine                                                   |
-| The secrets  | `.env` files, `~/.config/`, and the variables in your shell's start files                                       | OpenBao or Vault, from where `setup` [reads them](../../server/docs/identity.md#in-the-script-setup-of-a-project) |
-| Other files  | `git status --ignored` in each clone, the data of the databases, and files outside of the clones                | By hand, in [step 4](#4-copy-the-files-that-are-not-in-git)                                                       |
-| Your own     | Your Git login, your settings and your agents                                                                   | `personal/setup`, which runs on each of your machines                                                             |
+| The secrets  | `.env` files, `~/.config/`, and the variables in your shell's start files                                         | OpenBao or Vault, from where `setup` [reads them](../../server/docs/identity.md#in-the-script-setup-of-a-project) |
+| Other files  | `git status --ignored` in each clone, the data of the databases, and files outside of the clones                  | By hand, in [step 4](#4-copy-the-files-that-are-not-in-git)                                                       |
+| Your own     | Your Git login, your settings and your agents                                                                     | `personal/setup`, which runs on each of your machines                                                             |
 
 Leave out what the project does not use any more.
 

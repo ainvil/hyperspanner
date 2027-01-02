@@ -13,6 +13,8 @@ COPY --from=bao /usr/bin/bao /usr/local/bin/bao
 RUN useradd --create-home --shell /bin/bash --groups docker tester \
   && echo 'tester ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/tester \
   && mkdir -p /var/lib/systemd/linger && touch /var/lib/systemd/linger/tester
+# This file of Ubuntu's image keeps packages from starting their services, which a machine does not have.
+RUN rm -f /usr/sbin/policy-rc.d
 # Docker cannot keep its images in the file system of a container.
 VOLUME /var/lib/docker /var/lib/containerd
 # What systemd takes as the order to shut down.

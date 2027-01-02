@@ -4,5 +4,5 @@ set -eu
 
 if ! command -v ansible-playbook >/dev/null; then
   sudo apt-get update
-  sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install --yes ansible-core
+  sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install --yes --no-install-recommends ansible-core
 fi

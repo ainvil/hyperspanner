@@ -102,6 +102,7 @@ func (c *container) boot() {
 func (c *container) serve() {
 	c.t.Helper()
 	c.must("systemd-run --user --quiet --unit hyperspanner-runner .local/bin/hyperspanner-runner serve")
+	c.until("the runner answers", func() bool { _, err := c.try("test -S .local/state/hyperspanner/sockets/runner.sock"); return err == nil })
 }
 
 func (c *container) until(what string, ok func() bool) {
@@ -176,8 +177,8 @@ func TestProjectExamples(t *testing.T) {
 git config --system safe.directory '*'
 for name in shop blog site api; do git init --quiet --bare --initial-branch=main /srv/repos/$name.git; done`)
 	c.must("mkdir --parents .local/bin && cp /srv/test/hyperspanner-runner .local/bin && echo 'export BAO_ADDR=" + bao.url + "' >>.profile")
-	c.must(".local/bin/hyperspanner-runner join "+s.url, box.token+"\n")
 	c.serve()
+	c.must(".local/bin/hyperspanner-runner join "+s.url, box.token+"\n")
 	t.Cleanup(func() {
 		if t.Failed() {
 			out, _ := c.try("journalctl --user --unit hyperspanner-runner --no-pager; tail -n 50 .local/state/hyperspanner/setups/*.out .local/state/hyperspanner/setups/projects/*.out")
