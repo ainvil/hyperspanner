@@ -93,4 +93,7 @@ func TestStartFails(t *testing.T) {
 	if container, _, err := Start(nil, []string{"--no-such-option"}, image); err == nil {
 		t.Errorf("%s has started", container)
 	}
+	if container, _, err := StartMachine([]string{"--no-such-option"}, image); err == nil || !strings.Contains(err.Error(), "exit status") {
+		t.Errorf("%s: %v", container, err)
+	}
 }

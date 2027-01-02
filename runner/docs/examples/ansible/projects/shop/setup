@@ -1,0 +1,14 @@
+#!/bin/sh
+# Plays playbook.yml on this machine, with a login to OpenBao for the secret in it.
+# It needs the program bao, and the role shop of server/docs/identity.md. Replace the two addresses with your own.
+set -eu
+export BAO_ADDR="${BAO_ADDR:-https://openbao.example.com}"
+
+# The receiver has to be the one that the role expects.
+identity=$("$HOME/.local/bin/hyperspanner-runner" identity --audience https://openbao.example.com)
+
+# Over the input, since other users can see the arguments of a program.
+BAO_TOKEN=$(printf %s "$identity" | bao write -field=token auth/hyperspanner/login role=shop jwt=-)
+export BAO_TOKEN
+
+ANSIBLE_ROLES_PATH=../../ansible/roles ansible-playbook playbook.yml
