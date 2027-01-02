@@ -8,9 +8,11 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It sends the server the list of its sessions (`list.go`), and what needs the machine, so that it does not sleep (`sleep.go`).
   It makes the Git worktrees of a session (`worktree.go`), archives and restores sessions (`archive.go`), and runs the person's scripts for both (`script.go`), as [`runner/docs/scripts.md`](runner/docs/scripts.md) says.
   It sets up the machine and its projects with the scripts of the person's repo, updates them (`projects.go`), and takes a project off the machine (`leaving.go`), as [`runner/docs/projects.md`](runner/docs/projects.md) says.
+  It connects the server to a port of its machine, for the web addresses (`port.go`).
   Before each start of pi, it runs the person's script `start` for the chat host (`start.go`).
   It finds what would be lost with its machine (`deletion.go`).
-  The chat hosts and these scripts run in one systemd slice with a memory limit (`memory.go`). Start each further program of a session in it too, with `runInScope`.
+  It runs terminals for the person (`terminal.go`), each in a process of its own that goes on without the runner (`terminalprocess.go`).
+  The chat hosts, the terminals and these scripts run in one systemd slice with a memory limit (`memory.go`). Start each further program of a session in it too, with `runInScope`.
   Tests run the examples of these scripts in `runner/docs/examples/`.
   It also sends the server the source of each plugin whose folder is linked on its machine (`plugins.go`).
   It runs the machine parts of plugins, each in a process of its own (`machineparts.go`).
@@ -55,6 +57,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It does the same for the machine parts, which it gives to the runners (`machineparts.go`).
   It signs tokens with which a machine or the server parts of plugins log in to another service (`identity.go`), as [`server/docs/identity.md`](server/docs/identity.md) says.
   It has pages for a browser, on which the person manages their machines and apps, and turns a plugin off (`pages.go`, `pages.tmpl`).
+  It opens the web servers on a machine at addresses of a second domain, each with a login of its own (`web.go`).
   Its addresses are in `routes` in `internal/server/server.go`, and a test calls each of them without a token, a key or a cookie.
   An address for the apps and a page call the same function for the same work.
   A change to the tables is a new file in `internal/server/schema/`: never change one that is on `main`.
@@ -143,8 +146,9 @@ Never point one at `~/.local/state` or `~/.pi`: chats that the user has open liv
 ## Rules
 
 - **The runner and the chat host listen on 127.0.0.1 or a Unix socket only.** Anyone who reaches one could run commands on its machine.
-  The server may listen elsewhere, since it asks for a token, a key or the cookie of a signed-in browser. Without one, it gives out nothing but the login, a health check, the installers, and the public key for the identities that it signs, with the document that says where the key is.
+  The server may listen elsewhere, since it asks for a token, a key or the cookie of a signed-in browser. Without one, it gives out nothing but the login, a health check, the installers, and the public key for the identities that it signs, with the document that says where the key is. At a web address, it gives out only the way to the login, and the same one for each machine, whether there is one or not.
 - **A page of the server takes a change only from the server's own pages.** Each page is a `page` in `routes`, which checks that and the cookie. The cookie's secret is never the token of an app.
+- **A web address takes a request only from its own pages,** or a link to one. All other addresses are elsewhere, also the other web addresses and the server's own. The web server on the machine never gets the cookie of the login.
 - **Code of a plugin runs in an app, in the plugin host or on a machine beside its runner,** and never in the server. On a machine, the code runs only after the person has said yes to the machine part, or to the commit on `main` that has this part. The plugin host reaches neither the database nor the server's own port, and its key opens only the addresses below `/api/plugin-host`.
 - **Logs and the database do not hold a token, a code, a key or the secret of a cookie.** The database holds only the SHA-256 of each.
   The private key for identities comes from a file that the environment names, and is not in the database at all.

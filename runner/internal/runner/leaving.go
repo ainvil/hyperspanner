@@ -15,7 +15,7 @@ import (
 )
 
 // A project leaves this machine in these steps, each of which the server asks for (server/docs/protocol.md, "Taking a project off its machine"):
-// the runner looks for what would be lost, ends the project's sessions and runs teardown, looks again, and deletes the project's folder.
+// the runner looks for what would be lost, ends the project's sessions and terminals and runs teardown, looks again, and deletes the project's folder.
 
 var errLeaving = errors.New("the project of this folder leaves the machine now, so nothing new starts there")
 
@@ -65,12 +65,15 @@ func (s *setup) leftWith(j job, loss *projectLoss, err error) {
 	s.left[j.path] = left
 }
 
-// tearDown ends the sessions of a project, and runs its script teardown.
+// tearDown ends the sessions and the terminals of a project, and runs its script teardown.
 func (s *setup) tearDown(ctx context.Context, j job, dir string) error {
 	for _, session := range s.r.sessionsOf(dir) {
 		if err := s.r.close(session.ID); err != nil && !errors.Is(err, errNoSession) {
 			return err
 		}
+	}
+	if err := s.r.closeTerminalsOf(dir); err != nil {
+		return err
 	}
 	if !s.tearsDown(j) {
 		return nil
@@ -203,6 +206,9 @@ func isEmpty(folder string) bool {
 
 // deleteProject deletes a project's folder. Its sessions stay in the list, without their worktrees there.
 func (r *Runner) deleteProject(dir string, skip bool) error {
+	if err := r.closeTerminalsOf(dir); err != nil { // one that was starting as the sessions ended
+		return err
+	}
 	for _, s := range r.sessionsOf(dir) {
 		if err := r.leaveFolder(s.ID, dir, skip); err != nil {
 			return fmt.Errorf("the session %q (%s) could not leave the folder: %w", r.title(s.ID), s.ID, err)

@@ -31,7 +31,8 @@ type server struct {
 	changes  changes
 	updates  updates
 	repos    repoLocks
-	backend  *backend // nil if the server has none
+	backend  *backend        // nil if the server has none
+	ports    *http.Transport // to the web servers on machines
 	// runnerSHA256 is that of the archive with the runner, or empty if there is no release.
 	runnerSHA256 string
 }
@@ -44,6 +45,7 @@ func Serve(ctx context.Context, c Config) error {
 	}
 	defer store.db.Close()
 	s := &server{Config: c, store: store}
+	s.ports = s.newPortTransport()
 	if err := s.ownPages.AddTrustedOrigin(c.Public.String()); err != nil {
 		return err
 	}
@@ -119,6 +121,7 @@ func (s *server) routes() []route {
 		{pattern: "GET " + keysPath, open: s.identityKeys},
 		{pattern: "GET /login", open: s.login},
 		{pattern: "GET /login/browser", open: s.loginBrowser},
+		{pattern: "GET /login/web", open: s.loginWeb},
 		{pattern: "GET /login/callback", open: s.callback},
 		{pattern: "POST /login/confirm", open: s.confirm},
 		{pattern: "POST /login/token", open: s.exchange},
@@ -257,10 +260,18 @@ func (s *server) handler() http.Handler {
 		mux.HandleFunc(r.pattern, handle)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if part, ok := s.webPart(r.Host); ok {
+			s.serveWeb(w, r, part)
+			return
+		}
+		noStore(w.Header())
 		mux.ServeHTTP(w, r)
 	})
+}
+
+func noStore(h http.Header) {
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
 }
 
 // with lets only those through to handle whose token or key works.
@@ -354,6 +365,9 @@ var (
 	refusedNoPermission   = &refusal{http.StatusForbidden, "no_permission", "The person does not allow this machine to reach their other machines. Only they can change that, in the app's panel “Machines and apps”."}
 	refusedOwnMachine     = &refusal{http.StatusBadRequest, "own_machine", "This is the machine that asks."}
 	refusedOldRunner      = &refusal{http.StatusServiceUnavailable, "old_runner", "The runner of this machine is too old for connections of other machines."}
+
+	refusedOldForPorts = &refusal{http.StatusServiceUnavailable, "old_runner", "The runner of this machine is too old for web addresses."}
+	refusedNoPort      = &refusal{http.StatusBadGateway, "no_port", "Nothing listens on this port of the machine."}
 
 	refusedNoBackend = &refusal{http.StatusConflict, "no_backend", "The server has no backend that could do this. A machine that joined with a command cannot be started or stopped."}
 	refusedSize      = &refusal{http.StatusBadRequest, "bad_size", "A machine needs at least one processor, one MiB of memory and one GiB of disk."}
