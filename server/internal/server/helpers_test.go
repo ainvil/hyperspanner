@@ -55,6 +55,13 @@ var releaseFiles = map[string]string{
 }
 
 func TestMain(m *testing.M) {
+	if os.Getenv(sshProxyAddress) != "" { // ssh runs this program to reach a machine
+		if err := proxySSH(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	code, err := runTests(m)
 	if err != nil {
 		log.Fatal(err)

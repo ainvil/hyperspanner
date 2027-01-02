@@ -19,11 +19,12 @@ import (
 
 // realRunner is the runner's own program, with the real chat host and the fake pi of the host's tests.
 type realRunner struct {
-	t     *testing.T
-	state string
-	env   []string
-	log   *safeBuffer
-	proc  *exec.Cmd
+	t       *testing.T
+	program string
+	state   string
+	env     []string
+	log     *safeBuffer
+	proc    *exec.Cmd
 }
 
 func newRunner(t *testing.T) *realRunner {
@@ -33,7 +34,7 @@ func newRunner(t *testing.T) *realRunner {
 	check(t, err)
 	node, err := exec.LookPath("node")
 	check(t, err)
-	r := &realRunner{t: t, state: filepath.Join(home, "state"), log: &safeBuffer{}}
+	r := &realRunner{t: t, state: filepath.Join(home, "state"), log: &safeBuffer{}, program: runnerProgram}
 	runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
 	if runtimeDir == "" {
 		runtimeDir = fmt.Sprintf("/run/user/%d", os.Getuid())
@@ -44,10 +45,9 @@ func newRunner(t *testing.T) *realRunner {
 		"export PATH=\"%s:$PATH\" FAKE_PI_SCENARIO=\"$HOME/scenario.json\" PI_CODING_AGENT_DIR=\"$HOME/pi\"\n", filepath.Dir(node)), 0o600))
 	t.Cleanup(func() {
 		r.stop()
-		// The chat hosts run in a slice, named after the state folder. The runner has set a limit for it.
-		hash := sha256.Sum256([]byte(r.state))
+		// The chat hosts run in a slice. The runner has set a limit for it.
 		for _, op := range []string{"stop", "revert"} {
-			cmd := exec.Command("systemctl", "--user", op, fmt.Sprintf("hyperspanner-%x.slice", hash[:4]))
+			cmd := exec.Command("systemctl", "--user", op, r.slice())
 			cmd.Env = r.env
 			cmd.Run()
 		}
@@ -60,12 +60,18 @@ func newRunner(t *testing.T) *realRunner {
 	return r
 }
 
+// slice is the one in which the runner starts programs, named after the state folder.
+func (r *realRunner) slice() string {
+	hash := sha256.Sum256([]byte(r.state))
+	return fmt.Sprintf("hyperspanner-%x.slice", hash[:4])
+}
+
 func (r *realRunner) start() {
 	r.t.Helper()
 	host, err := filepath.Abs("../../../host")
 	check(r.t, err)
 	listens := strings.Count(r.log.String(), "listening on")
-	r.proc = exec.Command(runnerProgram, "serve", "--state-dir", r.state,
+	r.proc = exec.Command(r.program, "serve", "--state-dir", r.state,
 		"--host", filepath.Join(host, "src", "main.ts"), "--pi", filepath.Join(host, "tests", "fake-pi", "fake-pi.mjs"))
 	r.proc.Env, r.proc.Stderr = r.env, r.log
 	check(r.t, r.proc.Start())

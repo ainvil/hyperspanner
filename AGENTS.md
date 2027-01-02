@@ -12,7 +12,8 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   Before each start of pi, it runs the person's script `start` for the chat host (`start.go`).
   It finds what would be lost with its machine (`deletion.go`).
   It runs terminals for the person (`terminal.go`), each in a process of its own that goes on without the runner (`terminalprocess.go`).
-  The chat hosts, the terminals and these scripts run in one systemd slice with a memory limit (`memory.go`). Start each further program of a session in it too, with `runInScope`.
+  It starts an `sshd` for each SSH connection that an app opens through the server (`ssh.go`).
+  The chat hosts, the terminals, these `sshd`s and these scripts run in one systemd slice with a memory limit (`memory.go`). Start each further program of a session in it too, with `runInScope`.
   Tests run the examples of these scripts in `runner/docs/examples/`.
   It also sends the server the source of each plugin whose folder is linked on its machine (`plugins.go`).
   It runs the machine parts of plugins, each in a process of its own (`machineparts.go`).
@@ -106,6 +107,7 @@ The tests of `host/` below show how to install it.
 The tests of `server/` need Docker, in which they start a PostgreSQL and an OpenBao.
 They sign in through [`server/tests/fake-login/`](server/tests/fake-login/main.go), a login provider that believes everybody.
 Some of them also start a real runner with its chat hosts, so they need what the tests of `runner/` need.
+The tests of SSH also need OpenSSH with its `sshd`, whose service need not run. They use keys and folders of their own, and never those in `~/.ssh`.
 
 The test of the server's image starts the example for Docker Compose, without the internet and without a port on your computer.
 Only a Mac can build the app's archive, so any other file can stand in for it here:
