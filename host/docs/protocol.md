@@ -109,6 +109,8 @@ type ChatState = {
   git: { name: string; detached: boolean } | null; // the branch of the folder, or the short commit; null outside a repo
   historyPending: boolean; // Pi is starting on a session whose history is not in the timeline yet
   refusesSessions: boolean; // the limit of runs is reached: see Messages of other sessions and plugins
+  signIn: "missing" | "expired" | "asked" | null; // why the chat shows how to sign in: see Errors and logins
+  stopUnanswered: boolean; // Pi has not stopped within ten seconds after `abort`: only `resume` may still help
 };
 
 type Span = { text: string; fg?: string; bg?: string; bold?: true; dim?: true; italic?: true; underline?: true };
@@ -167,7 +169,8 @@ type Item =
       text: string;
       streaming: boolean; // text is Markdown
       stopReason?: "stop" | "length" | "toolUse" | "error" | "aborted";
-      error?: string;
+      error?: string; // in words: see Errors and logins
+      errorRaw?: string; // what Pi said, if `error` leaves some of it out
       autonomous?: true; // from a run that the person did not start
       model?: string;
       durationMs?: number;
@@ -199,6 +202,7 @@ type Item =
       source: "notify" | "retry" | "compaction" | "extension_error" | "host";
       text: string;
       spans?: Span[];
+      raw?: string; // what Pi said, if `text` leaves some of it out
       summary?: string;
     } // Markdown: what the agent wrote in place of messages that it no longer sees
   | { id; kind: "custom"; ts; customType: string; text: string }; // an extension's own message
@@ -508,6 +512,9 @@ The other lists are in the order of the texts.
 Pi has the steering messages, and the host has the follow-ups.
 Once a run has ended, the host sends the oldest follow-up.
 If the run was stopped or failed, the follow-ups go back to the composers instead.
+After `abort`, the messages go back to the composers.
+If Pi does not answer, those that it has stay in the queue until it answers or ends.
+After ten seconds without an end of the run, `stopUnanswered` is true, and the client offers `resume`.
 The queue is lost if the host ends.
 
 ## Built-in slash commands
@@ -520,13 +527,29 @@ The queue is lost if the host ends.
 | `/new`, `/clear` | client | Starts a new session                                  |
 | `/name`          | host   | Names the session                                     |
 | `/resume`        | client | Opens another session, from `sessions`                |
+| `/login`         | host   | Shows how to sign in, with `signIn`                   |
 | `/reload`        | host   | Starts Pi again on the same session, as `resume` does |
 | `/copy`          | client | Copies the last answer                                |
 
 A host keeps the session that it started with.
 For another session, the client has another host started.
 The host sends every other text with a leading slash to Pi, which knows the commands of extensions, prompts and skills.
-To sign in to a provider, the person runs `pi` in a terminal, and then `/reload` in the chat.
+
+## Errors and logins
+
+Providers answer an error with JSON, and Pi passes it on as it is.
+The host says in a sentence what went wrong, and keeps the whole answer beside it, in `errorRaw` or `raw`.
+A failed `send` has the same sentence as its `error`.
+
+Pi has no command `/login` in a chat: the person signs in by running `pi` in a terminal on the machine, and then uses `/reload`.
+So the field `signIn` tells the client to show these steps:
+
+- `missing`: Pi has no login for the model. It refuses each message, and the host adds no notice about that.
+- `expired`: the provider did not accept the login, or Pi could not renew it.
+- `asked`: the person sent `/login`.
+
+It is `null` again once Pi starts anew or has an answer from the model.
+The host finds `missing` and `expired` by the texts of Pi and the providers (`host/src/errors.ts`).
 
 ## The command `sessions`
 

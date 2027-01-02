@@ -984,7 +984,7 @@ function runScenario() {
       }
       // Pi's own failures (an extension's input handler, a bad template), and its skill/template expansion.
       if (scenario.rejectPrompts && new RegExp(scenario.rejectPrompts, "s").test(text)) {
-        const fail = () => respond(rec.id, "prompt", undefined, `Rejected: ${text}`);
+        const fail = () => respond(rec.id, "prompt", undefined, scenario.rejectError ?? `Rejected: ${text}`);
         if (scenario.rejectDelayMs) setTimeout(fail, scaled(scenario.rejectDelayMs));
         else fail();
         return;

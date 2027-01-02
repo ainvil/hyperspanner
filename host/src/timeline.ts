@@ -3,6 +3,7 @@
 
 import type { Span } from "./ansi.ts";
 import { keepSgr, sgrTail, stripAnsi, toSpans } from "./ansi.ts";
+import { explainError } from "./errors.ts";
 import { type ImageFile, type ImageSize, imageSize } from "./imagesize.ts";
 import type { AssistantBlock, EventOf, ImageBlock, NormalizedEvent, SkillRef } from "./providers/types.ts";
 import { type SessionRef, senderOf } from "./sender.ts";
@@ -60,6 +61,8 @@ export type AssistantItem = {
   streaming: boolean;
   stopReason?: StopReason;
   error?: string;
+  /** The whole error, if `error` leaves something of it out (errors.ts). */
+  errorRaw?: string;
   autonomous?: true;
   model?: string;
   durationMs?: number;
@@ -101,6 +104,8 @@ export type NoticeItem = {
   text: string;
   spans?: Span[];
   summary?: string;
+  /** The whole error that the text explains, if it leaves something of it out (errors.ts). */
+  raw?: string;
 };
 export type CustomItem = { id: string; kind: "custom"; ts: number; customType: string; text: string };
 export type Item = UserItem | AssistantItem | ThinkingItem | ToolItem | NoticeItem | CustomItem;
@@ -271,6 +276,7 @@ export class Timeline {
     text: string,
     ts = Date.now(),
     summary?: string,
+    raw?: string,
   ): NoticeItem {
     const spans = toSpans(text);
     const plain = spans.map((s) => s.text).join("");
@@ -284,10 +290,12 @@ export class Timeline {
       text: bounded(plain),
       ...(styled ? { spans } : {}),
       ...(summary ? { summary: bounded(summary) } : {}),
+      ...(raw ? { raw: bounded(raw) } : {}),
     });
   }
 
-  updateNotice(id: string, patch: Partial<Pick<NoticeItem, "level" | "text" | "summary">>): void {
+  /** A new text comes with its own `raw`, or without one. */
+  updateNotice(id: string, patch: Partial<Pick<NoticeItem, "level" | "text" | "summary" | "raw">>): void {
     const n = this.byId.get(id);
     if (n?.kind !== "notice") return;
     if (patch.level) n.level = patch.level;
@@ -296,6 +304,8 @@ export class Timeline {
       n.text = spans.map((s) => s.text).join("");
       if (spans.some((s) => Object.keys(s).length > 1)) n.spans = spans;
       else delete n.spans;
+      if (patch.raw) n.raw = bounded(patch.raw);
+      else delete n.raw;
     }
     if (patch.summary) n.summary = bounded(patch.summary);
     this.dirty.add(id);
@@ -557,7 +567,11 @@ export class Timeline {
       }
       if (target) {
         target.stopReason = stop;
-        if (error && (stop === "error" || stop === "aborted")) target.error = error;
+        if (error && (stop === "error" || stop === "aborted")) {
+          const { text, raw } = explainError(error);
+          target.error = bounded(text);
+          if (raw) target.errorRaw = bounded(raw);
+        }
         this.dirty.add(target.id);
       }
       lastText = target;

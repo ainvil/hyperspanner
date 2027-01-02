@@ -45,6 +45,11 @@ const SESSION_CHANGE = "pi-chat-session-change";
 /** The status in which extension/pi-chat-subagents-processes.ts says how many subagents and processes run. */
 const RUNNING = "pi-chat-running";
 
+/** How long a stop or a change of the queue waits for Pi to empty its queue. */
+const CLEAR_QUEUE_MS = 5000;
+/** A message that Pi has given back from its queue. `id`: the host's, if it is the host's message. */
+type Gone = { text: string; id: string | null };
+
 function str(v: unknown): string | undefined {
   return typeof v === "string" ? v : undefined;
 }
@@ -1096,14 +1101,26 @@ export class PiAdapter {
     return next.id;
   }
 
-  /** Drops queued messages and returns them (for the composer), each with the host's id if it is the host's. Called before `abort`. */
-  async clearQueue(): Promise<{ text: string; id: string | null }[]> {
+  /**
+   * Drops queued messages and returns them (for the composer). Called before `abort`. Returns null if Pi does not answer
+   * in time. Then Pi still has its queue, and `late` gets the messages if Pi answers after all.
+   */
+  async clearQueue(late: (gone: Gone[]) => void): Promise<Gone[] | null> {
     const pi = this.proc;
     if (!pi) return [];
+    let timer: NodeJS.Timeout | undefined;
+    const emptied = this.emptyQueue(pi, 0).then((back) => back.map(({ text, u }) => ({ text, id: u?.id ?? null })));
+    const timeout = new Promise<null>((r) => {
+      timer = setTimeout(r, CLEAR_QUEUE_MS, null);
+    });
     try {
-      return (await this.emptyQueue(pi)).map(({ text, u }) => ({ text, id: u?.id ?? null }));
+      const gone = await Promise.race([emptied, timeout]);
+      if (!gone) emptied.then(late, () => {}); // if Pi ends instead, the chat returns what the queue had
+      return gone;
     } catch {
       return [];
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -1158,7 +1175,7 @@ export class PiAdapter {
    * Empties Pi's queue, and returns what was in it, each with the host's message that it is. Those leave `unechoed`, so
    * that `prompt` puts each one that goes back at the end, in the order of Pi's new queue.
    */
-  private async emptyQueue(pi: PiProcess) {
+  private async emptyQueue(pi: PiProcess, timeoutMs = CLEAR_QUEUE_MS) {
     let back: { kind: "steer" | "followUp"; text: string; u?: Unechoed }[] = [];
     // As the answer comes, and not once it is awaited: Pi's answer to a newer message can be right behind it.
     const onReply = (q: unknown) => {
@@ -1170,7 +1187,7 @@ export class PiAdapter {
       back = [...lane("steer", (steering ?? []).map(String)), ...lane("followUp", (followUp ?? []).map(String))];
       this.unechoed = this.unechoed.filter((u) => !back.some((b) => b.u === u));
     };
-    await pi.request("clear_queue", {}, 5_000, onReply);
+    await pi.request("clear_queue", {}, timeoutMs, onReply);
     return back;
   }
 
