@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
 // onMachine is the code of a machine part with the function "version". Its other functions follow.
@@ -104,6 +106,7 @@ func TestMachineParts(t *testing.T) {
 	equal(t, app.callsOn(p, one.id, "version", "[]"), "no_machine_part")
 	author.saves(p, code(1))
 	equal(t, app.allowServer(p).StatusCode, http.StatusNoContent)
+	serverPart(t, list, p.ID, wire.ProgramRuns)
 
 	// The yes to the server part does not count for this one.
 	part := func(state string) {
@@ -312,11 +315,13 @@ func TestMachinePartsAndSleep(t *testing.T) {
 	s, app, f := newBackendServer(t)
 	author := app.addMachine("author").join().connect()
 	newPluginHost(s, s.pluginHostToken("ada"))
+	list := app.followPlugins()
 	m := app.newSleeper(f, "box")
 	p := app.link(author.id, "/p")
 	author.saves(p, withMachine("P", onMachine(1, `
 	addFunction("waits", (ms: number) => new Promise((resolve) => setTimeout(() => resolve("done"), ms)));`)))
 	equal(t, app.allowServer(p).StatusCode, http.StatusNoContent)
+	serverPart(t, list, p.ID, wire.ProgramRuns)
 	equal(t, app.allowMachine(p).StatusCode, http.StatusNoContent)
 
 	// A call keeps it awake, and a process without one does not.

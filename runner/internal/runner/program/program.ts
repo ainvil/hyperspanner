@@ -59,9 +59,11 @@ function needKey(key: unknown): void {
 }
 
 /**
- * Only for the server part, since a machine part has its working directory: the plugin's store on the server: a JSON value for each key, with at most 1 MiB together with the keys. It goes once
- * neither the repo's `main` nor a linked folder has the plugin. It is not for secrets: the other server parts could read
- * it. All functions fail while the server cannot be reached.
+ * The plugin's store on the server, with a JSON value for each key. Values and keys have at most 1 MiB together.
+ * Only the server part has it. A machine part can keep files in its working directory.
+ * The store goes once neither the repo's `main` nor a linked folder has the plugin.
+ * It is not for secrets, since the other server parts could read it.
+ * All functions fail while the server cannot be reached.
  */
 export const store = {
   /** Gives `undefined` if the store does not have the key. */
@@ -83,9 +85,10 @@ export const store = {
 };
 
 /**
- * Returns a token with which another service, such as OpenBao, can check that it speaks with a server part of this person's plugins, or with this
- * machine if a machine part asks.
- * The audience is the name that this service expects in a token for it, such as its address. The token is valid for five minutes.
+ * Returns a token with which another service, such as OpenBao, can check who asks.
+ * For the server part, that is a server part of this person's plugins, and for a machine part, this machine.
+ * The audience is the name that this service expects in a token for it, such as its address.
+ * The token is valid for five minutes.
  */
 export async function identity(audience: string): Promise<string> {
   // The plugin host takes only a text, and would never answer another request.
