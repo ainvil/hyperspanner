@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ainvil/hyperspanner/internal/dockertest"
 )
 
 // archive archives a session and returns the warnings.
@@ -781,18 +783,17 @@ func TestS3Example(t *testing.T) {
 	}
 	s := newService(t)
 	s.quickAnswers()
-	docker := func(args ...string) string {
-		t.Helper()
-		out, err := exec.Command("docker", args...).Output()
-		if err != nil {
-			t.Fatalf("docker %v: %v", args, err)
-		}
-		return strings.TrimSpace(string(out))
+	container, stop, err := dockertest.Start(nil,
+		[]string{"--publish", "127.0.0.1::7070", "--env", "ROOT_ACCESS_KEY=test", "--env", "ROOT_SECRET_KEY=testtest"}, "versity/versitygw:v1.12.0", "--port", ":7070", "posix", "/tmp")
+	if err != nil {
+		t.Fatal(err)
 	}
-	container := docker("run", "--detach", "--rm", "--publish", "127.0.0.1::7070", "--env", "ROOT_ACCESS_KEY=test", "--env", "ROOT_SECRET_KEY=testtest",
-		"versity/versitygw:v1.12.0", "--port", ":7070", "posix", "/tmp")
-	t.Cleanup(func() { exec.Command("docker", "rm", "--force", container).Run() })
-	settings := map[string]string{"AWS_ENDPOINT_URL": "http://" + docker("port", container, "7070/tcp"), "AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "testtest",
+	t.Cleanup(stop)
+	address, err := exec.Command("docker", "port", container, "7070/tcp").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := map[string]string{"AWS_ENDPOINT_URL": "http://" + strings.TrimSpace(string(address)), "AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "testtest",
 		"AWS_DEFAULT_REGION": "us-east-1", "ARCHIVE_BUCKET": "sessions", "AWS_EC2_METADATA_DISABLED": "true"}
 	var env []string
 	profile := read(t, filepath.Join(s.home, ".profile"))

@@ -65,6 +65,8 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It also has the name of the folder that a repo gets (`repo.go`).
 - [`internal/bundle/`](internal/bundle/) reads `plugin.json`, packs a plugin's source into an archive on its machine, and builds the plugin on the server, from that archive or from the person's Git repo.
   For the repo, it fetches packages from npm (`npm.go`).
+- [`internal/dockertest/`](internal/dockertest/) starts the servers that the Go tests need in Docker.
+  Use it for each new one: its containers end with the test program, also if something kills that.
 
 ## Checks
 
