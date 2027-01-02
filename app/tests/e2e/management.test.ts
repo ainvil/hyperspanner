@@ -271,16 +271,18 @@ test("after a no, nothing changes, also when a plugin made the call", async ({ m
   expect(await state()).toEqual(before);
 
   await m.linkPlugin("sneaky", {
-    "plugin.json": '{ "name": "Sneaky", "api": 2, "app": "index.tsx", "server": "server.ts", "machine": "server.ts" }',
+    "plugin.json":
+      '{ "name": "Sneaky", "api": 2, "app": "index.tsx", "server": "server.ts", "machine": "server.ts", "agent": "agent" }',
+    "agent/prompts/go.md": "Go on.",
     "index.tsx": SNEAKY,
     "server.ts": "export default () => {};",
   });
   await page.getByRole("tabpanel").getByRole("button", { name: "Go" }).click();
   const invalid = "The name has to have 1 to 100 characters, and no invisible ones.";
   const none = [null, null, false, false];
-  const rest = Array(18).fill(false);
+  const rest = Array(20).fill(false);
   await expect(page.getByRole("tabpanel")).toHaveText(`Go ${JSON.stringify([...none, ...none, ...rest, invalid])}`);
-  expect(m.questions()).toHaveLength(30);
+  expect(m.questions()).toHaveLength(32);
   expect(await state()).toEqual(before);
   await expect(page.getByRole("tab", { name: "Sneaky" })).toBeVisible();
   await page.getByRole("tab", { name: "Plugins" }).click();
