@@ -43,14 +43,11 @@ export function explainError(error: string): Explained {
   if (!answer.status && !answer.isJson) return { text: error };
 
   const { message, status = 0 } = answer;
-  const say = (what: string, without = `${what}.`) => ({
-    text: message ? sentence(`${what}: ${message}`) : without,
-    raw: all,
-  });
+  const say = (what: string) => ({ text: message ? sentence(`${what}: ${message}`) : `${what}.`, raw: all });
   if (is([429], /\b(?:rate_limit\w*|RESOURCE_EXHAUSTED|insufficient_quota|usage_limit\w*)\b/))
-    return say("The limit of the provider is reached", "The limit of the provider is reached. Try again later.");
+    return say("The limit of the provider is reached");
   if (is([503, 529], /\b(?:overloaded\w*|UNAVAILABLE)\b/))
-    return say("The provider is overloaded", "The provider is overloaded. Try again later.");
+    return say("The provider is overloaded");
   if (status >= 500) return say("The provider has a problem");
   if (status) return say("The provider refused the request");
   return { text: message ? sentence(message) : "The provider answered with an error.", raw: all };

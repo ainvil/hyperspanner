@@ -935,15 +935,15 @@ test("real pi: the chat says that pi tries again after an overload, and how that
   const h = await start("retry", { "settings.json": JSON.stringify({ retry: { baseDelayMs: 2000, maxRetries: 1 } }) });
   try {
     const c = h.client;
-    for (const [n, end] of ["Retry succeeded (attempt 1).", "Retry failed: 503 overloaded"].entries()) {
+    for (const [n, end] of ["Retry succeeded (attempt 1).", "Retry failed: The provider is overloaded."].entries()) {
       await c.req("send", { text: step("fail", { error: "503 overloaded", times: n + 1 }) });
       await c.waitFor(() => notices(h)[n], 10_000, "the notice");
-      assert.equal(notices(h)[n].text, "Retrying (attempt 1/1) in 2 s: 503 overloaded");
+      assert.equal(notices(h)[n].text, "Retrying (attempt 1/1) in 2 s: The provider is overloaded.");
       await c.waitFor(idle, 15_000, "the end of the run");
       assert.equal(notices(h)[n].text, end);
     }
     const last = h.items("assistant").at(-1);
-    assert.deepEqual([last.stopReason, last.error], ["error", "503 overloaded"]);
+    assert.deepEqual([last.error, last.errorRaw], ["The provider is overloaded.", "503 overloaded"]);
     h.artifact("real-retry");
   } finally {
     await h.stop();

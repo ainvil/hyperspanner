@@ -80,10 +80,10 @@ test("the answer of a provider becomes a sentence with its message, whatever its
 test("an answer without a message still gives a sentence", () => {
   const all = {
     '429 {"type":"error","error":{"type":"rate_limit_error","message":"Error"}}':
-      "The limit of the provider is reached. Try again later.",
-    "429 status code (no body)": "The limit of the provider is reached. Try again later.",
+      "The limit of the provider is reached.",
+    "429 status code (no body)": "The limit of the provider is reached.",
     '{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}':
-      "The provider is overloaded. Try again later.",
+      "The provider is overloaded.",
     "502 <html><body>Bad gateway</body></html>": "The provider has a problem.",
     "{}": "The provider answered with an error.",
   };
