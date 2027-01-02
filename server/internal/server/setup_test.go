@@ -282,7 +282,6 @@ func TestFailedSetups(t *testing.T) {
 	g.commit(nil)
 	g.accepts(app)
 	setupIs(t, blog, wire.SetupFailed, wire.StepSetup, "projects/blog/setup in your repo is a link to a file that does not exist")
-	check(t, os.Remove(filepath.Join(g.dir, "projects/blog/setup")))
 
 	// The folder of a project is a repo of the person's, which stays as it is.
 	g.commit(map[string]string{"projects/new/project.json": good})
@@ -297,6 +296,7 @@ func TestFailedSetups(t *testing.T) {
 	b.stop()
 	check(t, os.WriteFile(filepath.Join(b.state, "repo", ".git", "HEAD"), nil, 0o600))
 	b.start()
+	check(t, os.Remove(filepath.Join(g.dir, "projects/blog/setup")))
 	g.scripts(map[string]string{"projects/blog/setup": "echo blog again >>~/ran\n"})
 	g.commit(nil)
 	g.accepts(app)
