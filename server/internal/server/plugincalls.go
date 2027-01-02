@@ -17,6 +17,7 @@ import (
 )
 
 // The calls from the apps to the server parts of plugins, the updates from these to the apps, and the store.
+// The calls to machine parts go the same way (machineparts.go).
 // What comes with the key of a plugin host can come from any server part, also in the name of another one.
 
 const (
@@ -35,7 +36,7 @@ type partCall struct {
 	answer chan []byte
 }
 
-// partCalls has the calls that wait for a plugin host, by their IDs.
+// partCalls has the calls that wait for a plugin host or a runner, by their IDs.
 type partCalls struct {
 	mu   sync.Mutex
 	open map[string]*partCall
@@ -77,6 +78,13 @@ func (c *partCalls) take(id string) *partCall {
 
 // callServerPart has the server part of a plugin answer a call of the app. The answer has a value, or the error of the function.
 func (s *server) callServerPart(w http.ResponseWriter, r *http.Request, app App) {
+	answerCall(w, r, func(ctx context.Context, body []byte) ([]byte, error) {
+		return s.callPart(ctx, app.owner, r.PathValue("id"), body)
+	})
+}
+
+// answerCall reads a call, and answers with what it returns within wire.CallTimeout.
+func answerCall(w http.ResponseWriter, r *http.Request, call func(ctx context.Context, body []byte) ([]byte, error)) {
 	// Otherwise the server's limit for reading would end the request while the function runs.
 	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(2 * wire.CallTimeout)); err != nil {
 		fail(w, err)
@@ -89,7 +97,7 @@ func (s *server) callServerPart(w http.ResponseWriter, r *http.Request, app App)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), wire.CallTimeout)
 	defer cancel()
-	answered, err := s.callPart(ctx, app.owner, r.PathValue("id"), body)
+	answered, err := call(ctx, body)
 	if ctx.Err() != nil {
 		err = refusedCallTime
 	}
@@ -121,20 +129,30 @@ func (s *server) callPart(ctx context.Context, owner, plugin string, body []byte
 	if err != nil {
 		return nil, err
 	}
+	return host.callProgram(ctx, plugin, "", body, refusedNoPluginHost)
+}
+
+// callProgram has the plugin host or runner call a program of this plugin. A runner also gets the hash of the build that has to answer.
+// The refusal is for one that goes away.
+func (c *runnerLink) callProgram(ctx context.Context, plugin, hash string, body []byte, away error) ([]byte, error) {
 	id, call := newSecret(), &partCall{plugin, body, make(chan []byte, 1)}
-	if err := host.called.add(id, call); err != nil {
+	if err := c.called.add(id, call); err != nil {
 		return nil, err
 	}
-	defer host.called.take(id)
-	// The plugin host fetches the call, which can be longer than a record.
-	if err := host.conn.WriteRecord(map[string]any{"t": "call", "id": id, "plugin": plugin}); err != nil {
-		return nil, refusedNoPluginHost
+	defer c.called.take(id)
+	record := map[string]any{"t": "call", "id": id, "plugin": plugin}
+	if hash != "" {
+		record["hash"] = hash
+	}
+	// The other end fetches the call, which can be longer than a record.
+	if err := c.conn.WriteRecord(record); err != nil {
+		return nil, away
 	}
 	select {
 	case answer := <-call.answer:
 		return answer, nil
-	case <-host.ctx.Done():
-		return nil, refusedNoPluginHost
+	case <-c.ctx.Done():
+		return nil, away
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -146,7 +164,7 @@ func (s *server) runningPart(ctx context.Context, owner, plugin string) (*runner
 	changed, leave := s.changes.follow(owner)
 	defer leave()
 	for {
-		hash, err := runningHash(ctx, s.store.db, owner, plugin)
+		hash, err := runningHash(ctx, s.store.db, owner, plugin, ofServer)
 		if err != nil {
 			return nil, err
 		}
@@ -170,9 +188,13 @@ func (s *server) runningPart(ctx context.Context, owner, plugin string) (*runner
 	}
 }
 
-// giveCall gives the plugin host the call that it was told of.
 func (s *server) giveCall(w http.ResponseWriter, r *http.Request, h pluginHost) {
-	if c := s.hosts.get(h.owner); c != nil {
+	s.hosts.get(h.owner).giveCall(w, r)
+}
+
+// giveCall gives the plugin host or runner the call that it was told of. Its connection can have ended, and is then nil.
+func (c *runnerLink) giveCall(w http.ResponseWriter, r *http.Request) {
+	if c != nil {
 		if call := c.called.get(r.PathValue("id")); call != nil {
 			answerJSON(w, call.body)
 			return
@@ -181,8 +203,12 @@ func (s *server) giveCall(w http.ResponseWriter, r *http.Request, h pluginHost) 
 	fail(w, refusedNoCall)
 }
 
-// takeAnswer takes the answer to a call.
 func (s *server) takeAnswer(w http.ResponseWriter, r *http.Request, h pluginHost) {
+	s.hosts.get(h.owner).takeAnswer(w, r)
+}
+
+// takeAnswer takes the answer to such a call.
+func (c *runnerLink) takeAnswer(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, wire.MaxCallBytes+callRoom))
 	var q struct {
 		Value json.RawMessage
@@ -195,7 +221,7 @@ func (s *server) takeAnswer(w http.ResponseWriter, r *http.Request, h pluginHost
 	if len(q.Value) > wire.MaxCallBytes { // not from the module hyperspanner/program
 		body = []byte(`{"error":"The answer has more than 1 MiB."}`)
 	}
-	if c := s.hosts.get(h.owner); c != nil {
+	if c != nil {
 		if call := c.called.take(r.PathValue("id")); call != nil {
 			call.answer <- body
 			w.WriteHeader(http.StatusNoContent)
@@ -255,8 +281,13 @@ func (u *updates) follow(l *link, owner string) {
 }
 
 // send does not wait for an app. One that is too slow loses its connection, so that it knows that it has missed something.
-func (u *updates) send(owner, plugin string, value json.RawMessage) {
-	update, err := wire.JSONWith(map[string]string{"t": "plugin_update", "plugin": plugin}, "value", value)
+// The machine is the one whose machine part has sent the update, or empty for the server part.
+func (u *updates) send(owner, plugin, machine string, value json.RawMessage) {
+	record := map[string]string{"t": "plugin_update", "plugin": plugin}
+	if machine != "" {
+		record["machine"] = machine
+	}
+	update, err := wire.JSONWith(record, "value", value)
 	if err != nil {
 		return // a text is always JSON
 	}
@@ -317,16 +348,19 @@ func (s *server) deleteStored(w http.ResponseWriter, r *http.Request, h pluginHo
 
 // What the database has of this.
 
-// runningHash returns the hash of the server part that the plugin host has to run.
-func runningHash(ctx context.Context, db querier, owner, plugin string) (string, error) {
+// runningHash returns the hash of the part that the plugin host or the runners have to run.
+func runningHash(ctx context.Context, db querier, owner, plugin string, kind partKind) (string, error) {
 	var hash *string
-	err := db.QueryRow(ctx, `
-		SELECT CASE WHEN server_yes THEN server_hash END FROM `+runningPlugins+` WHERE id = $2`, owner, plugin).Scan(&hash)
+	err := db.QueryRow(ctx, kind.of(`
+		SELECT CASE WHEN part_yes THEN part_hash END FROM `+runningPlugins+` WHERE id = $2`), owner, plugin).Scan(&hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", refusedNoPlugin
 	}
 	if err != nil {
 		return "", err
+	}
+	if hash == nil && kind == ofMachine {
+		return "", refusedNoMachinePart
 	}
 	if hash == nil {
 		return "", refusedNoServerPart
@@ -335,7 +369,7 @@ func runningHash(ctx context.Context, db querier, owner, plugin string) (string,
 }
 
 func (s *store) storedKeys(ctx context.Context, owner, plugin string) ([]string, error) {
-	if _, err := runningHash(ctx, s.db, owner, plugin); err != nil {
+	if _, err := runningHash(ctx, s.db, owner, plugin, ofServer); err != nil {
 		return nil, err
 	}
 	rows, _ := s.db.Query(ctx, `SELECT key FROM plugin_store WHERE owner = $1 AND plugin = $2 ORDER BY key COLLATE "C"`, owner, plugin)
@@ -344,7 +378,7 @@ func (s *store) storedKeys(ctx context.Context, owner, plugin string) ([]string,
 
 // storedValue returns nil if the store does not have the key.
 func (s *store) storedValue(ctx context.Context, owner, plugin, key string) (value []byte, err error) {
-	if _, err := runningHash(ctx, s.db, owner, plugin); err != nil {
+	if _, err := runningHash(ctx, s.db, owner, plugin, ofServer); err != nil {
 		return nil, err
 	}
 	err = s.db.QueryRow(ctx, `SELECT value FROM plugin_store WHERE owner = $1 AND plugin = $2 AND key = $3`, owner, plugin, key).Scan(&value)
@@ -360,7 +394,7 @@ func (s *store) setStored(ctx context.Context, owner, plugin, key, value string)
 		if _, err := tx.Exec(ctx, `SELECT FROM people WHERE id = $1 FOR NO KEY UPDATE`, owner); err != nil {
 			return err
 		}
-		if _, err := runningHash(ctx, tx, owner, plugin); err != nil {
+		if _, err := runningHash(ctx, tx, owner, plugin, ofServer); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
@@ -381,7 +415,7 @@ func (s *store) setStored(ctx context.Context, owner, plugin, key, value string)
 }
 
 func (s *store) deleteStored(ctx context.Context, owner, plugin, key string) error {
-	if _, err := runningHash(ctx, s.db, owner, plugin); err != nil {
+	if _, err := runningHash(ctx, s.db, owner, plugin, ofServer); err != nil {
 		return err
 	}
 	_, err := s.db.Exec(ctx, `DELETE FROM plugin_store WHERE owner = $1 AND plugin = $2 AND key = $3`, owner, plugin, key)

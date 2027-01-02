@@ -53,8 +53,8 @@ type Events = {
   plugins(plugins: Plugin[]): void;
   /** The same for the projects. */
   projects(projects: Project[]): void;
-  /** The server part of a plugin has sent this value. */
-  pluginUpdate(plugin: string, value: unknown): void;
+  /** The server part of a plugin has sent this value, or its machine part on this machine. */
+  pluginUpdate(plugin: string, value: unknown, machine: string | null): void;
 };
 
 /**
@@ -225,7 +225,8 @@ export class ServerLink {
             this.projects = rec.projects as Project[];
             this.events.projects(this.projects);
           }
-          if (rec?.t === "plugin_update") this.events.pluginUpdate(String(rec.plugin), rec.value);
+          if (rec?.t === "plugin_update")
+            this.events.pluginUpdate(String(rec.plugin), rec.value, rec.machine ? String(rec.machine) : null);
           if (rec?.t === "sessions_changed") this.events.sessionsChanged(String(rec.machine));
           if (rec?.t === "machines") this.events.machines(rec.machines as NamedMachine[]);
           if (rec?.t !== "welcome") return;

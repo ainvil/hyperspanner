@@ -1,4 +1,5 @@
-// The records between this process and the plugin host (../programcalls.go), which are lines of JSON.
+// The records between this process and the plugin host or the runner (../programcalls.go), which are lines of JSON.
+// What is said of the plugin host here holds for the runner too, which runs the machine parts.
 //
 // From the plugin host, on file 3:
 //
@@ -12,7 +13,8 @@
 // - {"t":"answer","id":"…","value":…}, or with an "error": the answer to a `call`. Without both, it is `undefined`.
 // - {"t":"update","value":…}: for all apps that listen.
 // - {"t":"ask","id":"…","op":"store_get","key":"…"}: the other ones are "store_set", with a value, "store_delete",
-//   "store_keys", which has no key, and "identity", whose key is the audience of the token.
+//   "store_keys", which has no key, "identity", whose key is the audience of the token, and "machine_call", whose value
+//   is {"machine":"…","wake":false,"function":"…","args":[…]}.
 //
 // A program that the plugin starts gets neither file, so it cannot take a record or write between two.
 
@@ -69,7 +71,7 @@ type FromHost =
 async function call(id: string, name: string, args: never[]): Promise<void> {
   try {
     const run = functions.get(name);
-    if (!run) throw new Error(`The server part has no function “${name}”.`);
+    if (!run) throw new Error(`This part of the plugin has no function “${name}”.`);
     const value = await run(...args);
     tell({ t: "answer", id }, value === undefined ? undefined : jsonOf(value, MAX_VALUE, "The answer"));
   } catch (error) {

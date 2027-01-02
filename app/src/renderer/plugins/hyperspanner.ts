@@ -29,6 +29,7 @@ export {
   updateMachine,
 } from "./machines.ts";
 export {
+  allowMachinePart,
   allowServerPart,
   goBackWithPlugin,
   linkPlugin,
