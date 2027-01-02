@@ -43,6 +43,7 @@ The [protocol of the chat host](../../host/docs/protocol.md) says what it holds.
 type Session = {
   id: string;
   folder: string;
+  project?: string; // the name of the folder in `~/projects` that `folder` is or lies in, if it does. The server knows whether that is a project
   open: boolean; // the person wants it open
   running: boolean; // its chat host runs and can be reached
   title: string | null; // null until a host has known it

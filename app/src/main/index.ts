@@ -81,6 +81,7 @@ function serve(machines: Machines | null, notConnected: Connection): void {
     ready: () => {
       emit({ type: "connection", connection: server?.connection ?? notConnected });
       emit({ type: "app-update", update: server?.appUpdate ?? null });
+      if (server?.projects) emit({ type: "projects", projects: server.projects }); // before the sessions, which it groups
       machines?.windowReady();
       if (server?.plugins) emit({ type: "plugins", plugins: server.plugins });
     },
@@ -138,6 +139,7 @@ else {
         machines: (list) => all.update(list),
         sessionsChanged: (machine) => all.sessionsChanged(machine),
         plugins: (plugins) => emit({ type: "plugins", plugins }),
+        projects: (projects) => emit({ type: "projects", projects }),
         pluginUpdate: (plugin, value, machine) => emit({ type: "plugin-update", plugin, value, machine }),
       });
       // In a folder of its own, so that the pictures of the messages before stay.

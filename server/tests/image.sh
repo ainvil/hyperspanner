@@ -65,10 +65,10 @@ fail() {
 }
 trap 'compose down --volumes; rm -rf "$dir"' EXIT
 
-# The example's own routes, also the one that a person has to turn on, with the certificate.
+# The example's own routes, also the one that a person has to turn on, with the certificate. Docker writes each $ in them as $$.
 touch "$dir/routes.yaml"
 docker compose --env-file "$dir/env" --file compose.yaml config --format json | python3 -c 'import json, sys; print(json.load(sys.stdin)["configs"]["routes"]["content"])' |
-  sed '/# web:/,/service: server/s/# //' >"$dir/routes"
+  sed -e '/# web:/,/service: server/s/# //' -e 's/[$][$]/$/g' >"$dir/routes"
 cat "$dir/routes" - >"$dir/routes.yaml" <<END
 tls:
   stores:
