@@ -1,0 +1,11 @@
+#!/bin/sh
+# Installs mise, and lets each login shell find it and its tools. The sessions have the variables of such a shell.
+set -eu
+
+if [ ! -x ~/.local/bin/mise ]; then
+  installer=$(curl -fsSL https://mise.run)
+  sh -c "$installer"
+fi
+
+line='export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"'
+grep -qxF "$line" ~/.profile || echo "$line" >>~/.profile

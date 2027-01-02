@@ -1,0 +1,10 @@
+#!/bin/sh
+# Installs a package, and starts the database of compose.yaml.
+set -eu
+
+if ! command -v psql >/dev/null; then
+  sudo apt-get update
+  sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install --yes postgresql-client
+fi
+
+docker compose up --detach --wait

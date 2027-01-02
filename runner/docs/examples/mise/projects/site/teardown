@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stops the service, also for the next start of the machine.
+set -eu
+
+sudo systemctl disable --now valkey-server

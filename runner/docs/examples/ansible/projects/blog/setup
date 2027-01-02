@@ -1,0 +1,5 @@
+#!/bin/sh
+# Plays playbook.yml on this machine.
+set -eu
+
+ANSIBLE_ROLES_PATH=../../ansible/roles ansible-playbook playbook.yml

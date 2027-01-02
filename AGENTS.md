@@ -11,7 +11,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   Before each start of pi, it runs the person's script `start` for the chat host (`start.go`).
   It finds what would be lost with its machine (`deletion.go`).
   The chat hosts and these scripts run in one systemd slice with a memory limit (`memory.go`). Start each further program of a session in it too, with `runInScope`.
-  Tests run the examples of these scripts in `runner/docs/examples/`.
+  Tests run the examples of these scripts in `runner/docs/examples/`. Those for projects run on a machine in a container (`server/internal/server/examples_test.go`).
   It also sends the server the source of each plugin whose folder is linked on its machine (`plugins.go`).
   It runs the machine parts of plugins, each in a process of its own (`machineparts.go`).
   Its command `credential` gives git the runner's key for the person's Git repo on the server (`credential.go`).
@@ -96,6 +96,7 @@ Like the tests of `server/`, they need Docker, and use the fake login provider a
 
 The tests of the examples for scripts skip a language that the machine lacks, except in CI.
 The one for S3 needs the AWS CLI, and Docker for its S3 server.
+The test of the examples for projects, `TestProjectExamples`, needs the internet, from which the examples install their programs. CI runs it in a job of its own.
 
 One test of `runner/` also needs the real Pi, whose program the variable `PI_BIN` names, and skips without it.
 The tests of `host/` below show how to install it.
