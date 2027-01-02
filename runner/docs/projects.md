@@ -73,4 +73,5 @@ To change a script, work in [a clone of your own](../../app/docs/plugins.md#keep
 - **All that it starts ends with it, and it shares its memory with the sessions.**
   The [scripts of a session](scripts.md#rules-for-a-script) have the same two rules.
 - **The machine stays awake** until the setup has ended.
+  If your repo cannot be fetched, only the first try keeps it awake.
   The setup does not keep you from deleting the machine, which ends the script.

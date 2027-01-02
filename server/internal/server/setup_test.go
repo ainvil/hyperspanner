@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -365,6 +366,43 @@ func TestSetupCutOff(t *testing.T) {
 	runs(6)
 	app.deletes(m.id, "")
 	eventually(t, 20*time.Second, "the machine is deleted", func() bool { return !app.has(m.id) })
+}
+
+// A fetch that hangs and fails again and again keeps the machine awake only the first time.
+func TestSleepWithoutFetch(t *testing.T) {
+	_, app, f := newBackendServer(t)
+	g := app.addMachine("git").join().git().clone()
+	m := app.newSleeper(f, "box")
+	first, later, end := make(chan struct{}), make(chan struct{}, 100), make(chan struct{})
+	var count atomic.Int32
+	hangs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if count.Add(1) <= 2 { // the first try, which also tries a new clone
+			<-first
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		later <- struct{}{}
+		<-end
+	}))
+	t.Cleanup(hangs.Close)
+	t.Cleanup(func() { close(end) })
+	config := filepath.Join(filepath.Dir(m.state), ".gitconfig")
+	check(t, os.WriteFile(config, fmt.Appendf(nil, "[url \"%s/\"]\n\tinsteadOf = %s/\n", hangs.URL, app.s.url), 0o600))
+
+	g.scripts(map[string]string{"personal/setup": "echo personal >>~/ran\n"})
+	g.commit(nil)
+	g.accepts(app)
+	setupIs(t, app.setupOfMachine(m.id), wire.SetupRuns, wire.StepFetch)
+	m.stays("script")
+	close(first)
+	setupIs(t, app.setupOfMachine(m.id), wire.SetupFailed, wire.StepFetch)
+	<-later
+	m.sleeps()
+
+	check(t, os.Remove(config))
+	app.must(m.id, "start")
+	setupIs(t, app.setupOfMachine(m.id), wire.SetupDone, "")
+	m.hasRun("personal")
 }
 
 // A change of which projects are on the machine counts at once, also while the setup of one runs.

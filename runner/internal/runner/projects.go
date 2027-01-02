@@ -115,6 +115,7 @@ func (r *Runner) keepSetUp() {
 	for {
 		select {
 		case <-p.changed:
+			s.unfetched = false
 		case <-again:
 		}
 		again = nil
@@ -125,11 +126,7 @@ func (r *Runner) keepSetUp() {
 		if s.list.Main == "" {
 			continue // the person has no repo yet
 		}
-		done, err := r.begin(setupNeed)
-		if err == nil {
-			err = s.run(ctx)
-			done()
-		}
+		err := s.run(ctx)
 		stop(nil)
 		if err == nil {
 			wait = retryFirst
@@ -147,6 +144,8 @@ type setup struct {
 	list   wire.MachineProjects
 	lists  int // the number of this list
 	state  wire.Setups
+	// The fetch of this list has failed. Further tries do not keep the machine awake, since they can go on for good.
+	unfetched bool
 	ended
 }
 
@@ -196,6 +195,14 @@ func (s *setup) save() error {
 
 // run sets up what is not set up yet. It returns an error only if it has to run again without a change.
 func (s *setup) run(ctx context.Context) error {
+	var done func()
+	var err error
+	if !s.unfetched {
+		if done, err = s.r.begin(setupNeed); err != nil {
+			return err
+		}
+		defer done()
+	}
 	s.forgetOthers()
 	folders, err := s.fetch(ctx)
 	if ctx.Err() != nil {
@@ -207,7 +214,15 @@ func (s *setup) run(ctx context.Context) error {
 			log.Printf("could not fetch the person's repo, and tries again: %v", err)
 		}
 		s.note(personal, failedStep(wire.StepFetch, err))
+		s.unfetched = true
 		return err
+	}
+	if s.unfetched {
+		if done, err = s.r.begin(setupNeed); err != nil {
+			return err
+		}
+		defer done()
+		s.unfetched = false
 	}
 
 	// A project whose setup has failed is also tried again after a change in personal/, which can have brought what it lacked.
