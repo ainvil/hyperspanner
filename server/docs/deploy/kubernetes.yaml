@@ -36,6 +36,9 @@ spec:
               value: openid
             - name: HYPERSPANNER_ALLOWED_SUBS
               value: "" # empty until you know your sub
+            # For the addresses of web servers on machines. Leave it out if you do not want them.
+            - name: HYPERSPANNER_WEB_URL
+              value: https://*.apps.example.com
             # For signed identities, as server/docs/identity.md explains.
             # - name: HYPERSPANNER_IDENTITY_KEY_FILE
             #   value: /identity/identity.pem
@@ -115,6 +118,32 @@ spec:
       secretName: hyperspanner-tls
   rules:
     - host: hyperspanner.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: hyperspanner-server
+                port:
+                  name: http
+---
+# The addresses of web servers on machines, with the certificate for *.apps.example.com in the secret hyperspanner-web-tls.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: hyperspanner-web
+  namespace: hyperspanner
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: ["*.apps.example.com"]
+      secretName: hyperspanner-web-tls
+  rules:
+    - host: "*.apps.example.com"
       http:
         paths:
           - path: /

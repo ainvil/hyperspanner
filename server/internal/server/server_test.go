@@ -112,6 +112,7 @@ func TestWithoutToken(t *testing.T) {
 		"GET " + keysPath:                       http.StatusNotFound,
 		"GET /login":                            http.StatusBadRequest,
 		"GET /login/browser":                    http.StatusSeeOther,
+		"GET /login/web":                        http.StatusBadRequest,
 		"GET /login/callback":                   http.StatusForbidden,
 		"POST /login/confirm":                   http.StatusForbidden,
 		"POST /login/token":                     http.StatusBadRequest,
@@ -566,6 +567,19 @@ func TestReadConfig(t *testing.T) {
 	equal(t, c.Backend, "")
 	equal(t, c.MaxMachines, 10)
 	equal(t, c.NPMRegistry.String(), "https://registry.npmjs.org")
+	equal(t, c.Web, nil)
+	for _, web := range []string{"https://*.apps.example", "https://*.apps.hyperspanner.example", "https://*.spanner.example:8443"} {
+		env := maps.Clone(good)
+		env["HYPERSPANNER_WEB_URL"] = web
+		c, err := read(env)
+		check(t, err)
+		equal(t, c.Web.String(), strings.Replace(web, "*.", "", 1))
+	}
+	usual := maps.Clone(good)
+	usual["HYPERSPANNER_WEB_URL"] = "https://*.apps.example:443"
+	c, err = read(usual)
+	check(t, err)
+	equal(t, c.Web.String(), "https://apps.example")
 	for name := range good {
 		env := maps.Clone(good)
 		delete(env, name)
@@ -583,6 +597,15 @@ func TestReadConfig(t *testing.T) {
 		{"HYPERSPANNER_MAX_MACHINES", "many"},
 		{"HYPERSPANNER_IDENTITY_KEY_FILE", "/no/such/file"},
 		{"HYPERSPANNER_NPM_REGISTRY", "http://npm.example"},
+		{"HYPERSPANNER_WEB_URL", "https://apps.example"},
+		{"HYPERSPANNER_WEB_URL", "https://a.*.apps.example"},
+		{"HYPERSPANNER_WEB_URL", "https://*.apps.example/"},
+		{"HYPERSPANNER_WEB_URL", "https://*.Apps.example"},
+		{"HYPERSPANNER_WEB_URL", "https://*.user@apps.example"},
+		{"HYPERSPANNER_WEB_URL", "http://*.apps.example"},
+		{"HYPERSPANNER_WEB_URL", "http://*.apps.localhost"}, // the server's own address has https
+		{"HYPERSPANNER_WEB_URL", "https://*.hyperspanner.example"},
+		{"HYPERSPANNER_WEB_URL", "https://*.example"},
 	} {
 		env := maps.Clone(good)
 		env[bad[0]] = bad[1]

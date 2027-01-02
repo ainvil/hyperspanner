@@ -16,6 +16,7 @@ type page struct {
 	Sub   string
 
 	Command string // for the person to run
+	Again   string // the address that starts over
 
 	Secret string       // only on the page that asks the person
 	Open   template.URL // only on the last page: the address that opens the app
@@ -73,6 +74,7 @@ var pageTemplate = template.Must(template.New("").Parse(`<!doctype html>
 <input type="hidden" name="secret" value="{{.}}">
 <button>Sign in this app</button>
 </form>{{end}}
+{{with .Again}}<p><a href="{{.}}">Try again</a></p>{{end}}
 {{with .Open}}<p><a href="{{.}}">Open the app</a></p>{{end}}
 </main>
 </html>

@@ -668,3 +668,27 @@ test("the app part calls the machine part after a yes of its own, and the panel 
   await expect(page.getByLabel("Machine of the log")).toHaveValue(m.id);
   await expect(page.getByRole("region", { name: "Log of the machine part" })).toContainText("it has started");
 });
+
+test("the part for the agent and the tools of the guide wait for a yes of their own", async ({ machine, server }) => {
+  const m = machine(ECHO);
+  await server(m);
+  const page = await signedIn(m);
+  const text = readFileSync(join(import.meta.dirname, "../../docs/plugins.md"), "utf8");
+  const code = (begin: string) => text.slice(text.indexOf(begin)).split("```")[0] ?? "";
+  await m.linkPlugin("tickets", {
+    "plugin.json": JSON.stringify({ ...JSON.parse(code('{\n  "name": "Tickets"')), agent: "agent" }),
+    "server.ts": code("import { addTool,"),
+    "agent/skills/tickets/SKILL.md": "---\nname: tickets\ndescription: How to work with tickets.\n---\n",
+  });
+  await expect(page.getByText("The plugin “Tickets” has a part for your server.")).toBeVisible();
+  const row = page.getByText("The plugin “Tickets” has a part for the agent.");
+  await expect(row).toBeVisible();
+
+  await openPlugins(page);
+  m.answer("Allow");
+  await page.getByRole("button", { name: "Allow the part for the agent…" }).click();
+  await expect(row).toBeHidden();
+  expect(m.questions().at(-1)?.message).toBe("Give the agent the part of the plugin “Tickets” on all your machines?");
+  await expect(page.getByText("Its part for the agent is in each session that starts on your machines.")).toBeVisible();
+  await expect(page.getByText("Its server part waits for your yes.")).toBeVisible();
+});

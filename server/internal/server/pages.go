@@ -79,8 +79,8 @@ func showSignin(w http.ResponseWriter, why string) {
 	show(w, http.StatusUnauthorized, "Sign in", "", "signin", why)
 }
 
-// signInBrowser gives the browser its cookie, and sends it to the pages.
-func (s *server) signInBrowser(w http.ResponseWriter, r *http.Request, sub, secret string) error {
+// signInBrowser gives the browser its cookie, and sends it to the pages, or back to the web address that it came from.
+func (s *server) signInBrowser(w http.ResponseWriter, r *http.Request, sub, secret string, web *webSignin) error {
 	person, err := s.store.person(r.Context(), s.store.db, sub)
 	if err != nil {
 		return err
@@ -92,6 +92,10 @@ func (s *server) signInBrowser(w http.ResponseWriter, r *http.Request, sub, secr
 	slog.Info("browser signed in", "app", browser.ID, "name", browser.Name, "sub", sub)
 	s.setCookie(w, signinCookie, "", -1)
 	s.setBrowserCookie(w, secret)
+	if web != nil && s.Web != nil {
+		s.toWebAddress(w, r, browser, *web)
+		return nil
+	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 	return nil
 }
@@ -119,6 +123,30 @@ func browserName(agent string) string {
 	return browser + " on " + system
 }
 
+func (s *server) browserSecret(r *http.Request) string {
+	cookie, err := r.Cookie(s.cookieName(browserCookie))
+	if err != nil {
+		return ""
+	}
+	return cookie.Value
+}
+
+// browserOf is the only check of the cookie of a signed-in browser.
+func (s *server) browserOf(r *http.Request) (App, error) {
+	secret := s.browserSecret(r)
+	if secret == "" {
+		return App{}, refusedNoToken
+	}
+	ctx, cancel := checking(r)
+	defer cancel()
+	return s.store.useToken(ctx, secret, true, s.Allowed)
+}
+
+// isSignedOut says whether a new sign-in would help after this error of browserOf.
+func isSignedOut(err error) bool {
+	return errors.Is(err, refusedNoToken) || errors.Is(err, refusedUnknown) || errors.Is(err, refusedRemoved) || errors.Is(err, refusedExpired)
+}
+
 // inBrowser lets only those through to handle who are signed in to the pages, and only a change that one of these pages asks for.
 func (s *server) inBrowser(handle func(http.ResponseWriter, *http.Request, App)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -127,15 +155,12 @@ func (s *server) inBrowser(handle func(http.ResponseWriter, *http.Request, App))
 			showRefusal(w, refusedOtherSite, "/")
 			return
 		}
-		cookie, err := r.Cookie(s.cookieName(browserCookie))
-		if err != nil || cookie.Value == "" {
+		browser, err := s.browserOf(r)
+		if errors.Is(err, refusedNoToken) {
 			showSignin(w, "")
 			return
 		}
-		ctx, cancel := checking(r)
-		defer cancel()
-		browser, err := s.store.useToken(ctx, cookie.Value, true, s.Allowed)
-		if errors.Is(err, refusedUnknown) || errors.Is(err, refusedRemoved) || errors.Is(err, refusedExpired) {
+		if isSignedOut(err) {
 			s.setCookie(w, browserCookie, "", -1)
 			showSignin(w, "This browser is not signed in any more.")
 			return
@@ -149,7 +174,7 @@ func (s *server) inBrowser(handle func(http.ResponseWriter, *http.Request, App))
 			showRefusal(w, refusedRequest, "/")
 			return
 		}
-		s.setBrowserCookie(w, cookie.Value) // so that its 30 days begin again
+		s.setBrowserCookie(w, s.browserSecret(r)) // so that its 30 days begin again
 		handle(w, r, browser)
 	}
 }
@@ -177,6 +202,7 @@ type machineView struct {
 	Unlisted                              bool   // deleting it only takes it from the list
 	Retries                               bool   // the person has just had the runner try its update again
 	Identity, Owner                       string // the `sub` and the `owner` of its tokens, or empty if the server signs none
+	Web                                   string // the address of a web server on its port 5173, as an example, or empty if there are no web addresses
 }
 
 func (s *server) view(ctx context.Context, m Machine, all sleepTime) machineView {
@@ -257,7 +283,7 @@ func needTexts(needs []need) (texts []string) {
 func (n need) words() string {
 	words := map[string]string{
 		"agent": "An agent works", "subagent": "Subagents work", "process": "Processes run in the background", "script": "A script runs", "plugin": "A plugin works",
-		"operation": "The runner works on a request", "use": "You use a session in an app", "ssh": "Somebody is logged in over SSH",
+		"operation": "The runner works on a request", "use": "You use a session in an app", "ssh": "Somebody is logged in over SSH", "terminal": "You use a terminal",
 		"report": "A report is on its way", "update": "The runner updates itself", "unknown": "The runner cannot find out whether something needs it",
 	}[n.Kind]
 	if words == "" {
@@ -433,6 +459,9 @@ func (s *server) machinePage(w http.ResponseWriter, r *http.Request, app App) {
 		// The runner may not have answered yet, so the server still has the last error.
 		m.Retries = true
 		w.Header().Set("Refresh", refreshAfter+"; url="+pathOf(m.ID))
+	}
+	if s.Web != nil && m.short != "" {
+		m.Web = s.origin(webAddress{5173, m.short})
 	}
 	if s.Identity != nil {
 		m.Identity, m.Owner = identityOfMachine(m.ID), m.owner

@@ -23,6 +23,8 @@ type item struct {
 	Text        string `json:"text"`
 	From        string `json:"from"`
 	FromSession *ref   `json:"fromSession"`
+	FromPlugin  string `json:"fromPlugin"`
+	Time        int64  `json:"ts"`     // in ms
 	Images      any    `json:"images"` // of a user's message, how many
 	Skills      []struct {
 		Command string `json:"command"`
@@ -30,6 +32,18 @@ type item struct {
 	Title  string `json:"title"`
 	Status string `json:"status"`
 	Error  string `json:"error"`
+}
+
+// written is the text of a user's message, with the skills in front of it.
+func (i item) written() string {
+	var parts []string
+	for _, s := range i.Skills {
+		parts = append(parts, s.Command)
+	}
+	if i.Text != "" {
+		parts = append(parts, i.Text)
+	}
+	return strings.Join(parts, " ")
 }
 
 // block returns the item as text, or an empty one if the agent's reader does not need it.
@@ -42,15 +56,14 @@ func (i item) block() string {
 			if m := i.FromSession.Machine; m != "" {
 				who = fmt.Sprintf("Session %s on the machine %s (%s)", i.FromSession.Session, m, i.From)
 			}
+		} else if i.FromPlugin != "" {
+			who = "The plugin " + i.FromPlugin
 		} else if i.From != "" {
 			who = i.From
 		}
 		var parts []string
-		for _, s := range i.Skills {
-			parts = append(parts, s.Command)
-		}
-		if i.Text != "" {
-			parts = append(parts, i.Text)
+		if text := i.written(); text != "" {
+			parts = append(parts, text)
 		}
 		if n, _ := i.Images.(float64); n > 0 {
 			parts = append(parts, fmt.Sprintf("(with %.0f images)", n))
