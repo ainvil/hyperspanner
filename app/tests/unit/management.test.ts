@@ -9,6 +9,7 @@ import type {
   Plugin,
   PluginChanges,
   PluginRequest,
+  RepoRemote,
   Session,
 } from "../../src/shared/api.ts";
 import { random } from "./random.ts";
@@ -650,6 +651,62 @@ test("the yes to a branch names both commits that the person has seen, and the d
   sent.length = 0;
   await all.refuseBranch("two", "bb");
   expect(sent).toEqual(['POST /api/repo/refuse {"branch":"two","commit":"bb"} undefined']);
+  expect(questions).toEqual([]);
+});
+
+test("the whole repo goes to a remote only after a yes that names the address", async () => {
+  let remote: RepoRemote | null = null;
+  const sent: string[] = [];
+  const all = management(
+    {
+      ...server,
+      request: async (method: string, path: string, body?: object, timeout?: number) => {
+        if (method !== "GET") sent.push(`${method} ${path} ${JSON.stringify(body)} ${timeout}`);
+        return { remote };
+      },
+    },
+    confirm,
+    null,
+  );
+  questions.length = 0;
+  for (const [address, text] of [
+    ["", "such as https://github.com/"],
+    ["git@github.com:ada/plugins.git", "such as https://github.com/"],
+    ["http://example.com/ada/plugins.git", "such as https://github.com/"],
+    ["ssh://git@github.com/ada/plugins.git", "such as https://github.com/"],
+    ["https://github.com", "such as https://github.com/"],
+    ["https://github.com/ada/plugins.git?a", "such as https://github.com/"],
+    ["https://secret@github.com/ada/plugins.git", "Leave the login out"],
+  ] as const)
+    await expect(all.setRepoRemote(address)).rejects.toThrow(text);
+  await expect(all.removeRepoRemote()).rejects.toThrow("no remote any more");
+  expect(questions).toEqual([]);
+
+  const answers = async (run: () => Promise<boolean>, yes: boolean) => {
+    const done = run();
+    await expect.poll(() => questions).toHaveLength(1);
+    expect(sent).toEqual([]);
+    answer(yes);
+    expect(await done).toBe(yes);
+    return questions.pop();
+  };
+  // The dialog names the host as it is, and not as it looks.
+  const set = () => all.setRepoRemote(" https://gıthub.com/ada/plugins.git\n");
+  const question = await answers(set, false);
+  expect(question?.message).toBe("Push your whole repo to “https://xn--gthub-n4a.com/ada/plugins.git”?");
+  expect(question?.detail).not.toContain("takes the place");
+  expect(sent).toEqual([]);
+
+  const address = "https://example.com/ada/old.git";
+  remote = { address, looked: null, pushed: null, current: false, problem: "", request: "" };
+  expect((await answers(set, true))?.detail).toContain("This takes the place of “https://example.com/ada/old.git”");
+  expect(sent.splice(0)).toEqual([
+    'PUT /api/repo/remote {"address":"https://xn--gthub-n4a.com/ada/plugins.git"} undefined',
+  ]);
+  expect((await answers(all.removeRepoRemote, true))?.message).toBe(`Remove the remote “${address}”?`);
+  expect(sent.splice(0)).toEqual(["DELETE /api/repo/remote undefined undefined"]);
+  expect(await all.syncRepoRemote()).toEqual(remote);
+  expect(sent).toEqual(["POST /api/repo/remote/sync undefined 780000"]);
   expect(questions).toEqual([]);
 });
 

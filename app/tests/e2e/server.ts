@@ -90,6 +90,13 @@ export class TestServer {
     }
   }
 
+  /** Starts the server anew, with this variable too. */
+  async restartWith(name: string, value: string): Promise<void> {
+    await this.stop();
+    this.env[name] = value;
+    await this.start();
+  }
+
   /** Changes the server's database. */
   sql(text: string): void {
     const psql = ["psql", "--username", "postgres", "--dbname", this.database, "--set", "ON_ERROR_STOP=1"];

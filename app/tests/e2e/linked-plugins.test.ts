@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
+import { GitHost } from "./git-host.ts";
 import { type Machine, signedIn, test } from "./machine.ts";
 import { signInOnPage, type TestServer } from "./server.ts";
 import { screenshot } from "./window.ts";
@@ -203,7 +204,7 @@ test("the person says no to a branch of an agent, and yes to its next commit", a
   await m.makeSession("writer");
   const repo = (text: string) =>
     Object.fromEntries(Object.entries(says("Clock", text)).map(([name, file]) => [`plugins/clock/${name}`, file]));
-  const requests = page.getByRole("region", { name: "Requests of agents" });
+  const requests = page.getByRole("region", { name: "Requests that wait for you" });
   const changes = page.getByRole("region", { name: "Changes of clock" });
   const button = (name: string) => requests.getByRole("button", { name, exact: true });
   const list = async () => JSON.parse(await m.callTool("writer", "list_plugins", {}));
@@ -256,6 +257,75 @@ test("the person says no to a branch of an agent, and yes to its next commit", a
   expect((await list()).lastAnswers[0]).toMatchObject({ branch: "clock", commit: last, yes: true });
 });
 
+test("the person sets a remote, sees the last push and an error, and says yes to what others push there", async ({
+  machine,
+  server,
+}) => {
+  const host = new GitHost();
+  await host.listen();
+  try {
+    const m = machine(ECHO);
+    const s = await server(m);
+    await s.restartWith("HYPERSPANNER_REMOTE_LOGINS_FILE", host.logins());
+    const page = await signedIn(m);
+    const repo = (text: string) =>
+      Object.fromEntries(Object.entries(says("Clock", text)).map(([name, file]) => [`plugins/clock/${name}`, file]));
+    const requests = page.getByRole("region", { name: "Requests that wait for you" });
+    const remote = page.getByRole("region", { name: "Remote of your repo" });
+    const button = (name: string) => remote.getByRole("button", { name, exact: true });
+    const accept = async () => {
+      m.answer("Accept");
+      await requests.getByRole("button", { name: "Look at the changes" }).click();
+      await requests.getByRole("button", { name: "Accept these changes…" }).click();
+      await expect(requests).toHaveCount(0);
+    };
+    const first = await m.pushBranch("clock", repo("one"));
+    await accept();
+    await openPlugins(page);
+
+    // Only a yes sets it.
+    await remote.getByLabel("Address of the remote").fill(host.address);
+    await screenshot(page, "no-remote");
+    await button("Set…").click();
+    const question = `Push your whole repo to “${host.address}”?`;
+    await expect.poll(() => m.questions().at(-1)?.message).toBe(question);
+    await expect(button("Set…")).toBeEnabled();
+    await expect(remote).not.toContainText("Last push");
+    m.answer("Push it there");
+    await button("Set…").click();
+    await expect(remote).toContainText(/The remote has all of your repo\. Last push: .*2\d{3}/);
+    expect(await host.main()).toBe(first);
+    await screenshot(page, "remote");
+
+    // The server's login does not work any more, and then it does again.
+    host.password = "another";
+    await button("Fetch and push now").click();
+    await expect(remote).toContainText("The remote refuses the login that the server has for it");
+    await expect(remote).toContainText("Last push");
+    await screenshot(page, "remote-problem");
+    host.password = "the-login";
+    await host.push(repo("two"));
+    await button("Fetch and push now").click();
+    await expect(remote).not.toContainText("refuses the login");
+    await expect(remote).toContainText("The remote has changes that wait for your answer.");
+    await expect(requests).toContainText(
+      "Somebody has pushed changes of your plugins or projects to the remote on “127.0.0.1",
+    );
+    await tab(page, "Clock").click();
+    await expect(panel(page)).toHaveText("one");
+    await accept();
+    await expect(panel(page)).toHaveText("two");
+
+    await openPlugins(page);
+    await expect(remote).toContainText("The remote has all of your repo.");
+    m.answer("Remove");
+    await button("Remove…").click();
+    await expect(remote).toContainText("Your server can push your repo to another one");
+  } finally {
+    host.close();
+  }
+});
+
 test("an agent asks the person to link a folder, who says no and later yes", async ({ machine, server }) => {
   const m = machine(ECHO);
   await server(m);
@@ -264,7 +334,7 @@ test("an agent asks the person to link a folder, who says no and later yes", asy
   m.writePlugin("clock", says("Clock", "linked"));
   const ask = () => m.callTool("writer", "link_plugin", { folder: "~/plugins/clock" });
   const folder = join(realpathSync(m.home), "plugins/clock");
-  const requests = page.getByRole("region", { name: "Requests of agents" });
+  const requests = page.getByRole("region", { name: "Requests that wait for you" });
   expect(await ask()).toContain(`whether to link ${folder}.`);
   await expect(requests).toContainText(`asks to link the folder ${folder} on “devbox”`);
   await requests.getByRole("button", { name: "Say no" }).click();

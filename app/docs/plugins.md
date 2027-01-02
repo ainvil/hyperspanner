@@ -93,7 +93,7 @@ It can only have the characters `a` to `z`, `0` to `9`, `-` and `_`.
 Your server has a Git repo for you, and its branch `main` is what runs in all your apps.
 A linked folder is for the time in which you write a plugin: it runs in place of what `main` has.
 Nobody can push `main`, neither you nor an agent.
-It moves after your yes, in one of two ways: you publish a linked folder, or a machine pushes another branch.
+It moves after your yes, in one of three ways: you publish a linked folder, a machine pushes another branch, or somebody pushes to the repo's [remote](#have-the-repo-in-another-place-too).
 
 ### Publish a linked folder
 
@@ -150,6 +150,32 @@ The dialog then shows the full path of the folder and the session that asks.
 
 **Packages from npm** come from the plugin's `package-lock.json`, so commit that file with the `package.json`.
 Leave `node_modules` out: the server ignores it, and fetches the packages itself.
+
+### Have the repo in another place too
+
+Your server can push your repo to a second place, its remote, such as a private repo on GitHub.
+There you have a copy, and can read and change the repo without a machine.
+
+1. Whoever runs the server adds a login for the place, as [its docs](../../server/docs/deploy/README.md#a-remote-for-the-repo) say.
+2. In the panel “Plugins”, enter the address, and choose “Set…”. A dialog of the system asks once more, since the whole repo with its history goes there.
+
+After that, the server pushes `main` there after each change.
+It looks every five minutes whether somebody has pushed to `main` there, and “Fetch and push now” does that at once.
+What it finds comes to you as a request, and nothing of it runs before your yes.
+If your repo is still empty, this is also the way to bring an existing repo into it.
+
+The panel shows the last push and what goes wrong.
+
+**If both sides have new commits,** the server overwrites nothing. Have an agent do this, or do it in a clone:
+
+```sh
+git fetch origin
+git switch --create both origin/main
+git merge origin/remote/main
+git push origin both
+```
+
+After your yes to the branch `both`, the server can push again.
 
 ## What a plugin can use
 
@@ -348,11 +374,15 @@ After a no, they return null or false.
 | `pluginChanges(id, commit)`       | What publishing the folder would change, or with a `commit`, going back to that state       | no   |
 | `publishPlugin(id, changes)`      | Commits the linked folder to your repo, if the changes are still the same                   | yes  |
 | `goBackWithPlugin(id, changes)`   | Takes a plugin back to an earlier state, and ends its link                                  | yes  |
-| `usePluginRequests()`             | What agents ask you for, in a component: a branch or the link of a folder                   | no   |
+| `usePluginRequests()`             | What waits for your answer, in a component: a branch or the link of a folder                | no   |
 | `branchChanges(branch)`           | What your yes to a branch would change                                                      | no   |
 | `acceptBranch(branch, changes)`   | Brings a branch to `main`, if the changes are still the same                                | yes  |
 | `refuseBranch(branch, commit)`    | Says no to this commit of a branch                                                          | no   |
 | `answerLinkRequest(id, dir, yes)` | Answers the request to link a folder of this machine. Asks only if `yes` is true            | yes  |
+| `repoRemote()`                    | The remote of your repo, or null                                                            | no   |
+| `setRepoRemote(address)`          | Has the server push your repo to this address after each change                             | yes  |
+| `removeRepoRemote()`              | Ends that. The remote keeps what it has                                                     | yes  |
+| `syncRepoRemote()`                | Has the server fetch and push now, and returns the remote                                   | no   |
 | `turnPluginOff(id)`               | Stops a plugin in all apps, on the server and on all machines                               | no   |
 | `turnPluginOn(id)`                | Lets it run again                                                                           | yes  |
 | `allowServerPart(id)`             | Lets the plugin's part for the server run                                                   | yes  |

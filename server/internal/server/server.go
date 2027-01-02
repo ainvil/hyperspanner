@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -31,7 +32,8 @@ type server struct {
 	changes  changes
 	updates  updates
 	repos    repoLocks
-	backend  *backend // nil if the server has none
+	remotes  ownerLocks // one look at a time at each remote, beside the work on its repo
+	backend  *backend   // nil if the server has none
 	// runnerSHA256 is that of the archive with the runner, or empty if there is no release.
 	runnerSHA256 string
 }
@@ -73,6 +75,18 @@ func Serve(ctx context.Context, c Config) error {
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    16 << 10,
 	}
+	unit, err := time.ParseDuration(minute)
+	if err != nil {
+		return err
+	}
+	// The last server can have stopped in the middle of the work on a remote.
+	if _, err := s.store.db.Exec(ctx, `UPDATE remotes SET due = now()`); err != nil {
+		return err
+	}
+	following, stop := context.WithCancel(ctx)
+	var followed sync.WaitGroup
+	followed.Go(func() { s.followRemotes(following, unit) })
+	defer func() { stop(); followed.Wait() }()
 	served := make(chan error, 1)
 	go func() { served <- h.Serve(listener) }()
 	slog.Info("listening", "address", listener.Addr(), "version", c.Version)
@@ -174,6 +188,10 @@ func (s *server) routes() []route {
 		{pattern: "POST /api/repo/main", app: s.moveMain},
 		{pattern: "GET /api/repo/changes", app: s.showBranch},
 		{pattern: "POST /api/repo/refuse", app: s.refuseBranch},
+		{pattern: "GET /api/repo/remote", app: s.showRemote},
+		{pattern: "PUT /api/repo/remote", app: s.setRemote},
+		{pattern: "DELETE /api/repo/remote", app: s.removeRemote},
+		{pattern: "POST /api/repo/remote/sync", app: s.syncRemoteNow},
 		{pattern: "POST /api/link-requests/answer", app: s.answerLink},
 		{pattern: "PUT /api/projects/{name}/machine", app: s.placeProject},
 		{pattern: "DELETE /api/projects/{name}/machine", app: s.takeProjectOff},
@@ -374,10 +392,12 @@ var (
 	refusedNoBranch     = &refusal{http.StatusNotFound, "no_branch", "There is no such branch."}
 	refusedCommit       = &refusal{http.StatusConflict, "other_commit", "The branch has another commit by now. Look at that one first."}
 	refusedBehind       = &refusal{http.StatusConflict, "behind_main", "The branch main has commits that this branch lacks. Have an agent merge main into the branch, and push it again. If the branch began before main did, git merge needs --allow-unrelated-histories."}
+	refusedBothChanged  = &refusal{http.StatusConflict, "behind_main", "Both your repo and its remote have commits that the other one lacks, so the server does not push. Have an agent merge the branch remote/main into a new branch from main, and push that one. After your yes to it, the remote gets the result. If the two began apart, git merge needs --allow-unrelated-histories."}
 	refusedOnMain       = &refusal{http.StatusConflict, "no_change", "The branch main has all of this branch already."}
 	refusedOtherMain    = &refusal{http.StatusConflict, "other_main", "The branch main has changed since you looked at this branch. Look at it again."}
 	refusedNoRequest    = &refusal{http.StatusNotFound, "no_request", "This request does not wait for your answer any more."}
 	refusedManyRequests = &refusal{http.StatusConflict, "many_requests", "The person has not answered the last 20 requests of this machine yet."}
+	refusedRemote       = &refusal{http.StatusBadRequest, "bad_remote", "The address of a remote has to be one such as https://github.com/example/plugins.git, without a login in it."}
 	refusedMoved        = &refusal{http.StatusConflict, "repo_changed", "Your repo has just changed. Try again."}
 
 	refusedNoProject = &refusal{http.StatusNotFound, "no_project", "There is no such project on the branch main of your repo."}

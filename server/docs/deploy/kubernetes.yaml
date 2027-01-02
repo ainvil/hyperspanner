@@ -39,6 +39,9 @@ spec:
             # For signed identities, as server/docs/identity.md explains.
             # - name: HYPERSPANNER_IDENTITY_KEY_FILE
             #   value: /identity/identity.pem
+            # For a remote of a person's Git repo, as README.md explains.
+            # - name: HYPERSPANNER_REMOTE_LOGINS_FILE
+            #   value: /logins/logins.json
             # To create machines on Proxmox, as proxmox.md explains. HYPERSPANNER_PROXMOX_TOKEN goes into the secret.
             # - name: HYPERSPANNER_BACKEND
             #   value: /hyperspanner-proxmox
@@ -77,6 +80,9 @@ spec:
             # - name: identity
             #   mountPath: /identity
             #   readOnly: true
+            # - name: logins
+            #   mountPath: /logins
+            #   readOnly: true
       volumes:
         - name: temporary
           emptyDir:
@@ -84,6 +90,9 @@ spec:
         # - name: identity
         #   secret:
         #     secretName: hyperspanner-identity
+        # - name: logins
+        #   secret:
+        #     secretName: hyperspanner-logins
 ---
 apiVersion: v1
 kind: Service

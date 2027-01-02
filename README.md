@@ -223,22 +223,23 @@ The server stands between the app and the runners: it signs in people and their 
 
 It needs a PostgreSQL, version 13 or newer, and a client at an OIDC login provider.
 At the provider, allow the redirect address `<public address>/login/callback`.
-Environment variables configure the server, and it does not start if one is missing, other than the last four:
+Environment variables configure the server, and it does not start if one is missing, other than the last five:
 
-| Variable                          | What it holds                                                                                      |
-| --------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `HYPERSPANNER_LISTEN`             | The address and port to listen on, such as `127.0.0.1:8080`                                        |
-| `HYPERSPANNER_PUBLIC_URL`         | The server's address for browsers and apps. It starts with `https://`, except on your own computer |
-| `HYPERSPANNER_DATABASE_URL`       | The database, as in `postgres://user:password@host/name`                                           |
-| `HYPERSPANNER_OIDC_ISSUER`        | The issuer's address, exactly as the login provider writes it                                      |
-| `HYPERSPANNER_OIDC_CLIENT_ID`     | The ID of the client                                                                               |
-| `HYPERSPANNER_OIDC_CLIENT_SECRET` | The secret of the client                                                                           |
-| `HYPERSPANNER_OIDC_SCOPES`        | The scopes, separated by spaces, such as `openid`                                                  |
-| `HYPERSPANNER_ALLOWED_SUBS`       | The people who can sign in, by the provider's `sub`, separated by commas                           |
-| `HYPERSPANNER_BACKEND`            | The [backend](server/docs/backend.md), a program that creates machines. Without it, there is none  |
-| `HYPERSPANNER_MAX_MACHINES`       | How many machines the server creates at most. Without it, there are 10                             |
-| `HYPERSPANNER_IDENTITY_KEY_FILE`  | The file with the key for [identities](server/docs/identity.md). Without it, there are none        |
-| `HYPERSPANNER_NPM_REGISTRY`       | The npm registry for the packages of plugins. Without it, this is `https://registry.npmjs.org`     |
+| Variable                          | What it holds                                                                                          |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `HYPERSPANNER_LISTEN`             | The address and port to listen on, such as `127.0.0.1:8080`                                            |
+| `HYPERSPANNER_PUBLIC_URL`         | The server's address for browsers and apps. It starts with `https://`, except on your own computer     |
+| `HYPERSPANNER_DATABASE_URL`       | The database, as in `postgres://user:password@host/name`                                               |
+| `HYPERSPANNER_OIDC_ISSUER`        | The issuer's address, exactly as the login provider writes it                                          |
+| `HYPERSPANNER_OIDC_CLIENT_ID`     | The ID of the client                                                                                   |
+| `HYPERSPANNER_OIDC_CLIENT_SECRET` | The secret of the client                                                                               |
+| `HYPERSPANNER_OIDC_SCOPES`        | The scopes, separated by spaces, such as `openid`                                                      |
+| `HYPERSPANNER_ALLOWED_SUBS`       | The people who can sign in, by the provider's `sub`, separated by commas                               |
+| `HYPERSPANNER_BACKEND`            | The [backend](server/docs/backend.md), a program that creates machines. Without it, there is none      |
+| `HYPERSPANNER_MAX_MACHINES`       | How many machines the server creates at most. Without it, there are 10                                 |
+| `HYPERSPANNER_IDENTITY_KEY_FILE`  | The file with the key for [identities](server/docs/identity.md). Without it, there are none            |
+| `HYPERSPANNER_REMOTE_LOGINS_FILE` | The file with the logins for [remotes](server/docs/protocol.md#the-remote). Without it, there are none |
+| `HYPERSPANNER_NPM_REGISTRY`       | The npm registry for the packages of plugins. Without it, this is `https://registry.npmjs.org`         |
 
 ```sh
 go build ./server/cmd/hyperspanner-server

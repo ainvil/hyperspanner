@@ -25,35 +25,9 @@ import {
   usePlugins,
 } from "hyperspanner";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { time, useAgain } from "./again.ts";
+import { Remote } from "./remote.tsx";
 import { Files, Request, requestKey } from "./requests.tsx";
-
-/** The panel reads the machines again this often, so that their names and connections are right. */
-const AGAIN_MS = 2000;
-
-/** What `read` returned last, and why it cannot be read now. It is read again as long as the component shows. */
-function useAgain<T>(read: () => Promise<T>): { value: T | null; problem: string | null } {
-  const [value, setValue] = useState<T | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    let current = true;
-    const again = async () => {
-      try {
-        setValue(await read());
-        setProblem(null);
-      } catch (e) {
-        setProblem((e as Error).message);
-      }
-      if (current) timer = setTimeout(again, AGAIN_MS);
-    };
-    void again();
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [read]);
-  return { value, problem };
-}
 
 export function Plugins() {
   const plugins = usePlugins();
@@ -82,7 +56,7 @@ export function Plugins() {
       )}
       {plugins && (
         <>
-          {requests.length > 0 && <h2>Requests of agents</h2>}
+          {requests.length > 0 && <h2>Requests that wait for you</h2>}
           {requests.map((q) => (
             <Request key={requestKey(q)} request={q} />
           ))}
@@ -115,13 +89,12 @@ export function Plugins() {
           </ul>
           <h2>Link a plugin’s folder</h2>
           <LinkForm machines={machines ?? []} onLink={(...to) => run(() => linkPlugin(...to))} />
+          <Remote />
         </>
       )}
     </div>
   );
 }
-
-const time = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 type RowProps = {
   plugin: Plugin;

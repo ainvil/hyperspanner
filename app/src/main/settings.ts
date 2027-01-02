@@ -35,11 +35,15 @@ export function readSettings(settingsFile: string, env: NodeJS.ProcessEnv = proc
   throw new Error('The settings file has no "server".');
 }
 
+/** Whether a token or a login can go there: over https://, or http:// on this computer. */
+export function takesSecrets({ protocol, hostname }: URL): boolean {
+  return protocol === "https:" || (protocol === "http:" && /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(hostname));
+}
+
 /** Takes only an address to which the token can go, as `ParseAddress` in internal/wire/wire.go does for the runner. */
 function serverAddress(value: unknown): string {
   const url = typeof value === "string" ? URL.parse(value) : null;
-  const loopback = url && /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(url.hostname);
-  if (!url || !(url.protocol === "https:" || (url.protocol === "http:" && loopback)))
+  if (!url || !takesSecrets(url))
     throw new Error("The server's address has to start with https://, or be an http:// one of this computer.");
   if (url.href !== `${url.origin}/`) throw new Error("The server's address cannot have more than a host and a port.");
   // It stands in commands for a shell, in quotes.

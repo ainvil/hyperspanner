@@ -128,11 +128,29 @@ export type PackageChange = { name: string; before: string; after: string };
 /**
  * What an agent asks the person for, and what runs only after their yes: that `main` moves to the `commit` of a `branch`, or
  * the link of a `folder` on its machine, for which the `session` asks. `asked`: as an ISO time.
+ *
+ * What somebody has pushed to the repo's remote asks in the same way, with a branch. Then `machine` is empty, and `machineName` is
+ * the host of the remote.
  */
 export type PluginRequest = { machine: string; machineName: string; asked: string } & (
   | { branch: string; commit: string; folder?: undefined }
   | { folder: string; session: string; title: string; branch?: undefined }
 );
+
+/** The repo on another server, such as GitHub, to which `main` goes too. The times are ISO times. */
+export type RepoRemote = {
+  address: string;
+  /** When the server last saw what the remote has, or null. */
+  looked: string | null;
+  /** When the server last pushed there, or null. */
+  pushed: string | null;
+  /** The remote has the same `main`, as of the last look. */
+  current: boolean;
+  /** Why the last try failed, or what the person has to do, or empty. */
+  problem: string;
+  /** Whether the remote has commits that wait for the person's yes, or have got a no. Empty if there are none. */
+  request: "asks" | "refused" | "";
+};
 
 /** What the yes to a branch would change on `main`, which is at the commit `main` now, or empty. */
 export type BranchChanges = {
@@ -142,7 +160,7 @@ export type BranchChanges = {
   /** Who made the commit, and why, as they wrote it. */
   author: string;
   text: string;
-  /** The machine that pushed the branch. */
+  /** The machine that pushed the branch, or the host of the remote. */
   machineName: string;
   /** All files of the repo that differ. */
   files: FileChange[];
@@ -436,6 +454,14 @@ export type Api = {
   acceptBranch(branch: string, seen: Pick<BranchChanges, "commit" | "main">): Promise<boolean>;
   /** Says no to this commit of the branch, without a question. The agents learn of it, and the next push asks again. */
   refuseBranch(branch: string, commit: string): Promise<void>;
+  /** The remote of the person's repo, or null. */
+  repoRemote(): Promise<RepoRemote | null>;
+  /** Has the server push `main` to this address, now and after each change. The person has to say yes. */
+  setRepoRemote(address: string): Promise<boolean>;
+  /** Ends that. The remote keeps what it has. */
+  removeRepoRemote(): Promise<boolean>;
+  /** Has the server fetch from the remote and push to it now, without a question. Returns how the remote is after that. */
+  syncRepoRemote(): Promise<RepoRemote | null>;
   /** Answers the request for a link of this folder. Only a yes asks the person in a dialog. */
   answerLinkRequest(machine: string, folder: string, yes: boolean): Promise<boolean>;
   /** Stops the plugin in all apps and on the server, without a question. */
