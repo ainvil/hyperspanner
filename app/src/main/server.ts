@@ -2,7 +2,7 @@ import { readFileSync, rmSync } from "node:fs";
 import type { Duplex } from "node:stream";
 import { setTimeout as wait } from "node:timers/promises";
 import { createWebSocketStream, type WebSocket } from "ws";
-import type { AppUpdate, Connection, Plugin, PluginRequest, Project } from "../shared/api.ts";
+import type { AppUpdate, Connection, Plugin, PluginRequest, Project, Setup } from "../shared/api.ts";
 import { appSessionId } from "./client.ts";
 import { writePrivate } from "./files.ts";
 import { type Link, type LinkEvents, RETRY_MS, recordFramer, STARTS_MS, WAKING_MS } from "./link.ts";
@@ -42,10 +42,10 @@ type Options = {
 };
 
 /**
- * A machine as the server's list names it. `asks`: its deletion waits for the person's answer. `shortName`: its name in
- * addresses, which stays if the person renames the machine. An older server does not send it.
+ * A machine as the server's list names it (`MachineStatus`). `asks`: its deletion waits for the person's answer.
+ * `shortName`: its name in addresses, which stays if the person renames the machine. An older server does not send it.
  */
-export type NamedMachine = { id: string; name: string; asks?: boolean; shortName?: string };
+export type NamedMachine = { id: string; name: string; asks?: boolean; shortName?: string; setup?: Setup | null };
 
 type Events = {
   connection(connection: Connection): void;

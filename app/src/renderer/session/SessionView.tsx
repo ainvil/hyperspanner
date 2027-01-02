@@ -9,6 +9,7 @@ import { Queue } from "./Queue.tsx";
 import { RunLimit } from "./RunLimit.tsx";
 import { SessionHeader } from "./SessionHeader.tsx";
 import { SessionNote } from "./SessionNote.tsx";
+import { SetupNote } from "./SetupNote.tsx";
 import { StatusLine } from "./StatusLine.tsx";
 import { OtherVersion, Stopped } from "./Stopped.tsx";
 import { Widgets } from "./Widgets.tsx";
@@ -43,6 +44,7 @@ export function SessionView({ session }: { session: Session }) {
     <section className="chat" aria-label="Chat" onKeyDownCapture={use} onPointerDownCapture={use} onWheelCapture={use}>
       <SessionHeader session={session} />
       <SessionNote session={session.id} />
+      <SetupNote session={session} />
       {running && chat.refused ? (
         <OtherVersion session={session} />
       ) : (

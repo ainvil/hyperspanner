@@ -281,6 +281,7 @@ test("the person sets a remote, sees the last push and an error, and says yes to
     };
     const first = await m.pushBranch("clock", repo("one"));
     await accept();
+    await expect(panel(page)).toHaveText("one"); // the new plugin opens the panel
     await openPlugins(page);
 
     // Only a yes sets it.

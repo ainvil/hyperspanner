@@ -189,7 +189,7 @@ test("the keyboard and the mouse reach the panels, and the app keeps how they ar
   // A new panel shows at once, in the order in which the plugins were installed.
   await m.linkPlugin("a", { "plugin.json": manifest("A"), "index.tsx": add("Three") });
   await expect(panel(page)).toHaveText("This is Three");
-  await expect(page.getByRole("tab")).toHaveText(["One", "Two", "Three", "Machines and apps", "Plugins"]);
+  await expect(page.getByRole("tab")).toHaveText(["One", "Two", "Three", "Machines and apps", "Projects", "Plugins"]);
 
   await textBox(page).focus();
   await page.keyboard.press("Control+j");
@@ -219,7 +219,7 @@ test("the keyboard and the mouse reach the panels, and the app keeps how they ar
 
   // A saved change does not move the tab or choose another one.
   m.writePlugin("a", { "index.tsx": add("Tres") });
-  await expect(page.getByRole("tab")).toHaveText(["One", "Two", "Tres", "Machines and apps", "Plugins"]);
+  await expect(page.getByRole("tab")).toHaveText(["One", "Two", "Tres", "Machines and apps", "Projects", "Plugins"]);
   await page.getByRole("tab", { name: "One" }).click();
   m.writePlugin("a", { "index.tsx": add("Tres").replace("This is", "This was") });
   await m.quit();

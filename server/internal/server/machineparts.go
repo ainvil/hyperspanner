@@ -66,8 +66,13 @@ func (s *server) callMachine(ctx context.Context, owner, plugin, machine string,
 	return c.callProgram(ctx, plugin, hash, body, refusedNotConnected)
 }
 
-// runnerForParts returns the connection of a machine's runner. With wake, a machine that sleeps starts, as reach says.
-func (s *server) runnerForParts(ctx context.Context, owner, machine string, wake bool) (c *runnerLink, err error) {
+func (s *server) runnerForParts(ctx context.Context, owner, machine string, wake bool) (*runnerLink, error) {
+	return s.runnerFrom(ctx, owner, machine, wake, runsParts, refusedNoParts)
+}
+
+// runnerFrom returns the connection of a machine's runner, and refuses with tooOld if the runner is from before the version v.
+// With wake, a machine that sleeps starts, as reach says.
+func (s *server) runnerFrom(ctx context.Context, owner, machine string, wake bool, v int, tooOld error) (c *runnerLink, err error) {
 	m, err := s.store.machine(ctx, owner, machine)
 	if err != nil {
 		return nil, err
@@ -76,8 +81,8 @@ func (s *server) runnerForParts(ctx context.Context, owner, machine string, wake
 		if c = s.runners.get(m.ID); c == nil {
 			return s.notConnected(m)
 		}
-		if c.v < runsParts {
-			return refusedNoParts
+		if c.v < v {
+			return tooOld
 		}
 		return nil
 	})
