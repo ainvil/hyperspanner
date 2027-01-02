@@ -23,7 +23,11 @@ import (
 type keptSetup struct {
 	Folder string
 	Asked  string
-	Failed *struct{ Attempt string }
+	Ran    time.Time
+	Failed *struct {
+		Attempt string
+		At      time.Time
+	}
 }
 
 func (r *realRunner) keptPath() string { return filepath.Join(r.state, "setups", "kept.json") }
@@ -456,7 +460,7 @@ func TestProjectUpdatesInAnyOrder(t *testing.T) {
 	placed := map[string]bool{}
 	day, works := 0, false
 	var want, done []string
-	before := 0 // the number of scripts that had run before the step
+	before, began := 0, time.Now() // the number of scripts that had run before the step, and when it began
 
 	change := func(name string, version int) {
 		versions[name] = version
@@ -549,6 +553,25 @@ func TestProjectUpdatesInAnyOrder(t *testing.T) {
 		}
 		return states
 	}
+	// noted says whether the runner has written down each setup and update of this step.
+	// If it was stopped just before that, the script has run, and runs again.
+	noted := func() bool {
+		kept := m.kept()
+		for _, line := range want[before:] {
+			what := strings.Fields(line)
+			name := what[0]
+			path := "projects/" + name
+			if name == personalName {
+				path = name
+			} else if what[1] == "teardown" || !placed[name] {
+				continue
+			}
+			if k := kept[path]; !k.Ran.After(began) && (k.Failed == nil || !k.Failed.At.After(began)) {
+				return false
+			}
+		}
+		return true
+	}
 	settles := func(step int, states map[string]string, cut bool) {
 		t.Helper()
 		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
@@ -556,12 +579,13 @@ func TestProjectUpdatesInAnyOrder(t *testing.T) {
 			if s := app.machine(m.id).Setup; s != nil {
 				got[personalName] = statesOf([]Project{{Machine: &m.id, Setup: s}})[""]
 			}
+			right := maps.Equal(got, states) && noted() // before the look at what ran, which is complete then
 			ran := m.ran()
-			if maps.Equal(got, states) && slices.Equal(ran, want) {
+			if right && slices.Equal(ran, want) {
 				return
 			}
 			// A script that was cut off runs again, maybe after one that has become due meanwhile.
-			if maps.Equal(got, states) && cut && slices.Equal(distinct(ran[min(before, len(ran)):]), distinct(want[before:])) {
+			if right && cut && slices.Equal(distinct(ran[min(before, len(ran)):]), distinct(want[before:])) {
 				want = ran
 				return
 			}
@@ -584,7 +608,7 @@ func TestProjectUpdatesInAnyOrder(t *testing.T) {
 	m.open(app, "one")
 	l := m.attached("one")
 	for step := 1; step <= 40; step++ {
-		before = len(want)
+		before, began = len(want), time.Now()
 		name := names[r.IntN(len(names))]
 		switch action := r.IntN(20); {
 		case action < 5:
