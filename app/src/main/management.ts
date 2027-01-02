@@ -8,6 +8,7 @@
 // - the server part of a plugin runs beside the server, or its machine part on the machines,
 // - a linked folder is published, a plugin goes back to an earlier state, or one is turned on again,
 // - the branch of an agent comes to `main`, whose plugins then run,
+// - the repo on the server goes to a remote, or no longer,
 // - archiving a session loses work, or an archived one is deleted.
 //
 // A dialog names what the ID stands for on the server. A plugin can have renamed a machine before, so the dialog also says
@@ -28,6 +29,7 @@ import type {
   Plugin,
   PluginChanges,
   PluginState,
+  RepoRemote,
   SignedInApp,
   SleepAfter,
 } from "../shared/api.ts";
@@ -35,7 +37,7 @@ import { appSessionId } from "./client.ts";
 import { WAKING_MS } from "./link.ts";
 import type { Machines } from "./machines.ts";
 import type { ServerLink } from "./server.ts";
-import { runnerInstallCommand } from "./settings.ts";
+import { runnerInstallCommand, takesSecrets } from "./settings.ts";
 import { Refused, WAKING } from "./socket.ts";
 
 /** `yes`: what the button says that the person has to choose. */
@@ -78,6 +80,10 @@ type Management = Pick<
   | "acceptBranch"
   | "refuseBranch"
   | "answerLinkRequest"
+  | "repoRemote"
+  | "setRepoRemote"
+  | "removeRepoRemote"
+  | "syncRepoRemote"
   | "turnPluginOff"
   | "turnPluginOn"
   | "callServerPart"
@@ -136,6 +142,19 @@ function lostWork({ path, changes, commits, problem }: LostWork, max: number): s
 
 /** The server fetches packages from npm before it answers, and ends that after three minutes (server/internal/server/repo.go). */
 const BUILD_MS = 5 * 60_000;
+
+/** The server ends a look at the remote after twelve minutes (server/internal/server/remote.go). */
+const REMOTE_MS = 13 * 60_000;
+
+/** The address of a repo as the server takes it, or an error. Written by `URL`, it cannot look like another one in the dialog. */
+function remoteAddress(text: unknown): string {
+  const url = typeof text === "string" && URL.canParse(text.trim()) ? new URL(text.trim()) : null;
+  if (!url || !takesSecrets(url) || url.search || url.hash || url.pathname === "/" || url.href.length > 1000)
+    throw new Error("The address has to be one such as https://github.com/example/plugins.git.");
+  if (url.username || url.password)
+    throw new Error("Leave the login out of the address. Your server has it in a file.");
+  return url.href;
+}
 
 /** How many files and packages a dialog names. */
 const MAX_CHANGES = 8;
@@ -339,6 +358,8 @@ export function management(
       "GET",
       `/api/repo/changes?${new URLSearchParams({ branch: String(branch) })}`,
     )) as BranchChanges;
+  const repoRemote = async () =>
+    ((await need().request("GET", "/api/repo/remote")) as { remote: RepoRemote | null }).remote;
   /** Asks whether to link a folder, and then has `send` do it. `asks`: who wants this, if it is an agent. */
   const link = async (
     machine: string,
@@ -655,6 +676,43 @@ export function management(
       if (yes) await need().request("POST", "/api/repo/main", { branch, commit, main }, BUILD_MS);
       return yes;
     },
+    repoRemote,
+    setRepoRemote: async (text) => {
+      need();
+      const address = remoteAddress(text);
+      const before = await repoRemote();
+      const yes = await ask({
+        yes: "Push it there",
+        message: `Push your whole repo to “${address}”?`,
+        detail: [
+          "Your server pushes the branch main there with its whole history, now and after each change. Whoever can read the repo at this address sees all your plugins and projects.",
+          "What others push to main there comes to you as a request, and nothing of it runs before your yes.",
+          before &&
+            before.address !== address &&
+            `This takes the place of “${before.address}”, which keeps what it has.`,
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+      });
+      if (yes) await need().request("PUT", "/api/repo/remote", { address });
+      return yes;
+    },
+    removeRepoRemote: async () => {
+      const remote = await repoRemote();
+      if (!remote) throw new Error("Your repo has no remote any more.");
+      const yes = await ask({
+        yes: "Remove",
+        message: `Remove the remote “${remote.address}”?`,
+        detail:
+          "Your server no longer pushes there, and no longer looks at what others push. The repo there keeps what it has.",
+      });
+      if (yes) await need().request("DELETE", "/api/repo/remote");
+      return yes;
+    },
+    // Without a question, since the server does this by itself every few minutes.
+    syncRepoRemote: async () =>
+      ((await need().request("POST", "/api/repo/remote/sync", undefined, REMOTE_MS)) as { remote: RepoRemote | null })
+        .remote,
     // Without a question, since a no changes nothing that runs.
     refuseBranch: async (branch, commit) => {
       await need().request("POST", "/api/repo/refuse", { branch, commit });

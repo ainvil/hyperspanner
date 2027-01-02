@@ -61,6 +61,10 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `POST /api/repo/main`                                   | an app's token          | Takes the person's [yes](#the-yes) to a branch of their repo                                                                                |
 | `GET /api/repo/changes`                                 | an app's token          | Says what the [yes](#the-yes) to the branch in `?branch=` would change                                                                      |
 | `POST /api/repo/refuse`                                 | an app's token          | Takes the person's [no](#the-yes) to a branch. It answers 204                                                                               |
+| `GET /api/repo/remote`                                  | an app's token          | Says how the [remote](#the-remote) of the person's repo is                                                                                  |
+| `PUT /api/repo/remote`                                  | an app's token          | Sets the remote, which has the server push the repo there                                                                                   |
+| `DELETE /api/repo/remote`                               | an app's token          | Removes the remote. It answers 204                                                                                                          |
+| `POST /api/repo/remote/sync`                            | an app's token          | Fetches from the remote and pushes to it, and answers once that is done                                                                     |
 | `POST /api/link-requests/answer`                        | an app's token          | Takes the person's answer to a [request for a link](#requests-for-plugins). It answers 204                                                  |
 | `PUT /api/projects/<name>/machine`                      | an app's token          | Puts a [project](#projects) on a machine. It answers 204                                                                                    |
 | `PATCH /api/projects/<name>`                            | an app's token          | Changes how often a project [updates](#updating-a-project) itself. It answers 204                                                           |
@@ -205,6 +209,8 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 409    | `other_commit`       | The branch has another commit than the one in the request                                                             |
 | 409    | `behind_main`        | The branch `main` has commits that this branch lacks                                                                  |
 | 409    | `other_main`         | The branch `main` has another commit than the one in the person's yes                                                 |
+| 400    | `bad_remote`         | The address of a remote is not valid                                                                                  |
+| 409    | `no_login`           | The server has no login of this person for the host of the remote. The text says what to do                           |
 | 404    | `no_request`         | No request for a link of this folder waits for the person                                                             |
 | 409    | `many_requests`      | The person has not answered the last 20 requests for links of this machine                                            |
 | 409    | `repo_changed`       | The repo has changed while the server worked on the request. The same request can work now                            |
@@ -733,6 +739,7 @@ The repo can have other folders, such as `personal/`, which mean nothing to the 
 - **The branch `main`** is what runs. Nobody can push it. The server moves it only when [the person says yes](#the-yes), [publishes a folder, goes back](#publishing-and-going-back) or removes a plugin.
   A new repo is empty, and the first yes makes `main`.
 - **Other branches** are open to each machine of the person, which can push, move and delete them.
+  The branch `remote/main` is the exception: the server keeps what the [remote](#the-remote) has there, and refuses a push of it.
   A branch's name has at most 100 characters. The server takes no tags.
   It keeps which machine pushed each branch last.
   Each commit that comes to a branch [asks the person for their yes](#requests-for-plugins), and git prints that after the push.
@@ -764,7 +771,7 @@ A push or a yes fetches packages and builds before its turn, for three minutes a
      main: string; // the commit that `main` has now, or empty before the first one
      author: string; // of the commit, as whoever made it wrote it, like the text
      text: string;
-     machineName: string; // the machine that pushed the branch
+     machineName: string; // the machine that pushed the branch, or the host of the remote for `remote/main`
      files: FileChange[]; // all that differ in the repo, also those that no build reads, such as `.env`
      plugins: { id: string; change: FileChange["change"]; parts: ("app" | "server" | "machine" | "agent")[]; packages: PackageChange[] }[]; // the packages are as for publishing
      projects: { name: string; change: FileChange["change"]; repos: string[] | null }[]; // the repos after the change, or null if they stay
@@ -786,6 +793,7 @@ The server refuses in these cases, and then changes nothing:
 - The branch `main` has another commit by now (`other_main`), so the yes would change something else than the person has seen.
 - The branch lacks a commit of `main` (`behind_main`), since `main` only goes forward.
   Then merge `main` into the branch and push it again. The person has to look at the result.
+  For the branch `remote/main`, which nobody can push, merge both into a new branch.
   A branch that began before the first yes shares no commit with `main`, so `git merge` needs `--allow-unrelated-histories`.
 - The branch `main` has all of the branch already (`no_change`).
 - A project is not valid (`bad_project`).
@@ -796,6 +804,53 @@ The server refuses in these cases, and then changes nothing:
 Nothing that runs changes, and the branch stays, so that an agent can go on with it.
 
 Only an app's token can answer, and never a machine's key.
+
+### The remote
+
+The person can name a second home for their repo, such as a private repo on GitHub.
+The server pushes `main` there, and takes what others push to `main` there as a request.
+It works with no other branch of the remote.
+
+- **The address** begins with `https://`. Only a remote on the server's own computer can have `http://`.
+  The server speaks version 0 of [Git's protocol over HTTP](https://git-scm.com/docs/http-protocol), and does not follow a redirect.
+- **The login** comes from the file that the server's variable `HYPERSPANNER_REMOTE_LOGINS_FILE` names, and is not in the database, in the log or in an answer.
+  The file is a JSON list with one login for each host and person:
+
+  ```json
+  [{ "sub": "<the person's sub>", "address": "https://github.com", "user": "<name>", "password": "<password or token>" }]
+  ```
+
+  The server sends a login only to its host, and only for the remote of the person with this `sub`.
+  It does not start with a file that it cannot read, and reads the file again for each try, so a new password counts at once.
+- **Setting it** takes `{"address":"https://github.com/example/plugins.git"}`, and answers as `GET` does.
+  Another address takes the place of the last one. The old remote keeps what it has.
+  Without a login for the host, the server refuses with `no_login`.
+- **When:** the server looks at the remote after each change of `main`, every five minutes, and at each `POST /api/repo/remote/sync`.
+  While the remote does not answer, it tries again every half minute.
+
+What it does depends on the `main` of both:
+
+1. **Both have the same commit:** nothing.
+2. **The remote's `main` lacks commits of ours, or does not exist:** the server pushes, and never with force.
+3. **The remote's `main` has all of ours and more:** the server fetches these commits into the branch `remote/main`, which [asks the person](#requests-for-plugins) for the [yes](#the-yes) as each branch does.
+   Nothing of it runs before that. An existing repo comes into an empty one in the same way.
+4. **Each has commits that the other lacks:** the server fetches them too, but pushes nothing, and `problem` says what to do.
+   Merge `remote/main` and `main` into a new branch, and push that one. After the yes to it, the server can push again.
+
+All addresses of the remote but `DELETE` answer with `{"remote":null}` or with this:
+
+```ts
+type Remote = {
+  address: string;
+  looked: string | null; // when the server last saw what the remote has
+  pushed: string | null; // when it last pushed there
+  current: boolean; // the remote had the same `main` at the last look
+  problem: string; // why the last try failed, or what the person has to do, or empty
+  request: "asks" | "refused" | ""; // the branch `remote/main` waits for the person, or has got a no, or does not exist
+};
+```
+
+The server does not build what it fetches, so a commit with a plugin that cannot be built asks too, and the `problem` of its [changes](#the-yes) says why the person cannot say yes.
 
 ### Requests for plugins
 
@@ -817,6 +872,7 @@ Nothing of what it asks for runs before the person's yes.
 The [control connection](#control-connection-of-an-app) brings each app the requests that wait, the oldest one first:
 
 ```ts
+// For the branch `remote/main`, `machine` is empty, and `machineName` is the host of the remote.
 type Request = { machine: string; machineName: string; asked: string } & (
   | { branch: string; commit: string }
   | { folder: string; session: string; title?: string } // the agent's session on that machine
@@ -1629,6 +1685,7 @@ The titles of sessions are the person's text, so the server writes them only to 
 The same holds for the title beside a request of an agent, which a [request for a link](#requests-for-plugins) keeps until its answer, and for the paths, files and commits that a [deletion](#deleting-a-machine) or a project on its [way off a machine](#taking-a-project-off-its-machine) would lose, which the database has until that ends.
 The output of a [setup](#setting-up-a-project) that has failed is in the database until the next one, and not in the log.
 The [Git repos](#the-git-repo) are in the database too, and so in its backup.
+Of a [remote](#the-remote), the database has the address, but not the login.
 The row of a removed app or machine stays, so that the server can say why it refuses the token or key.
 
 Run one server for each database.

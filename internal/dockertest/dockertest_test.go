@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -45,6 +46,20 @@ func TestStop(t *testing.T) {
 	stop()
 	if exists(container) {
 		t.Errorf("%s is left", container)
+	}
+}
+
+func TestStopIsNotKept(t *testing.T) {
+	container, _, err := start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		runtime.GC()
+		time.Sleep(500 * time.Millisecond)
+	}
+	if !exists(container) {
+		t.Errorf("%s has ended", container)
 	}
 }
 

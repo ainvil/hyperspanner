@@ -9,7 +9,6 @@ import (
 	"maps"
 	"net/http"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -29,11 +28,16 @@ const mainBranch = "main"
 
 // repoLocks lets one request at a time change a repo. It makes the builds for that before, which can take minutes.
 type repoLocks struct {
-	owners  sync.Map   // a channel with room for one value, by the owner's ID
+	ownerLocks
 	sending sync.Mutex // held while the server packs commits for git, since a large repo needs much memory
 }
 
-func (l *repoLocks) lock(ctx context.Context, owner string) (unlock func(), err error) {
+// ownerLocks are one lock for each person.
+type ownerLocks struct {
+	owners sync.Map // a channel with room for one value, by the owner's ID
+}
+
+func (l *ownerLocks) lock(ctx context.Context, owner string) (unlock func(), err error) {
 	held, _ := l.owners.LoadOrStore(owner, make(chan struct{}, 1))
 	select {
 	case held.(chan struct{}) <- struct{}{}:
@@ -90,7 +94,7 @@ type repoChange struct {
 	pack    []byte               // nil if it stays
 	main    repo.Hash            // zero if it stays
 	pushed  map[string]repo.Hash // the new commits of these branches
-	machine string               // that pushed them
+	machine string               // that pushed them, or empty for the branch of the remote
 	deleted []string             // branches
 	built   map[string]*builtPlugin
 	removed []string // plugins
@@ -126,7 +130,7 @@ func (s *store) changeRepo(ctx context.Context, owner string, read *savedRepo, c
 		}
 		var batch pgx.Batch
 		for name, commit := range c.pushed {
-			batch.Queue(`INSERT INTO branches (owner, name, commit, machine) VALUES ($1, $2, $3, $4)
+			batch.Queue(`INSERT INTO branches (owner, name, commit, machine) VALUES ($1, $2, $3, nullif($4, '')::uuid)
 				ON CONFLICT (owner, name) DO UPDATE SET commit = excluded.commit, machine = excluded.machine, pushed = now(), refused = false`,
 				owner, name, commit.String(), c.machine)
 		}
@@ -158,6 +162,9 @@ func (s *store) changeRepo(ctx context.Context, owner string, read *savedRepo, c
 		}
 		if c.answer != nil {
 			queueAnswer(&batch, owner, *c.answer)
+		}
+		if main != "" {
+			batch.Queue(`UPDATE remotes SET due = now() WHERE owner = $1`, owner)
 		}
 		// Last, since the end of a plugin locks the person's row (schema/16.sql). Every change takes that lock after all others, as removeMachine does.
 		batch.Queue(`DELETE FROM plugins WHERE owner = $1 AND id = ANY($2)`, owner, c.removed)
@@ -314,7 +321,7 @@ func (s *server) acceptBranch(ctx context.Context, owner, branch string, commit 
 		case err != nil:
 			return nil, err
 		case state == branchBehind:
-			return nil, refusedBehind
+			return nil, behind(branch)
 		case state == branchOnMain:
 			return nil, refusedOnMain
 		}
@@ -432,11 +439,8 @@ func (s *server) takePush(ctx context.Context, m Machine, pushed []pushedBranch,
 			}
 		}
 		for name := range change.pushed {
-			for other := range next.branches {
-				// Git keeps a branch in a file, whose name cannot be the one of a folder too.
-				if strings.HasPrefix(other, name+"/") || strings.HasPrefix(name, other+"/") {
-					return nil, &refusedRef{"refs/heads/" + name, refusedBranch("there is a branch " + other + ", beside which Git allows no such name")}
-				}
+			if other, taken := besideBranch(next.branches, name); taken {
+				return nil, &refusedRef{"refs/heads/" + name, refusedBranch("there is a branch " + other + ", beside which Git allows no such name")}
 			}
 		}
 		objects, err := repo.Open(saved.pack)

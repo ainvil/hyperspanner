@@ -48,8 +48,10 @@ export function Request({ request, onLater }: { request: PluginRequest; onLater?
           </p>
         ) : (
           <p role="status">
-            “{machineName}” asks to change your plugins or projects with the branch “{branch}”. Nothing of it runs
-            before your yes. {problem}
+            {machine
+              ? `“${machineName}” asks to change your plugins or projects with the branch “${branch}”.`
+              : `Somebody has pushed changes of your plugins or projects to the remote on “${machineName}”.`}{" "}
+            Nothing of it runs before your yes. {problem}
           </p>
         )}
         <div className="machines-buttons">
