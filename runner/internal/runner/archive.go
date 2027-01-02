@@ -457,6 +457,17 @@ func (r *Runner) tearDown(id string, env []string, i int) error {
 	if s.Archive.Worktrees[i].TornDown {
 		return nil
 	}
+	if err := r.runTeardown(s, env, i); err != nil {
+		return err
+	}
+	return r.changeArchive(id, func(a *archive) {
+		a.Worktrees = replaced(a.Worktrees, i, func(w *archivedWorktree) { w.TornDown = true })
+	})
+}
+
+// runTeardown runs the script teardown for a worktree of the session, if there is one.
+func (r *Runner) runTeardown(s session, env []string, i int) error {
+	id := s.ID
 	path, err := findScript(s.Worktrees[i].Checkout, "teardown")
 	if err != nil {
 		return err
@@ -476,13 +487,9 @@ func (r *Runner) tearDown(id string, env []string, i int) error {
 				return err
 			}
 		}
-		if err := r.runScript(context.Background(), id, path, folder, scriptEnv(env, s, w)); err != nil {
-			return err
-		}
+		return r.runScript(context.Background(), id, path, folder, scriptEnv(env, s, w))
 	}
-	return r.changeArchive(id, func(a *archive) {
-		a.Worktrees = replaced(a.Worktrees, i, func(w *archivedWorktree) { w.TornDown = true })
-	})
+	return nil
 }
 
 // removeArchived deletes a worktree, and its branch if the runner made that and a remote has all of it.
@@ -563,6 +570,9 @@ func (r *Runner) restore(id string) (warnings []string, err error) {
 	}
 	if s.Archive == nil {
 		return nil, nil // a repeat
+	}
+	if err := r.projects.checkStays(s.uses); err != nil {
+		return nil, err
 	}
 	if s.archived() {
 		if err := r.fromArchive(id); err != nil {
@@ -825,7 +835,7 @@ type inspector struct {
 	env      []string
 	remotes  map[string]remoteState // by the repo's main checkout, or by the folder of a submodule
 	warnings []string
-	// home is the home folder if it goes too, with the whole machine: a remote in it is then no copy. Else it is empty.
+	// home is the home folder if it goes too, with the whole machine, or that of a project: a remote in it is then no copy. Else it is empty.
 	home string
 }
 

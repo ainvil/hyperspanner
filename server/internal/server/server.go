@@ -66,6 +66,10 @@ func Serve(ctx context.Context, c Config) error {
 			return err
 		}
 	}
+	if err := s.readFolders(ctx); err != nil {
+		return err
+	}
+	go s.watchLeaving(ctx)
 	h := &http.Server{
 		Handler:           s.handler(),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -176,7 +180,11 @@ func (s *server) routes() []route {
 		{pattern: "POST /api/repo/refuse", app: s.refuseBranch},
 		{pattern: "POST /api/link-requests/answer", app: s.answerLink},
 		{pattern: "PUT /api/projects/{name}/machine", app: s.placeProject},
-		{pattern: "DELETE /api/projects/{name}/machine", app: s.takeProjectOff},
+		{pattern: "PATCH /api/projects/{name}", app: s.changeProject},
+		{pattern: "POST /api/projects/{name}/update", app: s.updateProject},
+		{pattern: "POST /api/projects/{name}/leaving", app: s.takeProjectOff},
+		{pattern: "DELETE /api/projects/{name}/leaving", app: s.keepProject},
+		{pattern: "POST /api/machines/{id}/personal/update", app: s.updatePersonal},
 		{pattern: "POST /api/plugins/{id}/server", app: s.allowPart(ofServer)},
 		{pattern: "GET /api/plugins/{id}/server/log", app: s.pluginLog},
 		{pattern: "POST /api/plugins/{id}/server/call", app: s.callServerPart},
@@ -382,6 +390,11 @@ var (
 
 	refusedNoProject = &refusal{http.StatusNotFound, "no_project", "There is no such project on the branch main of your repo."}
 	refusedPlaced    = &refusal{http.StatusConflict, "on_machine", "The project is on another machine. Take it off that one first."}
+
+	refusedNotPlaced = &refusal{http.StatusConflict, "on_no_machine", "The project is on no machine."}
+	refusedLeaves    = &refusal{http.StatusConflict, "leaving", "The project leaves its machine now."}
+	refusedLoss      = &refusal{http.StatusConflict, "other_loss", "What would be lost with this project is not what you have confirmed. Look at it again."}
+	refusedUpdates   = &refusal{http.StatusBadRequest, "bad_update_time", "Updates run after a whole number of days, from 1 up to a year, or never."}
 
 	refusedUnknownHostKey = &refusal{http.StatusUnauthorized, "unknown_key", "The server does not know this key. Another plugin host may have joined."}
 	refusedHostToken      = &refusal{http.StatusForbidden, "bad_token", "This token does not work. A token works once, and only for an hour. Get a new one on the server's page for the plugin host."}
