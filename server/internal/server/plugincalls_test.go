@@ -565,8 +565,8 @@ func TestMachineAndMainAtTheSameTime(t *testing.T) {
 		app.link(box.id, "/hello")
 		equal(t, app.call("PUT", "/api/projects/shop/machine", fmt.Sprintf(`{"machine":%q}`, box.id)).StatusCode, http.StatusNoContent)
 		check(t, os.RemoveAll(filepath.Join(g.dir, "plugins")))
-		check(t, os.RemoveAll(filepath.Join(g.dir, "projects")))
-		commit = g.commit(map[string]string{"notes.md": fmt.Sprint(mainFirst)})
+		// The project changes, and stays: one that is on a machine cannot leave main.
+		commit = g.commit(map[string]string{"projects/shop/project.json": fmt.Sprintf(`{"description": "main first: %v", "repos": ["https://example.com/shop"]}`, mainFirst)})
 		g.run("push", "--quiet", "origin", "HEAD:change")
 
 		// Both wait for the person's row, so that each holds all that it locks before.

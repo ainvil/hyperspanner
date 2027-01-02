@@ -232,6 +232,9 @@ func (r *Runner) ensureWorktree(ctx context.Context, env []string, id, repo, bra
 	defer cancel()
 	g := gitIn{ctx, env, repo}
 	checkout, err := mainCheckout(g)
+	if err == nil {
+		err = r.projects.checkStays(func(folder string) bool { return inFolder(folder, checkout) })
+	}
 	if err != nil {
 		return worktree{}, err
 	}
