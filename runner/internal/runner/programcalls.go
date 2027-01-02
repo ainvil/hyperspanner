@@ -17,7 +17,7 @@ import (
 	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
-// What the program of a server part and the rest of the plugin say to each other, which passes through here.
+// What the program of a part and the rest of the plugin say to each other, which passes through here.
 // The records are those of program/records.ts, and server/docs/protocol.md says what the server gets.
 
 const (
@@ -26,6 +26,8 @@ const (
 	// updatePause is the mean time between two updates of a program, after the first ones of updateBurst.
 	updatePause = 10 * time.Millisecond
 	updateBurst = time.Second
+	// maxMachineCalls is how many calls of a server part to machine parts can wait for their answers. One more fails.
+	maxMachineCalls = 100
 )
 
 // programRecord is a line of a program.
@@ -45,18 +47,20 @@ type toProgram struct {
 // programRun is one run of a program.
 type programRun struct {
 	plugin string
-	host   *pluginHost
+	host   programHost
 	ctx    context.Context // ends with the run
 	out    chan []byte     // what write sends
 	asking sync.Mutex      // held while the server does what the program has asked for
-	paced  time.Time       // up to when the updates so far have used their time
+	// calling has a value for each call to a machine part, which can take minutes, and does not hold up the rest.
+	calling chan struct{}
+	paced   time.Time // up to when the updates so far have used their time
 
 	mu      sync.Mutex
 	waiting map[string]chan programRecord // for the answers to calls, by their IDs
 }
 
-func newProgramRun(ctx context.Context, h *pluginHost, plugin string) *programRun {
-	return &programRun{plugin: plugin, host: h, ctx: ctx, out: make(chan []byte), waiting: map[string]chan programRecord{}}
+func newProgramRun(ctx context.Context, h programHost, plugin string) *programRun {
+	return &programRun{plugin: plugin, host: h, ctx: ctx, out: make(chan []byte), calling: make(chan struct{}, maxMachineCalls), waiting: map[string]chan programRecord{}}
 }
 
 // write sends the records to the program until its run ends.
@@ -102,11 +106,22 @@ func (r *programRun) take(record programRecord) {
 	case "update":
 		r.update(record.Value)
 	case "ask":
-		r.asking.Lock()
+		done := r.asking.Unlock
+		if record.Op == "machine_call" {
+			select {
+			case r.calling <- struct{}{}:
+			default:
+				go r.send(r.ctx, toProgram{T: "answer", ID: record.ID, Error: fmt.Sprintf("%d calls to machines still wait for their answers.", maxMachineCalls)}, "value", nil)
+				return
+			}
+			done = func() { <-r.calling }
+		} else {
+			r.asking.Lock()
+		}
 		go func() {
 			answer := toProgram{T: "answer", ID: record.ID}
 			value, err := r.host.ask(r.ctx, r.plugin, record)
-			r.asking.Unlock() // before the program has read the answer, for which it may have to get rid of its next record
+			done() // before the program has read the answer, for which it may have to get rid of its next record
 			if err != nil {
 				answer.Error = err.Error()
 			}
@@ -151,13 +166,12 @@ func (r *programRun) call(ctx context.Context, id string, q wire.Call) *programR
 	case a := <-answer:
 		return &a
 	case <-r.ctx.Done():
-		return &programRecord{Error: "The server part has ended before it answered."}
+		return &programRecord{Error: "This part of the plugin has ended before it answered."}
 	case <-ctx.Done():
 		return nil
 	}
 }
 
-// sendUpdate drops the update while the server is not reached, as nobody keeps one.
 func (h *pluginHost) sendUpdate(plugin string, value json.RawMessage) {
 	h.mu.Lock()
 	conn := h.conn
@@ -171,27 +185,37 @@ func (h *pluginHost) sendUpdate(plugin string, value json.RawMessage) {
 	}
 }
 
-// call fetches the call that the server has told of, has the program answer it, and sends the answer.
+// call has the program of a server part answer a call.
 func (h *pluginHost) call(ctx context.Context, s savedServer, id, plugin string) {
+	answerCall(ctx, s, "/api/plugin-host", id, plugin, func(ctx context.Context, q wire.Call) *programRecord {
+		h.mu.Lock()
+		p := h.programs[plugin]
+		h.mu.Unlock()
+		if p != nil {
+			if run, _ := p.running(); run != nil {
+				return run.call(ctx, id, q)
+			}
+		}
+		return &programRecord{Error: "The server part does not run."}
+	})
+}
+
+// answerCall fetches the call that the server has told of, has a program answer it, and sends the answer.
+// If call returns nil, there is none, since ctx has ended.
+func answerCall(ctx context.Context, s savedServer, below, id, plugin string, call func(context.Context, wire.Call) *programRecord) {
 	ctx, cancel := context.WithTimeout(ctx, wire.CallTimeout)
 	defer cancel()
-	path := "/api/plugin-host/calls/" + url.PathEscape(id)
+	path := below + "/calls/" + url.PathEscape(id)
 	b, err := fetch(ctx, s, http.MethodGet, path, nil)
 	var q wire.Call
 	if err == nil {
 		err = json.Unmarshal(b, &q)
 	}
-	h.mu.Lock()
-	p := h.programs[plugin]
-	h.mu.Unlock()
-	answer := &programRecord{Error: "The server part does not run."}
+	answer := &programRecord{Error: "The call did not come from the server."}
 	if err != nil {
 		log.Printf("could not get a call for the plugin %s: %v", plugin, err)
-		answer.Error = "The plugin host could not get the call from the server."
-	} else if p != nil {
-		if run := p.running(); run != nil {
-			answer = run.call(ctx, id, q)
-		}
+	} else {
+		answer = call(ctx, q)
 	}
 	if answer == nil {
 		return // the server has given up too
@@ -208,7 +232,6 @@ func (h *pluginHost) call(ctx context.Context, s savedServer, id, plugin string)
 	}
 }
 
-// ask does what a program asks for, in the name of its plugin.
 func (h *pluginHost) ask(ctx context.Context, plugin string, q programRecord) (json.RawMessage, error) {
 	store := "/api/plugin-host/plugins/" + url.PathEscape(plugin) + "/store"
 	value := store + "/value?key=" + url.QueryEscape(q.Key)
@@ -229,6 +252,8 @@ func (h *pluginHost) ask(ctx context.Context, plugin string, q programRecord) (j
 			return nil, err
 		}
 		return json.Marshal(token)
+	case "machine_call":
+		return h.callMachine(ctx, plugin, q.Value)
 	default:
 		err = fmt.Errorf("the plugin host does not know %q", q.Op)
 	}
@@ -242,9 +267,54 @@ func (h *pluginHost) ask(ctx context.Context, plugin string, q programRecord) (j
 	return answer.Value, nil
 }
 
+// callMachine calls the machine part of the plugin. With wake, it waits for a machine that has to start first.
+func (h *pluginHost) callMachine(ctx context.Context, plugin string, value json.RawMessage) (json.RawMessage, error) {
+	var q struct {
+		Machine string
+		Wake    bool
+		wire.Call
+	}
+	if err := json.Unmarshal(value, &q); err != nil {
+		return nil, fmt.Errorf("the call is damaged: %w", err)
+	}
+	body, err := wire.JSONWith(map[string]string{"function": q.Function}, "args", q.Args)
+	if err != nil {
+		return nil, err
+	}
+	path := fmt.Sprintf("/api/plugin-host/plugins/%s/machines/%s/call?wake=%t", url.PathEscape(plugin), url.PathEscape(q.Machine), q.Wake)
+	for end := time.Now().Add(wakeTimeout); ; {
+		b, err := fetchWithin(ctx, wire.CallTimeout+10*time.Second, h.server, http.MethodPost, path, body)
+		if !q.Wake || refusedWith(err) != "waking" || time.Now().After(end) {
+			if err != nil {
+				return nil, err
+			}
+			var answer struct {
+				Value json.RawMessage
+				Error string
+			}
+			if err := json.Unmarshal(b, &answer); err != nil {
+				return nil, errors.New("the server's answer is damaged")
+			}
+			if answer.Error != "" {
+				return nil, errors.New(answer.Error)
+			}
+			return answer.Value, nil
+		}
+		select {
+		case <-time.After(time.Second):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
 // fetch returns the body of the answer, which is nil if the server has nothing to say.
 func fetch(ctx context.Context, s savedServer, method, path string, body []byte) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	return fetchWithin(ctx, 30*time.Second, s, method, path, body)
+}
+
+func fetchWithin(ctx context.Context, limit time.Duration, s savedServer, method, path string, body []byte) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	kind := ""
 	if body != nil {

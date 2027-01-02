@@ -58,6 +58,8 @@ const api = {
   allowServerPart: call("allowServerPart"),
   pluginLog: call("pluginLog"),
   callServerPart: call("callServerPart"),
+  allowMachinePart: call("allowMachinePart"),
+  callMachinePart: call("callMachinePart"),
   removePlugin: call("removePlugin"),
 } as Api;
 

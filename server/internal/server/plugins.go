@@ -325,7 +325,8 @@ func (s *server) saveSource(w http.ResponseWriter, r *http.Request, m Machine) {
 		return
 	}
 	s.changes.tell(owner, m.ID, pluginHost{owner}.key())
-	slog.Info("plugin built", "plugin", id, "machine", m.ID, "hash", built.Hash, "bytes", len(built.App), "serverHash", built.ServerHash, "serverBytes", len(built.Server))
+	slog.Info("plugin built", "plugin", id, "machine", m.ID, "hash", built.Hash, "bytes", len(built.App), "serverHash", built.ServerHash, "serverBytes", len(built.Server),
+		"machineHash", built.MachineHash, "machineBytes", len(built.Machine))
 	w.WriteHeader(http.StatusNoContent)
 }
 

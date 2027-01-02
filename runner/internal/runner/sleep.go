@@ -282,6 +282,9 @@ type process struct {
 // The host's own children are pi, and the servers and tools that pi runs itself.
 func (r *Runner) processes(hosts map[string]int) (needs []need) {
 	for id, all := range r.scopes() {
+		if strings.HasSuffix(id, partSuffix) {
+			continue // it needs the machine only during a call (machineparts.go)
+		}
 		session, isScript := strings.CutSuffix(id, scriptScope(""))
 		if !isScript {
 			session, isScript = strings.CutSuffix(id, startScope(""))
@@ -300,7 +303,7 @@ func (r *Runner) processes(hosts map[string]int) (needs []need) {
 	return needs
 }
 
-// scopes returns the processes in each scope of this runner, by the session's ID, its scriptScope or its startScope.
+// scopes returns the processes in each scope of this runner, by the session's ID, its scriptScope or its startScope, or the partScope of a plugin.
 func (r *Runner) scopes() map[string][]process {
 	found := map[string][]process{}
 	before, after, _ := strings.Cut(r.scope("\x00"), "\x00")

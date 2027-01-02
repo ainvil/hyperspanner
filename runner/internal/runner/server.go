@@ -25,7 +25,7 @@ import (
 // The runner connects out to the server, as server/docs/protocol.md says.
 
 // controlVersion is the `v` of the runner's hello.
-const controlVersion = 2
+const controlVersion = 3
 
 const (
 	// After a lost connection, the runner waits from retryFirst up to retryMost.
@@ -216,6 +216,7 @@ func (r *Runner) stayConnected(ctx context.Context, s savedServer) {
 		switch refusedWith(err) {
 		case "removed":
 			log.Printf("the machine was removed on the server %s: the runner does not connect again until the next join", s.Address)
+			r.parts.endAll()
 			return
 		case "same_key":
 			pause = retrySameKey
@@ -263,6 +264,9 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 	defer keep(ctx, conn)()
 	changed := make(chan struct{}, 1)
 	go sendPlugins(whileOpen, s, changed)
+	partsChanged := make(chan struct{}, 1)
+	go r.parts.follow(whileOpen, s, partsChanged)
+	defer r.parts.reach(conn)()
 	if err := conn.WriteRecord(map[string]any{"t": "hello", "v": controlVersion, "version": r.Version}); err != nil {
 		return false, err
 	}
@@ -275,10 +279,10 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 	}()
 	for {
 		var q struct {
-			T, ID, App, Folder, Version, SHA256 string
-			Asleep                              bool  // the server shuts the machine down
-			Server                              bool  // the server itself wants the connection
-			Machine                             named // in the welcome this one, and in a connect the one that asks
+			T, ID, App, Folder, Version, SHA256, Plugin, Hash string
+			Asleep                                            bool  // the server shuts the machine down
+			Server                                            bool  // the server itself wants the connection
+			Machine                                           named // in the welcome this one, and in a connect the one that asks
 		}
 		if err := conn.ReadRecord(context.Background(), &q); err != nil {
 			return connected, err
@@ -310,6 +314,15 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 			case changed <- struct{}{}:
 			default: // sendPlugins has yet to take the last one, and then reads the newest list
 			}
+		case "parts":
+			select {
+			case partsChanged <- struct{}{}:
+			default: // the same for follow
+			}
+		case "call":
+			go r.parts.answer(whileOpen, s, q.ID, q.Plugin, q.Hash)
+		case "log":
+			go r.parts.sendLog(whileOpen, s, q.ID, q.Plugin)
 		case "folder":
 			go answerFolder(conn, q.ID, q.Folder)
 		}

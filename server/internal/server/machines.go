@@ -29,6 +29,8 @@ const (
 	updatingFor = 2 * time.Minute
 	// fromMachines is the version of a runner's protocol from which on the runner tells a machine that connects from an app.
 	fromMachines = 2
+	// runsParts is the one from which on a runner runs the machine parts of plugins.
+	runsParts = 3
 )
 
 // The reasons for which the server ends one side of a joined connection after the other.
@@ -227,7 +229,7 @@ type runnerLink struct {
 	asked sync.Map      // a chan found for each question about a folder, by its ID, or a chan []byte for one about a log
 	// programs has the last wire.Program of each plugin, by its ID, if this is a plugin host.
 	programs sync.Map
-	called   partCalls // the calls for its programs
+	called   partCalls // the calls for the programs of a plugin host or a runner
 }
 
 // answers says whether the runner is there.
@@ -422,6 +424,10 @@ func (s *server) runnerControl(w http.ResponseWriter, r *http.Request, m Machine
 	close(c.ready)
 	slog.Info("machine connected", "machine", m.ID, "name", m.Name, "protocol", hello.V, "version", hello.Version)
 	go s.tellPlugins(l, m.ID)
+	if c.v >= runsParts {
+		// What a runner can run changes together with what the plugin host runs.
+		go s.afterChanges(l, pluginHost{m.owner}.key(), func() error { return l.conn.WriteRecord(map[string]any{"t": "parts"}) })
+	}
 	s.readRunner(c, m)
 	slog.Info("machine lost", "machine", m.ID, "name", m.Name, "why", context.Cause(l.ctx))
 }
@@ -430,8 +436,9 @@ func (s *server) runnerControl(w http.ResponseWriter, r *http.Request, m Machine
 func (s *server) readRunner(c *runnerLink, m Machine) {
 	for {
 		var q struct {
-			T, Version, ID, Folder, Error string
-			Needs                         []need
+			T, Version, ID, Folder, Error, Plugin string
+			Needs                                 []need
+			Value                                 json.RawMessage
 		}
 		if err := c.conn.ReadRecord(context.Background(), &q); err != nil {
 			c.end(err)
@@ -441,6 +448,9 @@ func (s *server) readRunner(c *runnerLink, m Machine) {
 			if answer, ok := c.asked.LoadAndDelete(q.ID); ok {
 				answer.(chan found) <- found{q.Folder, q.Error}
 			}
+		}
+		if q.T == "plugin_update" {
+			s.updateFromMachine(m, q.Plugin, q.Value)
 		}
 		if s.backend.has(m) && q.T == "needs" {
 			s.backend.noteNeeds(m.ID, c, q.Needs)

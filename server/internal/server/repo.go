@@ -129,14 +129,18 @@ func (s *store) changeRepo(ctx context.Context, owner string, read *savedRepo, c
 		}
 		batch.Queue(`DELETE FROM branches WHERE owner = $1 AND name = ANY($2)`, owner, c.deleted)
 		for id, p := range c.built {
-			// The yes to the commit counts for its server parts too. A plugin that was linked before keeps its place in the list.
-			batch.Queue(`INSERT INTO plugins (owner, id, name, api, hash, code, server_hash, server_code, server_yes, changed, created)
-				VALUES ($1, $2, $3, $4, nullif($5, ''), $6, nullif($7, ''), $8, CASE WHEN $7 <> '' THEN 'build' END, now(),
+			// The yes to the commit counts for its server part and its machine part too. A plugin that was linked before keeps its place in the list.
+			batch.Queue(`INSERT INTO plugins (owner, id, name, api, hash, code, server_hash, server_code, server_yes,
+					machine_hash, machine_code, machine_yes, changed, created)
+				VALUES ($1, $2, $3, $4, nullif($5, ''), $6, nullif($7, ''), $8, CASE WHEN $7 <> '' THEN 'build' END,
+					nullif($9, ''), $10, CASE WHEN $9 <> '' THEN 'build' END, now(),
 					coalesce((SELECT created FROM linked_folders WHERE owner = $1 AND plugin = $2), now()))
 				ON CONFLICT (owner, id) DO UPDATE SET name = excluded.name, api = excluded.api, hash = excluded.hash, code = excluded.code,
 					server_hash = excluded.server_hash, server_code = excluded.server_code, server_yes = excluded.server_yes,
-					changed = CASE WHEN (plugins.hash, plugins.server_hash) IS DISTINCT FROM (excluded.hash, excluded.server_hash) THEN now() ELSE plugins.changed END`,
-				owner, id, p.manifest.Name, p.manifest.API, p.build.Hash, p.build.App, p.build.ServerHash, p.build.Server)
+					machine_hash = excluded.machine_hash, machine_code = excluded.machine_code, machine_yes = excluded.machine_yes,
+					changed = CASE WHEN (plugins.hash, plugins.server_hash, plugins.machine_hash) IS DISTINCT FROM (excluded.hash, excluded.server_hash, excluded.machine_hash)
+						THEN now() ELSE plugins.changed END`,
+				owner, id, p.manifest.Name, p.manifest.API, p.build.Hash, p.build.App, p.build.ServerHash, p.build.Server, p.build.MachineHash, p.build.Machine)
 		}
 		if c.projects != nil {
 			queueProjects(&batch, owner, c.projects)

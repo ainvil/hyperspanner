@@ -41,17 +41,17 @@ const (
 // and checks each against the hash in the plugin's package-lock.json. It runs no script of a package.
 // If the registry does not answer, the error is a *RegistryError.
 func (s *Source) BuildWithPackages(ctx context.Context, registry *url.URL) (*Build, error) {
-	return s.build(func(dir string) (app, server []byte, err error) {
+	return s.build(func(dir string) (codes, error) {
 		p, err := newInstaller(s.files[lockFile], dir, registry)
 		if err != nil {
-			return nil, nil, err
+			return codes{}, err
 		}
 		for {
-			app, server, _, imports, err := runParts(dir, s.manifest)
+			built, _, imports, err := runParts(dir, s.manifest)
 			// The code of the packages from this round can import more.
 			more, problem := p.fetch(ctx, imports)
 			if problem != nil {
-				return nil, nil, problem
+				return codes{}, problem
 			}
 			if more {
 				continue
@@ -59,7 +59,7 @@ func (s *Source) BuildWithPackages(ctx context.Context, registry *url.URL) (*Bui
 			if err != nil && p.locked == nil && slices.ContainsFunc(imports, func(i bare) bool { return strings.Contains(err.Error(), fmt.Sprintf("Could not resolve %q", i.name)) }) {
 				err = fmt.Errorf("%w\n\nThe plugin has no %s. Without that file, the server does not fetch packages from npm", err, lockFile)
 			}
-			return app, server, err
+			return built, err
 		}
 	})
 }

@@ -29,6 +29,7 @@ export {
   updateMachine,
 } from "./machines.ts";
 export {
+  allowMachinePart,
   allowServerPart,
   linkPlugin,
   // The names of version 1. The builds of old mods import them, and would not load without them.

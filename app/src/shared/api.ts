@@ -55,7 +55,7 @@ export type Plugin = {
   id: string;
   name: string;
   api: number;
-  /** Names the last build of its app part that worked. Null if there is none, as for a plugin that has only a server part. */
+  /** Names the last build of its app part that worked. Null if there is none, as for a plugin without an app part. */
   hash: string | null;
   /** When that build came, as an ISO time. */
   changed: string | null;
@@ -73,6 +73,8 @@ export type Plugin = {
   stays: boolean;
   /** How its server part is, which runs in the plugin host beside the server. Null if it has none. */
   server: ServerPart | null;
+  /** Whether its machine part can run, or waits for the person's yes. Null if it has none. */
+  machinePart: "asks" | "allowed" | null;
 };
 
 /**
@@ -218,8 +220,8 @@ export type AppEvent =
   /** The command that installs the server's version of the app, or null if this is that version. */
   | { type: "app-update"; update: AppUpdate | null }
   | { type: "plugins"; plugins: Plugin[] }
-  /** The server part of this plugin has sent the `value`. */
-  | { type: "plugin-update"; plugin: string; value: unknown }
+  /** The server part of this plugin has sent the `value`, or its machine part on the `machine` with this ID. */
+  | { type: "plugin-update"; plugin: string; value: unknown; machine: string | null }
   | { type: "messages"; messages: Message[] }
   | { type: "unreachable"; session: string; error: string }
   | { type: "host"; session: string; rec: HostRecord };
@@ -327,11 +329,15 @@ export type Api = {
   removePlugin(plugin: string): Promise<boolean>;
   /** Lets the plugin's server part run: as it is now, and with each later change until the link ends. */
   allowServerPart(plugin: string): Promise<boolean>;
-  /** The end of what the server part has printed. It needs no yes. */
-  pluginLog(plugin: string): Promise<string>;
+  /** The same for its machine part, on all machines of the person. */
+  allowMachinePart(plugin: string): Promise<boolean>;
+  /** The end of what the server part has printed, or the machine part on the machine with this ID. It needs no yes. */
+  pluginLog(plugin: string, machine?: string): Promise<string>;
   /**
    * Calls a function of the plugin's server part, and returns its answer. It fails with the function's own error, or after
    * a minute. It needs no yes.
    */
   callServerPart(plugin: string, name: string, args: unknown[]): Promise<unknown>;
+  /** The same for its machine part on a machine. With `wake`, it first waits until a machine that sleeps has started. */
+  callMachinePart(plugin: string, machine: string, wake: boolean, name: string, args: unknown[]): Promise<unknown>;
 };

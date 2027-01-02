@@ -172,6 +172,15 @@ export default (() => console.log(readFileSync, old, program)) satisfies Program
 	if _, only := change("plugin.json", `{"name": "One", "api": 2, "server": "server.ts"}`); only.Hash != "" || only.App != nil || only.ServerHash != both.ServerHash {
 		t.Error("a plugin without an app part has a build of one")
 	}
+
+	// The machine part is built as the server part is.
+	files["plugin.json"] = `{"name": "All", "api": 2, "app": "index.tsx", "server": "server.ts", "machine": "server.ts"}`
+	if _, all := unpacked(t, folder(t, files)); all.Hash != both.Hash || all.ServerHash != both.ServerHash || all.MachineHash != all.ServerHash || !bytes.Equal(all.Machine, all.Server) {
+		t.Error("the machine part is not built as the same code for the server is")
+	}
+	if both.MachineHash != "" || both.Machine != nil {
+		t.Error("a plugin without a machine part has a build of one")
+	}
 }
 
 func TestHashes(t *testing.T) {
@@ -338,7 +347,7 @@ func TestErrors(t *testing.T) {
 		`{"name": "E", "api": 1, "app": "other.js"}`:                      {"E", `the "api" in plugin.json has to be 2`},
 		`{"name": "F", "api": 2}`:                                         {"F", `plugin.json names no part`},
 		`{"name": "G", "api": 2, "app": "index.js"}`:                      {"G", `Could not resolve "./index.js"`},
-		`{"name": "H", "api": 2, "app": "other.js", "machine": "s.ts"}`:   {"H", `plugin.json names the part "machine", which`},
+		`{"name": "H", "api": 2, "app": "other.js", "agent": "s.ts"}`:     {"H", `plugin.json names the part "agent", which`},
 		`{"name": "S", "api": 2, "server": "../s.ts"}`:                    {"S", `the "server" in plugin.json has to be the path`},
 		`{"name": "I", "api": 2, "entry": "other.js"}`:                    {"I", `plugin.json has a field "entry", which`},
 		`{"name": "J", "api": 2, "app": "../x.js"}`:                       {"J", `the "app" in plugin.json has to be the path`},
