@@ -149,6 +149,7 @@ function open(server: string): void {
       appUpdate: (update) => appUpdates.push(update),
       sessionsChanged: (changed) => events.push({ changed }),
       plugins: (plugins) => hashes.push(plugins[0]?.hash),
+      pluginUpdate: (plugin, value) => events.push({ plugin, value }),
       machines: (list) => {
         machines = list;
         for (const { id: machine } of list) {

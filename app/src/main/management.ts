@@ -59,9 +59,13 @@ type Management = Pick<
   | "removePlugin"
   | "allowServerPart"
   | "pluginLog"
+  | "callServerPart"
   | "archiveSession"
   | "deleteArchivedSession"
 >;
+
+/** A bit more than the minute after which the server itself gives up (`CallTimeout` in internal/wire/wire.go). */
+const CALL_MS = 75_000;
 
 /** What `ValidName` in internal/wire/wire.go takes, so that a name cannot add lines to the dialog. */
 const isName = (name: unknown): name is string =>
@@ -504,5 +508,12 @@ export function management(
       return yes;
     },
     pluginLog: async (id) => ((await need().request("GET", `${pathOfPlugin(id)}/server/log`)) as { log: string }).log,
+    callServerPart: async (id, name, args) => {
+      const call = { function: name, args };
+      const answer = await need().request("POST", `${pathOfPlugin(id)}/server/call`, call, CALL_MS);
+      const { value, error } = answer as { value?: unknown; error?: string };
+      if (error !== undefined) throw new Error(error);
+      return value;
+    },
   };
 }

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -38,6 +37,7 @@ type PluginHostConfig struct {
 // pluginHost has the programs of the server parts, by the IDs of their plugins.
 type pluginHost struct {
 	PluginHostConfig
+	server   savedServer
 	mu       sync.Mutex
 	programs map[string]*pluginProgram
 	conn     *wire.Conn // nil while the server is not reached
@@ -71,6 +71,7 @@ func ServePlugins(ctx context.Context, c PluginHostConfig) error {
 	if err != nil {
 		return err
 	}
+	h.server = s
 	h.stayConnected(ctx, s)
 	h.endAll()
 	return nil
@@ -199,6 +200,8 @@ func (h *pluginHost) control(ctx context.Context, s savedServer) (connected bool
 			}
 		case "log":
 			go h.sendLog(whileOpen, s, q.ID, q.Plugin)
+		case "call":
+			go h.call(whileOpen, s, q.ID, q.Plugin)
 		}
 	}
 }
@@ -250,7 +253,7 @@ func (h *pluginHost) follow(ctx context.Context, s savedServer, changed <-chan s
 // update ends the programs that the server does not list any more, and replaces those with another build.
 // The build before goes on until the new one is here.
 func (h *pluginHost) update(ctx context.Context, s savedServer) error {
-	b, err := fetch(ctx, s, "/api/plugin-host/plugins")
+	b, err := fetch(ctx, s, http.MethodGet, "/api/plugin-host/plugins", nil)
 	if err != nil {
 		return err
 	}
@@ -275,7 +278,7 @@ func (h *pluginHost) update(ctx context.Context, s savedServer) error {
 		if p != nil && p.now().Hash == part.Hash {
 			continue
 		}
-		code, err := fetch(ctx, s, "/api/plugin-host/plugins/"+url.PathEscape(part.ID)+"/"+url.PathEscape(part.Hash))
+		code, err := fetch(ctx, s, http.MethodGet, "/api/plugin-host/plugins/"+url.PathEscape(part.ID)+"/"+url.PathEscape(part.Hash), nil)
 		if refusedWith(err) == "no_plugin" {
 			continue // it has changed again, which the server tells too
 		}
@@ -284,23 +287,21 @@ func (h *pluginHost) update(ctx context.Context, s savedServer) error {
 			continue
 		}
 		if p == nil {
-			p = h.newProgram(part.ID, s)
+			p = h.newProgram(part.ID)
 		}
 		p.replace(part.Hash, code)
 	}
 	return failed
 }
 
-func (h *pluginHost) newProgram(plugin string, s savedServer) *pluginProgram {
+func (h *pluginHost) newProgram(plugin string) *pluginProgram {
 	p := &pluginProgram{
+		host: h,
 		node: h.Node,
 		// Another folder each time, since a removed program can still be ending in the last one.
 		dir:    filepath.Join(h.programsDir(), fmt.Sprintf("%s-%d", plugin, time.Now().UnixNano())),
 		state:  wire.Program{Plugin: plugin},
 		report: h.changed,
-		identity: func(ctx context.Context, audience string) (string, error) {
-			return askIdentity(ctx, s, "/api/plugin-host/identity", audience)
-		},
 	}
 	for _, variable := range os.Environ() {
 		if !strings.HasPrefix(variable, PluginHostToken+"=") {
@@ -353,19 +354,4 @@ func (h *pluginHost) sendLog(ctx context.Context, s savedServer, id, plugin stri
 		return
 	}
 	res.Body.Close()
-}
-
-// fetch reads an answer of the server as a whole.
-func fetch(ctx context.Context, s savedServer, path string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	res, err := ask(ctx, s, http.MethodGet, path, "", nil)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, wire.ReadRefusal(res)
-	}
-	return io.ReadAll(res.Body)
 }

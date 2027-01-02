@@ -227,6 +227,7 @@ type runnerLink struct {
 	asked sync.Map      // a chan found for each question about a folder, by its ID, or a chan []byte for one about a log
 	// programs has the last wire.Program of each plugin, by its ID, if this is a plugin host.
 	programs sync.Map
+	called   partCalls // the calls for its programs
 }
 
 // answers says whether the runner is there.

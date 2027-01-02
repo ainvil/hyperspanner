@@ -139,14 +139,18 @@ func (s *server) pluginHostControl(w http.ResponseWriter, r *http.Request, h plu
 		var q struct {
 			T string
 			wire.Program
+			Value json.RawMessage
 		}
 		if err := l.conn.ReadRecord(context.Background(), &q); err != nil {
 			l.end(err)
 			break
 		}
-		if q.T == "program" {
+		switch q.T {
+		case "program":
 			c.programs.Store(q.Plugin, q.Program)
 			s.changes.tell(h.owner)
+		case "update":
+			s.updates.send(h.owner, q.Plugin, q.Value)
 		}
 	}
 	slog.Info("plugin host lost", "person", h.owner, "why", context.Cause(l.ctx))

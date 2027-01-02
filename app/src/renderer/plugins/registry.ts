@@ -15,6 +15,7 @@ import {
   type ToolCard,
 } from "./api.ts";
 import { parseKey } from "./keys.ts";
+import { fromHere } from "./problems.ts";
 
 /** The plugin's ID, which is empty for the app's own plugins, and the time at which it was installed. */
 export type Origin = { id: string; installed: number };
@@ -29,7 +30,11 @@ type Places = {
   themes: Added<Theme>[];
   timelineItems: Added<TimelineItem>[];
   composerButtons: Added<ComposerButton>[];
+  updateListeners: Added<UpdateListener>[];
 };
+
+/** The two functions of `onUpdate`. */
+type UpdateListener = { update(value: unknown): void; missed?(): void };
 
 /** Each list is in the order in which the plugins were installed, so that a plugin keeps its place when it is loaded again. */
 const places = createState<Places>({
@@ -39,6 +44,7 @@ const places = createState<Places>({
   themes: [],
   timelineItems: [],
   composerButtons: [],
+  updateListeners: [],
 });
 
 const inPlace = (a: Origin, b: Origin) => a.installed - b.installed || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -82,10 +88,14 @@ export function loadPlugin(plugin: Loadable, entry: Entry, origin = OWN): () => 
   const adder =
     <P extends keyof Places>(place: P) =>
     (value: Places[P][number]["value"]) => {
-      if (!loaded) return; // such as from a timer that the plugin did not clean up
+      if (!loaded) return () => {}; // such as from a timer that the plugin did not clean up
       const added = { ...origin, plugin: name, value };
       mine.add(added);
       places.set({ ...places.get(), [place]: [...places.get()[place], added].sort(inPlace) });
+      return () => {
+        mine.delete(added);
+        places.set({ ...places.get(), [place]: places.get()[place].filter((other) => other !== added) });
+      };
     };
   const needNoOther = <T>(all: Added<T>[], same: (value: T) => boolean, what: string) => {
     if (loaded && all.some((added) => mine.has(added) && same(added.value))) throw new Error(`it has two ${what}`);
@@ -96,6 +106,7 @@ export function loadPlugin(plugin: Loadable, entry: Entry, origin = OWN): () => 
   const addTheme = adder("themes");
   const addTimelineItem = adder("timelineItems");
   const addComposerButton = adder("composerButtons");
+  const addUpdateListener = adder("updateListeners");
   const app: Hyperspanner = {
     addToolCard: (card) => {
       needText(card.tool, "the `tool` of a card");
@@ -131,6 +142,12 @@ export function loadPlugin(plugin: Loadable, entry: Entry, origin = OWN): () => 
       needNoOther(places.get().composerButtons, (b) => b.id === button.id, `buttons with the ID "${button.id}"`);
       addComposerButton(button);
     },
+    callServer: <T>(name: string, ...args: unknown[]) =>
+      fromHere(() => {
+        needText(name, "the name of a function");
+        return window.hyperspanner.callServerPart(origin.id, name, args) as Promise<T>;
+      }),
+    onUpdate: (update, missed) => addUpdateListener({ update, missed }),
   };
   const remove = () => {
     loaded = false;
@@ -203,6 +220,9 @@ export function useTheme(): Theme | undefined {
 export function useTimelineItems(): Added<TimelineItem>[] {
   return places.use((all) => all.timelineItems);
 }
+
+export const updateListeners = (plugin: string): Added<UpdateListener>[] =>
+  places.get().updateListeners.filter(({ id }) => id === plugin);
 
 export function useComposerButtons(): Added<ComposerButton>[] {
   return places.use((all) => all.composerButtons);

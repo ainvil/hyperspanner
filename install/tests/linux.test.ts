@@ -235,6 +235,7 @@ const NO_EVENTS = {
   machines: () => {},
   sessionsChanged: () => {},
   plugins: () => {},
+  pluginUpdate: () => {},
 };
 
 type Rec = Record<string, unknown> & { t: string };
