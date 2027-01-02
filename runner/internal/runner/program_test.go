@@ -1,7 +1,9 @@
 package runner
 
 import (
+	"bufio"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -33,4 +35,33 @@ func TestLogTailBeginsWithALine(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A program that does not read holds nobody up. Once it reads again, it gets the first events, and then hears that it has missed some.
+func TestEventsForAProgramThatHangs(t *testing.T) {
+	run := newProgramRun(t.Context(), nil, "ears")
+	event := func(i int) { run.event(fmt.Appendf(nil, `{"n":%d}`, i)) }
+	for i := range waitingEvents + 500 {
+		event(i)
+	}
+	from, to, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer from.Close()
+	defer to.Close()
+	go run.write(to)
+	in := bufio.NewScanner(from)
+	next := func(want string) {
+		t.Helper()
+		if in.Scan(); in.Text() != want {
+			t.Fatalf("the program got %q, want %q", in.Text(), want)
+		}
+	}
+	for i := range waitingEvents {
+		next(fmt.Sprintf(`{"t":"event","event":{"n":%d}}`, i))
+	}
+	next(`{"t":"event","event":{"type":"events_missed"}}`)
+	event(7)
+	next(`{"t":"event","event":{"n":7}}`)
 }

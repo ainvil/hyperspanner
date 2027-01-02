@@ -586,6 +586,93 @@ test("runs without the person count up across restarts and kills, and a message 
   });
 });
 
+test("the registry counts each run and each question once, whatever ends the run, the host or Pi", async () => {
+  for (const seed of [1, 2]) {
+    await chat(`runs-${seed}`, async (first) => {
+      let h = first;
+      const want = { finished: 0, failed: 0, questions: 0 };
+      const r = dice(seed);
+      const counted = () => readRegistry(h.stateDir, h.chat)!.runs!;
+      const next = async (kill: boolean) => {
+        if (kill) h.proc.kill("SIGKILL");
+        else await h.stop();
+        await h.exited;
+        h = await startHost({ ...h.opts, dir: h.dir });
+        await h.client.waitFor((x) => idle(x) || !!x.state.dialog, 10_000);
+      };
+      /** Who sends a message does not matter, and neither does an ID. */
+      const send = (text: string) => h.client.req("send", { text, ...(r(2) ? OTHER : {}) });
+      const answer = async (title: string) => {
+        await h.client.waitFor((x) => x.state.dialog?.title === title, 10_000);
+        const { id, method } = h.client.state.dialog!;
+        await h.client.req("dialog_answer", {
+          dialog: id,
+          ...(method === "confirm" ? { confirmed: true } : { value: "x" }),
+        });
+      };
+      const acts: Record<string, () => Promise<unknown>> = {
+        hello: async () => (await send("hello"), want.finished++),
+        recover: async () => (await send("recover"), want.finished++),
+        fail: async () => (await send("fail"), want.failed++),
+        crash: async () => (await send("crash"), want.failed++),
+        stop: async () => {
+          await send("long");
+          await h.client.waitFor(running, 10_000);
+          await h.client.req("abort", {});
+        },
+        "end of the host": async () => {
+          await send("long");
+          await h.client.waitFor(running, 10_000);
+          await next(false);
+        },
+        kill: async () => {
+          await send("long");
+          await h.client.waitFor(running, 10_000);
+          assert.equal(counted().active, true);
+          await next(true);
+          want.failed++;
+        },
+        ask: async () => {
+          await send("ask");
+          await answer("Delete it?");
+          await answer("Which one?");
+          want.questions += 2;
+          want.finished++;
+        },
+        "question after a kill": async () => {
+          await send("ask");
+          await h.client.waitFor((x) => !!x.state.dialog, 10_000);
+          await next(r(2) === 0);
+          assert.deepEqual(counted(), { ...want, questions: want.questions + 1, active: true });
+          await answer("Delete it?");
+          // The message with this answer has the word "ask" too, so the next run asks both questions.
+          await answer("Delete it?");
+          await answer("Which one?");
+          want.questions += 3;
+          want.finished++;
+        },
+        "quiet end": () => next(r(2) === 0),
+      };
+      const names = Object.keys(acts);
+      try {
+        // Each once, in an order of its own for each seed.
+        while (names.length) {
+          const [name] = names.splice(r(names.length), 1) as [string];
+          await acts[name]!();
+          const done = () => {
+            const { active, ...rest } = counted();
+            return !active && JSON.stringify(rest) === JSON.stringify(want);
+          };
+          for (let i = 0; i < 100 && !done(); i++) await sleep(50);
+          assert.deepEqual(counted(), { ...want, active: false }, `seed ${seed}: ${name}`);
+        }
+      } finally {
+        await h.stop();
+      }
+    });
+  }
+});
+
 test("after 100 runs without the person, only the person's message goes through, until they have written", async () => {
   await chat("limit", async (h, c) => {
     await c.req("send", { text: "one", message: "one", ...OTHER });

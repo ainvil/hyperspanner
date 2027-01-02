@@ -6,6 +6,20 @@ import type { Phase } from "./chat.ts";
 import { commandLine, startStamp } from "./process.ts";
 import type { Question } from "./questions.ts";
 
+/**
+ * What the runs of a chat have come to since its first host. The runner puts the first three into its list, where the
+ * server finds out what is new, so they never go down.
+ */
+export type Runs = {
+  /** The runs that ended without an error. One that was stopped counts neither here nor in `failed`. */
+  finished: number;
+  failed: number;
+  /** The questions that runs have asked the person. */
+  questions: number;
+  /** A run goes on, or has left a question open. If the host has ended without a question, this run has failed. */
+  active: boolean;
+};
+
 /** What the runner and the clients read about a chat: which process serves it, and where. */
 export type RegistryEntry = {
   v: 1;
@@ -37,6 +51,8 @@ export type RegistryEntry = {
   runsWithoutPerson?: number;
   /** The host can tell a message of a plugin from one of the person. An older host doesn't write it. */
   takesPlugins?: boolean;
+  /** An older host doesn't write it. */
+  runs?: Runs;
   /** The open questions of a run, for the chat's next host (questions.ts). An older host doesn't write them. */
   questions?: Question[];
 };

@@ -6,6 +6,7 @@
 // - {"t":"call","id":"…","function":"…","args":[…]}: another part of the plugin calls a function.
 //   With a "by":{"machine":"…","session":"…"}, the agent of this session calls a tool, and "args" has one value.
 // - {"t":"answer","id":"…","value":…}, or with an "error" in place of the value: the answer to an `ask`.
+// - {"t":"event","event":{"type":"session_finished","session":{…}}}: only for a server part.
 //
 // From this process, on file 4:
 //
@@ -61,6 +62,9 @@ export type Tool = (args: never, by: Caller) => unknown;
 /** The tools for agents, by their names. */
 export const tools = new Map<string, Tool>();
 
+/** What the plugin has added with `onEvent`. */
+export const listeners: ((event: never) => unknown)[] = [];
+
 type Waiting = { resolve(value: unknown): void; reject(error: Error): void };
 const waiting = new Map<string, Waiting>();
 let asked = 0;
@@ -76,7 +80,8 @@ export function ask(op: string, key?: string, json?: string): Promise<unknown> {
 
 type FromHost =
   | { t: "call"; id: string; function: string; args: never[]; by?: Caller }
-  | { t: "answer"; id: string; value?: unknown; error?: string };
+  | { t: "answer"; id: string; value?: unknown; error?: string }
+  | { t: "event"; event: never };
 
 async function call(id: string, name: string, args: never[], by?: Caller): Promise<void> {
   const kind = by ? "tool" : "function";
@@ -92,7 +97,16 @@ async function call(id: string, name: string, args: never[], by?: Caller): Promi
   }
 }
 
+async function hear(listener: (event: never) => unknown, event: never): Promise<void> {
+  try {
+    await listener(event);
+  } catch (error) {
+    console.error("A function for events has failed:", error);
+  }
+}
+
 function take(record: FromHost): void {
+  if (record.t === "event") for (const listener of listeners) void hear(listener, record.event);
   if (record.t === "call") void call(record.id, record.function, record.args, record.by);
   if (record.t !== "answer") return;
   const one = waiting.get(record.id);

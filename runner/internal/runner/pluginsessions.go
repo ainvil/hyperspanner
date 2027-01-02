@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -51,6 +52,14 @@ type pluginSession struct {
 	StartedByPlugin *string   `json:"startedByPlugin"`
 }
 
+// pluginMachine is a machine as a program gets it.
+type pluginMachine struct {
+	named
+	Connected bool `json:"connected"`
+	Asleep    bool `json:"asleep"`
+	Self      bool `json:"self"` // the program runs on it, which one of a plugin host never does
+}
+
 func (e entry) forPlugin(machine string) pluginSession {
 	s := pluginSession{ID: sessionID(machine, e.ID), Machine: machine, Folder: e.Folder, Project: e.Project, Open: e.Open, Running: e.Running, Title: e.Title, Phase: e.Phase, Asks: e.Asks, Created: e.Created}
 	if by := e.StartedBy; by != nil && by.Plugin != "" {
@@ -59,6 +68,38 @@ func (e entry) forPlugin(machine string) pluginSession {
 		s.StartedBy = new(by.in(machine))
 	}
 	return s
+}
+
+// sendEvent passes an event of the server on to all programs that run now.
+func (h *pluginHost) sendEvent(event json.RawMessage) {
+	var q struct {
+		Type    string         `json:"type"`
+		On      string         `json:"on"` // the machine of the session
+		Session *entry         `json:"session"`
+		Machine *pluginMachine `json:"machine"`
+	}
+	if err := json.Unmarshal(event, &q); err != nil {
+		log.Printf("could not read an event: %v", err)
+		return
+	}
+	said := map[string]any{"type": q.Type}
+	if q.Session != nil {
+		said["session"] = q.Session.forPlugin(q.On)
+	}
+	if q.Machine != nil {
+		said["machine"] = q.Machine
+	}
+	event, err := json.Marshal(said)
+	if err != nil {
+		panic(err) // the types have nothing that JSON lacks
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, p := range h.programs {
+		if run, _ := p.running(); run != nil {
+			run.event(event)
+		}
+	}
 }
 
 // in returns the ID of a session that a runner of this machine names.
@@ -136,13 +177,7 @@ func (f sessionsFrom) machines(ctx context.Context) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	type machine struct {
-		named
-		Connected bool `json:"connected"`
-		Asleep    bool `json:"asleep"`
-		Self      bool `json:"self"`
-	}
-	var list struct{ Machines []machine }
+	var list struct{ Machines []pluginMachine }
 	if err := json.Unmarshal(b, &list); err != nil {
 		return nil, err
 	}

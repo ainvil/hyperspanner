@@ -80,6 +80,8 @@ type entry struct {
 	// With both, the server finds the machines to wake after a change.
 	WaitsFor []ref `json:"waitsFor,omitempty"`
 	Reports  int   `json:"reports,omitempty"`
+	// Runs is for the events that plugins hear of (server/internal/server/events.go). It is nil with an older host.
+	Runs *runCounts `json:"runs,omitempty"`
 }
 
 type Runner struct {
@@ -120,10 +122,11 @@ type Runner struct {
 	removed  map[string]removedSession    // the sessions that were removed a moment ago
 	creating map[string]*worktreeCreation // the create_worktree that runs, for each session with one
 	clients  map[*client]bool
-	entries  []entry // the list of sessions
-	list     []byte  // the record `sessions` with it
-	version  int     // counts the changes of list, and each archived session that was deleted
-	listSent int     // the version that the server has
+	entries  []entry   // the list of sessions
+	archived []session // those that were archived when refresh took entries, so that the server finds each session in one of both
+	list     []byte    // the record `sessions` with it
+	version  int       // counts the changes of list, and each archived session that was deleted
+	listSent int       // the version that the server has
 
 	terminalList    []byte // the record `terminals`
 	terminalVersion int    // counts its changes
@@ -264,9 +267,11 @@ func (r *Runner) refresh() {
 	r.refreshing.Lock()
 	defer r.refreshing.Unlock()
 	r.mu.Lock()
-	sessions := make([]session, 0, len(r.sessions))
+	sessions, archived := make([]session, 0, len(r.sessions)), []session{}
 	for _, s := range r.sessions {
-		if !s.archived() {
+		if s.archived() {
+			archived = append(archived, s)
+		} else {
 			sessions = append(sessions, s)
 		}
 	}
@@ -295,12 +300,14 @@ func (r *Runner) refresh() {
 			entries[i].WaitsFor = r.waitsOf(s.ID)
 		}
 		entries[i].Reports = r.countReports(s.ID, running, len(h.Questions) > 0)
+		entries[i].Runs = r.countRuns(s.ID, h, running)
 	}
 	list := record(map[string]any{"t": "sessions", "sessions": entries})
 	terminals := r.listTerminals()
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.archived = archived
 	newSessions, newTerminals := string(list) != string(r.list), string(terminals) != string(r.terminalList)
 	if !newSessions && !newTerminals {
 		return

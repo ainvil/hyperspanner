@@ -11,7 +11,7 @@ import { claimChat } from "./claim.ts";
 import { ChatClient, parseWait } from "./client.ts";
 import { Messages } from "./messages.ts";
 import { PiAdapter } from "./providers/pi/adapter.ts";
-import type { RegistryEntry } from "./registry.ts";
+import type { RegistryEntry, Runs } from "./registry.ts";
 import { readRegistry, writeRegistry } from "./registry.ts";
 import { serveSessions } from "./saved.ts";
 import { ChatServer, socketPath } from "./server.ts";
@@ -86,6 +86,10 @@ async function serve(a: Args): Promise<void> {
   // Not if the chat starts on another session than its last host had.
   const sameSession = sessionFile === previous?.sessionFile;
   const questions = (sameSession && previous?.questions) || [];
+  const last = previous?.runs ?? { finished: 0, failed: 0, questions: 0, active: false };
+  // The last host was killed during a run, so that one has failed. The runner has counted it in the same way.
+  const cutOff = last.active && !previous?.questions?.length;
+  const runs: Runs = { ...last, failed: last.failed + (cutOff ? 1 : 0), active: questions.length > 0 };
   // The notice asks for a message, which an open question makes wrong: it waits for its answer.
   const interrupted =
     sameSession && !questions.length && (previous?.phase === "working" || previous?.phase === "compacting");
@@ -113,6 +117,7 @@ async function serve(a: Args): Promise<void> {
     lastMessageAt: 0,
     runsWithoutPerson: previous?.runsWithoutPerson ?? 0,
     takesPlugins: true,
+    runs,
     questions,
   };
   // Only the chat's claim holder writes the registry: none after the claim is released.
@@ -152,6 +157,8 @@ async function serve(a: Args): Promise<void> {
     onOwnMessage: () => save({ lastMessageAt: Date.now() }),
     runsWithoutPerson: entry.runsWithoutPerson,
     onRunsWithoutPerson: (runsWithoutPerson) => save({ runsWithoutPerson }),
+    runs,
+    onRuns: (now) => save({ runs: now }),
     questions,
     // At once, and not with the next patch: the host can be killed at any moment.
     onQuestions: (now) => {

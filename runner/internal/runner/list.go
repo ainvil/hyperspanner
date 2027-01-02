@@ -20,19 +20,28 @@ func (r *Runner) keepListOnServer(ctx context.Context, s savedServer) {
 	r.setListSent(0)
 	r.refresh() // nothing did if neither a client nor the server was connected
 	keepSending(ctx, "the list of sessions", func(sent int) (int, error) {
-		r.mu.Lock()
-		version, entries := r.version, r.entries
-		r.mu.Unlock()
+		version, entries, archived := r.lists()
 		if version == sent {
 			return sent, nil
 		}
-		// The version also changes with the archived sessions.
-		err := putBody(ctx, s, "/api/runner/sessions", listBody(entries, r.archivedSessions(), wire.MaxListBytes))
+		err := putBody(ctx, s, "/api/runner/sessions", listBody(entries, r.archivedEntries(archived), wire.MaxListBytes))
 		if err == nil {
 			r.setListSent(version)
 		}
 		return version, err
 	})
+}
+
+// lists returns each session in one of the two, also while it is being archived or restored. The version changes with both.
+func (r *Runner) lists() (version int, entries []entry, archived []session) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range r.archived {
+		if _, ok := r.sessions[s.ID]; ok { // nobody has deleted it since
+			archived = append(archived, s)
+		}
+	}
+	return r.version, r.entries, archived
 }
 
 func (r *Runner) setListSent(version int) {

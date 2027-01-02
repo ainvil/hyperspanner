@@ -325,7 +325,7 @@ func (b *backend) act(ctx context.Context, m Machine, l *loop, action, to string
 	noting, cancel := context.WithTimeout(context.WithoutCancel(b.ctx), 5*time.Second)
 	defer cancel()
 	if action == "delete" && failed == nil {
-		_, err := b.store.removeMachine(noting, m.owner, m.ID, true)
+		_, err := b.server.takeOff(noting, m.owner, m.ID, true)
 		if err != nil {
 			slog.Error("could not remove a machine that is deleted", "machine", m.ID, "error", err)
 			return err
@@ -498,12 +498,15 @@ func (s *server) createMachine(ctx context.Context, owner, by, attempt, name str
 	if s.backend == nil {
 		return Machine{}, refusedNoBackend
 	}
-	m, err := s.store.createMachine(ctx, owner, name, s.backend.name, size, s.MaxMachines, attempt)
+	m, made, err := s.store.createMachine(ctx, owner, name, s.backend.name, size, s.MaxMachines, attempt)
 	if err != nil {
 		return m, err
 	}
 	s.backend.keep(m.ID)
 	s.changes.tell(owner)
+	if made {
+		s.tellMachineEvent(machineCreated, m)
+	}
 	s.describe(&m)
 	slog.Info("machine is to be created", "machine", m.ID, "name", m.Name, "size", size, "by", by)
 	return m, nil

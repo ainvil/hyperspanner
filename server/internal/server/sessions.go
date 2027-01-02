@@ -51,11 +51,12 @@ func (s *server) saveSessions(w http.ResponseWriter, r *http.Request, m Machine)
 	if s.backend != nil {
 		backend = s.backend.name
 	}
-	waiting, err := s.store.saveSessions(ctx, m.ID, secretOf(r), body, backend)
+	waiting, before, err := s.store.saveSessions(ctx, m.ID, secretOf(r), body, backend)
 	if err != nil {
 		fail(w, err)
 		return
 	}
+	s.tellSessionEvents(m, before, body)
 	// Also if the request ends or the server stops: one that is about to go to sleep must not.
 	waking, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()

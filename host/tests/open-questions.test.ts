@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChatClient } from "../src/client.ts";
-import { writeRegistry } from "../src/registry.ts";
+import { readRegistry, writeRegistry } from "../src/registry.ts";
 import { became, ended, type Host, idle, prompts, sleep, startHost } from "./harness.ts";
 
 const SELECT = {
@@ -223,9 +223,12 @@ test("a run that an extension starts ends neither the question nor the message t
     const c = h.client;
     await c.waitFor((x) => open(x) && x.items.some((i) => i.text === "On my own."), 10_000);
     assert.deepEqual(became(h, "theirs"), ["taken", ASKED]);
+    const runs = () => readRegistry(h.stateDir, h.chat)!.runs;
+    assert.deepEqual(runs(), { finished: 1, failed: 0, questions: 1, active: true });
     await c.req("dialog_answer", { dialog: dialog.id, option: "0" });
     await c.waitFor(ended(h, "theirs"), 10_000);
     assert.deepEqual(became(h, "theirs"), ["taken", ASKED, "done"]);
+    assert.equal(runs()!.finished, 2);
   } finally {
     await h.stop();
   }

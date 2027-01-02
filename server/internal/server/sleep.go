@@ -221,12 +221,22 @@ func (b *backend) wakeWith(id string, change func() (Machine, error)) (Machine, 
 func (b *backend) letSleep(ctx context.Context, owner, id string) (Machine, error) {
 	b.sleepers.mu.Lock()
 	defer b.sleepers.mu.Unlock()
-	if m, err := b.store.createdMachine(ctx, id); err != nil || m.Deletion.runs() {
-		return m, cmp.Or(err, error(refusedDeleting))
+	last, err := b.store.createdMachine(ctx, id)
+	if err != nil || last.Deletion.runs() {
+		return last, cmp.Or(err, error(refusedDeleting))
 	}
-	m, err := b.store.wantMachine(ctx, owner, id, stateStopped)
+	m, err := b.wantStopped(ctx, owner, last)
 	if err == nil {
 		b.keep(id)
+	}
+	return m, err
+}
+
+// wantStopped tells the plugins if nobody wanted that already. The caller holds the lock of the sleepers since it has read last.
+func (b *backend) wantStopped(ctx context.Context, owner string, last Machine) (Machine, error) {
+	m, err := b.store.wantMachine(ctx, owner, last.ID, stateStopped)
+	if err == nil && *last.Wanted != stateStopped {
+		b.server.tellMachineEvent(machineSleeps, m)
 	}
 	return m, err
 }
@@ -472,7 +482,11 @@ func (b *backend) putToSleep(id, owner string) error {
 		}
 		return refusedWaking
 	}
-	if _, err := b.store.wantMachine(b.ctx, owner, id, stateStopped); err != nil {
+	last, err := b.store.createdMachine(b.ctx, id)
+	if err == nil {
+		_, err = b.wantStopped(b.ctx, owner, last)
+	}
+	if err != nil {
 		slog.Error("could not put a machine to sleep", "machine", id, "error", err)
 		s.rouse()
 		return err

@@ -112,6 +112,7 @@ func (s *server) addJoining(ctx context.Context, app App, name string) (m Machin
 		return m, "", err
 	}
 	s.changes.tell(app.owner)
+	s.tellMachineEvent(machineCreated, m)
 	slog.Info("machine added", "machine", m.ID, "name", m.Name, "by", app.ID)
 	return m, token, nil
 }
@@ -430,6 +431,8 @@ func (s *server) runnerControl(w http.ResponseWriter, r *http.Request, m Machine
 	c.v = hello.V
 	close(c.ready)
 	slog.Info("machine connected", "machine", m.ID, "name", m.Name, "protocol", hello.V, "version", hello.Version)
+	s.noteConnected(m)
+	defer s.noteLost(m, c)
 	go s.tellPlugins(l, m.ID)
 	go s.tellProjects(l, m.owner)
 	if c.v >= runsParts {
@@ -644,9 +647,13 @@ func (s *server) otherMachines(ctx context.Context, owner string) ([]otherMachin
 	}
 	list := make([]otherMachine, len(machines))
 	for i, o := range machines {
-		list[i] = otherMachine{namedMachine{ID: o.ID, Name: o.Name}, s.runners.get(o.ID) != nil, s.backend.has(o) && *o.Wanted == stateStopped}
+		list[i] = s.otherMachine(o)
 	}
 	return list, nil
+}
+
+func (s *server) otherMachine(m Machine) otherMachine {
+	return otherMachine{namedMachine{ID: m.ID, Name: m.Name}, s.runners.get(m.ID) != nil, s.backend.has(m) && *m.Wanted == stateStopped}
 }
 
 // asker is an app, a machine or a plugin host that wants a connection to a machine's runner.

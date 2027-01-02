@@ -31,6 +31,8 @@ type server struct {
 	calls    calls
 	changes  changes
 	updates  updates
+	started  time.Time
+	noting   sync.Mutex // held while the server writes down whether a machine is connected
 	repos    repoLocks
 	remotes  ownerLocks      // one look at a time at each remote, beside the work on its repo
 	backend  *backend        // nil if the server has none
@@ -46,7 +48,7 @@ func Serve(ctx context.Context, c Config) error {
 		return err
 	}
 	defer store.db.Close()
-	s := &server{Config: c, store: store}
+	s := &server{Config: c, store: store, started: time.Now()}
 	s.ports = s.newPortTransport()
 	if err := s.ownPages.AddTrustedOrigin(c.Public.String()); err != nil {
 		return err
