@@ -3,7 +3,6 @@
 import {
   allowServerPart,
   Code,
-  Diff,
   goBackWithPlugin,
   linkPlugin,
   listMachines,
@@ -21,9 +20,11 @@ import {
   turnPluginOff,
   turnPluginOn,
   unlinkPlugin,
+  usePluginRequests,
   usePlugins,
 } from "hyperspanner";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { Files, Request, requestKey } from "./requests.tsx";
 
 /** The panel reads the machines again this often, so that their names and connections are right. */
 const AGAIN_MS = 2000;
@@ -55,6 +56,7 @@ function useAgain<T>(read: () => Promise<T>): { value: T | null; problem: string
 
 export function Plugins() {
   const plugins = usePlugins();
+  const requests = usePluginRequests();
   const { value: machines, problem: unread } = useAgain(listMachines);
   const [failed, setFailed] = useState<string | null>(null);
 
@@ -79,6 +81,10 @@ export function Plugins() {
       )}
       {plugins && (
         <>
+          {requests.length > 0 && <h2>Requests of agents</h2>}
+          {requests.map((q) => (
+            <Request key={requestKey(q)} request={q} />
+          ))}
           <h2>Plugins</h2>
           {plugins.length === 0 && (
             <p className="machines-quiet">
@@ -253,18 +259,7 @@ function Changes({ plugin, commit, onDone }: { plugin: string; commit?: string; 
       {!changes && !problem && <p className="machines-quiet">Reading the changes…</p>}
       {changes?.problem && <p className="machines-warning">{changes.problem}</p>}
       {same && <p className="machines-quiet">Your repo already has the plugin like this.</p>}
-      {changes?.files.map(({ path, change, diff }) => (
-        <div key={path}>
-          <p className="plugins-folder">
-            <code>{path}</code> {change}
-          </p>
-          {diff ? (
-            <Diff diff={diff} name={path} />
-          ) : (
-            <p className="machines-quiet">Not shown, since it is empty, no text or too long.</p>
-          )}
-        </div>
-      ))}
+      {changes && <Files files={changes.files} />}
       {changes && !same && !changes.problem && (
         <div className="machines-buttons">
           <button type="button" disabled={works} onClick={change}>

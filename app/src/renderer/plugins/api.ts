@@ -2,8 +2,10 @@
 
 import type { ComponentType } from "react";
 import type {
+  BranchChanges,
   ClientState,
   Deletion,
+  FileChange,
   Item,
   ItemOf,
   JoinCommand,
@@ -13,6 +15,7 @@ import type {
   Need,
   Plugin,
   PluginChanges,
+  PluginRequest,
   PluginState,
   ServerPart,
   Session,
@@ -21,7 +24,9 @@ import type {
 } from "../../shared/api.ts";
 
 export type {
+  BranchChanges,
   Deletion,
+  FileChange,
   Item,
   JoinCommand,
   Loss,
@@ -30,6 +35,7 @@ export type {
   Need,
   Plugin,
   PluginChanges,
+  PluginRequest,
   PluginState,
   ServerPart,
   Session,

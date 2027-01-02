@@ -50,6 +50,8 @@ type fileChange struct {
 	Path   string `json:"path"`
 	Change string `json:"change"` // "added", "removed" or "changed"
 	Diff   string `json:"diff"`   // unified, or empty for a file that is no text or too long
+	// Kind is empty for a plain file. Otherwise it is "program", "link" or "module", or says what it was and is, as in "file → program".
+	Kind string `json:"kind"`
 }
 
 // packageChange is a package from npm in the lock file. A version is empty on the side that lacks it.
@@ -203,15 +205,21 @@ func (s *server) changesOf(ctx context.Context, owner, id, commit string) (*plug
 		}
 	}
 	if source != nil {
-		m := source.Manifest()
-		for _, part := range []struct{ name, path string }{{"app", m.App}, {"server", m.Server}} {
-			if part.path != "" {
-				c.Parts = append(c.Parts, part.name)
-			}
-		}
+		c.Parts = partsIn(source)
 	}
 	c.Files, c.Packages = compareFiles(before, after), comparePackages(before, after)
 	return c, nil
+}
+
+// partsIn names the parts that a plugin has.
+func partsIn(source *bundle.Source) []string {
+	m, parts := source.Manifest(), []string{}
+	for _, part := range []struct{ name, path string }{{"app", m.App}, {"server", m.Server}} {
+		if part.path != "" {
+			parts = append(parts, part.name)
+		}
+	}
+	return parts
 }
 
 // compareFiles lists the files that differ, by their paths.
@@ -222,25 +230,30 @@ func compareFiles(before, after map[string][]byte) []fileChange {
 	for _, name := range slices.Sorted(maps.Keys(both)) {
 		old, was := before[name]
 		now, is := after[name]
-		f := fileChange{Path: name, Change: "changed"}
-		switch {
-		case !was:
-			f.Change = "added"
-		case !is:
-			f.Change = "removed"
-		case bytes.Equal(old, now):
+		if was && is && bytes.Equal(old, now) {
 			continue
 		}
-		if isText(old) && isText(now) {
-			// The names would add lines to the difference if they had a line break.
-			if diff := udiff.Unified("a", "b", string(old), string(now)); len(diff) <= room {
-				f.Diff = diff
-				room -= len(diff)
-			}
-		}
-		found = append(found, f)
+		found = append(found, compareFile(name, old, now, was, is, &room))
 	}
 	return found
+}
+
+// compareFile shows the difference of a file that was there before, is there after, or both, if room has enough bytes for it.
+func compareFile(name string, old, now []byte, was, is bool, room *int) fileChange {
+	f := fileChange{Path: name, Change: "changed"}
+	if !was {
+		f.Change = "added"
+	} else if !is {
+		f.Change = "removed"
+	}
+	if isText(old) && isText(now) {
+		// The names would add lines to the difference if they had a line break.
+		if diff := udiff.Unified("a", "b", string(old), string(now)); len(diff) <= *room {
+			f.Diff = diff
+			*room -= len(diff)
+		}
+	}
+	return f
 }
 
 func isText(b []byte) bool {

@@ -47,6 +47,11 @@ func (r *Runner) manageMachine(q request) (json.RawMessage, error) {
 	case "delete_machine":
 		path += "/deletion"
 	}
+	return askServer(at, method, path, body)
+}
+
+// askServer sends what an agent asks for to the server, and returns its answer. The body can be nil.
+func askServer(at *onServer, method, path string, body map[string]any) (json.RawMessage, error) {
 	b, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
@@ -149,21 +154,12 @@ func (t *tools) onMachine(ctx context.Context, op string, in oneMachineArgs) (st
 
 // manage has the runner ask the server, and describes the machine in the answer.
 func (t *tools) manage(ctx context.Context, q map[string]any) (string, error) {
-	c, err := t.reach(ctx)
-	if err != nil {
-		return "", err
-	}
-	defer c.close()
 	q["by"] = t.me()
-	b, err := c.ask(q)
-	if err != nil {
-		return "", err
-	}
 	var data struct {
 		Machine serverMachine
 		Kept    bool
 	}
-	if err := json.Unmarshal(b, &data); err != nil {
+	if err := t.askRunner(ctx, q, &data); err != nil {
 		return "", err
 	}
 	return data.Machine.describe(data.Kept)

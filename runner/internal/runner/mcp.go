@@ -17,7 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// tools is the MCP server of one session, through which its agent manages other sessions and the person's machines
+// tools is the MCP server of one session, through which its agent manages other sessions, the person's machines and their plugins
 // (runner/docs/protocol.md, "The command mcp").
 // It runs as a program of its own, and asks the runner over the Unix socket.
 type tools struct {
@@ -138,6 +138,7 @@ func (t *tools) server(version string) *mcp.Server {
 			"If a worktree has uncommitted changes, or commits that no remote has, it refuses and names them: only the person can archive such a session. "+
 			"Only the person can restore the session, so read what you need first. You get no report about a run that this ends. It can take minutes. "+aboutMachines)
 	t.addMachineTools(s, reads, adds)
+	t.addPluginTools(s, reads, adds)
 	return s
 }
 
