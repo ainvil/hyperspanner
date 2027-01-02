@@ -9,6 +9,7 @@ import type {
   MachineStatus,
   Message,
   Plugin,
+  Project,
   Session,
 } from "../shared/api.ts";
 import { addOlder, applyRecord, type Chat, EMPTY } from "./chat.ts";
@@ -30,6 +31,8 @@ export type State = {
   machines: MachineStatus[] | null;
   /** Those of all machines. Null until the first runner has sent its list. */
   sessions: Session[] | null;
+  /** Empty until the server has sent its list. */
+  projects: Project[];
   /** The command that installs the server's version of the app, or null if this is that version. */
   appUpdate: AppUpdate | null;
   messages: Message[];
@@ -50,6 +53,7 @@ const state = createState<State>({
   connection: { state: "connecting", error: null },
   machines: null,
   sessions: null,
+  projects: [],
   appUpdate: null,
   messages: [],
   chats: {},
@@ -154,6 +158,9 @@ function receive(event: AppEvent): void {
       break;
     case "plugin-update":
       deliverUpdate(event.plugin, event.value);
+      break;
+    case "projects":
+      set({ projects: event.projects });
       break;
     case "sessions":
       set({ sessions: event.sessions });

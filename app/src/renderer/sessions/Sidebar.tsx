@@ -4,30 +4,50 @@ import { Archived } from "./Archived.tsx";
 import { LostMachines } from "./LostMachines.tsx";
 import { NewSession } from "./NewSession.tsx";
 import { asksNow, folderName, sessionTitle, useMachineLabel, useSessionStatus } from "./names.ts";
+import { type Group, groupSessions } from "./projects.ts";
 import { Resume } from "./Resume.tsx";
 import { SessionLink } from "./SessionLink.tsx";
 
 export function Sidebar() {
   const sessions = useApp((s) => s.sessions);
-  const selected = useApp((s) => s.selected);
+  const projects = useApp((s) => s.projects);
+  const machines = useApp((s) => s.machines);
   return (
     <nav className="sidebar" aria-label="Sessions">
       <div className="new-session-buttons">
         <NewSession />
         <Resume />
       </div>
-      <ul className="sessions">
-        {sessions?.toReversed().map((s) => (
-          <SessionRow key={s.id} session={s} selected={s.id === selected} />
+      <div className="sessions">
+        {groupSessions(sessions ?? [], projects, machines ?? []).map((group) => (
+          <SessionGroup key={`${group.project} ${group.id}`} {...group} />
         ))}
-      </ul>
+      </div>
       <Archived />
       <LostMachines />
     </nav>
   );
 }
 
-function SessionRow({ session, selected }: { session: Session; selected: boolean }) {
+function SessionGroup({ project, name, sessions }: Group) {
+  const selected = useApp((s) => s.selected);
+  const title = project ? name : `On ${name}`;
+  return (
+    <section aria-label={title}>
+      <h2 className="session-group" title={title}>
+        {title}
+      </h2>
+      <ul>
+        {sessions.map((s) => (
+          <SessionRow key={s.id} session={s} selected={s.id === selected} inProject={project} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** `inProject`: the title of the group does not name the machine. */
+function SessionRow({ session, selected, inProject }: { session: Session; selected: boolean; inProject: boolean }) {
   const machineLabel = useMachineLabel(session);
   const status = useSessionStatus(session);
   const connected = useApp((s) => isConnected(s, session.machine));
@@ -45,7 +65,7 @@ function SessionRow({ session, selected }: { session: Session; selected: boolean
         <span className="session-title">{sessionTitle(session)}</span>
         <span className="session-folder" title={session.folder}>
           {folderName(session.folder)}
-          {machineLabel}
+          {inProject && machineLabel}
         </span>
         <span className="session-status">{status}</span>
       </button>

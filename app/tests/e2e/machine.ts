@@ -125,8 +125,8 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     }).toPass();
   }
 
-  /** Pushes a branch with the plugin to the person's repo on the server, as `docs/plugins.md` says, and says yes to it. */
-  async acceptPlugin(folder: string, files: Record<string, string>): Promise<void> {
+  /** Pushes a branch with these files of a folder to the person's repo on the server, as `docs/plugins.md` says, and says yes to it. */
+  async accept(folder: string, files: Record<string, string>): Promise<void> {
     const { address } = JSON.parse(readFileSync(join(this.state, "server.json"), "utf8")) as { address: string };
     const helper = `credential.helper=!'${runnerProgram()}' credential --state-dir '${this.state}'`;
     // Not with `git`, which would hold up the proxy before the server, since that runs in this process.
@@ -136,11 +136,13 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
         env: { ...process.env, HOME: this.home, GIT_CONFIG_NOSYSTEM: "1" },
       });
     await online("clone", "--quiet", `${address}/repo.git`, "repo");
-    const dir = join(this.home, "repo/plugins", folder);
-    mkdirSync(dir, { recursive: true });
-    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    const dir = join(this.home, "repo", folder);
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, name)), { recursive: true });
+      writeFileSync(join(dir, name), text);
+    }
     this.git("repo", "add", ".");
-    this.git("repo", "commit", "--quiet", "--message=A plugin");
+    this.git("repo", "commit", "--quiet", "--message=A change");
     await online("-C", "repo", "push", "--quiet", "origin", "HEAD:change");
     const commit = this.git("repo", "rev-parse", "HEAD");
     await this.server?.ask(this.token(), "POST", "/api/repo/main", { branch: "change", commit });

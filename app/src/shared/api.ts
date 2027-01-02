@@ -15,12 +15,14 @@ export type ItemOf<K extends Item["kind"]> = Extract<Item, { kind: K }>;
 /**
  * A session in the list of a runner (runner/docs/protocol.md). `id`: names the session over all machines.
  * `machine`: the machine's ID. `created`: as an ISO time. A runner that has not updated itself yet does not send it.
+ * `project`: the name of the folder in `~/projects` that `folder` is or lies in. An older runner does not send it.
  */
 export type Session = {
   id: string;
   machine: string;
   created?: string;
   folder: string;
+  project?: string;
   open: boolean;
   running: boolean;
   title: string | null;
@@ -83,6 +85,12 @@ export type ServerPart = {
   state: "asks" | "no_host" | "not_connected" | "starting" | "running" | "failed";
   error: string;
 };
+
+/**
+ * A project in the server's list (server/docs/protocol.md), which is in the order of the names. `repos`: their addresses.
+ * `machine`: the ID of the one that it is on. `machines`: the IDs of all that have or had it.
+ */
+export type Project = { name: string; repos: string[]; machine: string | null; machines: string[] };
 
 /** The server has the app in another `version`, which the command installs. */
 export type AppUpdate = { version: string; command: string };
@@ -218,6 +226,7 @@ export type AppEvent =
   /** The command that installs the server's version of the app, or null if this is that version. */
   | { type: "app-update"; update: AppUpdate | null }
   | { type: "plugins"; plugins: Plugin[] }
+  | { type: "projects"; projects: Project[] }
   /** The server part of this plugin has sent the `value`. */
   | { type: "plugin-update"; plugin: string; value: unknown }
   | { type: "messages"; messages: Message[] }

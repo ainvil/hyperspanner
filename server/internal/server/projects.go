@@ -28,6 +28,8 @@ type Project struct {
 	projectFile
 	// Machine is the ID of the machine that the project is on, or nil.
 	Machine *string `json:"machine"`
+	// Machines are the IDs of all machines that have or had the project, without those that are removed.
+	Machines []string `json:"machines"`
 }
 
 // projectFile is what a project.json says.
@@ -223,9 +225,12 @@ func queueProjects(batch *pgx.Batch, owner string, projects map[string]projectFi
 
 func (s *store) projects(ctx context.Context, owner string) ([]Project, error) {
 	rows, _ := s.db.Query(ctx, `
-		SELECT name, file, machine FROM projects LEFT JOIN project_machines USING (owner, name) WHERE owner = $1 ORDER BY name`, owner)
+		SELECT p.name, p.file, project_machines.machine, ARRAY(
+			SELECT m.id::text FROM project_history h JOIN machines m ON m.id = h.machine
+			WHERE h.owner = p.owner AND h.name = p.name AND m.removed IS NULL ORDER BY m.created, m.id)
+		FROM projects p LEFT JOIN project_machines USING (owner, name) WHERE p.owner = $1 ORDER BY p.name`, owner)
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (p Project, err error) {
-		err = row.Scan(&p.Name, &p.projectFile, &p.Machine)
+		err = row.Scan(&p.Name, &p.projectFile, &p.Machine, &p.Machines)
 		return p, err
 	})
 }
@@ -233,6 +238,10 @@ func (s *store) projects(ctx context.Context, owner string) ([]Project, error) {
 // placeProject refuses to move a project that is on another machine.
 func (s *store) placeProject(ctx context.Context, owner, name, machine string) error {
 	err := s.onMachine(ctx, owner, machine, func(tx pgx.Tx) error {
+		// First, since this locks the project, as a yes does before it deletes the row in project_machines. So the two do not wait for each other.
+		if _, err := tx.Exec(ctx, `INSERT INTO project_history (owner, name, machine) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, owner, name, machine); err != nil {
+			return err
+		}
 		done, err := tx.Exec(ctx, `
 			INSERT INTO project_machines (owner, name, machine) VALUES ($1, $2, $3)
 			ON CONFLICT (owner, name) DO UPDATE SET machine = excluded.machine WHERE project_machines.machine = excluded.machine`, owner, name, machine)

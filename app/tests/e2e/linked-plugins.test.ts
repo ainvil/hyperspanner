@@ -159,7 +159,7 @@ test("a linked folder runs in place of what the repo has, moves to another machi
   await expect(panel(otherPage)).toHaveText("one");
 
   // The branch main of the repo gets the plugin. The folder goes on until its link ends.
-  await m.acceptPlugin("clock", says("Clock", "from main"));
+  await m.accept("plugins/clock", says("Clock", "from main"));
   await page.waitForTimeout(1000);
   await expect(panel(otherPage)).toHaveText("one");
   await openPlugins(page);

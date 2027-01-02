@@ -58,8 +58,10 @@ type session struct {
 
 // entry is a session as the apps see it.
 type entry struct {
-	ID      string  `json:"id"`
-	Folder  string  `json:"folder"`
+	ID     string `json:"id"`
+	Folder string `json:"folder"`
+	// Project is the name of the folder in ~/projects that Folder is or lies in, or empty. The server knows whether that is a project.
+	Project string  `json:"project,omitempty"`
 	Open    bool    `json:"open"`
 	Running bool    `json:"running"`
 	Title   *string `json:"title"`
@@ -209,6 +211,30 @@ func (r *Runner) load() error {
 	return nil
 }
 
+// projectFolders returns the full path of ~/projects, and the one without symbolic links if that is another one: pi saves the latter for a session.
+func projectFolders() []string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	folders := []string{filepath.Join(home, "projects")}
+	if real, err := filepath.EvalSymlinks(folders[0]); err == nil && real != folders[0] {
+		folders = append(folders, real)
+	}
+	return folders
+}
+
+// projectOf returns the name of the folder in one of the parents that the folder is or lies in, or an empty text.
+func projectOf(folder string, parents []string) string {
+	for _, parent := range parents {
+		if below, ok := strings.CutPrefix(folder, parent+"/"); ok {
+			name, _, _ := strings.Cut(below, "/")
+			return name
+		}
+	}
+	return ""
+}
+
 // watch looks for changes while an app or the server is connected.
 func (r *Runner) watch() {
 	for range time.Tick(watchInterval) {
@@ -240,9 +266,10 @@ func (r *Runner) refresh() {
 		return strings.Compare(a.ID, b.ID)
 	})
 	entries := make([]entry, len(sessions))
+	projects := projectFolders()
 	for i, s := range sessions {
 		h, running := r.readHost(s.ID)
-		entries[i] = entry{ID: s.ID, Folder: s.Folder, Open: s.Open, Running: running, Title: h.Title, File: h.SessionFile, Created: s.Created, StartedBy: s.StartedBy, Guard: !s.GuardOff, Worktrees: s.listedWorktrees()}
+		entries[i] = entry{ID: s.ID, Folder: s.Folder, Project: projectOf(s.Folder, projects), Open: s.Open, Running: running, Title: h.Title, File: h.SessionFile, Created: s.Created, StartedBy: s.StartedBy, Guard: !s.GuardOff, Worktrees: s.listedWorktrees()}
 		if h.SessionFile == nil && s.File != "" {
 			entries[i].File = &s.File
 		}
