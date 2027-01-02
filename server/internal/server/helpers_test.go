@@ -395,13 +395,13 @@ func (a testApp) dial(opts websocket.DialOptions) (*websocket.Conn, *http.Respon
 	return websocket.Dial(ctx, a.s.url+controlPath, &opts)
 }
 
-// connect opens a control connection, and reads the welcome and the first lists of machines and plugins.
+// connect opens a control connection, and reads the welcome and the first lists of machines, plugins and projects.
 func (a testApp) connect(opts websocket.DialOptions) *websocket.Conn {
 	a.s.t.Helper()
 	conn := a.welcomed(opts)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	for _, list := range []string{"machines", "plugins"} {
+	for _, list := range []string{"machines", "plugins", "projects"} {
 		_, record, err := conn.Read(ctx)
 		check(a.s.t, err)
 		equal(a.s.t, strings.HasPrefix(string(record), `{"`+list+`":[`), true)
