@@ -23,7 +23,14 @@ export class TestServer {
   /** The port on which the server itself listens, without a network in between. */
   readonly port: number;
 
-  private constructor(port: number, toApp: Network, toRunner: Network, address: string, runnerAddress: string) {
+  private constructor(
+    port: number,
+    toApp: Network,
+    toRunner: Network,
+    address: string,
+    runnerAddress: string,
+    more: object,
+  ) {
     this.toApp = toApp;
     this.toRunner = toRunner;
     this.address = address;
@@ -41,17 +48,19 @@ export class TestServer {
       HYPERSPANNER_OIDC_CLIENT_SECRET: process.env.OIDC_SECRET ?? "",
       HYPERSPANNER_OIDC_SCOPES: "openid",
       HYPERSPANNER_ALLOWED_SUBS: "ada",
+      ...more,
     };
   }
 
-  static async create(): Promise<TestServer> {
+  /** `more`: variables for the server, beside those that it needs. */
+  static async create(more: Record<string, string> = {}): Promise<TestServer> {
     const free = createServer().listen(0, "127.0.0.1");
     await once(free, "listening");
     const { port } = free.address() as { port: number };
     await new Promise((r) => free.close(r));
     const toApp = new Network(port);
     const toRunner = new Network(port);
-    const server = new TestServer(port, toApp, toRunner, await toApp.listen(), await toRunner.listen());
+    const server = new TestServer(port, toApp, toRunner, await toApp.listen(), await toRunner.listen(), more);
     await server.start();
     return server;
   }

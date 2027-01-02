@@ -71,6 +71,9 @@ jobs:
       - name: Install Electron
         run: node node_modules/electron/install.js
 
+      - name: Install the browser for the tests of the server's pages
+        run: npx playwright install --with-deps chromium-headless-shell
+
       - name: Test the app with a runner, a chat host and a fake Pi
         run: xvfb-run -a npm run e2e
 

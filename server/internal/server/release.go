@@ -26,6 +26,12 @@ func (s *server) appInstallCommand() string {
 	return "curl -fsSL '" + s.Public.String() + "/install.sh' | sh"
 }
 
+// runnerInstallCommand is the command that installs or updates the runner on a machine, and joins it with the token.
+// The app makes the same one (app/src/main/settings.ts).
+func (s *server) runnerInstallCommand(token string) string {
+	return "curl -fsSL '" + s.Public.String() + "/install-runner.sh' | HYPERSPANNER_TOKEN=" + token + " sh"
+}
+
 // installer gives out a script with the server's own address in it.
 func (s *server) installer(name string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

@@ -1,0 +1,207 @@
+{{define "page"}}<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>{{.Title}} – Hyperspanner</title>
+<style>{{style}}</style>
+<main class="manage">
+{{with .Back}}<nav><a href="{{.}}">Back</a></nav>{{end}}
+{{.Content}}
+</main>
+</html>
+{{end}}
+
+{{define "signin"}}
+<h1>Hyperspanner</h1>
+<p>{{or . "Sign in to manage your machines and apps."}}</p>
+<p><a class="button" href="/login/browser">Sign in</a></p>
+{{end}}
+
+{{define "problem"}}
+<h1>That did not work</h1>
+<p role="alert">{{.}}</p>
+{{end}}
+
+{{define "no-machine"}}
+<h1>This machine is not in your list</h1>
+<p>It was deleted or removed, or was never yours.</p>
+{{end}}
+
+{{define "home"}}
+<h1>Machines</h1>
+{{if .Machines}}<ul aria-label="Machines">
+{{range .Machines}}<li><a href="/machines/{{.ID}}"><bdi>{{.Name}}</bdi></a><p class="quiet">{{.Standing}}</p></li>
+{{end}}</ul>{{else}}<p>You have not added a machine yet.</p>{{end}}
+<p><a class="button" href="/machines/new">Add a machine</a></p>
+{{if .Sleeps}}<h2>Sleep</h2>
+<p>{{after .SleepAfter}} This holds for all machines without a time of their own.</p>
+<p><a href="/settings">Change when machines sleep</a></p>{{end}}
+<h2>Signed-in apps</h2>
+<ul aria-label="Signed-in apps">
+{{range .Apps}}<li><bdi>{{.Name}}</bdi>
+{{if eq .ID $.Self}}<p class="quiet">This browser</p><a href="/apps/{{.ID}}/remove">Sign out</a>
+{{else}}<p class="quiet">Last used {{when .Used}}</p><a href="/apps/{{.ID}}/remove">Remove…</a>{{end}}</li>
+{{end}}</ul>
+{{end}}
+
+{{define "app"}}
+{{if .Self}}<h1>Sign out of this browser?</h1>
+<p>You then have to sign in again to use these pages. Your machines and apps stay as they are.</p>
+{{else}}<h1>Remove “<bdi>{{.App.Name}}</bdi>”?</h1>
+<p>It signed in on {{when .App.Created}}. It loses its connection at once, and has to sign in again.</p>{{end}}
+<form method="post"><button>{{if .Self}}Sign out{{else}}Remove{{end}}</button></form>
+{{end}}
+
+{{define "sleep"}}
+<label><input type="radio" name="sleep" value="minutes" required{{if gt .Minutes 0}} checked{{end}}> After this many minutes without use:</label>
+<input type="number" name="minutes" aria-label="Minutes" min="1" max="{{.Most}}" value="{{if gt .Minutes 0}}{{.Minutes}}{{else}}30{{end}}">
+<label><input type="radio" name="sleep" value="never"{{if eq .Minutes 0}} checked{{end}}> Never</label>
+{{end}}
+
+{{define "settings"}}
+<h1>When machines sleep</h1>
+<p>A machine that the server has created shuts down once nothing has needed it for a while, and starts again once something does. This time is for all machines without one of their own.</p>
+<form method="post">
+{{template "sleep" .}}
+<button>Save</button>
+</form>
+{{end}}
+
+{{define "new"}}
+<h1>Add a machine</h1>
+{{with .Size}}<h2>Create one</h2>
+<p>The server creates the machine, which then joins by itself.</p>
+<form method="post" action="/machines/create">
+<label>Name <input name="name" required maxlength="100" autocomplete="off"></label>
+<label>Processors <input type="number" name="cpus" required min="1" value="{{.CPUs}}"></label>
+<label>Memory in GiB <input type="number" name="memory" required min="1" value="{{gib .MemoryMiB}}"></label>
+<label>Disk in GiB <input type="number" name="disk" required min="1" value="{{.DiskGiB}}"></label>
+<button>Create</button>
+</form>{{end}}
+<h2>Add one that you have</h2>
+<p>You get a command for it. The computer that runs the command first becomes this machine.</p>
+<form method="post" action="/machines/join">
+<label>Name <input name="name" required maxlength="100" autocomplete="off"></label>
+<button>Get the command</button>
+</form>
+{{end}}
+
+{{define "machine"}}
+<h1><bdi>{{.Name}}</bdi></h1>
+<p role="status">{{.Standing}}</p>
+{{with .Error}}<p class="warning">The last action failed. The server tries again by itself.</p><pre>{{.}}</pre>{{end}}
+{{if .SameKey}}<p class="warning">The server refused a second computer with the key of this machine. It may be a clone. To use both, add the clone as a machine of its own.</p>{{end}}
+{{with .Update}}{{if .Error}}<p class="warning">The runner could not update itself to version {{.Version}} of the server, and goes on in its old version.</p><pre>{{.Error}}</pre>
+<form method="post" action="/machines/{{$.ID}}/update"><button>Update again</button></form>{{end}}{{end}}
+{{with .NeedTexts}}<h2>What keeps it awake</h2>
+<ul aria-label="What keeps it awake">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+{{if or .CanStart .CanRetry .CanStop}}<div class="buttons">
+{{if .CanStart}}<form method="post" action="/machines/{{.ID}}/start"><button>Start</button></form>{{end}}
+{{if .CanRetry}}<form method="post" action="/machines/{{.ID}}/start"><button>Try again now</button></form>{{end}}
+{{if .CanStop}}<form method="post" action="/machines/{{.ID}}/stop"><button>Stop</button></form>{{end}}
+</div>
+{{if and .CanStop .NeedTexts}}<p class="quiet">Stopping the machine also ends what keeps it awake.</p>{{end}}{{end}}
+{{if .Size}}<dl>
+<dt>Size</dt><dd>{{.Size.CPUs}} processors, {{.Size.MemoryMiB}} MiB of memory, {{.Size.DiskGiB}} GiB of disk</dd>
+{{if .Sleeps}}<dt>Sleep</dt><dd>{{after .After}}{{if not .SleepAfter}} That is your setting for all machines.{{end}}</dd>{{end}}
+</dl>{{end}}
+<ul class="links">
+<li><a href="/machines/{{.ID}}/settings">Settings</a></li>
+{{if .CanRenew}}<li><a href="/machines/{{.ID}}/command">New command…</a></li>{{end}}
+{{if .Deletion}}<li><a href="/machines/{{.ID}}/deletion">Deletion</a></li>
+{{else if .Unlisted}}<li><a href="/machines/{{.ID}}/remove">Remove…</a></li>
+{{else}}<li><a href="/machines/{{.ID}}/deletion">Delete…</a></li>{{end}}
+</ul>
+{{end}}
+
+{{define "machine-settings"}}
+<h1>Settings of “<bdi>{{.Name}}</bdi>”</h1>
+<form method="post">
+<label>Name <input name="name" required maxlength="100" autocomplete="off" value="{{.Name}}"></label>
+<button>Rename</button>
+</form>
+{{if .Sleeps}}<h2>When it sleeps</h2>
+<form method="post">
+<label><input type="radio" name="sleep" value="default"{{if lt .Minutes 0}} checked{{end}}> As all machines</label>
+{{template "sleep" .}}
+<button>Save</button>
+</form>{{end}}
+<h2>Your other machines</h2>
+{{if .ReachesOthers}}<p>The agents of this machine may use all your other machines.</p>
+<form method="post"><input type="hidden" name="others" value="false"><button>Do not allow this any more</button></form>
+{{else}}<p>The agents of this machine may not use your other machines. If you allow it, they can start, read, message and stop sessions on all of them, also on those that you add later. This is not limited to agents: every program that runs as your user on “<bdi>{{.Name}}</bdi>” can then run any command on the others.</p>
+<form method="post"><input type="hidden" name="others" value="true"><button>Allow it</button></form>{{end}}
+{{end}}
+
+{{define "renew"}}
+<h1>Get a new command for “<bdi>{{.Name}}</bdi>”?</h1>
+<p>You added this machine on {{when .Created}}. The computer that runs the command first takes its place, and the one before loses its connection.</p>
+<form method="post"><button>Get a new command</button></form>
+{{end}}
+
+{{define "command"}}
+<h1>Run this on “<bdi>{{.Name}}</bdi>”</h1>
+<pre class="command">{{.Command}}</pre>
+<p>The command installs the runner, or updates it, and joins the machine. It works once, and for ten minutes. This page shows it only now.</p>
+<p><a href="/machines/{{.ID}}">See whether the machine has joined</a></p>
+{{end}}
+
+{{define "removal"}}
+<h1>Remove “<bdi>{{.Name}}</bdi>”?</h1>
+{{if .Backend}}<p>This machine does not exist any more. You only remove it from the list.</p>
+{{else}}<p>You added it on {{when .Created}}. It loses its connection at once. Its sessions go on there, but you cannot reach them any more. Mods from there stay as they were last built.</p>{{end}}
+<form method="post"><button>Remove</button></form>
+{{end}}
+
+{{define "confirm-deletion"}}
+<form method="post">
+{{with .Deletion}}<input type="hidden" name="confirm" value="{{.ID}}">{{end}}
+<label>To go on, type the name of the machine, “<bdi>{{.Name}}</bdi>”:
+<input name="name" required autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+<button class="danger">{{if not .Deletion}}Delete{{else if .Deletion.Loss.Forgets}}Remove it from the list{{else}}Delete and lose this{{end}}</button>
+</form>
+{{end}}
+
+{{define "deletion"}}
+<h1>Delete “<bdi>{{.Name}}</bdi>”?</h1>
+<p>The server archives the sessions, and then deletes the machine with its whole disk. Nobody can bring that back.</p>
+<p>It first looks for work that is not committed or not pushed, and for transcripts that are only there. If it finds any, it shows you the list and asks again. If not, it deletes the machine at once.</p>
+{{template "unnamed"}}
+{{template "confirm-deletion" .}}
+{{end}}
+
+{{define "unnamed"}}<p class="warning">These go with the disk too, and the server does not look for them: files that Git ignores, files outside of a repo, and repos outside the home folder that no session has used.</p>{{end}}
+
+{{define "deletion-runs"}}
+<h1>“<bdi>{{.Name}}</bdi>” is being deleted</h1>
+<p role="status">{{if eq .Deletion.Step "looking"}}The server looks for what would be lost. If the machine sleeps, the server wakes it first.
+{{- else if eq .Deletion.Step "archiving"}}The server archives the sessions.
+{{- else}}The server deletes the machine with its disk. It is too late to stop that.{{end}}</p>
+{{with .Error}}<p class="warning">The last action failed. The server tries again by itself.</p><pre>{{.}}</pre>{{end}}
+{{if ne .Deletion.Step "deleting"}}<form method="post" action="/machines/{{.ID}}/deletion/cancel"><button>Keep the machine</button></form>{{end}}
+{{end}}
+
+{{define "work"}}
+<h3><bdi>{{.Path}}</bdi></h3>
+{{with .Problem}}<p>It could not be checked: <bdi>{{.}}</bdi></p>{{end}}
+{{with .Changes}}<p>Not committed:</p><ul>{{range .}}<li><bdi>{{.}}</bdi></li>{{end}}</ul>{{end}}
+{{with .Commits}}<p>Commits that no remote has:</p><ul>{{range .}}<li><bdi>{{.}}</bdi></li>{{end}}</ul>{{end}}
+{{end}}
+
+{{define "deletion-asks"}}
+{{with .Deletion.Loss}}
+{{if .Forgets}}<h1>Remove “<bdi>{{$.Name}}</bdi>” from the list?</h1>
+{{else}}<h1>Delete “<bdi>{{$.Name}}</bdi>” and lose this?</h1>{{end}}
+{{with .Unchecked}}<p class="warning">Nobody could look at what would be lost. <bdi>{{.}}</bdi></p>{{end}}
+{{range .Sessions}}<section><h2>Session “<bdi>{{or .Title "New session"}}</bdi>”</h2>
+{{if .Transcript}}<p>Its transcript is only on this machine.</p>{{end}}
+{{with .Problem}}<p>It cannot be archived: <bdi>{{.}}</bdi></p>{{end}}
+{{range .Work}}{{template "work" .}}{{end}}</section>
+{{end}}
+{{with .Repos}}<section><h2>Other folders</h2>
+{{range .}}{{template "work" .}}{{end}}</section>{{end}}
+{{if not .Forgets}}{{template "unnamed"}}{{end}}
+{{end}}
+{{template "confirm-deletion" .}}
+<form method="post" action="/machines/{{.ID}}/deletion/cancel"><button>Keep the machine</button></form>
+{{end}}

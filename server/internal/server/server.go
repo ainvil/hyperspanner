@@ -19,6 +19,7 @@ import (
 
 type server struct {
 	Config
+	ownPages http.CrossOriginProtection // refuses a change that a page of another site asks for
 	store    *store
 	provider atomic.Pointer[provider] // nil until the first sign-in has reached the login provider
 	conns    conns
@@ -38,6 +39,9 @@ func Serve(ctx context.Context, c Config) error {
 	}
 	defer store.db.Close()
 	s := &server{Config: c, store: store}
+	if err := s.ownPages.AddTrustedOrigin(c.Public.String()); err != nil {
+		return err
+	}
 	s.runnerSHA256, err = sha256Of(filepath.Join(c.Release, linuxArchive))
 	if errors.Is(err, fs.ErrNotExist) {
 		slog.Warn("there is no release, so runners do not update themselves", "folder", c.Release)
@@ -83,15 +87,16 @@ func Serve(ctx context.Context, c Config) error {
 }
 
 // route is one address of the server.
-// It has one of open, which anybody can call, app, which needs the token of an app, and runner, which needs the key of a runner.
+// It has one of open, which anybody can call, page, which needs the cookie of a browser, app, which needs the token of an app, and runner, which needs the key of a runner.
 type route struct {
 	pattern string
 	open    http.HandlerFunc
+	page    func(http.ResponseWriter, *http.Request, App)
 	app     func(http.ResponseWriter, *http.Request, App)
 	runner  func(http.ResponseWriter, *http.Request, Machine)
 }
 
-// A test calls each of these without a token.
+// A test calls each of these without a token, and each page without a cookie and from another site.
 func (s *server) routes() []route {
 	return []route{
 		{pattern: "GET /health", open: s.health},
@@ -100,9 +105,31 @@ func (s *server) routes() []route {
 		{pattern: "GET /release/" + linuxArchive, open: s.archive(linuxArchive)},
 		{pattern: "GET /release/" + macArchive, open: s.archive(macArchive)},
 		{pattern: "GET /login", open: s.login},
+		{pattern: "GET /login/browser", open: s.loginBrowser},
 		{pattern: "GET /login/callback", open: s.callback},
 		{pattern: "POST /login/confirm", open: s.confirm},
 		{pattern: "POST /login/token", open: s.exchange},
+		{pattern: "GET /{$}", page: s.homePage},
+		{pattern: "GET /settings", page: s.settingsPage},
+		{pattern: "POST /settings", page: s.changeSettingsOnPage},
+		{pattern: "GET /apps/{id}/remove", page: s.appRemovalPage},
+		{pattern: "POST /apps/{id}/remove", page: s.removeAppOnPage},
+		{pattern: "GET /machines/new", page: s.newMachinePage},
+		{pattern: "POST /machines/create", page: s.createMachineOnPage},
+		{pattern: "POST /machines/join", page: s.addMachineOnPage},
+		{pattern: "GET /machines/{id}", page: s.machinePage},
+		{pattern: "POST /machines/{id}/start", page: s.wantOnPage(stateRunning)},
+		{pattern: "POST /machines/{id}/stop", page: s.wantOnPage(stateStopped)},
+		{pattern: "POST /machines/{id}/update", page: s.updateMachineOnPage},
+		{pattern: "GET /machines/{id}/settings", page: s.machineSettingsPage},
+		{pattern: "POST /machines/{id}/settings", page: s.changeMachineOnPage},
+		{pattern: "GET /machines/{id}/command", page: s.commandPage},
+		{pattern: "POST /machines/{id}/command", page: s.renewTokenOnPage},
+		{pattern: "GET /machines/{id}/remove", page: s.removalPage},
+		{pattern: "POST /machines/{id}/remove", page: s.removeMachineOnPage},
+		{pattern: "GET /machines/{id}/deletion", page: s.deletionPage},
+		{pattern: "POST /machines/{id}/deletion", page: s.deleteMachineOnPage},
+		{pattern: "POST /machines/{id}/deletion/cancel", page: s.cancelDeletionOnPage},
 		{pattern: "GET /api/apps", app: s.listApps},
 		{pattern: "DELETE /api/apps/{id}", app: s.removeApp},
 		{pattern: "GET /api/app/control", app: s.appControl},
@@ -142,6 +169,9 @@ func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()
 	for _, r := range s.routes() {
 		handle := r.open
+		if r.page != nil {
+			handle = s.inBrowser(r.page)
+		}
 		if r.app != nil {
 			handle = with(s.authorize, r.app)
 		}
@@ -177,7 +207,7 @@ func (s *server) authorize(r *http.Request) (App, error) {
 	}
 	ctx, cancel := checking(r)
 	defer cancel()
-	return s.store.useToken(ctx, token, s.Allowed)
+	return s.store.useToken(ctx, token, false, s.Allowed)
 }
 
 // authorizeRunner is the same for the key of a runner.
@@ -227,6 +257,10 @@ var (
 	refusedRequest = &refusal{http.StatusBadRequest, "bad_request", "The request is not valid."}
 	refusedCode    = &refusal{http.StatusForbidden, "bad_code", "This sign-in has ended. Sign in again."}
 
+	// These two are only for the pages.
+	refusedOtherSite = &refusal{http.StatusForbidden, "other_site", "This did not come from one of the server's own pages, so nothing has changed."}
+	refusedOtherName = &refusal{http.StatusBadRequest, "other_name", "That is not the name of the machine, so nothing has changed."}
+
 	refusedNoKey          = &refusal{http.StatusUnauthorized, "no_key", "This address needs the key of a runner."}
 	refusedUnknownKey     = &refusal{http.StatusUnauthorized, "unknown_key", "The server does not know this key. Another runner may have joined as the same machine."}
 	refusedMachineRemoved = &refusal{http.StatusUnauthorized, "removed", "This machine was removed on the server. Add it again in the app."}
@@ -272,14 +306,19 @@ func refusedTooMany(max int) error {
 // fail answers with the refusal that err is.
 // Any other error is a fault of the server, which never looks like a refusal.
 func fail(w http.ResponseWriter, err error) {
+	why := refusalOf(err)
+	answer(w, why.status, why)
+}
+
+// refusalOf also logs the error.
+func refusalOf(err error) *refusal {
 	var why *refusal
 	if errors.As(err, &why) {
 		slog.Warn("refused", "code", why.Code)
-	} else {
-		slog.Error("a request failed", "error", err)
-		why = &refusal{http.StatusInternalServerError, "failed", "The server has a problem. Its log says more."}
+		return why
 	}
-	answer(w, why.status, why)
+	slog.Error("a request failed", "error", err)
+	return &refusal{http.StatusInternalServerError, "failed", "The server has a problem. Its log says more."}
 }
 
 func answer(w http.ResponseWriter, status int, body any) {

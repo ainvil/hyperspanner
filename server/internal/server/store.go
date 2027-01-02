@@ -24,7 +24,7 @@ type store struct {
 	issuer string // the login provider that the `sub`s belong to
 }
 
-// App is one signed-in app of a person.
+// App is one signed-in app of a person, or a browser in which they have signed in to the pages.
 type App struct {
 	ID      string    `json:"id"`
 	Name    string    `json:"name"`
@@ -74,7 +74,7 @@ type signin struct {
 //go:embed schema/*.sql
 var schema embed.FS
 
-const schemaVersion = 9
+const schemaVersion = 10
 
 func openStore(ctx context.Context, url, issuer string) (*store, error) {
 	db, err := pgxpool.New(ctx, url)
@@ -141,18 +141,26 @@ func (s *store) addSignin(ctx context.Context, in signin, secret, state string) 
 		if _, err := tx.Exec(ctx, `DELETE FROM signins WHERE expires <= now()`); err != nil {
 			return err
 		}
-		var person string
-		if err := tx.QueryRow(ctx, `
-			INSERT INTO people (issuer, sub) VALUES ($1, $2)
-			ON CONFLICT (issuer, sub) DO UPDATE SET sub = excluded.sub RETURNING id`, s.issuer, in.sub).Scan(&person); err != nil {
+		person, err := s.person(ctx, tx, in.sub)
+		if err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `
+		_, err = tx.Exec(ctx, `
 			INSERT INTO signins (secret_hash, state_hash, person, app_name, challenge, expires)
 			VALUES ($1, $2, $3, $4, $5, now() + interval '10 minutes')`,
 			hash(secret), hash(state), person, in.appName, in.challenge)
 		return err
 	})
+}
+
+// person returns the ID of the person with this `sub`, who can be a new one.
+func (s *store) person(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, sub string) (id string, err error) {
+	err = db.QueryRow(ctx, `
+		INSERT INTO people (issuer, sub) VALUES ($1, $2)
+		ON CONFLICT (issuer, sub) DO UPDATE SET sub = excluded.sub RETURNING id`, s.issuer, sub).Scan(&id)
+	return id, err
 }
 
 var errNoSignin = errors.New("there is no such sign-in, or it has ended")
@@ -189,28 +197,30 @@ func scanApp(row pgx.CollectableRow) (App, error) {
 	return a, err
 }
 
-func (s *store) addApp(ctx context.Context, owner, name, token string) (App, error) {
+// addApp adds an app, or a browser, whose token is the secret in its cookie.
+func (s *store) addApp(ctx context.Context, owner, name, token string, browser bool) (App, error) {
 	rows, _ := s.db.Query(ctx, `
-		INSERT INTO apps (owner, name, token_hash) VALUES ($1, $2, $3) RETURNING `+appColumns,
-		owner, name, hash(token))
+		INSERT INTO apps (owner, name, token_hash, browser) VALUES ($1, $2, $3, $4) RETURNING `+appColumns,
+		owner, name, hash(token), browser)
 	return pgx.CollectExactlyOneRow(rows, scanApp)
 }
 
 // live is the condition for an app whose token works.
-const live = `apps.removed IS NULL AND apps.used > now() - interval '90 days'`
+const live = `apps.removed IS NULL AND apps.used > now() - CASE WHEN apps.browser THEN interval '30 days' ELSE interval '90 days' END`
 
 // useToken returns the app with this token and notes that it was used, or returns the refusal of the token.
-func (s *store) useToken(ctx context.Context, token string, allowed []string) (App, error) {
+// The secret of a browser is not the token of an app, and the other way around.
+func (s *store) useToken(ctx context.Context, token string, browser bool, allowed []string) (App, error) {
 	rows, _ := s.db.Query(ctx, `
 		UPDATE apps SET used = now() FROM people
-		WHERE token_hash = $1 AND `+live+` AND people.id = owner AND issuer = $2 AND sub = ANY($3)
-		RETURNING `+appColumns, hash(token), s.issuer, allowed)
+		WHERE token_hash = $1 AND `+live+` AND people.id = owner AND issuer = $2 AND sub = ANY($3) AND browser = $4
+		RETURNING `+appColumns, hash(token), s.issuer, allowed, browser)
 	app, err := pgx.CollectExactlyOneRow(rows, scanApp)
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return app, err
 	}
 	var removed, isLive bool
-	err = s.db.QueryRow(ctx, `SELECT removed IS NOT NULL, `+live+` FROM apps WHERE token_hash = $1`, hash(token)).
+	err = s.db.QueryRow(ctx, `SELECT removed IS NOT NULL, `+live+` FROM apps WHERE token_hash = $1 AND browser = $2`, hash(token), browser).
 		Scan(&removed, &isLive)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
