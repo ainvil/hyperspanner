@@ -90,6 +90,7 @@ The `error` of a failed one is a text for the person.
 | `archive`              | Keeps the session's files, and removes its worktrees and all that it started, see [Archiving](#archiving)         |
 | `restore`              | Brings an archived session back into the list, as a closed one                                                    |
 | `create_worktree`      | Makes a Git worktree for the session and sets it up, see [Worktrees](#worktrees)                                  |
+| `run_start`            | Runs the script `start` for the session's chat host, see [The script start](#the-script-start)                    |
 | `set_guard`            | Turns the [guard of the main checkouts](../../host/docs/protocol.md#worktrees) `on` (true or false)               |
 | `attach`               | Connects this program to the session's host. It fails if the host does not run                                    |
 | `detach`               | Ends that connection                                                                                              |
@@ -136,7 +137,7 @@ The `error` of a failed one is a text for the person.
   The list is mostly empty.
 - **Order:** the runner works on several requests at once, but on one at a time for each session.
   Wait for the answer before you send what depends on it.
-  Only `create_worktree` does not hold up the other operations of its session.
+  Only `create_worktree` and `run_start` do not hold up the other operations of their session.
 - **Joining:** `join` takes the address of the `server` and the machine's `token`, which works once.
   The runner exchanges the token for a key, and leaves the server that it had joined before.
   The `data` is `{"machine":"<its name on the server>"}`.
@@ -190,6 +191,24 @@ The `output` is the end of what `setup` has printed, and empty if it did not run
   The worktrees stay, also after `remove`, since they can hold work.
   To delete them with the session, use [`archive`](#archiving) instead.
   To delete one after a `remove`, use `git worktree remove` in the main checkout.
+
+## The script start
+
+The chat host sends this each time before it starts pi:
+
+```jsonc
+{ "t": "req", "id": "1", "op": "run_start", "session": "<id>" }
+```
+
+The runner runs the person's script [`start`](scripts.md#what-the-script-start-gets), and the `data` is `{"variables":{"VAULT_TOKEN":"…"}}`.
+Without the script, the `variables` are empty, and the answer comes at once.
+
+- **Errors:** if the script fails or takes longer than a minute, the `error` has the end of its output.
+  The host then starts pi without the variables.
+- **Secrets:** the runner does not write the variables to a disk, and answers only a program on the same machine.
+- **End of the connection:** the script ends with the connection that asked for it, and with its chat host.
+  So a host that starts pi anew meanwhile closes the connection and asks again.
+- **Beside other scripts:** `run_start` does not hold up the other operations of its session, and `setup` can run at the same time.
 
 ## Archiving
 
@@ -610,6 +629,7 @@ If the session is archived, or archiving or restoring it has begun and is not co
 The session's files are in `archive/<id>/` then, unless the script `archive` has moved them.
 The host's own file `chats/<id>.json` stays, with the title and the path of pi's file.
 The output of each script's last run is in `logs/<id>.<script>.out`, and the variables that `setup` writes are in `setup/<id>.env` while it runs.
+Those of `start` are never in the state folder: while it runs, they are in a file in `$XDG_RUNTIME_DIR`.
 The chat host writes the [files of its own](../../host/docs/protocol.md#files-in-the-state-folder), which the runner reads twice a second while a program or its server is connected.
 The file `reports.json` has the messages that each session waits for, and the report that is on its way to it.
 For a message on another machine, it also has what that machine has said so far.

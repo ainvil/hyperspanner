@@ -91,7 +91,8 @@ func (r *Runner) beginFor(c *client, n need) (done func(), err error) {
 }
 
 // passive are the operations that do not keep a machine awake: they change nothing on it, and some last as long as their client.
-var passive = []string{"hold", "await_message", "list_machines", "get_machine", "saved_sessions", "close_saved_sessions", "archived_sessions", "join", "attach", "detach", "connect_machine"}
+// For run_start, the host already says that it works, and it starts pi whatever the answer is.
+var passive = []string{"run_start", "hold", "await_message", "list_machines", "get_machine", "saved_sessions", "close_saved_sessions", "archived_sessions", "join", "attach", "detach", "connect_machine"}
 
 // use notes that the person uses a session in an app.
 func (r *Runner) use(session string) error {
@@ -282,6 +283,9 @@ type process struct {
 func (r *Runner) processes(hosts map[string]int) (needs []need) {
 	for id, all := range r.scopes() {
 		session, isScript := strings.CutSuffix(id, scriptScope(""))
+		if !isScript {
+			session, isScript = strings.CutSuffix(id, startScope(""))
+		}
 		if isScript {
 			needs = append(needs, need{Kind: "script", Session: session})
 			continue
@@ -296,7 +300,7 @@ func (r *Runner) processes(hosts map[string]int) (needs []need) {
 	return needs
 }
 
-// scopes returns the processes in each scope of this runner, by the session's ID or its scriptScope.
+// scopes returns the processes in each scope of this runner, by the session's ID, its scriptScope or its startScope.
 func (r *Runner) scopes() map[string][]process {
 	found := map[string][]process{}
 	before, after, _ := strings.Cut(r.scope("\x00"), "\x00")

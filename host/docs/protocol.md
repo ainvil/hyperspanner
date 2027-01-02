@@ -417,7 +417,7 @@ With `--runner`, the agent can get a [Git worktree](../../runner/docs/protocol.m
 Pi then goes on without a restart, and the extension `host/extension/hyperspanner-worktrees.ts` does the following.
 It reads the runner's file `<state folder>/sessions/<chat>.json` when Pi starts, and again before and after each tool call.
 
-- **Variables:** it sets the `variables` in Pi's own environment.
+- **Variables:** it sets the `variables` in Pi's own environment, except for those that the [script `start`](#the-script-start) has set.
   So they reach the commands of Pi, of its subagents and of its background processes.
 - **Folder:** Pi's shell commands start in the newest worktree that is there, and in the chat's folder if there is none.
   Pi's other tools, its subagents and its background processes stay in the chat's folder.
@@ -433,6 +433,18 @@ It reads the runner's file `<state folder>/sessions/<chat>.json` when Pi starts,
 - **Without the guard:** the person can turn it off [in a file](../../runner/docs/scripts.md#work-without-worktrees), or for one session with the runner's operation `set_guard`.
   There is no check then either.
   The setting at the end of a run decides whether the run is checked.
+
+### The script start
+
+With `--runner`, the host asks the runner of its state folder to [run the script `start`](../../runner/docs/protocol.md#the-script-start) each time before it starts Pi.
+It gives the variables that the script sets to Pi in its environment, and writes them nowhere.
+The variable `HYPERSPANNER_START_VARIABLES` has their names, separated by commas.
+
+- The `phase` is `starting` meanwhile, and `send` and the ops that need Pi wait.
+- If the script fails, Pi starts without the variables, and a `notice` has the error with the end of the script's output.
+- If the runner does not run, such as during its update, the host tries again for ten seconds.
+  Then Pi starts without the variables, and a `notice` says so.
+- The host ends a running script on a `/reload`, and when the host itself ends.
 
 ### Memory
 

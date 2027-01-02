@@ -83,7 +83,8 @@ type entry struct {
 type Runner struct {
 	Config
 
-	scriptTimeout time.Duration // ends a script of the person's
+	scriptTimeout time.Duration // ends a script of the person's, except for start
+	startTimeout  time.Duration // ends the script start, for which pi waits
 	oomPolicy     bool          // systemd knows OOMPolicy for a scope
 
 	locks sync.Map // a *sync.Mutex per session ID: one operation at a time
@@ -129,7 +130,7 @@ func socketPath(stateDir string) string {
 // Serve runs the runner of a state folder.
 // It returns only if it fails.
 func Serve(c Config) error {
-	r := &Runner{Config: c, scriptTimeout: 10 * time.Minute, sessions: map[string]session{}, creating: map[string]*worktreeCreation{}, leaving: map[string]string{}, removed: map[string]removedSession{}, outboxes: map[string]*outbox{}, hearing: map[string]bool{}, unheard: map[string]time.Time{}, clients: map[*client]bool{}}
+	r := &Runner{Config: c, scriptTimeout: 10 * time.Minute, startTimeout: time.Minute, sessions: map[string]session{}, creating: map[string]*worktreeCreation{}, leaving: map[string]string{}, removed: map[string]removedSession{}, outboxes: map[string]*outbox{}, hearing: map[string]bool{}, unheard: map[string]time.Time{}, clients: map[*client]bool{}}
 	sockets := filepath.Dir(socketPath(c.StateDir))
 	if err := os.MkdirAll(sockets, 0o700); err != nil {
 		return err

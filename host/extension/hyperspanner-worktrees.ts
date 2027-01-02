@@ -113,10 +113,12 @@ async function changedFiles(checkout: string, a: Snapshot, b: Snapshot): Promise
 }
 
 export default function hyperspannerWorktrees(pi: ExtensionAPI) {
-  const { HYPERSPANNER_RUNNER, PI_CHAT_ID, PI_CHAT_STATE_DIR } = process.env;
+  const { HYPERSPANNER_RUNNER, HYPERSPANNER_START_VARIABLES, PI_CHAT_ID, PI_CHAT_STATE_DIR } = process.env;
   // Without the tool create_worktree, an agent could not do what the guard asks for (hyperspanner-mcp.ts).
   if (!HYPERSPANNER_RUNNER || !PI_CHAT_ID || !PI_CHAT_STATE_DIR || !pi.registerMcpServer) return;
 
+  /** The names of the variables that the script `start` has set for this Pi: they replace those of `setup`. */
+  const fromStart = new Set(HYPERSPANNER_START_VARIABLES?.split(","));
   let session: Session = {};
   /** Reads the session's file. Pi, its subagents and its background processes give `process.env` to their commands. */
   const readSession = () => {
@@ -125,7 +127,8 @@ export default function hyperspannerWorktrees(pi: ExtensionAPI) {
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; // a host that the runner did not start has none
     }
-    Object.assign(process.env, session.variables);
+    for (const [name, value] of Object.entries(session.variables ?? {}))
+      if (!fromStart.has(name)) process.env[name] = value;
   };
   readSession();
 
