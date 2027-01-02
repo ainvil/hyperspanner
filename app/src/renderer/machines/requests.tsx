@@ -1,14 +1,16 @@
-// What the agents ask the person for: the changes of a branch, or the link of a folder. The notices above the chat and the panel
-// with the plugins show the same.
+// What the agents ask the person for: the changes of a branch, the link of a folder, or a machine for a project. The notices above
+// the chat show the same as the panels with the plugins and with the projects.
 
 import {
   acceptBranch,
   answerLinkRequest,
+  answerProjectRequest,
   type BranchChanges,
   branchChanges,
   Diff,
   type FileChange,
   type PluginRequest,
+  type ProjectRequest,
   refuseBranch,
   SessionLink,
   usePlugins,
@@ -75,6 +77,56 @@ export function Request({ request, onLater }: { request: PluginRequest; onLater?
         </div>
       </div>
       {looks && branch !== undefined && <Branch branch={branch} newest={request.commit} onSeen={setSeen} />}
+    </div>
+  );
+}
+
+export const projectRequestKey = (q: ProjectRequest) => `${q.project} ${q.machine}`;
+
+/** The request to put a project on a machine, whose `name` the person knows. */
+export function PlaceRequest({
+  request: { project, machine, by },
+  name,
+  onLater,
+}: {
+  request: ProjectRequest;
+  name: string;
+  onLater?: () => void;
+}) {
+  const [problem, setProblem] = useState("");
+  const [works, setWorks] = useState(false);
+  const answer = async (yes: boolean) => {
+    setProblem("");
+    setWorks(true);
+    try {
+      await answerProjectRequest(project, machine, yes);
+    } catch (e) {
+      setProblem((e as Error).message);
+    }
+    setWorks(false);
+  };
+  return (
+    <div className="request">
+      <div className="request-head">
+        <p role="status">
+          <SessionLink session={by.session} name={by.title || "New session"} /> on “{by.machineName}” asks to put the
+          project <b>{project}</b> on “{name}”. Its scripts then run there, and the machine can read the secrets of the
+          project. {problem}
+        </p>
+        <div className="machines-buttons">
+          <button type="button" disabled={works} onClick={() => answer(true)}>
+            Put it there…
+          </button>
+          <button type="button" disabled={works} onClick={() => answer(false)}>
+            Say no
+          </button>
+          {onLater && (
+            <button type="button" onClick={onLater}>
+              Later
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -176,8 +228,17 @@ const PART = {
   agent: "with the agent, as your user",
 };
 
+/** Names the scripts of a project that differ, or is empty. */
+function scriptsText(project: string, files: FileChange[]): string {
+  const scripts = ["setup", "update", "teardown"].flatMap((script) => {
+    const file = files.find(({ path }) => path === `projects/${project}/${script}`);
+    return file ? [`${script} (${file.change})`] : [];
+  });
+  return scripts.length ? ` Scripts: ${scripts.join(", ")}.` : "";
+}
+
 /** The plugins and projects that change, before the files in them. */
-function Summary({ changes: { plugins, projects } }: { changes: BranchChanges }) {
+function Summary({ changes: { plugins, projects, files } }: { changes: BranchChanges }) {
   return (
     <ul aria-label="What changes">
       {plugins.map(({ id, change, parts, packages }) => (
@@ -190,7 +251,7 @@ function Summary({ changes: { plugins, projects } }: { changes: BranchChanges })
       {projects.map(({ name, change, repos }) => (
         <li key={`project ${name}`}>
           The project <b>{name}</b> is {change}
-          {repos && repos.length > 0 && `, with the repos ${repos.join(", ")}`}.
+          {repos && repos.length > 0 && `, with the repos ${repos.join(", ")}`}.{scriptsText(name, files)}
         </li>
       ))}
     </ul>

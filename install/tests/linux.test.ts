@@ -150,6 +150,7 @@ class Machine {
       plugins: null,
       projects: null,
       pluginRequests: [],
+      projectRequests: [],
       request: (method: string, path: string, body?: object) => this.server.ask(this.token, method, path, body),
     };
     const added = await management(app, async () => true, null).addMachine("box");
@@ -244,6 +245,7 @@ const NO_EVENTS = {
   sessionsChanged: () => {},
   plugins: () => {},
   pluginRequests: () => {},
+  projectRequests: () => {},
   projects: () => {},
   pluginUpdate: () => {},
 };
@@ -488,15 +490,17 @@ test("a machine from phase 1 keeps its sessions, also while one works, and so do
   // The machine cannot reach the internet, and has all that the skill and the guide point to.
   const [, skill = ""] = /--skill (\S+)/.exec(machine.must("cat ~/.local/state/hyperspanner/logs/one.log")) ?? [];
   const pages = machine.must(`find ${skill} -name '*.md'`).trim().split("\n");
-  assert.ok(pages.includes(`${skill}/plugins.md`), pages.join());
+  for (const page of ["plugins.md", "projects.md"]) assert.ok(pages.includes(`${skill}/${page}`), pages.join());
   const linked = (page: string) =>
     [...machine.must(`cat ${page}`).matchAll(/\]\((?!https?:)([^)#]+)[^)]*\)/g)].map(([, path = ""]) =>
       join(dirname(page), path),
     );
   const paths = new Set(pages.flatMap(linked));
-  for (const path of [...paths].filter((path) => path.endsWith("/app/docs/plugins.md")).flatMap(linked))
+  for (const path of [...paths]
+    .filter((path) => /\/(app\/docs\/plugins|runner\/docs\/projects)\.md$/.test(path))
+    .flatMap(linked))
     paths.add(path);
-  for (const needed of ["plugins.md", "api.ts", "program.ts", "samples"])
+  for (const needed of ["plugins.md", "api.ts", "program.ts", "samples", "projects.md", "examples"])
     assert.ok(
       [...paths].some((path) => basename(path) === needed),
       `the skill does not point to ${needed}`,

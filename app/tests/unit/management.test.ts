@@ -10,6 +10,7 @@ import type {
   PluginChanges,
   PluginRequest,
   Project,
+  ProjectRequest,
   RepoRemote,
   Session,
 } from "../../src/shared/api.ts";
@@ -32,6 +33,7 @@ const server = {
   plugins: [plugin],
   pluginRequests: [{ ...asks, title: "Notes\nAnd more\u202e" }] as PluginRequest[],
   projects: [] as Project[],
+  projectRequests: [] as ProjectRequest[],
   server: "https://hyperspanner.example",
   request: async (method: string, path: string, body?: object) => {
     requests.push(
@@ -287,6 +289,11 @@ test("starting, stopping and the time until it sleeps need no question", async (
   special = {};
 });
 
+const asksForShop: ProjectRequest = {
+  ...{ project: "shop", machine: "m1", asked: created },
+  by: { machine: "m2", machineName: "laptop", session: "m2/s", title: "Shop\nAnd more\u202e" },
+};
+
 /** The functions for projects with this one on the server, and what they ask for and send. The server creates the machine `m9`. */
 function projectsWith(project: Partial<Project>, answers: string[], fails = "") {
   const shop: Project = {
@@ -302,7 +309,7 @@ function projectsWith(project: Partial<Project>, answers: string[], fails = "") 
     return { machine: { id: "m9" } };
   };
   const all = management(
-    { ...server, projects: [shop], request },
+    { ...server, projects: [shop], projectRequests: [asksForShop], request },
     async (question) => {
       asked.push(question);
       return question.yes === answers.shift();
@@ -369,6 +376,28 @@ test("a project goes on a machine only after a yes, and a new machine gets the s
   expect(await yes.all.placeProject("shop", null)).toBe(true);
   expect(yes.sent[0]).toBe('POST /api/machines {"name":"shop","size":{"cpus":1,"memoryMiB":1024,"diskGiB":10}}');
   await expect(yes.all.placeProject("none", "m1")).rejects.toThrow("no such project");
+});
+
+test("an agent's request for a project names its session, and only a yes asks the person in a dialog", async () => {
+  const path = "POST /api/project-requests/answer";
+  const no = projectsWith({}, []);
+  expect(await no.all.answerProjectRequest("shop", "m1", false)).toBe(true);
+  expect(no.asked).toEqual([]);
+  expect(no.sent.splice(0)).toEqual([`${path} {"project":"shop","machine":"m1","yes":false}`]);
+  expect(await no.all.answerProjectRequest("shop", "m1", true)).toBe(false);
+  expect(no.sent).toEqual([]);
+  await expect(no.all.answerProjectRequest("shop", "m3", true)).rejects.toThrow("does not wait");
+
+  const yes = projectsWith({}, ["Put it there"]);
+  expect(await yes.all.answerProjectRequest("shop", "m1", true)).toBe(true);
+  expect(yes.asked[0]?.message).toBe("Put the project “shop” on “devbox”?");
+  for (const text of [
+    "The session “Shop And more” on “laptop” asks you for this.",
+    "read the secrets",
+    "https://example.com/shop.git",
+  ])
+    expect(yes.asked[0]?.detail).toContain(text);
+  expect(yes.sent).toEqual([`${path} {"project":"shop","machine":"m1","yes":true}`]);
 });
 
 test("a project leaves its machine only after a yes, and after one more for the loss that the person has seen", async () => {
@@ -701,6 +730,7 @@ test("the yes to a branch names both commits that the person has seen, and the d
       { ...file("plugins/c1/index.ts"), hidden: true },
       file("README.md"),
       file("projects/shop/project.json"),
+      file("projects/shop/setup"),
       file("personal/a\nb.md", "added"),
     ],
     plugins: [
@@ -756,13 +786,13 @@ test("the yes to a branch names both commits that the person has seen, and the d
     expect(question?.message).toBe("Accept the branch “two” from “devbox”?");
     for (const text of [
       "Its last commit is “A change”.",
-      "4 files change",
+      "5 files change",
       "cannot show what changes in 1 of the files, such as “plugins/c1/index.ts”",
       // The parts for the machines and for the server are in the first lines, however many plugins there are.
       "These plugins change:\n  space (added), runs in your apps and on your machines\n  c1, runs in your apps and on your server, but its linked folder runs in its place\n  p0 (added), runs in your apps\n",
       "  and 7 more",
       "These packages from npm change:\n  disk 1.0.0, in space\n  left 1.0.0 → 2.0.0, in c1",
-      "These projects change:\n  shop, with https://example.com/shop.git\n  blog (removed)",
+      "These projects change:\n  shop; scripts: setup; repos: https://example.com/shop.git\n  blog (removed)",
       "These other files of your repo change:\n  personal/a b.md (added)\n  README.md",
       "Your machines also run the scripts “setup” and “update”",
       "Your yes counts for the parts on your server too.",

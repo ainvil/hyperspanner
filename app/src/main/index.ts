@@ -107,6 +107,7 @@ function serve(ssh: SSH | null, notConnected: Connection): void {
       machines?.windowReady();
       if (server?.plugins) emit({ type: "plugins", plugins: server.plugins });
       if (server) emit({ type: "plugin-requests", requests: server.pluginRequests });
+      if (server) emit({ type: "project-requests", requests: server.projectRequests });
     },
     select: (session, open) => machines?.select(session, open),
     use: (session) => machines?.use(session),
@@ -176,6 +177,7 @@ else {
         plugins: (plugins) => emit({ type: "plugins", plugins }),
         pluginRequests: (requests) => emit({ type: "plugin-requests", requests }),
         projects: (projects) => emit({ type: "projects", projects }),
+        projectRequests: (requests) => emit({ type: "project-requests", requests }),
         pluginUpdate: (plugin, value, machine) => emit({ type: "plugin-update", plugin, value, machine }),
       });
       // In a folder of its own, so that the pictures of the messages before stay.
