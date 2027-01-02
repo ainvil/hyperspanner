@@ -70,8 +70,8 @@ func TestProjectsOnMachines(t *testing.T) {
 	both("both projects are on no machine", map[string]string{"shop": "", "blog": ""})
 	minutes := 90
 	if want := []Project{
-		{Name: "blog", projectFile: projectFile{Repos: []string{"https://github.com/example/blog"}}, Machines: []string{}},
-		{Name: "shop", projectFile: projectFile{"The shop \x00 and its API", []string{"https://github.com/example/shop.git", "git@github.com:example/shop-api.git"}, &Size{2, 8192, 40}, &minutes}, Machines: []string{}},
+		{Name: "blog", projectFile: projectFile{Repos: []string{"https://github.com/example/blog"}}, Folders: []string{"blog"}, Machines: []string{}},
+		{Name: "shop", projectFile: projectFile{"The shop \x00 and its API", []string{"https://github.com/example/shop.git", "git@github.com:example/shop-api.git"}, &Size{2, 8192, 40}, &minutes}, Folders: []string{"shop", "shop-api"}, Machines: []string{}},
 	}; !reflect.DeepEqual(atAda(), want) {
 		t.Errorf("got %+v", atAda())
 	}

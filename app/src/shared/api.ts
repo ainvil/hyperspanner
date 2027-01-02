@@ -110,13 +110,14 @@ export type PluginChanges = {
 };
 
 /**
- * A project in the server's list (server/docs/protocol.md), which is in the order of the names. `repos`: their addresses.
+ * A project in the server's list (server/docs/protocol.md), which is in the order of the names. `folders`: the name of the
+ * folder of each of its repos.
  * `machine`: the ID of the one that it is on. `machines`: the IDs of all that have or had it. `setup`: how far it is set
  * up on its machine, or null if that one has not said it.
  */
 export type Project = {
   name: string;
-  repos: string[];
+  folders: string[];
   machine: string | null;
   machines: string[];
   setup: { state: "waiting" | "running" | "failed" | "done" } | null;

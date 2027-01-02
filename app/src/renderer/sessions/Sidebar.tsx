@@ -20,7 +20,7 @@ export function Sidebar() {
       </div>
       <div className="sessions">
         {groupSessions(sessions ?? [], projects, machines ?? []).map((group) => (
-          <SessionGroup key={`${group.project} ${group.id}`} {...group} />
+          <SessionGroup key={`${group.isProject} ${group.id}`} {...group} />
         ))}
       </div>
       <Archived />
@@ -29,9 +29,9 @@ export function Sidebar() {
   );
 }
 
-function SessionGroup({ project, name, sessions }: Group) {
+function SessionGroup({ isProject, name, sessions }: Group) {
   const selected = useApp((s) => s.selected);
-  const title = project ? name : `On ${name}`;
+  const title = isProject ? name : `On ${name}`;
   return (
     <section aria-label={title}>
       <h2 className="session-group" title={title}>
@@ -39,7 +39,7 @@ function SessionGroup({ project, name, sessions }: Group) {
       </h2>
       <ul>
         {sessions.map((s) => (
-          <SessionRow key={s.id} session={s} selected={s.id === selected} inProject={project} />
+          <SessionRow key={s.id} session={s} selected={s.id === selected} inProject={isProject} />
         ))}
       </ul>
     </section>

@@ -5,7 +5,7 @@ import type { Project } from "../../shared/api.ts";
 import { machineProblem } from "../ConnectionBar.tsx";
 import { isReachable, machineOf, report, sessionOnScreen, sleeps, startSession, useApp } from "../store.ts";
 import { MachineSelect, useChosenMachine } from "./MachineSelect.tsx";
-import { projectOf, repoFolder } from "./projects.ts";
+import { projectOf } from "./projects.ts";
 import { Select } from "./Select.tsx";
 
 export function NewSession() {
@@ -24,10 +24,13 @@ export function NewSession() {
   );
 }
 
-/** The name of the project in which the next session probably starts: that of the one on screen, or an empty text for none. */
+/**
+ * The name of the project in which the next session probably starts: that of the one on screen, or an empty text if it has
+ * none. Without a session on screen, it is the first project in which one can start.
+ */
 function usualProject(projects: Project[]): string {
   const session = sessionOnScreen();
-  return (session ? projectOf(session, projects) : projects[0])?.name ?? "";
+  return (session ? projectOf(session, projects) : (projects.find((p) => p.machine) ?? projects[0]))?.name ?? "";
 }
 
 /** Starts a session in a project, or in any folder of a machine. */
@@ -35,7 +38,7 @@ function StartForm({ onStarted }: { onStarted: () => void }) {
   const projects = useApp((s) => s.projects);
   const [chosen, setChosen] = useState(() => usualProject(projects));
   const project = projects.find((p) => p.name === chosen);
-  const repos = project?.repos.map(repoFolder) ?? [];
+  const repos = project?.folders ?? [];
   /** What the person can choose from in the project. The empty text is the project's folder itself. */
   const inProject = repos.length > 1 ? [...repos, ""] : repos;
   const [chosenRepo, setRepo] = useState<string | null>(null);
@@ -112,9 +115,9 @@ function StartForm({ onStarted }: { onStarted: () => void }) {
           “{project.name}” is on no machine, so a session cannot start in it.
         </p>
       )}
-      {project?.setup && project.setup.state !== "done" && (
+      {project?.machine && project.setup?.state !== "done" && (
         <p className="machine-problem" role="status">
-          {project.setup.state === "failed"
+          {project.setup?.state === "failed"
             ? `The setup of “${project.name}” has failed, so something can be missing there.`
             : `“${project.name}” is not set up yet, so something can be missing there.`}
         </p>

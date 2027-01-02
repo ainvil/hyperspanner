@@ -876,6 +876,7 @@ type Project = {
   name: string;
   description: string; // empty if project.json has none
   repos: string[];
+  folders: string[]; // the name of each repo's folder in the project's folder, in the order of the repos
   size: null | { cpus: number; memoryMiB: number; diskGiB: number };
   timeout: number | null;
   machine: string | null; // the ID of the machine that the project is on

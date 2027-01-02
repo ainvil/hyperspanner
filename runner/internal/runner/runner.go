@@ -216,15 +216,14 @@ func (r *Runner) load() error {
 
 // projectFolders returns the full path of ~/projects, and the one without symbolic links if that is another one: pi saves the latter for a session.
 func projectFolders() []string {
-	home, err := os.UserHomeDir()
+	dir, err := projectsDir()
 	if err != nil {
 		return nil
 	}
-	folders := []string{filepath.Join(home, "projects")}
-	if real, err := filepath.EvalSymlinks(folders[0]); err == nil && real != folders[0] {
-		folders = append(folders, real)
+	if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
+		return []string{dir, real}
 	}
-	return folders
+	return []string{dir}
 }
 
 // projectOf returns the name of the folder in one of the parents that the folder is or lies in, or an empty text.
