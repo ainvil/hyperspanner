@@ -8,6 +8,8 @@ import type {
   Session,
   SessionOp,
   Setup,
+  TerminalInput,
+  TerminalPlace,
 } from "../shared/api.ts";
 import type { PictureRef } from "../shared/pictures.ts";
 import { type Archiving, appSessionId, Client, namesMachine, type ServerList, type Shared } from "./client.ts";
@@ -50,11 +52,13 @@ export class Machines {
       outbox: new Outbox(outboxFile, () => this.emitMessages()),
       selected: null,
       opened: null,
+      shownTerminals: new Set(),
       readList,
       server,
       emit,
       connectionChanged: () => this.emitMachines(),
       sessionsChanged: () => this.emitSessions(),
+      terminalsChanged: () => this.emitTerminals(),
     };
   }
 
@@ -83,7 +87,10 @@ export class Machines {
     const gone = [...before].filter(([id]) => !this.machines.has(id));
     // The messages to a machine that is gone stay in the outbox, and no other machine gets them.
     for (const [, { client }] of gone) client.stop();
-    if (gone.length) this.emitSessions();
+    if (gone.length) {
+      this.emitSessions();
+      this.emitTerminals();
+    }
     this.emitMachines();
     for (const client of added) client.start();
   }
@@ -98,7 +105,9 @@ export class Machines {
     if (this.known) this.emitMachines();
     if (this.clients().some((client) => client.sessions)) this.emitSessions();
     this.emitMessages();
+    this.emitTerminals();
     this.shared.selected = null;
+    this.shared.shownTerminals.clear();
     for (const client of this.clients()) client.windowReady();
   }
 
@@ -111,13 +120,14 @@ export class Machines {
   }
 
   /**
-   * Where a link leads that the person clicks. One to a port of `localhost` is for the machine of the session that the
-   * window shows, so it leads to the web address there. Throws if the server has no web addresses.
+   * Where a link leads that the person clicks. One to a port of `localhost` is for the machine of the `terminal`
+   * with the link, or else of the session that the window shows, so it leads to the web address there. Throws if the
+   * server has no web addresses.
    */
-  addressOf(link: string): string {
+  addressOf(link: string, terminal?: string): string {
     const { hostname, port, pathname, search, hash } = new URL(link);
-    const { selected } = this.shared;
-    const machine = [...this.machines.values()].find(({ client }) => selected !== null && client.owns(selected));
+    const from = terminal ?? this.shared.selected;
+    const machine = [...this.machines.values()].find(({ client }) => from !== null && client.owns(from));
     if (!machine || !port || !["localhost", "127.0.0.1", "[::1]"].includes(hostname)) return link;
     if (!machine.web)
       throw new Error(
@@ -195,6 +205,25 @@ export class Machines {
     await this.machines.get(machine)?.client.closeSavedSessions();
   }
 
+  async openTerminal(place: TerminalPlace): Promise<string> {
+    return ("session" in place ? this.need(place.session) : this.clientOf(place.machine)).openTerminal(place);
+  }
+
+  async closeTerminal(terminal: string): Promise<void> {
+    await this.find(terminal)?.closeTerminal(terminal);
+  }
+
+  /** The window can ask for a terminal before the app knows its machine, as after a start of the app. */
+  showTerminal(terminal: string, shows: boolean): void {
+    if (shows) this.shared.shownTerminals.add(terminal);
+    else this.shared.shownTerminals.delete(terminal);
+    this.find(terminal)?.showTerminal(terminal);
+  }
+
+  toTerminal(terminal: string, rec: TerminalInput): void {
+    this.find(terminal)?.toTerminal(terminal, rec);
+  }
+
   async hostOp(session: string, op: string, args?: Record<string, unknown>): Promise<unknown> {
     return this.need(session).hostOp(session, op, args);
   }
@@ -238,8 +267,9 @@ export class Machines {
     return [...this.machines.values()].map(({ client }) => client);
   }
 
-  private find(session: string): Client | undefined {
-    return this.clients().find((client) => client.owns(session));
+  /** `id`: that of a session or of a terminal. */
+  private find(id: string): Client | undefined {
+    return this.clients().find((client) => client.owns(id));
   }
 
   private need(session: string): Client {
@@ -270,6 +300,11 @@ export class Machines {
     // Each list is in its order already, and stays in it if the runner does not send the time yet.
     const sessions = this.clients().flatMap((client) => client.sessions ?? []);
     this.emit({ type: "sessions", sessions: sessions.sort((a, b) => made(a) - made(b)) });
+  }
+
+  private emitTerminals(): void {
+    const known = [...this.machines].flatMap(([id, { client }]) => (client.terminals ? [[id, client.terminals]] : []));
+    this.emit({ type: "terminals", terminals: Object.fromEntries(known) });
   }
 
   private emitMessages(): void {

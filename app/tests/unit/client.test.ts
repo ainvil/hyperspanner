@@ -341,6 +341,9 @@ test("a link to a port of localhost leads to the machine of the session that the
   expect(client.addressOf(link)).toBe("https://5173--one.apps.example.com/a%2Fb//c?x=$&&y={port}#/d?e");
   client.select("m2/one");
   expect(client.addressOf("https://127.0.0.1:65535")).toBe("https://65535--two.apps.example.com:8443/");
+  expect(client.addressOf(link, "m1/a-terminal")).toBe(
+    "https://5173--one.apps.example.com/a%2Fb//c?x=$&&y={port}#/d?e",
+  );
   for (const other of [
     "http://localhost/a",
     "http://localhost.example.com:5173/",

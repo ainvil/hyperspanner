@@ -1,0 +1,53 @@
+.terminals {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+}
+
+.terminals > p {
+  margin: 0;
+}
+
+.terminals-head {
+  display: flex;
+  gap: 6px;
+}
+
+.terminals-head select {
+  flex: 1;
+  min-width: 0;
+}
+
+.terminals-problem {
+  color: var(--amber);
+}
+
+.terminals-quiet {
+  color: var(--quiet);
+}
+
+.terminals-places {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: start;
+}
+
+.terminals-places h3 {
+  margin: 6px 0 0;
+}
+
+.terminals-screen {
+  flex: 1;
+  min-height: 120px;
+}
+
+/* A plugin can show a terminal too. The screen can be larger than its place, if another app gives the size. */
+.terminal-view {
+  height: 100%;
+  overflow: hidden;
+  font:
+    13px ui-monospace,
+    monospace;
+}

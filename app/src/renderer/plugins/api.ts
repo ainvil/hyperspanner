@@ -15,6 +15,7 @@ import type {
   Loss,
   Machine,
   MachineSize,
+  MachineStatus,
   Need,
   NewProject,
   NewSession,
@@ -31,6 +32,8 @@ import type {
   SignedInApp,
   SleepAfter,
   SSHSetup,
+  Terminal,
+  TerminalPlace,
   UpdateEvery,
   UpdateTimes,
 } from "../../shared/api.ts";
@@ -47,6 +50,7 @@ export type {
   Loss,
   Machine,
   MachineSize,
+  MachineStatus,
   Need,
   NewProject,
   NewSession,
@@ -63,6 +67,8 @@ export type {
   SignedInApp,
   SleepAfter,
   SSHSetup,
+  Terminal,
+  TerminalPlace,
   UpdateEvery,
   UpdateTimes,
 };
@@ -81,6 +87,8 @@ export type Entry = (app: Hyperspanner) => void | (() => void);
 export type Hyperspanner = {
   addToolCard(card: ToolCard): void;
   addPanel(panel: Panel): void;
+  /** Brings the plugin's panel with this `id` to the front, also if the person has hidden the panels. */
+  showPanel(id: string): void;
   addCommand(command: Command): void;
   addTheme(theme: Theme): void;
   addTimelineItem(item: TimelineItem): void;

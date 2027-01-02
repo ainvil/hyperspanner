@@ -26,6 +26,7 @@ import {
 import { type FormEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { time, useAgain } from "./again.ts";
 import { SizeFields, stateOf, toSize, USUAL_SIZE } from "./created.tsx";
+import { openInProject } from "./terminals.tsx";
 import { TimeSelect } from "./times.tsx";
 
 /** What the script begins with that the person writes. As long as it is only that, the project has no script. */
@@ -330,6 +331,11 @@ function ProjectPage({ project, machines, usual, run, onBack }: PageProps) {
             On <b>{machine?.name ?? "a machine"}</b>
             {machine && <span className="machines-quiet"> ({stateOf(machine)})</span>}
           </p>
+          <div className="machines-buttons">
+            <button type="button" onClick={() => project.machine && openInProject(name, project.machine)}>
+              Open a terminal
+            </button>
+          </div>
           {leaving ? (
             <LeavingState name={name} leaving={leaving} readOutput={read} run={run} />
           ) : (

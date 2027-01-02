@@ -1,10 +1,12 @@
 // The module `hyperspanner`: all that a plugin can import from the app. The app's own cards and commands import nothing else of it.
 
+export { machineProblem } from "../ConnectionBar.tsx";
 export { Card } from "../components/Card.tsx";
 export { Code } from "../components/Code.tsx";
 export { Diff, DiffCounts } from "../components/Diff.tsx";
 export { Markdown } from "../components/Markdown.tsx";
 export { Output, useFullOutput } from "../components/Output.tsx";
+export { TerminalView } from "../components/TerminalView.tsx";
 export { togglePanel } from "../panel/layout.ts";
 export { openPicker } from "../session/pickers.ts";
 export { SessionLink } from "../sessions/SessionLink.tsx";
@@ -30,6 +32,7 @@ export {
   stopMachine,
   undoSSH,
   updateMachine,
+  useMachines,
 } from "./machines.ts";
 export {
   acceptBranch,
@@ -90,3 +93,4 @@ export {
   useSessions,
   useTimeline,
 } from "./session.ts";
+export { closeTerminal, openTerminal, useTerminals } from "./terminals.ts";

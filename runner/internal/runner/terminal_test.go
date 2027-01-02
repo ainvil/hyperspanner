@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -501,6 +502,74 @@ func TestKeptOutput(t *testing.T) {
 		}
 		if first := term.output[0]; term.start > 0 && first != '\n' && first != '\x1b' && bytes.ContainsAny(term.output[:4000], "\x1b\n") {
 			t.Errorf("seed %d: the output starts with %q", seed, term.output[:min(10, len(term.output))])
+		}
+	}
+}
+
+// Clients come, go and fall behind. One gets a byte without `seen` if none has shown it, and none that is there has got it.
+func TestSeenOutput(t *testing.T) {
+	type client struct {
+		*viewer
+		got []int64 // the places of the bytes without an ack, or -1 for one that is not from the output
+	}
+	for seed := range uint64(10) {
+		random := rand.New(rand.NewPCG(seed, 2))
+		term := &terminal{modes: terminalModes{}, viewers: map[*viewer]bool{}}
+		term.changed = sync.NewCond(&term.mu)
+		var clients []*client
+		var shown []bool // for each place in the output
+		var holders []int
+		for range 400 {
+			if n := random.IntN(12); n == 0 {
+				c := &client{viewer: &viewer{at: -1}}
+				term.viewers[c.viewer] = true
+				clients = append(clients, c)
+				continue
+			} else if n < 5 {
+				b := bytes.Repeat([]byte("x"), 1+random.IntN(40_000))
+				term.keep(b)
+				shown = append(shown, make([]bool, len(b))...)
+				holders = append(holders, make([]int, len(b))...)
+				continue
+			}
+			if len(clients) == 0 {
+				continue
+			}
+			i := random.IntN(len(clients))
+			c := clients[i]
+			switch n := random.IntN(8); {
+			case n == 0:
+				term.leave(c.viewer)
+				clients = slices.Delete(clients, i, i+1)
+				for _, at := range c.got {
+					if at >= 0 {
+						holders[at]--
+					}
+				}
+			case n < 4:
+				acked := random.IntN(len(c.got) + 1)
+				term.ack(c.viewer, acked)
+				for _, at := range c.got[:acked] {
+					if at >= 0 {
+						shown[at] = true
+						holders[at]--
+					}
+				}
+				c.got = c.got[acked:]
+			case c.at < int64(len(shown)) && c.unacked < outputWindow:
+				from := max(c.at, term.start)
+				rec := term.next(c.viewer).(outputRecord)
+				for range int64(len(rec.Data)) - (c.at - from) {
+					c.got = append(c.got, -1)
+				}
+				for at := from; at < c.at; at++ {
+					if want := shown[at] || holders[at] > 0; rec.Seen != want {
+						t.Fatalf("seed %d: the output at %d has seen=%v", seed, at, rec.Seen)
+					}
+					holders[at]++
+					c.got = append(c.got, at)
+				}
+			}
 		}
 	}
 }

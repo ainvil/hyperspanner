@@ -81,6 +81,8 @@ type terminal struct {
 	output  []byte        // the last part of it
 	start   int64         // the place of its first byte in the whole output
 	modes   terminalModes // those at start
+	acked   int64         // up to here, a client has shown the output
+	sent    int64         // up to here, a client has shown the output, or one that is still there has got it
 	size    terminalSize
 	viewers map[*viewer]bool
 	ended   bool // no more output comes
@@ -349,17 +351,31 @@ func (t *terminal) serve(conn net.Conn) {
 			t.resize(q.terminalSize)
 		case "ack":
 			t.mu.Lock()
-			v.unacked = max(0, v.unacked-max(0, q.Bytes))
-			t.changed.Broadcast()
+			t.ack(v, q.Bytes)
 			t.mu.Unlock()
 		}
 	}
 	conn.Close()
 	t.mu.Lock()
+	t.leave(v)
+	t.mu.Unlock()
+}
+
+func (t *terminal) ack(v *viewer, bytes int) {
+	v.unacked = max(0, v.unacked-max(0, bytes))
+	t.acked = max(t.acked, v.at-int64(v.unacked))
+	t.changed.Broadcast()
+}
+
+// leave ends the output for a client. What it got but did not show can hold questions that nobody has answered.
+func (t *terminal) leave(v *viewer) {
 	v.gone = true
 	delete(t.viewers, v)
+	t.sent = t.acked
+	for other := range t.viewers {
+		t.sent = max(t.sent, other.at)
+	}
 	t.changed.Broadcast()
-	t.mu.Unlock()
 }
 
 // show sends a client the output from the last part on.
@@ -388,7 +404,8 @@ func (t *terminal) show(v *viewer) {
 type outputRecord struct {
 	T     string `json:"t"`
 	Reset bool   `json:"reset,omitempty"`
-	Data  []byte `json:"data"` // in Base64
+	Seen  bool   `json:"seen,omitempty"` // see terminal.sent
+	Data  []byte `json:"data"`           // in Base64
 }
 
 // next waits for the next record for a client. It returns nil after the last one.
@@ -407,13 +424,15 @@ func (t *terminal) next(v *viewer) any {
 				terminalSize
 			}{"size", t.size}
 		case room > 0 && v.at < t.start:
-			rec := outputRecord{"output", true, append([]byte{}, t.modes.sequences()...)} // never null
 			v.at = t.start
-			rec.Data = append(rec.Data, t.take(v, room)...)
+			piece, seen := t.take(v, room)
+			rec := outputRecord{"output", true, seen, append([]byte{}, t.modes.sequences()...)} // never null
+			rec.Data = append(rec.Data, piece...)
 			v.unacked += len(rec.Data)
 			return rec
 		case room > 0 && v.at < t.start+int64(len(t.output)):
-			rec := outputRecord{"output", false, slices.Clone(t.take(v, room))}
+			piece, seen := t.take(v, room)
+			rec := outputRecord{"output", false, seen, slices.Clone(piece)}
 			v.unacked += len(rec.Data)
 			return rec
 		case t.ended:
@@ -425,11 +444,16 @@ func (t *terminal) next(v *viewer) any {
 	}
 }
 
-func (t *terminal) take(v *viewer, room int) []byte {
+// take returns the next piece for a client, and whether it was sent before. A piece never holds both kinds of output.
+func (t *terminal) take(v *viewer, room int) (piece []byte, seen bool) {
 	rest := t.output[v.at-t.start:]
-	piece := rest[:min(len(rest), room, outputPiece)]
+	if v.at < t.sent {
+		seen, rest = true, rest[:t.sent-v.at]
+	}
+	piece = rest[:min(len(rest), room, outputPiece)]
 	v.at += int64(len(piece))
-	return piece
+	t.sent = max(t.sent, v.at)
+	return piece, seen
 }
 
 func (t *terminal) resize(size terminalSize) {

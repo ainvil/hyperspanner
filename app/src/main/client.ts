@@ -18,6 +18,10 @@ import type {
   SavedList,
   Session,
   SessionOp,
+  Terminal,
+  TerminalInput,
+  TerminalPlace,
+  TerminalRecord,
 } from "../shared/api.ts";
 import { hostId, type SessionPictureRef } from "../shared/pictures.ts";
 import type { Link, LinkEvents } from "./link.ts";
@@ -39,6 +43,9 @@ const READ_AGAIN_MS = 5000;
 /** The app tells the runner at most this often that the person uses a session, which counts for 90 seconds. */
 const USE_MS = 60_000;
 
+/** How much of what the person pastes goes to a terminal in one record. */
+const MAX_INPUT = 32 * 1024;
+
 /** The host drops a larger record, and room for the rest of the request is needed too. */
 const MAX_TEXT_BYTES = MAX_RECORD_BYTES - 1024;
 
@@ -48,7 +55,7 @@ function checkSize(text: string): void {
 
 /**
  * A session's ID in the app is the ID of its machine, a slash and the runner's ID, which has none. Two machines can have
- * sessions with the same IDs, as after a VM was cloned.
+ * sessions with the same IDs, as after a VM was cloned. The ID of a terminal is made in the same way.
  */
 export const appSessionId = (machine: string, session: string) => `${machine}/${session}`;
 
@@ -81,7 +88,12 @@ type RunnerRecord =
   | { t: "welcome"; v: number }
   | { t: "sessions"; sessions: RunnerSession[] }
   | ({ t: "res"; id: string } & Answer)
-  | { t: "detached"; session: string };
+  | { t: "terminals"; terminals: Omit<Terminal, "machine">[] }
+  | { t: "detached"; session: string; terminal?: undefined }
+  | { t: "detached"; terminal: string };
+/** As the runner passes it on, with the data in Base64. */
+type RunnerTerminalRecord =
+  Extract<TerminalRecord, { t: "size" }> | (Omit<Extract<TerminalRecord, { t: "output" }>, "data"> & { data: string });
 type Kind = {
   /** A request that gets no answer goes out again on the next connection. */
   repeat: boolean;
@@ -119,14 +131,17 @@ export type Shared = {
   selected: string | null;
   /** The session that the person has just opened. If its machine sleeps, this wakes it, once. */
   opened: string | null;
+  /** The terminals that the window shows, of whichever machine. */
+  shownTerminals: Set<string>;
   /** Reads the server's list of a machine's sessions. */
   readList(machine: string): Promise<ServerList>;
   /** The address that gives out the installers. */
   server: string;
   emit(event: AppEvent): void;
-  /** The client has another `connection`, or other `sessions`. */
+  /** The client has another `connection`, or other `sessions` or `terminals`. */
   connectionChanged(): void;
   sessionsChanged(): void;
+  terminalsChanged(): void;
 };
 
 /**
@@ -144,6 +159,8 @@ export class Client {
   connection: MachineConnection = { state: "connecting", error: null };
   /** Null until the runner has sent its list. */
   sessions: Session[] | null = null;
+  /** Null until the runner has sent its list, which one from before the terminals never does. */
+  terminals: Terminal[] | null = null;
   /** The list has come from the runner, and not only from the server. */
   private fromRunnerOnce = false;
   /** The archived sessions in the server's list, or null if the app has not read one. */
@@ -163,6 +180,10 @@ export class Client {
   private used = new Map<string, number>();
   private attachments = new Map<string, Attachment>();
   private attachAgain = new Map<string, NodeJS.Timeout>();
+  /** The same for the terminals. */
+  private terminalAttachments = new Map<string, "attaching" | "live" | "detaching">();
+  /** Something else in the window shows the terminal now, and needs its output from the beginning. */
+  private shownAnew = new Set<string>();
   private nextId = 0;
   private requests = new Map<string, Request>();
   /** They go out once the session is attached, and keep it attached until they have their answers. */
@@ -196,6 +217,7 @@ export class Client {
     this.link.stop();
     this.connection = { state: "connecting", error: null };
     this.attachments.clear();
+    this.terminalAttachments.clear();
     clearTimeout(this.readAgain);
     for (const timer of this.attachAgain.values()) clearTimeout(timer);
     for (const { answer } of this.requests.values()) answer({ ok: false, error: "The machine was removed." });
@@ -203,8 +225,9 @@ export class Client {
     this.failHostRequests();
   }
 
-  owns(session: string): boolean {
-    return session.startsWith(`${this.machine}/`);
+  /** `id`: that of a session or of a terminal. */
+  owns(id: string): boolean {
+    return id.startsWith(`${this.machine}/`);
   }
 
   /** The ID in the app of a session that this machine names. An empty `machine` is this one. */
@@ -222,8 +245,9 @@ export class Client {
         if (of?.[key]) of[key] = this.idOf(of[key] as SessionRef);
   }
 
-  private runnerSessionId(session: string): string {
-    return session.slice(this.machine.length + 1);
+  /** `id`: that of a session or of a terminal. */
+  private runnerId(id: string): string {
+    return id.slice(this.machine.length + 1);
   }
 
   // ---------------------------------------------------------------- the window
@@ -233,6 +257,7 @@ export class Client {
     for (const [session, attachment] of this.attachments)
       if (attachment === "refused") this.attachments.delete(session);
       else this.resync(session);
+    this.settleTerminals(); // the window shows none yet
   }
 
   resync(session: string): void {
@@ -358,6 +383,94 @@ export class Client {
     void this.deliver(session);
   }
 
+  // ---------------------------------------------------------------- the terminals
+
+  async openTerminal(place: TerminalPlace): Promise<string> {
+    const terminal = appSessionId(this.machine, randomUUID()); // see `startSession`
+    const where = "session" in place ? { session: place.session } : { folder: place.folder };
+    try {
+      await this.ask({ op: "open_terminal", terminal, ...where }, WAKE);
+    } catch (e) {
+      // It says only that it does not find the session.
+      if (e instanceof Refused && this.connection.state === "connected" && !this.terminals)
+        throw new Error("The runner on this machine has no terminals yet. It gets them with its next update.");
+      throw e;
+    }
+    return terminal;
+  }
+
+  async closeTerminal(terminal: string): Promise<void> {
+    await this.ask({ op: "close_terminal", terminal }, KEEP);
+  }
+
+  /** The window has begun to show the terminal, or has stopped. */
+  showTerminal(terminal: string): void {
+    if (this.terminalAttachments.has(terminal)) this.shownAnew.add(terminal);
+    this.settleTerminals();
+  }
+
+  toTerminal(terminal: string, rec: TerminalInput): void {
+    if (this.terminalAttachments.get(terminal) !== "live") return;
+    const send = (rec: TerminalInput) => this.link.send({ terminal: this.runnerId(terminal), rec });
+    if (rec.t !== "input") {
+      send(rec);
+      return;
+    }
+    for (let at = 0; at < rec.text.length; ) {
+      let end = at + MAX_INPUT;
+      if (/[\uD800-\uDBFF]/.test(rec.text[end - 1] ?? "")) end--; // the two halves of a character stay together
+      send({ t: "input", text: rec.text.slice(at, end) });
+      at = end;
+    }
+  }
+
+  /** Attaches to the terminals that the window shows, and lets the others go. */
+  private settleTerminals(): void {
+    if (this.connection.state !== "connected") return;
+    for (const terminal of new Set([...(this.terminals ?? []).map((t) => t.id), ...this.terminalAttachments.keys()])) {
+      const attachment = this.terminalAttachments.get(terminal);
+      const needed = this.shared.shownTerminals.has(terminal) && this.terminals?.some((t) => t.id === terminal);
+      if (needed && !attachment && !this.attachAgain.has(terminal)) this.attachTerminal(terminal);
+      if (attachment === "live" && (!needed || this.shownAnew.has(terminal))) this.detachTerminal(terminal);
+    }
+  }
+
+  private attachTerminal(terminal: string): void {
+    this.terminalAttachments.set(terminal, "attaching");
+    this.shownAnew.delete(terminal);
+    this.ask({ op: "attach_terminal", terminal }, ONCE).then(
+      () => this.attachedTo(terminal),
+      () => this.lostTerminal(terminal), // it has ended, and the next list says so
+    );
+  }
+
+  private attachedTo(terminal: string): void {
+    if (this.terminalAttachments.get(terminal) !== "attaching") return;
+    this.terminalAttachments.set(terminal, "live");
+    this.settleTerminals(); // the window may show something else by now
+  }
+
+  private detachTerminal(terminal: string): void {
+    this.terminalAttachments.set(terminal, "detaching");
+    const done = () => {
+      this.terminalAttachments.delete(terminal);
+      this.settleTerminals();
+    };
+    this.ask({ op: "detach_terminal", terminal }, ONCE).then(done, done);
+  }
+
+  private lostTerminal(terminal: string): void {
+    this.terminalAttachments.delete(terminal);
+    this.attachLater(terminal, () => this.settleTerminals());
+  }
+
+  private fromTerminal(terminal: string, rec: RunnerTerminalRecord): void {
+    this.attachedTo(terminal); // its first record can come before the runner's answer
+    if (this.terminalAttachments.get(terminal) !== "live") return;
+    const shown = rec.t === "output" ? { ...rec, data: new Uint8Array(Buffer.from(rec.data, "base64")) } : rec;
+    this.shared.emit({ type: "terminal", terminal, rec: shown });
+  }
+
   // ---------------------------------------------------------------- the runner
 
   private receive(envelope: unknown): void {
@@ -367,6 +480,8 @@ export class Client {
     if (this.connection.state === "wrong-version" && rec.t !== "welcome") return;
     if ("session" in envelope)
       this.fromHost(appSessionId(this.machine, String(envelope.session)), envelope.rec as HostRecord);
+    else if ("terminal" in envelope)
+      this.fromTerminal(appSessionId(this.machine, String(envelope.terminal)), envelope.rec as RunnerTerminalRecord);
     else this.fromRunner(rec);
   }
 
@@ -402,6 +517,14 @@ export class Client {
           if (attachment === "refused" && !this.running(session)) this.attachments.delete(session);
         this.settle();
         return;
+      case "terminals":
+        this.terminals = rec.terminals.map(({ id, folder, session, created }) => ({
+          ...{ id: appSessionId(this.machine, id), machine: this.machine, folder, created },
+          ...(session && { session: appSessionId(this.machine, session) }),
+        }));
+        this.shared.terminalsChanged();
+        this.settleTerminals();
+        return;
       case "res": {
         const request = this.requests.get(rec.id);
         this.requests.delete(rec.id);
@@ -409,6 +532,11 @@ export class Client {
         return;
       }
       case "detached": {
+        if (rec.terminal !== undefined) {
+          const terminal = appSessionId(this.machine, rec.terminal);
+          if (this.terminalAttachments.get(terminal) === "live") this.lostTerminal(terminal);
+          return;
+        }
         // While the app attaches, this is about the connection before.
         const session = appSessionId(this.machine, rec.session);
         const attachment = this.attachments.get(session);
@@ -423,9 +551,14 @@ export class Client {
     const sleeps = connection.state === "asleep" || connection.state === "waking";
     this.setConnection(connection);
     this.attachments.clear();
+    this.terminalAttachments.clear();
     if (sleeps) {
       this.slept = true;
       this.endAll();
+      if (this.terminals?.length) {
+        this.terminals = []; // they have ended with the machine
+        this.shared.terminalsChanged();
+      }
     }
     if (notStarted && this.slept && connection.state === "connecting")
       this.stopWaking(connection.error ?? "The machine did not start.");
@@ -574,10 +707,17 @@ export class Client {
     this.ask({ op: "use", session }, ONCE).catch(() => {}); // an older runner does not know it
   }
 
-  private ask(request: { op: string; session?: string } & Record<string, unknown>, kind: Kind): Promise<unknown> {
+  private ask(
+    request: { op: string; session?: string; terminal?: string } & Record<string, unknown>,
+    kind: Kind,
+  ): Promise<unknown> {
     const id = `r${++this.nextId}`;
-    const { session } = request;
-    const rec = { t: "req", id, ...request, ...(session && { session: this.runnerSessionId(session) }) };
+    const { session, terminal } = request;
+    const ids = {
+      ...(session && { session: this.runnerId(session) }),
+      ...(terminal && { terminal: this.runnerId(terminal) }),
+    };
+    const rec = { t: "req", id, ...request, ...ids };
     return new Promise((resolve, reject) => {
       const answer = (a: Answer) => (a.ok ? resolve(a.data) : reject(new Refused(a)));
       this.requests.set(id, { ...kind, rec, answer });
@@ -632,16 +772,21 @@ export class Client {
   private lost(session: string, keepAnswers = false): void {
     this.attachments.delete(session);
     this.failHostRequests(session, keepAnswers);
+    this.attachLater(session, () => this.settle());
+  }
+
+  /** `id`: that of a session or of a terminal. */
+  private attachLater(id: string, settle: () => void): void {
     const again = () => {
-      this.attachAgain.delete(session);
-      this.settle();
+      this.attachAgain.delete(id);
+      settle();
     };
-    clearTimeout(this.attachAgain.get(session));
-    this.attachAgain.set(session, setTimeout(again, ATTACH_AGAIN_MS));
+    clearTimeout(this.attachAgain.get(id));
+    this.attachAgain.set(id, setTimeout(again, ATTACH_AGAIN_MS));
   }
 
   private toHost(session: string, rec: object): void {
-    this.link.send({ session: this.runnerSessionId(session), rec });
+    this.link.send({ session: this.runnerId(session), rec });
   }
 
   private fromHost(session: string, rec: HostRecord | ({ t: "res"; id: string } & Answer)): void {
