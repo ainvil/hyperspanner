@@ -30,8 +30,37 @@ jobs:
       - name: Install the chat host's packages
         run: npm ci --ignore-scripts
 
+      - name: Read the version of the runner's image
+        id: image
+        run: |
+          echo "os=$ImageOS" >>"$GITHUB_OUTPUT"
+          echo "version=$ImageVersion" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v4
+        id: r-cache
+        with:
+          path: ~/r-packages
+          key: r-${{ steps.image.outputs.os }}-${{ steps.image.outputs.version }}
+          restore-keys: r-${{ steps.image.outputs.os }}-
+
+      # Ubuntu's mirror is slow at times, so this asks it only if the cached packages do not install.
       - name: Install R for the example of a setup script
-        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends r-base-core
+        run: |
+          install="sudo apt-get install --yes --no-install-recommends"
+          if ! $install ~/r-packages/*.deb; then
+            sudo apt-get clean
+            sudo apt-get update
+            $install r-base-core
+            rm -rf ~/r-packages
+            mkdir ~/r-packages
+            cp /var/cache/apt/archives/*.deb ~/r-packages
+          fi
+
+      - uses: actions/cache/save@v4 # before the tests, so that a run that fails later fills the cache too
+        if: steps.r-cache.outputs.cache-hit != 'true'
+        with:
+          path: ~/r-packages
+          key: ${{ steps.r-cache.outputs.cache-primary-key }}
 
       - name: Install the real Pi for the runner's test of its tools
         run: npm ci --ignore-scripts --prefix host/tests/real-pi
