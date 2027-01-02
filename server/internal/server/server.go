@@ -193,6 +193,8 @@ func (s *server) routes() []route {
 		{pattern: "POST /api/runner/machines/{id}/deletion", runner: s.deletionForAgent},
 		{pattern: "PUT /api/runner/sessions", runner: s.saveSessions},
 		{pattern: "GET /api/runner/plugins", runner: s.runnerPlugins},
+		{pattern: "GET /api/runner/projects", runner: s.runnerProjects},
+		{pattern: "PUT /api/runner/setups", runner: s.saveSetups},
 		{pattern: "PUT /api/runner/plugins/{id}/source", runner: s.saveSource},
 		{pattern: "PUT /api/runner/plugins/{id}/error", runner: s.saveError},
 		{pattern: "GET /api/runner/parts", runner: s.machineParts},

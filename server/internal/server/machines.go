@@ -424,6 +424,7 @@ func (s *server) runnerControl(w http.ResponseWriter, r *http.Request, m Machine
 	close(c.ready)
 	slog.Info("machine connected", "machine", m.ID, "name", m.Name, "protocol", hello.V, "version", hello.Version)
 	go s.tellPlugins(l, m.ID)
+	go s.tellProjects(l, m.owner)
 	if c.v >= runsParts {
 		// What a runner can run changes together with what the plugin host runs.
 		go s.afterChanges(l, pluginHost{m.owner}.key(), func() error { return l.conn.WriteRecord(map[string]any{"t": "parts"}) })

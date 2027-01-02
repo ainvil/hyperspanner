@@ -252,7 +252,15 @@ func dial(ctx context.Context, limit time.Duration, s savedServer, path string) 
 	return wire.Dial(ctx, s.Address+path, s.Key)
 }
 
-// control opens the control connection, serves the apps and sends the sources of the plugins that the server names there, and sends the list of sessions, until it ends.
+// signal has whoever reads the channel look again. If they have yet to take the last signal, they see this change too.
+func signal(changed chan<- struct{}) {
+	select {
+	case changed <- struct{}{}:
+	default:
+	}
+}
+
+// control opens the control connection, serves the apps there, sends the sources of the plugins and sets up the projects that the server names, and sends the list of sessions, until it ends.
 // The error says why it ended.
 func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, err error) {
 	conn, err := dial(ctx, dialTimeout, s, "/api/runner/control")
@@ -262,9 +270,9 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 	whileOpen, end := context.WithCancel(ctx)
 	defer end()
 	defer keep(ctx, conn)()
-	changed := make(chan struct{}, 1)
-	go sendPlugins(whileOpen, s, changed)
-	partsChanged := make(chan struct{}, 1)
+	pluginsChanged, projectsChanged, partsChanged := make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{}, 1)
+	go sendPlugins(whileOpen, s, pluginsChanged)
+	go readAgain(whileOpen, s, "/api/runner/projects", "projects", projectsChanged, func(list wire.MachineProjects) { r.projects.want(s, list) })
 	go r.parts.follow(whileOpen, s, partsChanged)
 	if err := conn.WriteRecord(map[string]any{"t": "hello", "v": controlVersion, "version": r.Version}); err != nil {
 		return false, err
@@ -296,6 +304,7 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 			r.setAsleep(q.Asleep)
 			go r.keepListOnServer(whileOpen, s)
 			go r.sendNeeds(whileOpen, conn)
+			go r.sendSetups(whileOpen, s)
 			r.offered(&offer{ctx: whileOpen, conn: conn, server: s.Address, version: q.Version, sha256: q.SHA256})
 		case "sleep": // in order with the next, but not in the way of a connect
 			orders <- func() {
@@ -310,15 +319,11 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 		case "connect":
 			go r.serveOther(ctx, s, q.ID, origin{app: q.App, machine: q.Machine, server: q.Server})
 		case "plugins":
-			select {
-			case changed <- struct{}{}:
-			default: // sendPlugins has yet to take the last one, and then reads the newest list
-			}
+			signal(pluginsChanged)
+		case "projects":
+			signal(projectsChanged)
 		case "parts":
-			select {
-			case partsChanged <- struct{}{}:
-			default: // the same for follow
-			}
+			signal(partsChanged)
 		case "call":
 			go r.parts.answer(whileOpen, s, q.ID, q.Plugin, q.Hash)
 		case "log":

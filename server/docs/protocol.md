@@ -70,6 +70,8 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `POST /api/runner/machines/<id>/start`                  | a runner's key          | Starts a machine for an [agent](#requests-of-agents)                                                                                        |
 | `POST /api/runner/machines/<id>/stop`                   | a runner's key          | Stops a machine that nothing needs, for an [agent](#requests-of-agents)                                                                     |
 | `POST /api/runner/machines/<id>/deletion`               | a runner's key          | Asks the person for an [agent](#requests-of-agents) whether to delete a machine                                                             |
+| `GET /api/runner/projects`                              | a runner's key          | Lists the [projects](#setting-up-a-project) on the machine                                                                                  |
+| `PUT /api/runner/setups`                                | a runner's key          | Takes how far the [setup](#setting-up-a-project) of the machine and its projects is. It answers 204                                         |
 | `GET /api/runner/parts`                                 | a runner's key          | Lists the [machine parts](#machine-parts) that can run, as `{"parts":[{"id":"…","hash":"…"}]}`                                              |
 | `GET /api/runner/parts/<id>/<hash>`                     | a runner's key          | Gives out the code of such a build                                                                                                          |
 | `PUT /api/runner/logs/<id>`                             | a runner's key          | Takes the log that the server has asked for with this ID. It answers 204                                                                    |
@@ -276,7 +278,9 @@ The address `GET /api/machines` answers with `{"machines":[Machine, …]}`, in t
   "error": null, // or why the last action failed, as a text for the person
   "sleepAfter": null, // the machine's own time in minutes, or "never", or null for the person's setting
   "needs": [Need, …], // what keeps it awake, or null if its runner has not said it
-  "deletion": null // or how far its deletion is
+  "deletion": null, // or how far its deletion is
+  // This one is for every machine.
+  "setup": null // or how far its setup is
 }
 ```
 
@@ -287,6 +291,7 @@ The address `GET /api/machines` answers with `{"machines":[Machine, …]}`, in t
 - The `update` is there while the runner updates itself to this version of the server, and if that failed.
   Only a failed one has an `error`, which is a text for the person.
 - The `sleepAfter` and the `needs` are about [sleep](#sleep), and the `deletion` is about [deleting the machine](#deleting-a-machine).
+- The `setup` is a [`Setup`](#setting-up-a-project) for what comes before all projects: the person's repo and `personal/setup`.
 
 - Adding and renaming take `{"name":"<name>"}`, with the same rules as for the name of an app.
 - The address for renaming also takes `{"reachesOthers":true}` or `false`, alone or beside the name.
@@ -629,7 +634,7 @@ The server takes both only if this folder is linked to this plugin on the machin
 The server holds one Git repo for each person, in its database.
 Each folder below `plugins/` is a plugin, and its name is the ID.
 Each folder below `projects/` is a [project](#projects).
-The repo can have other folders, such as `personal/`, which mean nothing to the server.
+The repo can have other folders, such as `personal/`, which mean nothing to the server. The [runner uses them](../../runner/docs/projects.md).
 
 - **The address** is `<the server>/repo.git`, for all of the person's machines.
   Git sends the key of the machine's runner as the password, and the server does not look at the user name.
@@ -902,7 +907,7 @@ An app or a runner from that time works with a newer server, apart from plugins,
 
 A project is a folder below `projects/` on the branch `main` of the person's [Git repo](#the-git-repo).
 The server reads the projects when `main` moves, and knows on which machine each one is.
-So far, it only keeps this: nothing is set up on the machine yet.
+The runner of that machine [sets it up](#setting-up-a-project).
 
 The folder's name is the name of the project, with the same rules as the [ID of a plugin](#plugins).
 Its file `project.json` has at most 16 KiB, and says what the project needs:
@@ -936,6 +941,7 @@ type Project = {
   size: null | { cpus: number; memoryMiB: number; diskGiB: number };
   timeout: number | null;
   machine: string | null; // the ID of the machine that the project is on
+  setup: Setup | null; // how far it is set up there, or null if the machine's runner has not said it
 };
 ```
 
@@ -946,6 +952,39 @@ type Project = {
 - **If the machine is deleted** or removed from the list, its projects are on no machine.
 - **If `main` no longer has the project,** the server forgets its machine.
   A later project with the same name is on no machine.
+
+### Setting up a project
+
+The [docs of the runner](../../runner/docs/projects.md) say how it sets up a machine and its projects with the scripts in the person's repo.
+
+1. The server sends the runner of each of the person's machines the record `projects`: after the welcome, and after each change of `main` and of the machine of a project.
+2. The runner reads its list with `GET /api/runner/projects`:
+
+   ```jsonc
+   {
+     "main": "…", // the commit that the projects are of, or empty if there is none yet
+     "projects": [{ "name": "shop", "repos": ["https://github.com/example/shop.git"], "timeout": 0 }] // in the order of the names. A timeout of 0 is an hour
+   }
+   ```
+
+3. It sets up what is missing, one step at a time.
+4. After each change, and after it has connected, it sends how far everything is with `PUT /api/runner/setups`, as `{"machine":Setup,"projects":{"shop":Setup, …}}`.
+   The server keeps the last one, and sends the apps the new lists.
+
+```ts
+type Setup = {
+  state: "waiting" | "running" | "failed" | "done";
+  step?: "fetch" | "clone" | "setup"; // the one that runs or has failed
+  error?: string; // why it has failed, with the end of its output, for the person
+};
+```
+
+- **The steps:** a machine has `fetch`, for the person's repo, and then `setup`, for `personal/setup`.
+  A project has `clone`, for its repos, and then `setup`.
+- **Waiting:** a project waits until the `setup` of its machine is `done`, and then until the projects before it have ended.
+- **It can be out of date,** like the [list of sessions](#lists-of-sessions): a machine that is not connected has not seen what has changed since.
+  A project does not wake its machine, and is set up once the machine runs.
+- **An older runner** ignores the record, and the `setup` stays null.
 
 ## Identities
 
@@ -1015,7 +1054,7 @@ So these stay as they are, whatever else changes:
   If the command ends and the old runner still runs, the update has failed.
 - The size of a record to a runner, which is at most 32 KiB.
   A longer one ends the connection of an old runner, and with it the download of its update.
-  So the server only tells a runner that its list of plugins has changed, and the runner reads the list with a request.
+  So the server only tells a runner that its list of plugins or projects has changed, and the runner reads the list with a request.
 - The file `update.json` in `~/.local/state/hyperspanner`, as in `{"version":"<the build that failed>","error":"<a text for the person>"}`.
   The build that failed writes it, and the old runner reads it.
 
@@ -1106,6 +1145,7 @@ The runner sends the first record, its hello, and the server answers with its `w
 { "t": "connect", "id": "…", "machine": { "id": "…", "name": "laptop" } } // the same for another machine of the person
 { "t": "connect", "id": "…", "server": true } // the same for the server itself, which deletes the machine
 { "t": "plugins" } // from the server, after the welcome and after each change: read the list of linked folders
+{ "t": "projects" } // from the server, at the same times: read the list of projects
 { "t": "folder", "id": "…", "folder": "~/plugins/clock" } // from the server: does this folder exist?
 { "t": "folder", "id": "…", "folder": "/home/ada/plugins/clock" } // the runner's answer, with the same ID
 { "t": "folder", "id": "…", "error": "the folder /home/ada/plugins/clock does not exist" } // or this one
@@ -1229,6 +1269,7 @@ It does not start with the database of a newer server.
 Each token, code and secret has 32 random bytes, and the database holds only its SHA-256.
 The titles of sessions are the person's text, so the server writes them only to its database, and never to its log.
 The same holds for the title beside a request of an agent, and for the paths, files and commits that a [deletion](#deleting-a-machine) would lose, which the database has until the deletion ends.
+The output of a [setup](#setting-up-a-project) that has failed is in the database until the next one, and not in the log.
 The [Git repos](#the-git-repo) are in the database too, and so in its backup.
 The row of a removed app or machine stays, so that the server can say why it refuses the token or key.
 

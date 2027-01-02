@@ -285,6 +285,10 @@ func (r *Runner) processes(hosts map[string]int) (needs []need) {
 		if strings.HasSuffix(id, partSuffix) {
 			continue // it needs the machine only during a call (machineparts.go)
 		}
+		if id == projectsScope {
+			needs = append(needs, setupNeed)
+			continue
+		}
 		session, isScript := strings.CutSuffix(id, scriptScope(""))
 		if !isScript {
 			session, isScript = strings.CutSuffix(id, startScope(""))
@@ -303,7 +307,7 @@ func (r *Runner) processes(hosts map[string]int) (needs []need) {
 	return needs
 }
 
-// scopes returns the processes in each scope of this runner, by the session's ID, its scriptScope or its startScope, or the partScope of a plugin.
+// scopes returns the processes in each scope of this runner, by the session's ID, its scriptScope or its startScope, the partScope of a plugin, or by projectsScope.
 func (r *Runner) scopes() map[string][]process {
 	found := map[string][]process{}
 	before, after, _ := strings.Cut(r.scope("\x00"), "\x00")
