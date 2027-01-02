@@ -287,6 +287,8 @@ The app's hosts and runners know the session by another ID, so do not take this 
 The field `machine` of a session is the ID of its machine, and `listMachines()` has the machine's name.
 The `machine` of `startSession` is such an ID too.
 Without it, the session starts on the machine of the session on screen, or else on the one that the person used last.
+The field `project` of a session is the name of the folder in `~/projects` that holds the session's folder.
+It is missing if the session's folder is somewhere else.
 
 Some fields name another session by its `id`:
 

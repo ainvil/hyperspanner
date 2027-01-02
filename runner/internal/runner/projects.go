@@ -682,8 +682,14 @@ func (s *setup) command(ctx context.Context, path, step string, minutes int, fol
 
 // projectDir is the folder that holds the clones of a project's repos.
 func projectDir(name string) (string, error) {
+	dir, err := projectsDir()
+	return filepath.Join(dir, name), err
+}
+
+// projectsDir is the folder ~/projects, which holds those of the projects.
+func projectsDir() (string, error) {
 	home, err := os.UserHomeDir()
-	return filepath.Join(home, "projects", name), err
+	return filepath.Join(home, "projects"), err
 }
 
 // A clone gets its name only once it is complete. No project has a name that begins with a dot.

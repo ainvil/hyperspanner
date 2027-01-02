@@ -93,8 +93,8 @@ func TestProjectsOnMachines(t *testing.T) {
 	both("both projects are on no machine", map[string]string{"shop": "", "blog": ""})
 	minutes := 90
 	if want := []Project{
-		{Name: "blog", projectFile: projectFile{Repos: []string{"https://github.com/example/blog"}}},
-		{Name: "shop", projectFile: projectFile{"The shop \x00 and its API", []string{"https://github.com/example/shop.git", "git@github.com:example/shop-api.git"}, &Size{2, 8192, 40}, &minutes}},
+		{Name: "blog", projectFile: projectFile{Repos: []string{"https://github.com/example/blog"}}, Folders: []string{"blog"}, Machines: []string{}},
+		{Name: "shop", projectFile: projectFile{"The shop \x00 and its API", []string{"https://github.com/example/shop.git", "git@github.com:example/shop-api.git"}, &Size{2, 8192, 40}, &minutes}, Folders: []string{"shop", "shop-api"}, Machines: []string{}},
 	}; !reflect.DeepEqual(atAda(), want) {
 		t.Errorf("got %+v", atAda())
 	}
@@ -118,6 +118,7 @@ func TestProjectsOnMachines(t *testing.T) {
 	equal(t, alan.takeOff("shop").refusedWith(), "no_project")
 	equal(t, len(atAlan()), 0)
 	both("nothing has changed", map[string]string{"shop": box.id, "blog": second.id})
+	equal(t, fmt.Sprint(atAda()[0].Machines, atAda()[1].Machines), fmt.Sprint([]string{box.id, second.id}, []string{box.id}))
 
 	// A change of main keeps the machine of a project that stays. One leaves main only after its machine, and is a new one if it comes back.
 	g.run("rm", "-r", "--quiet", "projects/blog")
@@ -133,6 +134,7 @@ func TestProjectsOnMachines(t *testing.T) {
 	g.commit(map[string]string{"projects/blog/project.json": `{"repos": ["https://github.com/example/blog"]}`})
 	g.accepts(ada)
 	both("it is back, and on no machine", map[string]string{"shop": box.id, "blog": ""})
+	equal(t, len(atAda()[0].Machines), 0)
 
 	// A machine that joined with a command is removed, and not deleted.
 	equal(t, ada.call("DELETE", "/api/machines/"+box.id).StatusCode, http.StatusNoContent)
@@ -276,6 +278,7 @@ func TestProjectsInAnyOrder(t *testing.T) {
 
 	names := []string{"a", "b", "c", "d"}
 	places, repos := map[string]string{}, map[string]string{} // the model, for the projects on main
+	had := map[string]map[string]bool{}                       // the machines that have or had each project, without those that are gone
 	machines := []string{app.addMachine("0").id, app.addMachine("1").id}
 	for step := range 80 {
 		name, at := names[r.IntN(len(names))], r.IntN(len(machines))
@@ -290,7 +293,11 @@ func TestProjectsInAnyOrder(t *testing.T) {
 					g.run("rm", "-r", "--quiet", "projects/"+name)
 					delete(places, name)
 					delete(repos, name)
+					delete(had, name)
 				default:
+					if !exists {
+						had[name] = map[string]bool{}
+					}
 					repos[name] = fmt.Sprintf("https://example.com/%d", step)
 					places[name] = places[name] // an empty text for a new one
 					g.write(map[string]string{"projects/" + name + "/project.json": `{"repos": ["` + repos[name] + `"]}`})
@@ -309,6 +316,7 @@ func TestProjectsInAnyOrder(t *testing.T) {
 			default:
 				equal(t, code, "")
 				places[name] = machines[at]
+				had[name][machines[at]] = true
 			}
 		case action == 7:
 			if places[name] == "" {
@@ -329,12 +337,16 @@ func TestProjectsInAnyOrder(t *testing.T) {
 				if machine == gone {
 					places[name] = ""
 				}
+				delete(had[name], gone)
 			}
 			machines[at] = app.addMachine(fmt.Sprint(step)).id
 		}
 		eventually(t, 2*time.Second, fmt.Sprintf("the projects are right after step %d", step), func() bool {
 			got := list()
-			return maps.Equal(placesOf(got), places) && !slices.ContainsFunc(got, func(p Project) bool { return p.Repos[0] != repos[p.Name] })
+			return maps.Equal(placesOf(got), places) && !slices.ContainsFunc(got, func(p Project) bool {
+				different := len(p.Machines) != len(had[p.Name]) || slices.ContainsFunc(p.Machines, func(m string) bool { return !had[p.Name][m] })
+				return p.Repos[0] != repos[p.Name] || different
+			})
 		})
 	}
 }

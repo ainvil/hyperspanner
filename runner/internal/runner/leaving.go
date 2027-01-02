@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,7 +35,7 @@ func (s *setup) leave(ctx context.Context, j job) {
 		err = s.tearDown(ctx, j, dir)
 	}
 	if err == nil && l.Step == wire.LeavingDeletes {
-		err = s.r.deleteProject(dir)
+		err = s.r.deleteProject(dir, l.Skip)
 	} else if err == nil {
 		loss = s.r.projectLoss(dir)
 	}
@@ -179,7 +178,9 @@ func looseFiles(top string, repos []string) (loose []string, err error) {
 			case slices.ContainsFunc(repos, func(repo string) bool { return within(path, repo) }):
 				err = errors.Join(err, look(path))
 			case e.IsDir():
-				loose = append(loose, "?? "+name+"/")
+				if !isEmpty(path) {
+					loose = append(loose, "?? "+name+"/")
+				}
 			default:
 				loose = append(loose, "?? "+name)
 			}
@@ -190,24 +191,64 @@ func looseFiles(top string, repos []string) (loose []string, err error) {
 	return loose, err
 }
 
-// deleteProject archives the sessions of a project, and deletes its folder.
-func (r *Runner) deleteProject(dir string) error {
-	for before := -1; ; {
-		left := r.sessionsOf(dir)
-		if len(left) == 0 {
-			return removeAll(dir)
+// isEmpty says whether there is no file in a folder, nor in those below.
+func isEmpty(folder string) bool {
+	return filepath.WalkDir(folder, func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			return fs.ErrExist
 		}
-		var err error
-		for _, s := range left {
-			// The person has said yes to what the runner has just found.
-			if _, why := r.archive(s.ID, true); why != nil {
-				err = errors.Join(err, fmt.Errorf("the session %q (%s) could not be archived: %w", r.title(s.ID), s.ID, why))
+		return err
+	}) == nil
+}
+
+// deleteProject deletes a project's folder. Its sessions stay in the list, without their worktrees there.
+func (r *Runner) deleteProject(dir string, skip bool) error {
+	for _, s := range r.sessionsOf(dir) {
+		if err := r.leaveFolder(s.ID, dir, skip); err != nil {
+			return fmt.Errorf("the session %q (%s) could not leave the folder: %w", r.title(s.ID), s.ID, err)
+		}
+	}
+	return removeAll(dir)
+}
+
+// leaveFolder takes back a session's worktrees that go with the folder, as archiving does.
+func (r *Runner) leaveFolder(id, dir string, skip bool) error {
+	env, err := loginEnv()
+	if err != nil {
+		return err
+	}
+	defer r.lock(id + "/worktrees")() // in the same order as createWorktree
+	defer r.lock(id)()
+	for {
+		s, _ := r.get(id)
+		i := slices.IndexFunc(s.Worktrees, func(w worktree) bool { return inFolder(dir, w.Checkout, w.Path) })
+		if i < 0 {
+			return nil
+		}
+		if !skip {
+			if err := r.runTeardown(s, env, i); err != nil {
+				return err
 			}
 		}
-		// One that failed can have waited for another one, which worked in its folder.
-		if len(left) == before {
-			return cmp.Or(err, errLeaving)
+		if err := r.forgetWorktree(env, s, i); err != nil {
+			return err
 		}
-		before = len(left)
 	}
+}
+
+func (r *Runner) forgetWorktree(env []string, s session, i int) error {
+	w := s.Worktrees[i]
+	ctx, cancel := context.WithTimeoutCause(context.Background(), gitTimeout, errGitTimeout)
+	defer cancel()
+	unlock, err := r.lockRepo(ctx, w.Checkout)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := removeWorktree(env, w); err != nil {
+		return err
+	}
+	return r.change(s.ID, func(s *session) {
+		s.Worktrees = slices.DeleteFunc(slices.Clone(s.Worktrees), func(now worktree) bool { return now.Path == w.Path })
+	})
 }

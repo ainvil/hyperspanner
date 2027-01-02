@@ -362,7 +362,7 @@ type Leaving struct {
 const (
 	LeavingLooks    = "looking"  // the runner looks for what would be lost
 	LeavingTeardown = "teardown" // it ends the project's sessions, runs the script, and looks again
-	LeavingDeletes  = "deleting" // it archives the sessions, and deletes the project's folder
+	LeavingDeletes  = "deleting" // it deletes the project's folder
 	LeavingAsks     = "asking"   // something would be lost
 	LeavingFailed   = "failed"   // the script or the deletion
 )

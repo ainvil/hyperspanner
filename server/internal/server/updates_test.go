@@ -385,9 +385,14 @@ func TestTakingOffWithTeardown(t *testing.T) {
 	app.isOff(list, "a")
 	m.runsNext(ran)
 	equal(t, isThere("a"), false)
-	eventually(t, 20*time.Second, "its session is archived, and the other one goes on", func() bool {
-		all := app.sessionList(m.id)
-		return len(all.Sessions) == 1 && all.Sessions[0].ID == "elsewhere" && len(all.Archived) == 1 && all.Archived[0].ID == "one"
+	eventually(t, 20*time.Second, "its session is closed and has no worktree, and the other one goes on", func() bool {
+		open := map[string]bool{}
+		worktrees := 0
+		for _, s := range app.sessionList(m.id).Sessions {
+			open[s.ID] = s.Open
+			worktrees += len(s.Worktrees)
+		}
+		return maps.Equal(open, map[string]bool{"one": false, "elsewhere": true}) && worktrees == 0
 	})
 
 	// The person can also go without a teardown that hangs.

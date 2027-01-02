@@ -946,9 +946,11 @@ type Project = {
   name: string;
   description: string; // empty if project.json has none
   repos: string[];
+  folders: string[]; // the name of each repo's folder in the project's folder, in the order of the repos
   size: null | { cpus: number; memoryMiB: number; diskGiB: number };
   timeout: number | null;
   machine: string | null; // the ID of the machine that the project is on
+  machines: string[]; // the IDs of all machines that have or had it, without those that are removed
   setup: Setup | null; // how far it is set up there, or null if the machine's runner has not said it
   updateEvery: number | "never" | null; // days, or null for the person's setting
   leaving: Leaving | null; // how far it is on its way off the machine
@@ -962,6 +964,12 @@ type Project = {
 - **If the machine is deleted** or removed from the list, its projects are on no machine.
 - **A project on a machine has to stay on `main`.**
   The server refuses a branch without it with `project_on_machine`, since its `teardown` would be gone.
+- **If `main` loses the project,** the server forgets its machines.
+  A later project with the same name is on no machine.
+
+On its machine, a project has the folder `~/projects/<name>/`, with a folder for each repo in it.
+A [session](../../runner/docs/protocol.md#records-of-the-runner) belongs to a project if it is on one of the project's `machines`, and its `project` is the project's name.
+So the sessions of a project stay together if it moves to another machine.
 
 ### Setting up a project
 
@@ -1071,12 +1079,12 @@ type Leaving = {
 3. **`teardown`:** the runner closes the project's sessions, runs the project's script `teardown`, and looks again.
    If something would be lost that the person has not confirmed, the server asks again.
    No session can start in the project's folder from now on.
-4. **`deleting`:** the runner archives the project's sessions, and deletes the folder.
+4. **`deleting`:** the runner deletes the folder, with the worktrees of the project's sessions. These sessions stay in the list, closed.
    Then the project is on no machine.
 
 - **If `teardown` fails,** or another step does, the step is `failed`, and the project stays.
   A new request tries it again.
-  With `{"skip":true}`, also together with `confirm`, the project leaves without its `teardown`. This also ends a `teardown` that runs.
+  With `{"skip":true}`, also together with `confirm`, the project leaves without its `teardown`, and without those of the sessions' worktrees. This also ends a `teardown` that runs.
 - **To have the project stay,** the person sends `DELETE /api/projects/<name>/leaving`.
   After a `teardown`, the runner then sets the project up again. In the step `deleting`, the server refuses this with `leaving`.
 - **If nobody can reach the machine,** the `loss` has an `unchecked` that says why.

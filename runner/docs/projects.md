@@ -62,7 +62,8 @@ The [docs of the server](../../server/docs/protocol.md#taking-a-project-off-its-
 1. The runner looks for work in `~/projects/<name>/` that is nowhere else, and you decide about it.
 2. It closes the project's sessions, and runs the script `teardown` in the same way as `setup`. The clones are still there.
 3. It looks for such work again.
-4. It archives these sessions, and deletes `~/projects/<name>/`.
+4. It deletes `~/projects/<name>/`, and before that the worktrees of these sessions. Their own script [`teardown`](scripts.md) runs then.
+   The closed sessions stay in your list.
 
 The script does not run if nothing has ever run for the project on this machine, or if the machine itself is deleted.
 If the script fails, the project stays. You can then take it off without the script.

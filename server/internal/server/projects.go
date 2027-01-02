@@ -24,8 +24,12 @@ import (
 type Project struct {
 	Name string `json:"name"` // of its folder
 	projectFile
+	// Folders are the names that the folders of the Repos have in the project's folder, in the same order.
+	Folders []string `json:"folders"`
 	// Machine is the ID of the machine that the project is on, or nil.
 	Machine *string `json:"machine"`
+	// Machines are the IDs of all machines that have or had the project, without those that are removed.
+	Machines []string `json:"machines"`
 	// Setup is how far the project is there, or nil if the runner of that machine has not said it.
 	Setup *Setup `json:"setup"`
 	// UpdateEvery is nil if the project follows the person's own setting.
@@ -395,14 +399,20 @@ func (s *store) setUpdates(ctx context.Context, person string, every *updateEver
 
 func (s *store) projects(ctx context.Context, owner string) ([]Project, error) {
 	rows, _ := s.db.Query(ctx, `
-		SELECT p.name, p.file, p.update_every, p.folder, coalesce(repos.shared, ''), m.id, project_machines.leaving, m.setup->'projects'->p.name
+		SELECT p.name, p.file, p.update_every, p.folder, coalesce(repos.shared, ''), m.id, project_machines.leaving, m.setup->'projects'->p.name, ARRAY(
+			SELECT h.machine::text FROM project_history h JOIN machines ON machines.id = h.machine
+			WHERE h.owner = p.owner AND h.name = p.name AND machines.removed IS NULL ORDER BY machines.created, machines.id)
 		FROM projects p LEFT JOIN repos USING (owner) LEFT JOIN project_machines USING (owner, name) LEFT JOIN machines m ON m.id = project_machines.machine
 		WHERE p.owner = $1 ORDER BY p.name`, owner)
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (p Project, err error) {
 		var folder, shared string
 		var said *wire.Setup
-		err = row.Scan(&p.Name, &p.projectFile, &p.UpdateEvery, &folder, &shared, &p.Machine, &p.Leaving, &said)
+		err = row.Scan(&p.Name, &p.projectFile, &p.UpdateEvery, &folder, &shared, &p.Machine, &p.Leaving, &said, &p.Machines)
 		p.Setup = setupFor(said, folder, shared)
+		for _, address := range p.Repos {
+			folder, _ := wire.RepoFolder(address) // readProject has checked it
+			p.Folders = append(p.Folders, folder)
+		}
 		return p, err
 	})
 }
@@ -450,6 +460,10 @@ func (s *store) saveSetups(ctx context.Context, machine, key string, setups wire
 // placeProject refuses to move a project that is on another machine.
 func (s *store) placeProject(ctx context.Context, owner, name, machine string) error {
 	err := s.onMachine(ctx, owner, machine, func(tx pgx.Tx) error {
+		// A new row locks the project. So it comes before the row in project_machines, as in a yes that deletes both, and the two do not wait for each other.
+		if _, err := tx.Exec(ctx, `INSERT INTO project_history (owner, name, machine) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, owner, name, machine); err != nil {
+			return err
+		}
 		done, err := tx.Exec(ctx, `
 			INSERT INTO project_machines (owner, name, machine) VALUES ($1, $2, $3)
 			ON CONFLICT (owner, name) DO UPDATE SET machine = excluded.machine WHERE project_machines.machine = excluded.machine`, owner, name, machine)
