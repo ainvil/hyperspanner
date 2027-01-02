@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { Archiving } from "../../src/main/client.ts";
 import { lossPages, management, type Question } from "../../src/main/management.ts";
+import { Refused } from "../../src/main/socket.ts";
 import type { LostWork, Machine, Plugin, PluginChanges, Session } from "../../src/shared/api.ts";
 import { random } from "./random.ts";
 
@@ -13,7 +14,8 @@ let answer: (yes: boolean) => void = () => {};
 
 const plugin: Plugin = {
   ...{ id: "c1", name: "Clock", api: 1, hash: "12ab", changed: created, error: null, created },
-  ...{ machine: "m1", folder: "/home/ada/clock", stays: false, off: false, server: { state: "asks", error: "" } },
+  ...{ machine: "m1", folder: "/home/ada/clock", stays: false, off: false },
+  ...{ server: { state: "asks", error: "" }, machinePart: "asks" },
 };
 const server = {
   plugins: [plugin],
@@ -306,6 +308,11 @@ test("each change of the plugins asks the person first, and names the folder and
       question: "Run the server part of the plugin “Clock”?",
       request: 'POST /api/plugins/c1/server {"machine":"m1","folder":"/home/ada/clock"}',
     },
+    {
+      call: () => all.allowMachinePart("c1"),
+      question: "Run the machine part of the plugin “Clock” on all your machines?",
+      request: 'POST /api/plugins/c1/machine {"machine":"m1","folder":"/home/ada/clock"}',
+    },
   ];
   for (const { call, question, request } of changes)
     for (const yes of [false, true]) {
@@ -354,7 +361,7 @@ test("each change of the plugins asks the person first, and names the folder and
   ])
     await expect(all.linkPlugin("m1", folder)).rejects.toThrow("1 to 1000 characters");
   await expect(all.linkPlugin("m2", "/a")).rejects.toThrow("no such machine");
-  for (const call of [all.unlinkPlugin, all.removePlugin, all.allowServerPart])
+  for (const call of [all.unlinkPlugin, all.removePlugin, all.allowServerPart, all.allowMachinePart])
     await expect(call("c2")).rejects.toThrow("no such plugin");
   await expect(all.movePlugin("c2", "m1", "/a")).rejects.toThrow("no such plugin");
   expect(questions).toEqual([]);
@@ -384,6 +391,35 @@ test("the question about a server part says how long the yes counts, and the yes
     const body = JSON.stringify({ machine: plugin.machine, folder: plugin.folder, ...now });
     expect(requests.at(-1)).toBe(`POST /api/plugins/c1/server ${body}`);
   }
+});
+
+test("a call to a machine part waits for a machine that starts only if it wakes it", async () => {
+  const answers: (object | Error)[] = [];
+  const paths: string[] = [];
+  const all = management(
+    {
+      ...server,
+      request: async (_method: string, path: string) => {
+        paths.push(path);
+        const next = answers.shift();
+        if (!next || next instanceof Error) throw next ?? new Error("no answer is left");
+        return next;
+      },
+    },
+    confirm,
+    null,
+  );
+  const starts = new Refused("waking", "The machine starts.");
+  answers.push(starts, starts, { value: 7 });
+  expect(await all.callMachinePart("c1", "m1", true, "f", [])).toBe(7);
+  answers.push(starts);
+  await expect(all.callMachinePart("c1", "m1", false, "f", [])).rejects.toThrow("The machine starts.");
+  answers.push(new Refused("asleep", "It sleeps."));
+  await expect(all.callMachinePart("c1", "m1", true, "f", [])).rejects.toThrow("It sleeps.");
+  answers.push({ error: "the function’s own" });
+  await expect(all.callMachinePart("c1", "m1", true, "f", [])).rejects.toThrow("the function’s own");
+  const path = "/api/plugins/c1/machines/m1/call?wake=";
+  expect(paths).toEqual([true, true, true, false, true, true].map((wake) => path + wake));
 });
 
 test("the yes to a commit on main names what the person has seen, and the dialog names all that changes", async () => {

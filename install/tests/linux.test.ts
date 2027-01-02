@@ -235,6 +235,7 @@ const NO_EVENTS = {
   machines: () => {},
   sessionsChanged: () => {},
   plugins: () => {},
+  projects: () => {},
   pluginUpdate: () => {},
 };
 

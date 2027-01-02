@@ -23,6 +23,8 @@ const SCENARIO = {
 };
 
 const lost = (page: Page) => page.getByRole("list", { name: "Machines without a connection" }).getByRole("listitem");
+const sessionsOn = (page: Page, machine: string) =>
+  page.getByRole("region", { name: `On ${machine}` }).locator(".session");
 const dialog = (page: Page) => page.getByRole("dialog");
 
 /** An app with the machines "devbox" and "workshop". The network is the one of the second. */
@@ -48,8 +50,7 @@ test("the sessions of two machines are in one list, and each opens, asks, stops 
     await expectTimeline(page, [`user: ${message}`, "assistant: Fine."]);
     expect(m.prompts()).toEqual([message]);
   }
-  // The newest one comes first.
-  await expect(sessions(page)).toHaveText(["hiproject on workshopReady", "helloproject on devboxReady"]);
+  await expect(sessions(page)).toHaveText(["helloprojectReady", "hiprojectReady"]); // in the order of the machines
 
   for (const [m, title] of [
     [first, "hello"],
@@ -110,15 +111,15 @@ test("one machine is cut off: a run on the other goes on, and a message waits fo
   await expect(lost(page)).toHaveCount(1);
   await expect(noConnection(page)).toHaveCount(0);
   await expect(status(page)).toHaveText("Working");
-  await expect(sessions(page).filter({ hasText: "workshop" })).toContainText("Not connected");
-  await sessions(page).filter({ hasText: "workshop" }).click();
+  await expect(sessionsOn(page, "workshop")).toContainText("Not connected");
+  await sessionsOn(page, "workshop").click();
   await expect(noConnection(page)).toHaveText("No connection to “workshop”. Trying again.");
   await expect(status(page)).toHaveText("Not connected");
   await send(page, "are you there");
   await expect(page.locator('[data-kind="pending"]')).toContainText("The app sends this once it is connected.");
   await screenshot(page, "machine-cut-off");
 
-  await sessions(page).filter({ hasText: "devbox" }).click();
+  await sessionsOn(page, "devbox").click();
   await expectTimeline(page, DONE, 60_000);
   await expect(status(page)).toHaveText("Ready");
   expect(second.prompts()).toEqual(["hello"]);
@@ -126,7 +127,7 @@ test("one machine is cut off: a run on the other goes on, and a message waits fo
   network.restore();
   await expect(lost(page)).toHaveCount(0);
   await expect.poll(() => second.prompts()).toEqual(["hello", "are you there"]);
-  await sessions(page).filter({ hasText: "workshop" }).click();
+  await sessionsOn(page, "workshop").click();
   await expectTimeline(page, ["user: hello", "assistant: Fine.", "user: are you there", "assistant: Fine."]);
   expect(first.prompts()).toEqual(["Build it"]);
 });
@@ -143,7 +144,7 @@ test("two machines with the same session IDs and files, as after a VM was cloned
   let [page, network] = await open(first, second);
   await first.makeSession("same");
   await second.makeSession("same");
-  const of = (name: string) => sessions(page).filter({ hasText: name });
+  const of = (name: string) => sessionsOn(page, name);
   await expect(sessions(page)).toHaveCount(2);
   await of("devbox").click();
   await send(page, "to the first");
@@ -260,6 +261,6 @@ export default (app) => app.addPanel({ id: "starter", title: "Starter", Panel: S
   await panel.getByRole("button", { name: "There" }).click();
   await expect(panel).toContainText(second.id);
   await panel.getByRole("button", { name: "Here", exact: true }).click();
-  await expect(sessions(page).filter({ hasText: "on workshop" })).toHaveCount(2);
+  await expect(sessionsOn(page, "workshop")).toHaveCount(2);
   await expect(sessions(page)).toHaveCount(3);
 });

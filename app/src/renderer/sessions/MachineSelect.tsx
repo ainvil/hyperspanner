@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { MachineStatus } from "../../shared/api.ts";
 import { useApp, usualMachine } from "../store.ts";
+import { Select } from "./Select.tsx";
 
 /** The machine that the person has chosen in a dialog, which begins with the one used last. */
 export function useChosenMachine(): [MachineStatus | undefined, (machine: string) => void] {
@@ -22,15 +23,12 @@ export function MachineSelect({ machine, onChoose }: Props) {
   const machines = useApp((s) => s.machines);
   if (!machines || machines.length < 2) return null;
   return (
-    <div className="machine-select">
-      <label htmlFor="machine">Machine</label>
-      <select id="machine" className="input" value={machine?.id} onChange={(e) => onChoose(e.target.value)}>
-        {machines.map(({ id, name, connection }) => (
-          <option key={id} value={id}>
-            {name + (NOTES[connection.state] ?? " (not connected)")}
-          </option>
-        ))}
-      </select>
-    </div>
+    <Select id="machine" label="Machine" value={machine?.id} onChoose={onChoose}>
+      {machines.map(({ id, name, connection }) => (
+        <option key={id} value={id}>
+          {name + (NOTES[connection.state] ?? " (not connected)")}
+        </option>
+      ))}
+    </Select>
   );
 }

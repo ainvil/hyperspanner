@@ -10,6 +10,25 @@ import { setTimeout as wait } from "node:timers/promises";
 const docker = (...args: string[]) => execFileSync("docker", args, { encoding: "utf8" }).trim();
 
 /**
+ * Starts an image as `Start` in `internal/dockertest/` does, which says how the container ends with this process.
+ * Here, `stop` removes the container at once, since the process can exit right after it.
+ */
+async function startContainer(options: string[], image: string, ...args: string[]) {
+  const container = `hyperspanner-test-${randomBytes(16).toString("hex")}`;
+  const attached = ["--rm", "--interactive", "--attach", "stdin", "--attach", "stdout", "--name", container];
+  const untilInputCloses = 'echo started; docker-entrypoint.sh "$@" </dev/null >&2 & cat';
+  const command = [image, "-c", untilInputCloses, "sh", ...args];
+  const run = spawn("docker", ["run", ...attached, "--entrypoint", "sh", ...options, ...command], {
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  const ended = once(run, "exit").then(([code]) => {
+    throw new Error(`docker run ${image} ended with ${code}`);
+  });
+  await Promise.race([once(run.stdout, "data"), ended]);
+  return { container, stop: () => docker("rm", "--force", "--volumes", container) };
+}
+
+/**
  * Builds the Go programs once for all tests, and starts a PostgreSQL and the fake login provider for the servers.
  * The tests find them through PROGRAMS, POSTGRES_CONTAINER, POSTGRES_URL, OIDC_ISSUER and OIDC_SECRET.
  */
@@ -45,10 +64,10 @@ export default async function setUp(): Promise<() => void> {
     const [issuer] = await once(createInterface({ input: login.stdout }), "line");
 
     const password = randomBytes(16).toString("hex");
-    const options = ["--detach", "--rm", "--publish", "127.0.0.1::5432", "--tmpfs", "/var/lib/postgresql/data"];
-    const postgres = ["--env", `POSTGRES_PASSWORD=${password}`, "postgres:17-alpine", "-c", "fsync=off"];
-    const container = docker("run", ...options, ...postgres);
-    ends.push(() => docker("rm", "--force", "--volumes", container));
+    const options = ["--publish", "127.0.0.1::5432", "--tmpfs", "/var/lib/postgresql/data"];
+    const env = ["--env", `POSTGRES_PASSWORD=${password}`];
+    const { container, stop } = await startContainer([...options, ...env], "postgres:17-alpine", "-c", "fsync=off");
+    ends.push(stop);
     for (let tries = 0; ; tries++) {
       try {
         docker("exec", container, "pg_isready", "--host", "127.0.0.1");
