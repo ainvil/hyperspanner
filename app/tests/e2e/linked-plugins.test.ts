@@ -622,14 +622,32 @@ test("the app part calls the server part and gets its updates in every app, also
     const serverPart = code('import { addFunction, type Program, sendUpdate, store } from "hyperspanner/program"');
     const checks = (address: string) => serverPart.replace("https://status.example.com", address);
     const appPart = code('import type { Hyperspanner } from "hyperspanner";\nimport { useEffect, useState }');
-    await link("status", "Status", appPart, checks(`${s.runnerAddress}/health`));
+    // The first answer to `status` reaches the panel only once the test lets it.
+    const late = `import statusPage from "./guide.tsx";
+      let held = false;
+      export default (app) => statusPage({ ...app, callServer: async (name) => {
+        const answer = await app.callServer(name);
+        if (name === "status" && !held) {
+          held = true;
+          await new Promise((resolve) => { window.letAnswerArrive = resolve; });
+        }
+        return answer;
+      } });`;
+    m.writePlugin("status", { "guide.tsx": appPart });
+    await link("status", "Status", late, checks(`${s.runnerAddress}/health`));
     for (const each of both) {
       await tab(each, "Status").click();
       await expect(panel(each)).toContainText("Not checked yet");
+      await expect.poll(() => each.evaluate("'letAnswerArrive' in window")).toBe(true);
     }
 
     await page.getByRole("button", { name: "Check now" }).click();
     for (const each of both) await expect(panel(each)).toContainText(/200 at 20\d\d-/);
+    // The answer from before the check arrives now, and does not replace the result.
+    for (const each of both) {
+      await each.evaluate("letAnswerArrive(), new Promise((resolve) => setTimeout(resolve, 200))");
+      expect(await panel(each).textContent()).toMatch(/200 at 20\d\d-/);
+    }
     await expect(panel(page).getByRole("alert")).toHaveCount(0);
     await screenshot(page, "panel-with-a-server-part");
 

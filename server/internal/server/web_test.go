@@ -187,10 +187,7 @@ func TestWebAddress(t *testing.T) {
 	s.openPages("ada").open(pathOf(app.machines()[0].ID), s.web("dev-box", 5173))
 
 	// Nothing listens.
-	free, err := net.Listen("tcp", "127.0.0.1:0")
-	check(t, err)
-	closed := free.Addr().(*net.TCPAddr).Port
-	free.Close()
+	closed := ownPort(t)
 	res, _ = s.visit(b, "ada", s.web("dev-box", closed)+"/x")
 	equal(t, res.StatusCode, http.StatusBadGateway)
 	equal(t, res.Header.Get("Refresh"), refreshAfter)

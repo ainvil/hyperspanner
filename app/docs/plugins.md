@@ -488,14 +488,17 @@ export default function statusPage(app: Hyperspanner) {
   function StatusPanel() {
     const [status, setStatus] = useState<Status>();
     const [problem, setProblem] = useState("");
+    // An answer can arrive after a newer update, so the latest check stays.
+    const show = (next?: Status) =>
+      setStatus((shown) => (!next || (shown && shown.checked > next.checked) ? shown : next));
     const ask = (name: string) => {
       setProblem("");
-      app.callServer<Status>(name).then(setStatus, (error) => setProblem(error.message));
+      app.callServer<Status | undefined>(name).then(show, (error) => setProblem(error.message));
     };
     useEffect(() => {
       ask("status");
       return app.onUpdate(
-        (value) => setStatus(value as Status),
+        (value) => show(value as Status),
         () => ask("status"),
       );
     }, []);
@@ -515,7 +518,7 @@ export default function statusPage(app: Hyperspanner) {
 
 **In the part for the app,** the object of the entry function has these:
 
-- **`callServer(name, …args)`** calls a function, and returns a promise of its answer. The promise fails with the message of the function's error, after a minute, or if the part for the server does not run. While that part is starting, as after a saved change, the call waits.
+- **`callServer(name, …args)`** calls a function, and returns a promise of its answer. The promise fails with the message of the function's error, after a minute, or if the part for the server does not run. While that part is starting, as after a saved change, the call waits. Answers and updates can arrive in another order than they were sent, so check which one is newer, as the example does.
 - **`onUpdate(listener, missed?)`** runs `listener` with each update, and returns a function that ends this. An app that is not connected to your server misses the updates, and nobody keeps them. So `missed` runs once the app reaches the part for the server again, also after that part has started again. Ask there for the current state.
 
 **In the part for the server,** the module `hyperspanner/program` has these:
