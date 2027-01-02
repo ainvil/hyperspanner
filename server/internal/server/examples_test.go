@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ainvil/hyperspanner/internal/dockertest"
+	"github.com/ainvil/hyperspanner/internal/programtest"
 	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
@@ -49,7 +50,7 @@ func newContainer(t *testing.T, servers ...string) *container {
 	for _, address := range servers {
 		_, port, err := net.SplitHostPort(strings.TrimPrefix(address, "http://"))
 		check(t, err)
-		forward := exec.Command("node", "../../../install/tests/forward.mjs", filepath.Join(folder, port), port)
+		forward := programtest.Bind(exec.Command("node", "../../../install/tests/forward.mjs", filepath.Join(folder, port), port))
 		stdout, err := forward.StdoutPipe()
 		check(t, err)
 		check(t, forward.Start())

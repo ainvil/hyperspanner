@@ -2,6 +2,8 @@
 // The fake backend stands in for the real one, and `playCreated` for the machine.
 
 import { writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { type Machine, test } from "./machine.ts";
@@ -147,6 +149,53 @@ test("the app shows what keeps a machine awake, and its sessions while it sleeps
   await expect(status(page)).toHaveText("Ready");
   expect([m.calls("stop"), m.calls("start")]).toEqual([3, 3]);
   expect(m.questions()).toEqual([]);
+});
+
+test("a page at a web address wakes the machine and then loads, and a forgotten one does not", async ({
+  machine,
+  server,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const m = machine(SCENARIO);
+  const s = await server(m, "creates");
+  const token = await s.signInApp();
+  const sleepsAfter = (after: number | "never") => s.ask(token, "PATCH", "/api/settings", { sleepAfter: after });
+  await sleepsAfter("never");
+  await s.ask(token, "POST", "/api/machines", { name: "box", size: { cpus: 2, memoryMiB: 4096, diskGiB: 32 } });
+  m.playCreated();
+  const web = createServer((_, res) => res.setHeader("Content-Type", "text/html").end("<h1>It runs</h1>"));
+  await new Promise<void>((r) => web.listen(0, "127.0.0.1", r));
+  const { port } = web.address() as AddressInfo;
+  try {
+    const heading = page.getByRole("heading");
+    await page.goto(s.webAddress("box", port));
+    await page.getByLabel("sub").fill("ada");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(heading).toHaveText("It runs", { timeout: 30_000 });
+    web.closeAllConnections();
+    await new Promise((r) => web.close(r));
+    await page.reload();
+    await expect(heading).toHaveText(`Nothing listens on port ${port}`);
+
+    // This page looks again all the time, and the machine sleeps nevertheless.
+    await sleepsAfter(5);
+    await expect(heading).toHaveText("The machine is asleep", { timeout: 30_000 });
+    await expect(page.getByText("Load the page again to wake “box”.")).toBeVisible();
+    await expect.poll(() => m.backendState()).toBe("stopped");
+    await page.waitForTimeout(4000);
+    expect(m.calls("start")).toBe(0);
+
+    await sleepsAfter("never");
+    await new Promise<void>((r) => web.listen(port, "127.0.0.1", r));
+    m.fault("start begun slow");
+    await page.reload();
+    await expect(heading).toHaveText("The machine is waking up");
+    await expect(heading).toHaveText("It runs", { timeout: 30_000 });
+    expect(m.calls("start")).toBe(1);
+  } finally {
+    web.close();
+  }
 });
 
 test("the person answers a question while the machine sleeps, and the agent goes on", async ({ machine, server }) => {

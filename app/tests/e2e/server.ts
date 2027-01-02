@@ -2,12 +2,11 @@
 
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
-import { createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import type { Page } from "@playwright/test";
 import { codeIn, SignIn } from "../../src/main/signin.ts";
+import { ownPort } from "./port.ts";
 import { startProgram } from "./program.ts";
 import { Network } from "./proxy.ts";
 
@@ -25,9 +24,10 @@ export class TestServer {
   readonly runnerAddress: string;
   /** The port on which the server itself listens, without a network in between. */
   readonly port: number;
+  private readonly releasePort: () => void;
 
   private constructor(
-    port: number,
+    { port, release }: Awaited<ReturnType<typeof ownPort>>,
     toApp: Network,
     toRunner: Network,
     address: string,
@@ -39,6 +39,7 @@ export class TestServer {
     this.address = address;
     this.runnerAddress = runnerAddress;
     this.port = port;
+    this.releasePort = release;
     const { database } = this;
     const container = process.env.POSTGRES_CONTAINER ?? "";
     execFileSync("docker", ["exec", container, "createdb", "--username", "postgres", database]);
@@ -61,13 +62,10 @@ export class TestServer {
 
   /** `backend`: the folder of the fake backend (server/tests/fake-backend), with which the server creates machines. */
   static async create(backend?: string): Promise<TestServer> {
-    const free = createServer().listen(0, "127.0.0.1");
-    await once(free, "listening");
-    const { port } = free.address() as { port: number };
-    await new Promise((r) => free.close(r));
-    const toApp = new Network(port);
-    const toRunner = new Network(port);
-    const server = new TestServer(port, toApp, toRunner, await toApp.listen(), await toRunner.listen(), backend);
+    const own = await ownPort();
+    const toApp = new Network(own.port);
+    const toRunner = new Network(own.port);
+    const server = new TestServer(own, toApp, toRunner, await toApp.listen(), await toRunner.listen(), backend);
     await server.start();
     return server;
   }
@@ -81,14 +79,26 @@ export class TestServer {
 
   async start(): Promise<void> {
     const program = join(process.env.PROGRAMS ?? "", "hyperspanner-server");
-    this.program = startProgram(program, [], { env: this.env, stderr: "ignore" });
+    const started = startProgram(program, [], { env: this.env, stderr: "pipe" });
+    this.program = started;
+    let log = "";
+    let ended = false;
+    started.stderr?.setEncoding("utf8");
+    started.stderr?.on("data", (text: string) => {
+      log = (log + text).slice(-2000);
+    });
+    // The shell around the server does not hold this pipe, so it closes with the server.
+    started.stderr?.on("end", () => {
+      ended = true;
+    });
     for (let tries = 0; ; tries++) {
       const healthy = await fetch(`http://${this.env.HYPERSPANNER_LISTEN}/health`).then(
         (res) => res.ok,
         () => false,
       );
+      if (ended) throw new Error(`The server has ended:\n${log}`);
       if (healthy) return;
-      if (tries === 100) throw new Error("The server does not start");
+      if (tries === 100) throw new Error(`The server does not start:\n${log}`);
       await wait(100);
     }
   }
@@ -119,6 +129,7 @@ export class TestServer {
 
   async end(): Promise<void> {
     await this.stop();
+    this.releasePort();
     this.toApp.close();
     this.toRunner.close();
     for (const network of this.networks) network.close();

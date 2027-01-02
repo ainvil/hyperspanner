@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ainvil/hyperspanner/internal/programtest"
 	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
@@ -58,6 +59,7 @@ func newRunner(t *testing.T) *realRunner {
 		}
 		os.RemoveAll(home)
 	})
+	programtest.BindUnits(strings.TrimSuffix(r.slice(), ".slice")+"-*.scope", r.slice())
 	r.start()
 	return r
 }
@@ -73,8 +75,8 @@ func (r *realRunner) start() {
 	host, err := filepath.Abs("../../../host")
 	check(r.t, err)
 	listens := strings.Count(r.log.String(), "listening on")
-	r.proc = exec.Command(r.program, "serve", "--state-dir", r.state,
-		"--host", filepath.Join(host, "src", "main.ts"), "--pi", cmp.Or(r.pi, filepath.Join(host, "tests", "fake-pi", "fake-pi.mjs")))
+	r.proc = programtest.Bind(exec.Command(r.program, "serve", "--state-dir", r.state,
+		"--host", filepath.Join(host, "src", "main.ts"), "--pi", cmp.Or(r.pi, filepath.Join(host, "tests", "fake-pi", "fake-pi.mjs"))))
 	r.proc.Env, r.proc.Stderr = r.env, r.log
 	check(r.t, r.proc.Start())
 	eventually(r.t, 10*time.Second, "the runner listens", func() bool {

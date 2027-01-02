@@ -27,10 +27,15 @@ import (
 func newWebServer(t *testing.T, allowed string) *testServer {
 	t.Helper()
 	s := newServer(t, allowed)
+	s.openWeb()
+	return s
+}
+
+// openWeb starts the server again with the second domain.
+func (s *testServer) openWeb() {
 	s.stop()
 	s.env["HYPERSPANNER_WEB_URL"] = "http://*.apps.localhost:" + s.port()
 	s.start()
-	return s
 }
 
 func (s *testServer) port() string { return s.url[strings.LastIndex(s.url, ":")+1:] }
@@ -83,6 +88,11 @@ func (s *testServer) visit(b *http.Client, sub, address string) (last reply, way
 	}
 	s.t.Fatalf("the redirects do not end: %q", way)
 	return
+}
+
+// looksAgain says whether the page's script looks whether the web server answers. Loading the page again would count as use.
+func (r reply) looksAgain() bool {
+	return strings.Contains(r.body, waitScript) && strings.Contains(r.Header.Get("Content-Security-Policy"), waitScriptHash) && r.Header.Get("Refresh") == ""
 }
 
 // webMachine is a machine with a real runner.
@@ -190,7 +200,7 @@ func TestWebAddress(t *testing.T) {
 	closed := ownPort(t)
 	res, _ = s.visit(b, "ada", s.web("dev-box", closed)+"/x")
 	equal(t, res.StatusCode, http.StatusBadGateway)
-	equal(t, res.Header.Get("Refresh"), refreshAfter)
+	equal(t, res.looksAgain(), true)
 	if !strings.Contains(res.body, fmt.Sprintf("Nothing listens on port %d", closed)) || !strings.Contains(res.body, "“Laptop”") {
 		t.Errorf("the page says\n%s", res.body)
 	}
@@ -203,7 +213,7 @@ func TestWebAddress(t *testing.T) {
 	eventually(t, 5*time.Second, "the runner is not connected", func() bool { return !app.connected(app.machines()[0].ID) })
 	res, _ = s.visit(b, "ada", address+"/")
 	equal(t, res.StatusCode, http.StatusServiceUnavailable)
-	equal(t, res.Header.Get("Refresh"), refreshAfter)
+	equal(t, res.looksAgain(), true)
 
 	log := s.log.String() + r.log.String()
 	for _, c := range append(b.Jar.Cookies(request(t, "GET", address, nil).URL), b.Jar.Cookies(request(t, "GET", s.url, nil).URL)...) {
@@ -335,7 +345,7 @@ func TestWebAddressRefuses(t *testing.T) {
 		method, path, _ := strings.Cut(route.pattern, " ")
 		path = strings.NewReplacer("{$}", "", "{", "", "}", "").Replace(path)
 		res := do(t, s.webBrowser(), request(t, method, address+path, nil, "Authorization", "Bearer "+app.token))
-		if res.StatusCode != http.StatusUnauthorized || !strings.HasPrefix(res.body, "You are not signed in.") {
+		if res.StatusCode != http.StatusUnauthorized || !strings.HasPrefix(res.body, "You are not signed in\n") {
 			t.Errorf("%s answers %d:\n%s", route.pattern, res.StatusCode, res.body)
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -73,6 +74,9 @@ type sleeper struct {
 	needs  []need      // what the runner said last on it, or nil before that
 	unused time.Time   // since when nothing needs the machine, or zero
 
+	pages map[string]time.Time // when the person used a page at each web address last
+	after time.Duration        // the machine goes to sleep so long after its last use, or never if it is 0
+
 	// The runner has to say whether the machine can sleep. A wake meanwhile keeps the machine awake.
 	asking bool
 	woken  bool
@@ -117,13 +121,51 @@ func (b *backend) has(m Machine) bool {
 }
 
 // needsOf returns nil if the machine's runner has not said yet what needs the machine.
+// It adds the web addresses, of which the runner does not know.
 func (b *backend) needsOf(id string) []need {
 	b.sleepers.mu.Lock()
 	defer b.sleepers.mu.Unlock()
-	if s := b.sleepers.machines[id]; s != nil && s.c != nil && s.c.ctx.Err() == nil {
-		return s.needs
+	if s := b.sleepers.machines[id]; s != nil && s.connected() && s.needs != nil {
+		return append(slices.Clip(s.needs), s.webNeeds()...) // not nil if both are empty
 	}
 	return nil
+}
+
+// connected needs the lock of the sleepers.
+func (s *sleeper) connected() bool { return s.c != nil && s.c.ctx.Err() == nil }
+
+// usePage notes that the person uses a page at a web address, unless the machine sleeps.
+func (b *backend) usePage(id string, a webAddress) {
+	b.sleepers.mu.Lock()
+	defer b.sleepers.mu.Unlock()
+	s := b.sleepers.of(id)
+	if s.asleep || !s.connected() {
+		return
+	}
+	if s.pages == nil {
+		s.pages = map[string]time.Time{}
+	}
+	s.pages[a.String()] = time.Now()
+	s.use()
+}
+
+// use has the time until the machine goes to sleep begin again. The caller holds the lock of the sleepers.
+func (s *sleeper) use() {
+	s.woken = true
+	if !s.unused.IsZero() {
+		s.unused = time.Now()
+	}
+}
+
+// webNeeds has the web addresses at which the person used a page less than the time for sleep ago. The time in unused began again with each use, so the list adds nothing to it.
+// The caller holds the lock of the sleepers.
+func (s *sleeper) webNeeds() (needs []need) {
+	for _, address := range slices.Sorted(maps.Keys(s.pages)) {
+		if time.Since(s.pages[address]) < s.after {
+			needs = append(needs, need{Kind: "web", Text: address})
+		}
+	}
+	return needs
 }
 
 // noteNeeds takes up what a runner says.
@@ -202,10 +244,7 @@ func (b *backend) wakeWith(id string, change func() (Machine, error)) (Machine, 
 	b.sleepers.mu.Lock()
 	defer b.sleepers.mu.Unlock()
 	s := b.sleepers.of(id)
-	s.woken = true
-	if !s.unused.IsZero() {
-		s.unused = time.Now()
-	}
+	s.use()
 	m, err := change()
 	if err != nil {
 		return m, err
@@ -337,7 +376,7 @@ func (b *backend) endStop(id string, failed bool) {
 	s := b.sleepers.of(id)
 	s.stopping = false
 	if !failed {
-		s.asleep = false
+		s.asleep, s.pages = false, nil
 		if s.c != nil {
 			s.c.end(errStopped)
 		}
@@ -368,19 +407,20 @@ func (b *backend) watchUse() {
 			continue
 		}
 		for _, m := range awake {
-			if m.After > 0 && b.unusedFor(m.ID, time.Duration(m.After)*unit) {
+			if b.unusedFor(m.ID, time.Duration(m.After)*unit) {
 				b.running.Go(func() { b.putToSleep(m.ID, m.Owner) })
 			}
 		}
 	}
 }
 
-// unusedFor says whether nothing has needed a machine for so long. It then marks the machine as one that is asked.
+// unusedFor says whether nothing has needed a machine for so long, which is 0 for one that never sleeps. It then marks the machine as one that is asked.
 func (b *backend) unusedFor(id string, long time.Duration) bool {
 	b.sleepers.mu.Lock()
 	defer b.sleepers.mu.Unlock()
 	s := b.sleepers.of(id)
-	if s.asking || s.asleep || s.unused.IsZero() || time.Since(s.unused) < long || b.server.runners.get(id) != s.c || b.server.runners.updating(id) {
+	s.after = long
+	if long == 0 || s.asking || s.asleep || s.unused.IsZero() || time.Since(s.unused) < long || b.server.runners.get(id) != s.c || b.server.runners.updating(id) {
 		return false
 	}
 	s.ask()
@@ -438,6 +478,9 @@ func (b *backend) askNow(ctx context.Context, owner, id string) (m Machine, asks
 		return m, false, b.server.notConnected(m)
 	case b.server.runners.updating(id):
 		return m, false, refusedUpdating
+	}
+	if needs := s.webNeeds(); len(needs) > 0 {
+		return m, false, refusedNeeded(needs)
 	}
 	s.ask()
 	return m, true, nil

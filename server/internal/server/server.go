@@ -207,12 +207,15 @@ func (s *server) routes() []route {
 		{pattern: "DELETE /api/repo/remote", app: s.removeRemote},
 		{pattern: "POST /api/repo/remote/sync", app: s.syncRemoteNow},
 		{pattern: "POST /api/link-requests/answer", app: s.answerLink},
+		{pattern: "POST /api/projects", app: s.addProject},
 		{pattern: "PUT /api/projects/{name}/machine", app: s.placeProject},
 		{pattern: "PATCH /api/projects/{name}", app: s.changeProject},
 		{pattern: "POST /api/projects/{name}/update", app: s.updateProject},
+		{pattern: "GET /api/projects/{name}/output", app: s.projectOutput},
 		{pattern: "POST /api/projects/{name}/leaving", app: s.takeProjectOff},
 		{pattern: "DELETE /api/projects/{name}/leaving", app: s.keepProject},
 		{pattern: "POST /api/machines/{id}/personal/update", app: s.updatePersonal},
+		{pattern: "GET /api/machines/{id}/personal/output", app: s.personalOutput},
 		{pattern: "POST /api/plugins/{id}/server", app: s.allowPart(ofServer)},
 		{pattern: "GET /api/plugins/{id}/server/log", app: s.pluginLog},
 		{pattern: "POST /api/plugins/{id}/server/call", app: s.callServerPart},
@@ -441,8 +444,10 @@ var (
 	refusedRemote       = &refusal{http.StatusBadRequest, "bad_remote", "The address of a remote has to be one such as https://github.com/example/plugins.git, without a login in it."}
 	refusedMoved        = &refusal{http.StatusConflict, "repo_changed", "Your repo has just changed. Try again."}
 
-	refusedNoProject = &refusal{http.StatusNotFound, "no_project", "There is no such project on the branch main of your repo."}
-	refusedPlaced    = &refusal{http.StatusConflict, "on_machine", "The project is on another machine. Take it off that one first."}
+	refusedNoProject     = &refusal{http.StatusNotFound, "no_project", "There is no such project on the branch main of your repo."}
+	refusedProjectExists = &refusal{http.StatusConflict, "project_exists", "There is already a project with this name."}
+	refusedNoOutput      = &refusal{http.StatusServiceUnavailable, "old_runner", "The runner of this machine is too old to send the output of its scripts."}
+	refusedPlaced        = &refusal{http.StatusConflict, "on_machine", "The project is on another machine. Take it off that one first."}
 
 	refusedNotPlaced = &refusal{http.StatusConflict, "on_no_machine", "The project is on no machine."}
 	refusedLeaves    = &refusal{http.StatusConflict, "leaving", "The project leaves its machine now."}

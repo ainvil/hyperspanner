@@ -32,6 +32,36 @@ func (r *Repo) ProjectTrees(commit Hash) (map[string]Hash, error) {
 	return trees, err
 }
 
+// setupScript is the script that gets a machine ready for a project.
+const setupScript = "setup"
+
+// ErrProjectExists is for a new project with the name of one that the commit has.
+var ErrProjectExists = errorf("there is already a project with this name")
+
+// AddProject adds a commit to the repo that comes after the given one, and has one more project. Without a setup, the project has no such script.
+// The given commit can be zero.
+func (r *Repo) AddProject(commit Hash, name string, file, setup []byte) (Hash, error) {
+	if !wire.ValidRepoFolder(name) {
+		return Hash{}, errorf("the name of a project %s", folderNameRule)
+	}
+	trees, err := r.ProjectTrees(commit)
+	if err != nil {
+		return Hash{}, err
+	}
+	if _, ok := trees[name]; ok {
+		return Hash{}, ErrProjectExists
+	}
+	files := []entry{{modeFile, ProjectFile, r.write(plumbing.BlobObject, file)}}
+	if len(setup) > 0 {
+		files = append(files, entry{modeProgram, setupScript, r.write(plumbing.BlobObject, setup)})
+	}
+	commit, err = r.setFolder(commit, projectsFolder, name, r.writeTree(files), "Add the project "+name)
+	if err == nil && (r.bytes > maxUnpacked || len(r.objects) > maxObjects) {
+		err = ErrTooLarge
+	}
+	return commit, err
+}
+
 // Projects returns the project.json of each project that the commit has, by the project's name. The commit can be zero, and then has none.
 func (r *Repo) Projects(commit Hash) (map[string][]byte, error) {
 	folders, err := r.foldersBelow(commit, projectsFolder)

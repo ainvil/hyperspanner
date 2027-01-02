@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-/** The panel reads what it shows again this often, such as the names and connections of the machines. */
+/** The panel reads what it shows again this often, such as the connections of the machines or the output of a script. */
 const AGAIN_MS = 2000;
 
 /** What `read` returned last, and why it cannot be read now. It is read again as long as the component shows. */

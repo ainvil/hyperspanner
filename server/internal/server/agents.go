@@ -193,6 +193,8 @@ func refusedNeeded(needs []need) error {
 		name := n.words()
 		if n.Kind == "use" {
 			name = "The person uses a session in an app"
+		} else if n.Kind == "web" {
+			name = "The person uses a page at the web address " + n.Text
 		}
 		if n.Session != "" {
 			name += " in session " + n.Session

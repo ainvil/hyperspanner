@@ -61,6 +61,21 @@ export {
   usePlugins as useMods,
 } from "./plugins.ts";
 export {
+  addProject,
+  keepProject,
+  personalOutput,
+  placeProject,
+  projectOutput,
+  setProjectUpdates,
+  setUpdateTimes,
+  takeProjectOff,
+  updatePersonal,
+  updateProject,
+  updateTimes,
+  useMachineSetup,
+  useProjects,
+} from "./projects.ts";
+export {
   openSavedSessions,
   request,
   sendMessage,

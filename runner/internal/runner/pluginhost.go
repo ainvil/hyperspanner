@@ -359,15 +359,19 @@ func (h *pluginHost) sendLog(ctx context.Context, s savedServer, id, plugin stri
 	putLog(ctx, s, "/api/plugin-host", id, p)
 }
 
-// putLog sends the log of a program, or an empty one if p is nil.
+// putLog sends the log that the server has asked for with this ID. It is empty without a program.
 func putLog(ctx context.Context, s savedServer, below, id string, p *pluginProgram) {
-	var text string
+	text := ""
 	if p != nil {
 		text = p.log.String()
 	}
+	putText(ctx, s, below+"/logs/"+url.PathEscape(id), []byte(text))
+}
+
+func putText(ctx context.Context, s savedServer, path string, text []byte) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	res, err := ask(ctx, s, http.MethodPut, below+"/logs/"+url.PathEscape(id), "text/plain; charset=utf-8", []byte(text))
+	res, err := ask(ctx, s, http.MethodPut, path, "text/plain; charset=utf-8", text)
 	if err != nil {
 		log.Printf("could not send a log: %v", err)
 		return

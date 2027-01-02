@@ -19,6 +19,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/ainvil/hyperspanner/internal/programtest"
 )
 
 // The tests run the real program as a systemd user service, as the user does, with the real chat
@@ -107,15 +109,16 @@ export PATH="%s:$PATH" FAKE_PI_SCENARIO="$HOME/scenario.json" PI_CODING_AGENT_DI
 		exec.Command("systemctl", "--user", "revert", s.slice()).Run() // deletes the limit
 		os.RemoveAll(home)
 	})
+	programtest.BindUnits(s.unit+".service", s.scope("*"), s.slice())
 	s.start()
 	return s
 }
 
 func (s *service) start() {
 	s.t.Helper()
-	cmd := exec.Command("systemd-run", "--user", "--collect", "--quiet", "--unit="+s.unit,
+	cmd := programtest.Bind(exec.Command("systemd-run", "--user", "--collect", "--quiet", "--unit="+s.unit,
 		"--setenv=HOME="+s.home, "--setenv=SHELL=/bin/bash", "--",
-		program, "serve", "--state-dir", s.StateDir, "--node", s.node, "--host", s.HostMain, "--pi", s.Pi)
+		program, "serve", "--state-dir", s.StateDir, "--node", s.node, "--host", s.HostMain, "--pi", s.Pi))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		s.t.Fatalf("systemd-run: %v\n%s", err, out)
 	}

@@ -15,6 +15,7 @@ import {
   stopMachine,
 } from "hyperspanner";
 import { type FormEvent, type ReactNode, useState } from "react";
+import { TimeSelect } from "./times.tsx";
 
 /** The other steps wait for the person, or for what the server can tell them. The machine goes on as before in these. */
 const DELETING: Partial<Record<Deletion["step"], string>> = {
@@ -166,7 +167,7 @@ function Needs({ needs }: { needs: Need[] }) {
   );
 }
 
-/** The kinds are those of runner/docs/protocol.md. A newer runner can have more. */
+/** The kinds are those of runner/docs/protocol.md, and `web` of server/docs/protocol.md. A newer runner can have more. */
 function needText({ kind, text }: Need): ReactNode {
   switch (kind) {
     case "agent":
@@ -183,6 +184,8 @@ function needText({ kind, text }: Need): ReactNode {
       return `an operation of the runner (${text})`;
     case "use":
       return "your use";
+    case "web":
+      return `your use of the web address ${text}`;
     case "terminal":
       return text ? `a command in a terminal (${text})` : "your typing in a terminal";
     case "ssh":
@@ -214,31 +217,47 @@ type SleepProps = {
   onChoose(after: SleepAfter | null): void;
 };
 
-export function SleepSelect({ label, value, usual, onChoose }: SleepProps) {
-  const times = value === null || TIMES.includes(value) ? TIMES : [value, ...TIMES];
-  return (
-    <label className="machines-sleep">
+export const SleepSelect = ({ usual, ...props }: SleepProps) => (
+  <TimeSelect
+    {...props}
+    times={TIMES}
+    text={timeText}
+    usual={usual === undefined ? undefined : { of: "all machines", time: usual }}
+  />
+);
+
+/** What the person types. */
+type TypedSize = { cpus: string; memoryGiB: string; diskGiB: string };
+/** What the server takes for a machine without a size. */
+export const USUAL_SIZE: TypedSize = { cpus: "4", memoryGiB: "8", diskGiB: "40" };
+
+export const toSize = ({ cpus, memoryGiB, diskGiB }: TypedSize): MachineSize => ({
+  cpus: Number(cpus),
+  memoryMiB: Math.round(Number(memoryGiB) * 1024),
+  diskGiB: Number(diskGiB),
+});
+
+export function SizeFields({ size, onChange }: { size: TypedSize; onChange(size: TypedSize): void }) {
+  const number = (label: string, key: keyof TypedSize) => (
+    <label>
       {label}
-      <select
-        value={String(value)}
-        onChange={(e) => {
-          const { value } = e.target;
-          onChoose(value === "null" ? null : value === "never" ? value : Number(value));
-        }}
-      >
-        {usual !== undefined && <option value="null">as all machines: {timeText(usual)}</option>}
-        {times.map((time) => (
-          <option key={time} value={time}>
-            {timeText(time)}
-          </option>
-        ))}
-      </select>
+      <input
+        type="number"
+        min={0}
+        step="any"
+        value={size[key]}
+        onChange={(e) => onChange({ ...size, [key]: e.target.value })}
+      />
     </label>
   );
+  return (
+    <div className="machines-size">
+      {number("Processors", "cpus")}
+      {number("Memory in GiB", "memoryGiB")}
+      {number("Disk in GiB", "diskGiB")}
+    </div>
+  );
 }
-
-/** What the server takes for a machine without a size. */
-const USUAL_SIZE = { cpus: "4", memoryGiB: "8", diskGiB: "40" };
 
 type NewProps = {
   onAdd(name: string): Promise<boolean>;
@@ -252,18 +271,6 @@ export function NewMachine({ onAdd, onCreate }: NewProps) {
   const run = async (action: (name: string) => Promise<boolean>) => {
     if (name.trim() && (await action(name.trim()))) setName("");
   };
-  const number = (label: string, key: keyof typeof size) => (
-    <label>
-      {label}
-      <input
-        type="number"
-        min={0}
-        step="any"
-        value={size[key]}
-        onChange={(e) => setSize({ ...size, [key]: e.target.value })}
-      />
-    </label>
-  );
   return (
     <form
       className="machines-new"
@@ -282,26 +289,14 @@ export function NewMachine({ onAdd, onCreate }: NewProps) {
       />
       <details>
         <summary>Size of a machine that the server creates</summary>
-        <div className="machines-size">
-          {number("Processors", "cpus")}
-          {number("Memory in GiB", "memoryGiB")}
-          {number("Disk in GiB", "diskGiB")}
-        </div>
+        <SizeFields size={size} onChange={setSize} />
       </details>
       <div className="machines-buttons">
         <button
           type="button"
           disabled={!name.trim()}
           title="Your server creates the machine"
-          onClick={() =>
-            void run((name) =>
-              onCreate(name, {
-                cpus: Number(size.cpus),
-                memoryMiB: Math.round(Number(size.memoryGiB) * 1024),
-                diskGiB: Number(size.diskGiB),
-              }),
-            )
-          }
+          onClick={() => void run((name) => onCreate(name, toSize(size)))}
         >
           Create…
         </button>

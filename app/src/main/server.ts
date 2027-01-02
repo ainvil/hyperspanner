@@ -1,6 +1,6 @@
 import { readFileSync, rmSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
-import type { AppUpdate, Connection, Plugin, PluginRequest, Project } from "../shared/api.ts";
+import type { AppUpdate, Connection, Plugin, PluginRequest, Project, Setup } from "../shared/api.ts";
 import { appSessionId } from "./client.ts";
 import { writePrivate } from "./files.ts";
 import { type Link, type LinkEvents, RETRY_MS, recordFramer, WAKING_MS } from "./link.ts";
@@ -39,8 +39,8 @@ type Options = {
   openBrowser(address: string): Promise<void>;
 };
 
-/** A machine as the server's list names it. `asks`: its deletion waits for the person's answer. */
-export type NamedMachine = { id: string; name: string; asks?: boolean };
+/** A machine as the server's list names it (`MachineStatus`). */
+export type NamedMachine = { id: string; name: string; asks?: boolean; setup?: Setup | null };
 
 type Events = {
   connection(connection: Connection): void;
