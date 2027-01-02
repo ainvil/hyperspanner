@@ -6,6 +6,7 @@ import {
   type Caller,
   functions,
   jsonOf,
+  listeners,
   MAX_UPDATE,
   MAX_VALUE,
   type Tool,
@@ -163,6 +164,37 @@ export type Session = {
   /** The ID of the plugin that started it. Both are null if the person did. */
   startedByPlugin: string | null;
 };
+
+/**
+ * What has happened on one of the person's machines. The session or the machine is as the server knew it right after
+ * that, so a session that did several things at once is the same in each event.
+ */
+export type PluginEvent =
+  | {
+      /**
+       * It was started, a run has finished or failed, a run asks the person something, or it was archived.
+       * A run that somebody stopped is no event.
+       */
+      type: "session_started" | "session_finished" | "session_failed" | "session_asks" | "session_archived";
+      session: Session;
+    }
+  | {
+      /** It was added or created, its runner has connected, it goes to sleep, or it was removed or deleted. */
+      type: "machine_created" | "machine_connected" | "machine_sleeps" | "machine_deleted";
+      machine: Machine;
+    }
+  /** Events can be missing before this one, such as after a lost connection to the server. */
+  | { type: "events_missed" };
+
+/**
+ * Only for the server part: calls a function for each event. Add it at the same time as a function that others can call.
+ * It does not wait for the last event's call to end. An error goes to the log. Nothing repeats an event that came while
+ * the plugin did not run, so list the sessions once after each start, and after `events_missed`.
+ */
+export function onEvent(run: (event: PluginEvent) => unknown): void {
+  if (typeof run !== "function") throw new TypeError("What should run for an event is not a function.");
+  listeners.push(run);
+}
 
 export type ConversationItem = {
   id: string;

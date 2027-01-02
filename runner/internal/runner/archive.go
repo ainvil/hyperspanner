@@ -789,20 +789,25 @@ func (g gitIn) getCommit(commit string) error {
 // archivedSessions returns the archived sessions, newest first.
 func (r *Runner) archivedSessions() []archivedEntry {
 	r.mu.Lock()
-	entries := []archivedEntry{}
-	for _, s := range r.sessions {
-		if s.archived() {
-			e := archivedEntry{ID: s.ID, Folder: s.Folder, Created: s.Created, Archived: s.Archive.Time, StartedBy: s.StartedBy, Worktrees: []worktreeRef{}}
-			for _, w := range s.Archive.Worktrees {
-				e.Worktrees = append(e.Worktrees, worktreeRef{w.Checkout, w.Remote, w.Branch, w.Commit})
-			}
-			entries = append(entries, e)
-		}
-	}
+	sessions := slices.Collect(maps.Values(r.sessions))
 	r.mu.Unlock()
+	return r.archivedEntries(slices.DeleteFunc(sessions, func(s session) bool { return !s.archived() }))
+}
+
+func (r *Runner) archivedEntries(sessions []session) []archivedEntry {
+	entries := []archivedEntry{}
+	projects := projectFolders()
+	for _, s := range sessions {
+		e := archivedEntry{ID: s.ID, Folder: s.Folder, Project: projectOf(s.Folder, projects), Created: s.Created, Archived: s.Archive.Time, StartedBy: s.StartedBy, Worktrees: []worktreeRef{}}
+		for _, w := range s.Archive.Worktrees {
+			e.Worktrees = append(e.Worktrees, worktreeRef{w.Checkout, w.Remote, w.Branch, w.Commit})
+		}
+		entries = append(entries, e)
+	}
 	for i := range entries {
-		h, _ := r.readHost(entries[i].ID)
+		h, running := r.readHost(entries[i].ID)
 		entries[i].Title = h.Title
+		entries[i].Runs = r.countRuns(entries[i].ID, h, running)
 	}
 	slices.SortFunc(entries, func(a, b archivedEntry) int {
 		return cmp.Or(b.Archived.Compare(a.Archived), strings.Compare(a.ID, b.ID))
@@ -814,11 +819,14 @@ func (r *Runner) archivedSessions() []archivedEntry {
 type archivedEntry struct {
 	ID        string        `json:"id"`
 	Folder    string        `json:"folder"`
+	Project   string        `json:"project,omitempty"`
 	Title     *string       `json:"title"`
 	Created   time.Time     `json:"created"`
 	Archived  time.Time     `json:"archived"`
 	StartedBy *ref          `json:"startedBy"`
 	Worktrees []worktreeRef `json:"worktrees"`
+	// Runs are those until the end, which the server can have missed.
+	Runs *runCounts `json:"runs,omitempty"`
 }
 
 type worktreeRef struct {

@@ -59,6 +59,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It lists the server parts of plugins for the plugin host, once the person has said yes to each (`pluginhost.go`). It never runs one itself.
   It passes calls from the apps to them and their updates to the apps, and holds a store for each (`plugincalls.go`).
   It does the same for the machine parts, which it gives to the runners (`machineparts.go`).
+  It tells the server parts what happens to the sessions and machines (`events.go`).
   It gives the runners what plugins bring for the agent, and has the plugins answer the calls of their tools (`agentparts.go`).
   It signs tokens with which a machine or the server parts of plugins log in to another service (`identity.go`), as [`server/docs/identity.md`](server/docs/identity.md) says.
   It has pages for a browser, on which the person manages their machines and apps, and turns a plugin off (`pages.go`, `pages.tmpl`).

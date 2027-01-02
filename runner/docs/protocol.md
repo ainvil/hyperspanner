@@ -63,6 +63,7 @@ type Session = {
   worktrees: Worktree[]; // those that are there, oldest first
   waitsFor?: SessionRef[]; // the sessions on other machines from which it expects reports, if there are any
   reports?: number; // how many reports the messages to this session have led to so far, if there are any. The server compares it with the last one
+  runs?: { finished: number; failed: number; questions: number }; // what has happened since the session started. Missing if its chat host is from before the counts
 };
 
 type Worktree = {
@@ -77,6 +78,12 @@ type SessionRef = {
   plugin?: string; // the ID of a plugin, which stands here in place of a session. The other two are then empty
 };
 ```
+
+The counts in `runs` come from the [chat host's file](../../host/docs/protocol.md), and only grow.
+The fields `finished` and `failed` count the runs that have ended without and with an error, and `questions` those that a run has asked the person.
+A run that somebody stopped is in neither.
+If the chat host has ended during a run, without its end in the file, the runner counts that run as failed.
+The server finds out from the counts [what to tell the plugins](../../server/docs/protocol.md#events-for-server-parts).
 
 A session is `open` and not `running` while its host starts, after its host crashed, and after the machine restarted.
 The operation `open` then starts the host, and so does a message or a report for the session.
@@ -435,6 +442,8 @@ type Archived = {
   sessions: {
     id: string;
     folder: string;
+    project?: string; // as in `Session`, and so is `runs`
+    runs?: { finished: number; failed: number; questions: number };
     title: string | null;
     created: string;
     archived: string; // when archiving began, as an ISO time

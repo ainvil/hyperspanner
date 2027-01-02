@@ -142,6 +142,7 @@ func (s *server) pluginHostControl(w http.ResponseWriter, r *http.Request, h plu
 		l.end(err)
 		return
 	}
+	s.updates.follow(l, h.key())
 	close(c.ready)
 	slog.Info("plugin host connected", "person", h.owner, "version", hello.Version)
 	s.changes.tell(h.owner)

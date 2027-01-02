@@ -30,7 +30,7 @@ import type {
 } from "./providers/types.ts";
 import { AgentError } from "./providers/types.ts";
 import { answerMessage, OTHER, type Question, withoutTimeout } from "./questions.ts";
-import type { LockInfo } from "./registry.ts";
+import type { LockInfo, Runs } from "./registry.ts";
 import { releaseLock, takeLock } from "./registry.ts";
 import {
   hasEnvelope,
@@ -179,6 +179,10 @@ export type ChatOptions = {
   /** How many runs there were in a row without a message of the person, by the chat's last host. */
   runsWithoutPerson?: number;
   onRunsWithoutPerson?: (n: number) => void;
+  /** What the runs had come to with the chat's last host. */
+  runs?: Runs;
+  /** After each change. */
+  onRuns?: (runs: Runs) => void;
   /** The questions that the chat's last host left, for the same session. */
   questions?: Question[];
   /** The questions for the chat's next host, after each change, with the answers that Pi hasn't got yet. */
@@ -288,6 +292,7 @@ export class Chat {
   private autonomousCause: string | null = null;
   private activity = 0;
   private runsWithoutPerson: number;
+  private runs: Runs;
   /** By the host's message id (the adapter puts it on the echo as `clientId`). */
   private unconfirmed = new Map<string, Sent>();
   /** The agent's last queue (`queue_changed`). */
@@ -331,6 +336,7 @@ export class Chat {
     this.opts = opts;
     this.adapter = opts.adapter;
     this.runsWithoutPerson = opts.runsWithoutPerson ?? 0;
+    this.runs = opts.runs ?? { finished: 0, failed: 0, questions: 0, active: false };
     this.asked = (opts.questions ?? []).map(withoutTimeout);
     this.timeline = this.newTimeline();
     this.files = new FileIndex(opts.cwd);
@@ -780,7 +786,8 @@ export class Chat {
 
   private onExit(ev: EventOf<"exited">): void {
     for (const t of this.startupTimers) clearTimeout(t);
-    this.keepQuestions();
+    // An open question of an earlier run does not keep this one from failing.
+    const cutOff = this.runActive && !this.keepQuestions();
     this.clearDialogs(false);
     this.clearExtensionUi();
     const wasStarting = this.state.phase === "starting";
@@ -798,7 +805,7 @@ export class Chat {
     this.opts.log(msg);
     this.set({ phase: wasStarting || ev.spawnError ? "error" : "exited", error: msg, historyPending: false });
     const left = this.dropSent();
-    this.endRun("failed");
+    this.endRun("failed", cutOff);
     for (const m of left.values()) this.opts.messages.end(m.message, "lost");
     // The notice gives only the reason: Pi's lines can be many, and a new chat shows its notices in a block
     // that doesn't scroll. The banner shows them from `error`, and the log keeps them.
@@ -1114,6 +1121,11 @@ export class Chat {
     return sent;
   }
 
+  private noteRuns(change: Partial<Runs>): void {
+    this.runs = { ...this.runs, ...change };
+    this.opts.onRuns?.(this.runs);
+  }
+
   private countRuns(n: number): void {
     if (n === this.runsWithoutPerson) return;
     this.runsWithoutPerson = n;
@@ -1228,6 +1240,7 @@ export class Chat {
   private adoptRun(): void {
     if (this.runActive) return;
     this.runActive = true;
+    this.noteRuns({ active: true });
     this.countRuns(this.runsWithoutPerson + 1);
     this.adapter.watchRun();
   }
@@ -1238,6 +1251,7 @@ export class Chat {
     this.runAborted = false;
     this.runSeq++;
     this.lastRunError = null;
+    this.noteRuns({ active: true });
     // Counted at once, so that a run which the host's end cuts off counts too. The echo of a message of the person sets it back.
     this.countRuns(this.runsWithoutPerson + 1);
     this.clearCommandHint();
@@ -1312,7 +1326,7 @@ export class Chat {
     this.autonomousNotice = null;
     const stopped = aborted || this.runAborted;
     this.timeline.closeOpen(stopped ? "aborted" : "settled");
-    this.endRun(stopped ? "stopped" : this.lastRunError ? "failed" : "done");
+    this.endRun(stopped ? "stopped" : this.lastRunError ? "failed" : "done", true);
     if (this.state.phase === "working" || this.state.phase === "starting") this.set({ phase: "idle" });
     this.clearCommandHint();
     this.refreshStats();
@@ -1349,7 +1363,9 @@ export class Chat {
     if (this.runActive) this.dialogRun.set(id, this.runSeq);
     this.clearCommandHint();
     this.syncDialogs();
-    if (this.runActive) this.opts.messages.askRun(title);
+    if (!this.runActive) return;
+    this.noteRuns({ questions: this.runs.questions + 1 });
+    this.opts.messages.askRun(title);
   }
 
   private syncDialogs(): void {
@@ -1387,13 +1403,14 @@ export class Chat {
 
   // ---------------------------------------------------------------- questions whose program has ended
 
-  /** Pi ends, and the questions of its run stay. */
-  private keepQuestions(): void {
+  /** Pi ends, and the questions of its run stay. False if there are none. */
+  private keepQuestions(): boolean {
     const kept = this.runDialogs();
-    if (!kept.length) return;
+    if (!kept.length) return false;
     this.asked.push(...kept.map(withoutTimeout));
     this.forgetDialogs(kept.map((d) => d.id));
     this.syncDialogs();
+    return true;
   }
 
   /** Pi didn't take the answers, so the person gets the questions again. Does nothing while one still has no answer. */
@@ -1411,9 +1428,20 @@ export class Chat {
     if (!this.runActive) this.endRun("stopped");
   }
 
-  /** The run's messages end with it, unless they wait for an answer: another run, as an extension's, then doesn't end them. */
-  private endRun(end: End): void {
-    if (!this.asked.length) this.opts.messages.endRun(end);
+  /**
+   * The run's messages end with it, unless they wait for an answer: another run, as an extension's, then doesn't end them.
+   * `another`: if a question is open, the run that has ended is not the one that asked it, and counts by itself.
+   */
+  private endRun(end: End, another = false): void {
+    const waits = this.asked.length > 0;
+    if (!waits) this.opts.messages.endRun(end);
+    if (waits ? !another : !this.runs.active) return;
+    const { finished, failed } = this.runs;
+    this.noteRuns({
+      active: waits,
+      finished: finished + (end === "done" ? 1 : 0),
+      failed: failed + (end === "failed" ? 1 : 0),
+    });
   }
 
   /** As in Pi's queue while the program still ran: only the person's message goes before the answer. */
