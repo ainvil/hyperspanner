@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { type Machine, signedIn, test } from "./machine.ts";
 import { signInOnPage, type TestServer } from "./server.ts";
-import { openPanel, screenshot } from "./window.ts";
+import { screenshot } from "./window.ts";
 
 const ECHO = { default: [{ assistant: { text: "Fine." } }] };
 
@@ -252,9 +252,7 @@ test("the person says no to a branch of an agent, and yes to its next commit", a
   m.answer("Accept");
   await button("Accept these changes…").click();
   await expect(requests).toHaveCount(0);
-  await openPanel(page);
-  await tab(page, "Clock").click();
-  await expect(panel(page)).toHaveText("four");
+  await expect(panel(page)).toHaveText("four"); // it opens by itself, as after a link
   expect((await list()).lastAnswers[0]).toMatchObject({ branch: "clock", commit: last, yes: true });
 });
 
