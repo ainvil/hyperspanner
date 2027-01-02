@@ -175,7 +175,7 @@ func TestLinkedPlugin(t *testing.T) {
 	equal(t, box.sendsSource(plugin.ID, folder, one).refusedWith(), "bad_request")
 	one["large.txt"] = strings.Repeat("x", bundle.MaxBytes-10<<10)
 	source1, hash1 := hashes(t, one)
-	source2, hash2 := hashes(t, two)
+	_, hash2 := hashes(t, two)
 
 	equal(t, box.sendsSource(plugin.ID, folder, one).StatusCode, http.StatusNoContent)
 	both("the first build is there", func(p Plugin) bool { return p.Name == "Hello" && p.API == 2 && text(p.Hash) == hash1 })
@@ -218,13 +218,13 @@ func TestLinkedPlugin(t *testing.T) {
 	equal(t, ada.call("PATCH", "/api/plugins/"+plugin.ID, placeOf(foreign.id, "/x")).refusedWith(), "no_machine")
 	equal(t, len(atAlan()), 0)
 
-	// A plugin that moves keeps its build, and the runner before it can send nothing more.
+	// A plugin that moves keeps its build, and the runner before it can send nothing more. The new one has to send its source, also if it is the same.
 	moved := pluginIn(t, ada.call("PATCH", "/api/plugins/"+plugin.ID, placeOf(second.id, "/srv/Any name")))
 	equal(t, text(moved.Hash), hash2)
 	equal(t, *moved.Machine, second.id)
 	equal(t, box.sendsSource(plugin.ID, folder, three).refusedWith(), "no_plugin")
 	eventually(t, time.Second, "both runners know", func() bool {
-		return len(*box.plugins.Load()) == 0 && reflect.DeepEqual(*second.plugins.Load(), []wire.LinkedPlugin{{ID: plugin.ID, Folder: "/srv/Any name", Source: source2}})
+		return len(*box.plugins.Load()) == 0 && reflect.DeepEqual(*second.plugins.Load(), []wire.LinkedPlugin{{ID: plugin.ID, Folder: "/srv/Any name"}})
 	})
 	another := ada.link(second.id, "/srv/another")
 	equal(t, ada.call("PATCH", "/api/plugins/"+another.ID, placeOf(second.id, "/srv/Any name")).refusedWith(), "folder_taken")
