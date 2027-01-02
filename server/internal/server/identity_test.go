@@ -426,7 +426,7 @@ func TestIdentityOfProjects(t *testing.T) {
 	equal(t, info.Mode().Perm(), 0o600)
 
 	// A machine without a project has no such claim.
-	equal(t, ada.takeOff("shop-api").StatusCode, http.StatusNoContent)
+	ada.forgoes(ada.followProjects(), "shop-api")
 	bao.refuses("shop", s.identity(asMachine, first.key, receiver), `claim \"projects\" is missing`)
 }
 

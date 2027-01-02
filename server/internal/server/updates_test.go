@@ -266,7 +266,7 @@ func TestProjectUpdatesWait(t *testing.T) {
 	g.accepts(app)
 	stands(t, list, map[string]string{"a": "done old waiting", "b": "done old waiting", "off": "done"})
 	m.runsNext(ran)
-	m.needed("agent", "script")
+	m.needed("script", "agent")
 	equal(t, app.updates("b").StatusCode, http.StatusNoContent)
 	m.runsNext(ran, "b/setup")
 	stands(t, list, map[string]string{"a": "done old waiting", "b": "done", "off": "done"})
@@ -451,6 +451,7 @@ func TestProjectUpdatesInAnyOrder(t *testing.T) {
 	placed := map[string]bool{}
 	day, works := 0, false
 	var want, done []string
+	before := 0 // the number of scripts that had run before the step
 
 	change := func(name string, version int) {
 		versions[name] = version
@@ -543,7 +544,7 @@ func TestProjectUpdatesInAnyOrder(t *testing.T) {
 		}
 		return states
 	}
-	settles := func(step int, states map[string]string) {
+	settles := func(step int, states map[string]string, cut bool) {
 		t.Helper()
 		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 			got := statesOf(list())
@@ -551,8 +552,12 @@ func TestProjectUpdatesInAnyOrder(t *testing.T) {
 				got[personalName] = statesOf([]Project{{Machine: &m.id, Setup: s}})[""]
 			}
 			ran := m.ran()
-			// A script that was cut off runs again.
-			if maps.Equal(got, states) && slices.Equal(slices.Compact(ran), slices.Compact(slices.Clone(want))) {
+			if maps.Equal(got, states) && slices.Equal(ran, want) {
+				return
+			}
+			// A script that was cut off runs again, maybe after one that has become due meanwhile.
+			if maps.Equal(got, states) && cut && slices.Equal(distinct(ran[min(before, len(ran)):]), distinct(want[before:])) {
+				want = ran
 				return
 			}
 			if time.Now().After(deadline) {
@@ -570,10 +575,11 @@ func TestProjectUpdatesInAnyOrder(t *testing.T) {
 	g.accepts(app)
 	equal(t, app.place("z", m.id).StatusCode, http.StatusNoContent)
 	placed["z"] = true
-	settles(0, settle())
+	settles(0, settle(), false)
 	m.open(app, "one")
 	l := m.attached("one")
 	for step := 1; step <= 40; step++ {
+		before = len(want)
 		name := names[r.IntN(len(names))]
 		switch action := r.IntN(20); {
 		case action < 5:
@@ -700,7 +706,8 @@ func TestProjectUpdatesInAnyOrder(t *testing.T) {
 				m.needs("agent", false)
 			}
 		}
-		if r.IntN(3) == 0 { // in the middle of what runs now, if something does
+		cut := r.IntN(3) == 0
+		if cut { // in the middle of what runs now, if something does
 			time.Sleep(time.Duration(r.IntN(400)) * time.Millisecond)
 			done = append(done, "restart")
 			m.stop()
@@ -708,9 +715,11 @@ func TestProjectUpdatesInAnyOrder(t *testing.T) {
 			eventually(t, 20*time.Second, "the runner is back", func() bool { return app.connected(m.id) })
 			l = m.attached("one")
 		}
-		settles(step, settle())
+		settles(step, settle(), cut)
 	}
 }
+
+func distinct(lines []string) []string { return slices.Compact(slices.Sorted(slices.Values(lines))) }
 
 // needs waits until something of this kind needs the machine, or nothing does.
 func (s *sleepBox) needs(kind string, want bool) {

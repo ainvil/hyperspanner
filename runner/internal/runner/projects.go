@@ -359,10 +359,12 @@ func (s *setup) runNext() bool {
 	p.mu.Lock()
 	isNew := s.lists != p.lists
 	s.server, s.list, s.lists = p.server, p.list, p.lists
-	p.mu.Unlock()
-	if s.lists == 0 {
-		return false // the server has not said anything yet
+	if s.list.Main == "" { // the server has not said anything yet, or the person has no repo
+		p.due = false
+		p.mu.Unlock()
+		return false
 	}
+	p.mu.Unlock()
 	if isNew {
 		s.unfetched = nil
 		s.forgetOthers()
