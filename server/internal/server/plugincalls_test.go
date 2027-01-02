@@ -541,8 +541,12 @@ func TestMachineAndMainAtTheSameTime(t *testing.T) {
 	s := newServer(t, "ada")
 	app := s.signIn("ada", "Mac")
 	g := app.addMachine("second").join().git().clone()
+	// If the test fails while it holds the row, the requests wait for it, and the server does not stop before they end.
+	t.Cleanup(func() { s.sql(`ROLLBACK`) })
 	waiting := func(count int) func() bool {
 		return func() (enough bool) {
+			// PostgreSQL keeps the list that a transaction reads first, without the connections that open later.
+			s.sql(`SELECT pg_stat_clear_snapshot()`)
 			check(t, s.db.QueryRow(context.Background(), `
 				SELECT count(*) >= $1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`, count).Scan(&enough))
 			return enough
