@@ -181,6 +181,8 @@ function needText({ kind, text }: Need): ReactNode {
       return `an operation of the runner (${text})`;
     case "use":
       return "your use";
+    case "terminal":
+      return text ? `a command in a terminal (${text})` : "your typing in a terminal";
     case "ssh":
       return `SSH (${text})`;
     case "report":

@@ -683,3 +683,92 @@ func (s *sleepBox) answers(session string) bool {
 	}
 	return s.gives(session, `"op":"dialog_answer","confirmed":true,"dialog":"`+chat.Questions[0].ID+`"`)
 }
+
+// typed has the app type in a terminal, which then shows the text.
+func (l *lines) typed(terminal, text, shows string) {
+	l.t.Helper()
+	rec, _ := json.Marshal(map[string]any{"terminal": terminal, "rec": map[string]any{"t": "input", "text": text}})
+	l.send(string(rec))
+	var all []byte
+	timeout := time.After(20 * time.Second)
+	for !strings.Contains(string(all), shows) {
+		select {
+		case line := <-l.in:
+			var got struct {
+				Terminal string
+				Rec      struct{ Data []byte }
+			}
+			if json.Unmarshal([]byte(line), &got) == nil && got.Terminal == terminal {
+				all = append(all, got.Rec.Data...)
+			}
+		case <-timeout:
+			l.t.Fatalf("the terminal shows %q, and not %q", all, shows)
+		}
+	}
+}
+
+func (l *lines) openTerminal(id string) {
+	l.t.Helper()
+	l.send(`{"rec":{"t":"req","id":"open-` + id + `","op":"open_terminal","terminal":"` + id + `","folder":"~"}}`)
+	l.until(`"id":"open-`+id+`"`, `"ok":true`)
+	l.send(`{"rec":{"t":"req","id":"attach-` + id + `","op":"attach_terminal","terminal":"` + id + `"}}`)
+	l.until(`"id":"attach-`+id+`"`, `"ok":true`)
+}
+
+func TestTerminalsAndSleep(t *testing.T) {
+	_, app, f := newBackendServer(t)
+	m := app.newSleeper(f, "box")
+	// What the start files leave running is not the person's.
+	profile := filepath.Join(filepath.Dir(m.state), ".profile")
+	text, err := os.ReadFile(profile)
+	check(t, err)
+	check(t, os.WriteFile(profile, append(text, "sleep 1000 &\n"...), 0o600))
+	runs := func(command string) {
+		t.Helper()
+		m.stays("terminal")
+		eventually(t, 10*time.Second, "the app sees the command "+command, func() bool {
+			return slices.Equal(app.machine(m.id).Needs, []need{{Kind: "terminal", Text: command}})
+		})
+	}
+
+	l := app.lines(m.id)
+	l.openTerminal("one")
+	m.needed()
+	l.typed("one", "echo re''ady\r", "ready")
+	m.needed("terminal")
+	m.needed() // a while after the last key
+
+	l.typed("one", "echo lo''ng; sleep 300\r", "long")
+	runs("sleep")
+	l.typed("one", "\x03echo back''ground; sleep 400 &\r", "background")
+	runs("sleep")
+	l.typed("one", "kill %%; echo kil''led\r", "killed")
+	m.needed()
+
+	// The person types for longer than the machine's time, which is a second here.
+	app.sleepsAfter(m.id, "1")
+	before := m.stops()
+	for range 8 {
+		l.typed("one", "x", "x")
+		time.Sleep(time.Second)
+	}
+	equal(t, m.stops(), before)
+
+	// Nobody uses the terminal now, which is still open on the screen.
+	app.reaches(m.id, stateStopped)
+	app.sleepsAfter(m.id, `"never"`)
+	for range l.in { // the app's connection ends
+	}
+
+	// Opening one wakes the machine. The earlier one has ended with it.
+	eventually(t, 60*time.Second, "the machine is there again", func() bool {
+		conn, err := app.wake(m.id)
+		if err == nil {
+			l = newLines(t, conn)
+		}
+		return err == nil
+	})
+	l.until(`"t":"terminals"`, `"terminals":[]`)
+	l.openTerminal("two")
+	l.typed("two", "echo aw''ake\r", "awake")
+}

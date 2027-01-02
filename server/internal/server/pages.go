@@ -257,7 +257,7 @@ func needTexts(needs []need) (texts []string) {
 func (n need) words() string {
 	words := map[string]string{
 		"agent": "An agent works", "subagent": "Subagents work", "process": "Processes run in the background", "script": "A script runs",
-		"operation": "The runner works on a request", "use": "You use a session in an app", "ssh": "Somebody is logged in over SSH",
+		"operation": "The runner works on a request", "use": "You use a session in an app", "ssh": "Somebody is logged in over SSH", "terminal": "You use a terminal",
 		"report": "A report is on its way", "update": "The runner updates itself", "unknown": "The runner cannot find out whether something needs it",
 	}[n.Kind]
 	if words == "" {

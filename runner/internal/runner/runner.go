@@ -120,6 +120,10 @@ type Runner struct {
 	list     []byte  // the record `sessions` with it
 	version  int     // counts the changes of list, and each archived session that was deleted
 	listSent int     // the version that the server has
+
+	terminalList    []byte // the record `terminals`
+	terminalVersion int    // counts its changes
+
 	server   serverState
 	onServer *onServer // nil while there is no connection to the server
 }
@@ -224,7 +228,7 @@ func (r *Runner) watch() {
 	}
 }
 
-// refresh makes the list anew, and tells every client if it changed.
+// refresh makes the lists of sessions and terminals anew, and tells every client if one changed.
 func (r *Runner) refresh() {
 	r.refreshing.Lock()
 	defer r.refreshing.Unlock()
@@ -261,14 +265,22 @@ func (r *Runner) refresh() {
 		entries[i].Reports = r.countReports(s.ID, running, len(h.Questions) > 0)
 	}
 	list := record(map[string]any{"t": "sessions", "sessions": entries})
+	terminals := r.listTerminals()
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if string(list) == string(r.list) {
+	newSessions, newTerminals := string(list) != string(r.list), string(terminals) != string(r.terminalList)
+	if !newSessions && !newTerminals {
 		return
 	}
-	r.entries, r.list = entries, list
-	r.version++
+	if newSessions {
+		r.entries, r.list = entries, list
+		r.version++
+	}
+	if newTerminals {
+		r.terminalList = terminals
+		r.terminalVersion++
+	}
 	for c := range r.clients {
 		select {
 		case c.changed <- struct{}{}:

@@ -383,9 +383,10 @@ A message has an ID, so a repeat does not arrive twice.
 
 For an app, this means:
 
-- It connects with `wake=true` if the person opens a session or answers a question, or while it has a message that no host has answered yet.
+- It connects with `wake=true` if the person opens a session or a [terminal](../../runner/docs/protocol.md#terminals) or answers a question, or while it has a message that no host has answered yet.
 - While the person uses a session, it sends the runner the operation [`use`](../../runner/docs/protocol.md#what-needs-the-machine) once a minute.
 
+A terminal ends when its machine sleeps.
 If a machine sleeps with an open question, the question stays in its last list, and its next host asks it again.
 
 ### Deleting a machine
@@ -432,7 +433,7 @@ The steps are these:
 2. **`asking`:** something would be lost that the person has not confirmed, so the deletion has stopped.
    The machine goes on as before, until the person confirms the loss or gives up the deletion.
 3. **`archiving`:** nothing else would be lost.
-   The server has the runner end all agents and look again, and then archives each session.
+   The server has the runner end all agents and terminals and look again, and then archives each session.
    If the runner now finds something new or cannot archive a session, the next step is `asking`.
    The transcript of a session that could not be archived counts as lost.
 4. **`deleting`:** the server calls the backend's `delete`, until that has worked.
