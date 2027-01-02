@@ -7,12 +7,16 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"sync"
 )
 
 // The first process of the container is this shell, and not the server.
 // It ends once its input closes, and Docker then kills the server and removes the container.
 // The server's output goes to the container's log only.
 const untilInputCloses = `echo started; docker-entrypoint.sh "$@" </dev/null >&2 & cat`
+
+// inputs has those of the containers that run. Go closes a file that nothing refers to any more, such as after a test that does not keep stop.
+var inputs sync.Map
 
 // Start runs an image whose entrypoint is `docker-entrypoint.sh`, and returns the name of its container once that runs.
 // The server in it may need longer until it answers.
@@ -36,7 +40,9 @@ func Start(env, options []string, image string, args ...string) (container strin
 	if err := run.Start(); err != nil {
 		return "", nil, err
 	}
+	inputs.Store(container, stdin)
 	stop = func() {
+		inputs.Delete(container)
 		stdin.Close()
 		run.Wait() // until Docker has removed the container
 	}
