@@ -44,7 +44,8 @@ WantedBy=default.target
 	nodeHelp = "If the packages of this system have an older one, get Node 24 from NodeSource. On Debian and Ubuntu:\n" +
 		"  curl -fsSL https://deb.nodesource.com/setup_24.x | sudo bash - && sudo apt-get install -y nodejs\n" +
 		"https://nodejs.org/en/download has other ways"
-	piHelp  = "This installs the newest one: npm install --global --ignore-scripts @earendil-works/pi-coding-agent"
+	piHelp = "This installs the newest one, with sudo in front if node comes from the packages of this system:\n" +
+		"  npm install --global --ignore-scripts @earendil-works/pi-coding-agent"
 	gitHelp = "Install it with the packages of this system. On Debian and Ubuntu: sudo apt-get install -y git"
 	// A login shell reads ~/.bashrc only through a file such as ~/.profile, and most end early there, since nobody types in it.
 	pathHelp = "Hyperspanner does not read ~/.bashrc or ~/.zshrc as your terminal does, so what nvm or another program has put there does not count. " +
@@ -243,7 +244,7 @@ func restartService() error {
 	return nil
 }
 
-// checkPrograms looks for node, pi and git as the runner does each time it starts a chat host.
+// checkPrograms looks for node, pi and git in the environment of the login shell, in which the runner starts each chat host and git.
 // Only a strict check needs git and a pi that is new enough.
 func checkPrograms(strict bool) error {
 	env, err := loginEnv()
@@ -255,11 +256,12 @@ func checkPrograms(strict bool) error {
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "/usr/bin/env", program, "--version") // it searches the PATH of its environment
 		cmd.Env = env
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return "", fmt.Errorf("%s does not run in your login shell on this machine: %w: %s\n%s\n%s", program, err, tail(out), help, pathHelp)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr // a warning can name a version too
+		if err := cmd.Run(); err != nil {
+			return "", fmt.Errorf("%s does not run in your login shell on this machine: %w: %s\n%s\n%s", program, err, tail(append(stdout.Bytes(), stderr.Bytes()...)), help, pathHelp)
 		}
-		return strings.TrimSpace(string(out)), nil
+		return strings.TrimSpace(stdout.String()), nil
 	}
 	node, err := run("node", nodeHelp)
 	if err != nil {

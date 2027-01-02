@@ -393,7 +393,9 @@ test("the command that the app shows installs the runner on a new machine, which
   };
   /** As `without`, but with an older program in its place. */
   const older = (name: string, prints: string, error: RegExp) => {
-    machine.asRoot(`printf '#!/bin/sh\\necho ${prints}\\n' >/usr/bin/${name} && chmod +x /usr/bin/${name}`);
+    machine.asRoot(
+      `printf '#!/bin/sh\\necho 99.0.0 is out >&2\\necho ${prints}\\n' >/usr/bin/${name} && chmod +x /usr/bin/${name}`,
+    );
     without(`/usr/local/bin/${name}`, error);
     machine.asRoot(`rm /usr/bin/${name}`);
   };
