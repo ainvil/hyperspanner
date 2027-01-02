@@ -86,6 +86,11 @@ WantedBy=multi-user.target
 END
 systemctl enable hyperspanner-join.path
 
+# Proxmox gives the network card the name eth0. Without this, Linux names it after its slot, and cannot rename it on a
+# clone's first start. Linux then waits two minutes for eth0 before the machine joins, and does not shut down meanwhile.
+echo 'GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX net.ifnames=0"' >/etc/default/grub.d/60-hyperspanner.cfg
+update-grub
+
 # Each clone makes its own identity when it starts for the first time.
 apt clean
 cloud-init clean --logs --machine-id
