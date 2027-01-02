@@ -200,12 +200,14 @@ func TestCallsAfterASave(t *testing.T) {
 	s := newServer(t, "ada")
 	app := s.signIn("ada", "Mac")
 	box := app.addMachine("box").join().connect()
+	list := app.followPlugins()
 	newPluginHost(s, s.pluginHostToken("ada"))
 	code := func(version int) map[string]string {
 		return withServer("Calls", fmt.Sprintf(`import { addFunction } from "hyperspanner/program";
 export default () => addFunction("version", () => %d);`, version))
 	}
 	p := app.installs(box, "/calls", code(0))
+	serverPart(t, list, p.ID, wire.ProgramRuns)
 	for version := range 8 {
 		box.saves(p, code(version))
 		equal(t, app.callsPart(p, "version", "[]"), fmt.Sprintf(`{"value":%d}`, version))
@@ -338,6 +340,9 @@ export default () => {
 	});
 };`
 	plugins := []Plugin{app.installs(box, "/one", withServer("One", code)), app.installs(box, "/two", withServer("Two", code))}
+	for _, p := range plugins {
+		serverPart(t, list, p.ID, wire.ProgramRuns)
+	}
 	stores := []map[string]string{{}, {}}
 	quote := func(text string) string { return `"` + text + `"` } // no key below needs an escape
 
