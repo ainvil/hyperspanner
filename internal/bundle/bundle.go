@@ -42,15 +42,32 @@ const ManifestFile = "plugin.json"
 // packages is the folder in which npm installs packages.
 const packages = "node_modules"
 
-// modules are what the app part gets from the app and not from its build.
-var modules = []string{"react", "react/jsx-runtime", "hyperspanner"}
+// part says how esbuild builds a part of a plugin.
+type part struct {
+	platform api.Platform
+	engines  []api.Engine
+	modules  []string // what the part gets from the program that runs it, and not from its build
+	banner   string   // the first line of the build
+}
+
+var (
+	appPart = part{platform: api.PlatformBrowser, modules: []string{"react", "react/jsx-runtime", "hyperspanner"}}
+	// An ES module has no `require`, with which many packages for Node load Node's own modules.
+	serverPart = part{
+		platform: api.PlatformNode,
+		engines:  []api.Engine{{Name: api.EngineNode, Version: "24"}},
+		modules:  []string{"hyperspanner/program"},
+		banner:   `import { createRequire as hyperspannerRequire } from "node:module"; const require = hyperspannerRequire(import.meta.url);`,
+	}
+)
 
 // Manifest is what plugin.json says.
 type Manifest struct {
 	Name        string
 	API         int
 	Description string
-	App         string // the path of the file with the entry function of the app part
+	// The paths of the files with the entry functions of the parts. A part that the plugin lacks is empty.
+	App, Server string
 }
 
 // readManifest also returns the plugin's name with an error, if it could read that.
@@ -81,7 +98,7 @@ func readManifest(text []byte) (m Manifest, err error) {
 		return m, errors.New(`the "name" in plugin.json has to have at most 100 characters, and no invisible ones`)
 	}
 	m.Name = name
-	if err := cmp.Or(read("api", &m.API), read("description", &m.Description), read("app", &m.App)); err != nil {
+	if err := cmp.Or(read("api", &m.API), read("description", &m.Description), read("app", &m.App), read("server", &m.Server)); err != nil {
 		return m, err
 	}
 	if m.API != APIVersion {
@@ -89,17 +106,25 @@ func readManifest(text []byte) (m Manifest, err error) {
 	}
 	for _, field := range slices.Sorted(maps.Keys(fields)) {
 		switch field {
-		case "server", "machine", "agent":
+		case "machine", "agent":
 			return m, fmt.Errorf("plugin.json names the part %q, which this version of Hyperspanner does not know yet", field)
 		}
 		return m, fmt.Errorf("plugin.json has a field %q, which this version of Hyperspanner does not know", field)
 	}
-	if m.App == "" {
+	if m.App == "" && m.Server == "" {
 		return m, errors.New(`plugin.json names no part, such as "app": the file with the entry function, as in "index.tsx"`)
 	}
-	m.App = strings.TrimPrefix(m.App, "./")
-	if !fs.ValidPath(m.App) || m.App == "." || strings.Contains(m.App, "*") { // esbuild takes a * for any text
-		return m, errors.New(`the "app" in plugin.json has to be the path of a file in the plugin's folder, as in "index.tsx"`)
+	for _, part := range []struct {
+		field string
+		path  *string
+	}{{"app", &m.App}, {"server", &m.Server}} {
+		if *part.path == "" {
+			continue
+		}
+		*part.path = strings.TrimPrefix(*part.path, "./")
+		if !fs.ValidPath(*part.path) || *part.path == "." || strings.Contains(*part.path, "*") { // esbuild takes a * for any text
+			return m, fmt.Errorf(`the %q in plugin.json has to be the path of a file in the plugin's folder, as in "index.tsx"`, part.field)
+		}
 	}
 	return m, nil
 }
@@ -111,7 +136,7 @@ type Source struct {
 	code     [sha256.Size]byte // the hash of what Pack built
 }
 
-// SameCode says whether the apps would notice a difference between two sources from Pack.
+// SameCode says whether the parts would notice a difference between two sources from Pack.
 func (s *Source) SameCode(other *Source) bool {
 	return s.code == other.code && s.manifest == other.manifest
 }
@@ -201,8 +226,12 @@ var errTooLarge = fmt.Errorf("the plugin's source has more than %d MiB, which is
 // Build is a built plugin.
 type Build struct {
 	// Hash names all that the app loads anew for: the code, and also the name and the API's version.
+	// Hash and App are empty if the plugin has no part for the app.
 	Hash string
 	App  []byte // an ES module
+	// ServerHash names the code of the server part. Both are empty if there is none.
+	ServerHash string
+	Server     []byte // an ES module for Node
 }
 
 // Build builds the plugin from nothing but the source: the same source gives the same build on any computer.
@@ -225,14 +254,22 @@ func (s *Source) Build() (*Build, error) {
 			return nil, err
 		}
 	}
-	code, _, _, err := run(dir, s.manifest.App)
+	b := &Build{}
+	b.App, b.Server, _, _, err = runParts(dir, s.manifest)
 	if err != nil {
 		return nil, &SourceError{err}
 	}
-	hash := sha256.New()
-	fmt.Fprintf(hash, "%q %d\n", s.manifest.Name, s.manifest.API)
-	hash.Write(code)
-	return &Build{Hash: hex.EncodeToString(hash.Sum(nil))[:16], App: code}, nil
+	if b.App != nil {
+		hash := sha256.New()
+		fmt.Fprintf(hash, "%q %d\n", s.manifest.Name, s.manifest.API)
+		hash.Write(b.App)
+		b.Hash = hex.EncodeToString(hash.Sum(nil))[:16]
+	}
+	if b.Server != nil {
+		hash := sha256.Sum256(b.Server)
+		b.ServerHash = hex.EncodeToString(hash[:])[:16]
+	}
+	return b, nil
 }
 
 // SourceError says what is wrong with a plugin's source, for its author.
@@ -243,8 +280,25 @@ func (e *SourceError) Unwrap() error { return e.error }
 // bare is an import of a package by its name, in a file of the folder from.
 type bare struct{ name, from string }
 
+// runParts builds the parts that the manifest names, and also returns the files and the packages that they used.
+func runParts(dir string, m Manifest) (app, server []byte, used []string, imports []bare, err error) {
+	if m.App != "" {
+		if app, used, imports, err = run(dir, m.App, appPart); err != nil {
+			return nil, nil, nil, nil, err
+		}
+	}
+	if m.Server != "" {
+		code, files, packages, err := run(dir, m.Server, serverPart)
+		if err != nil {
+			return nil, nil, nil, nil, err
+		}
+		server, used, imports = code, append(used, files...), append(imports, packages...)
+	}
+	return app, server, used, imports, nil
+}
+
 // run builds one part in the folder, and also returns the files and the packages that it used.
-func run(dir, entry string) (code []byte, used []string, imports []bare, err error) {
+func run(dir, entry string, p part) (code []byte, used []string, imports []bare, err error) {
 	var mu sync.Mutex
 	// Esbuild asks before it reads a file of code, whatever way the import has led there.
 	guard := api.Plugin{Name: "guard", Setup: func(b api.PluginBuild) {
@@ -274,10 +328,12 @@ func run(dir, entry string) (code []byte, used []string, imports []bare, err err
 		Outdir:        dir, // nothing is written
 		Bundle:        true,
 		Format:        api.FormatESModule,
-		Platform:      api.PlatformBrowser,
+		Platform:      p.platform,
 		Target:        api.ESNext,
+		Engines:       p.engines,
+		Banner:        map[string]string{"js": p.banner},
 		JSX:           api.JSXAutomatic,
-		External:      modules,
+		External:      p.modules,
 		Loader:        map[string]api.Loader{".css": api.LoaderText},
 		// A link leads to a file that the source does not hold, so the guard has to see the link and not that file.
 		PreserveSymlinks: true,
@@ -391,7 +447,7 @@ func Pack(dir string) (name string, _ *Source, _ error) {
 	if err != nil {
 		return m.Name, nil, err
 	}
-	code, used, imports, err := run(dir, m.App)
+	app, server, used, imports, err := runParts(dir, m)
 	if err != nil {
 		return m.Name, nil, err
 	}
@@ -403,7 +459,12 @@ func Pack(dir string) (name string, _ *Source, _ error) {
 	if err != nil {
 		return m.Name, nil, err
 	}
-	s := &Source{files: map[string][]byte{ManifestFile: text}, manifest: m, code: sha256.Sum256(code)}
+	s := &Source{files: map[string][]byte{ManifestFile: text}, manifest: m}
+	both := sha256.New()
+	fmt.Fprintf(both, "%d\n", len(app))
+	both.Write(app)
+	both.Write(server)
+	s.code = [sha256.Size]byte(both.Sum(nil))
 	room := MaxBytes
 	for _, name := range slices.Concat(names, ofPackages) {
 		if name == ManifestFile {

@@ -301,3 +301,30 @@ type LinkedPlugin struct {
 	Source string `json:"source"` // the hash of the source that the server has, or empty
 	Error  string `json:"error"`  // what the runner said last about files that give no new version, or empty
 }
+
+// ServerPart is the server part of a plugin, as the server tells the plugin host.
+type ServerPart struct {
+	ID   string `json:"id"`   // the plugin's
+	Hash string `json:"hash"` // of the build
+}
+
+// Program is how the program of a plugin's part is.
+type Program struct {
+	Plugin string `json:"plugin"`
+	Hash   string `json:"hash"` // of the build that it runs
+	State  string `json:"state"`
+	Error  string `json:"error"` // why it has failed, for the author
+}
+
+// The states of a Program.
+const (
+	ProgramStarts = "starting"
+	ProgramRuns   = "running"
+	ProgramFailed = "failed" // it starts again after a pause
+)
+
+// MaxProgramError is for the error of a Program. In JSON, a byte of it can take six, and a record has at most 32 KiB.
+const MaxProgramError = 4 << 10
+
+// MaxLogBytes is how much of a program's log the plugin host keeps.
+const MaxLogBytes = 64 << 10

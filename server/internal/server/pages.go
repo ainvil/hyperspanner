@@ -278,6 +278,10 @@ func (s *server) homePage(w http.ResponseWriter, r *http.Request, app App) {
 	if err == nil {
 		after, err = s.store.sleepAfter(r.Context(), app.owner)
 	}
+	var host string
+	if err == nil {
+		host, err = s.pluginHostStanding(r.Context(), app.owner)
+	}
 	if err != nil {
 		showRefusal(w, err, "")
 		return
@@ -290,7 +294,7 @@ func (s *server) homePage(w http.ResponseWriter, r *http.Request, app App) {
 		w.Header().Set("Refresh", refreshAfter)
 	}
 	show(w, http.StatusOK, "Machines", "", "home", map[string]any{
-		"Machines": views, "Apps": apps, "Self": app.ID, "Sleeps": s.backend != nil, "SleepAfter": after,
+		"Machines": views, "Apps": apps, "Self": app.ID, "Sleeps": s.backend != nil, "SleepAfter": after, "PluginHost": host,
 	})
 }
 

@@ -124,6 +124,56 @@ export default (app: Hyperspanner) => app.addPanel({ id: css, title, Panel: () =
 	}
 }
 
+func TestServerPart(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{
+		"plugin.json": `{"name": "Both", "api": 2, "app": "index.tsx", "server": "./server.ts"}`,
+		"index.tsx":   `export default () => "the app part"`,
+		"server.ts": `import { readFileSync } from "node:fs";
+import old from "old";
+import type { Program } from "hyperspanner/program";
+import * as program from "hyperspanner/program";
+export default (() => console.log(readFileSync, old, program)) satisfies Program;`,
+		"node_modules/old/package.json": `{"main": "main.js", "browser": "browser.js"}`,
+		"node_modules/old/main.js":      `module.exports = require("path").sep + "for Node"`,
+		"node_modules/old/browser.js":   `module.exports = "for a browser"`,
+	}
+	s, both := unpacked(t, folder(t, files))
+	for _, want := range []string{"const require =", `from "node:fs"`, `from "hyperspanner/program"`, "for Node"} {
+		if !strings.Contains(string(both.Server), want) {
+			t.Errorf("the server part lacks %s:\n%s", want, both.Server)
+		}
+	}
+	if app := string(both.App); !strings.Contains(app, "the app part") || strings.Contains(app, "for Node") || strings.Contains(app, "require") {
+		t.Errorf("the app part is\n%s", app)
+	}
+	if _, ok := s.files["node_modules/old/main.js"]; !ok {
+		t.Error("the source lacks the package of the server part")
+	}
+
+	// A change to one part does not change the other one's hash.
+	change := func(name, text string) (*Source, *Build) {
+		changed := maps.Clone(files)
+		changed[name] = text
+		return unpacked(t, folder(t, changed))
+	}
+	if _, server := change("server.ts", "export default () => {}"); server.Hash != both.Hash || server.ServerHash == both.ServerHash {
+		t.Error("the hashes are wrong after a change to the server part")
+	}
+	before := pack(t, folder(t, files))
+	files["server.ts"] = "export default () => {}"
+	if before.SameCode(pack(t, folder(t, files))) {
+		t.Error("the runner would not notice a change to the server part")
+	}
+	files["server.ts"] = string(s.files["server.ts"])
+	if _, app := change("index.tsx", "export default 1"); app.Hash == both.Hash || app.ServerHash != both.ServerHash {
+		t.Error("the hashes are wrong after a change to the app part")
+	}
+	if _, only := change("plugin.json", `{"name": "One", "api": 2, "server": "server.ts"}`); only.Hash != "" || only.App != nil || only.ServerHash != both.ServerHash {
+		t.Error("a plugin without an app part has a build of one")
+	}
+}
+
 func TestHashes(t *testing.T) {
 	t.Parallel()
 	files := map[string]string{"plugin.json": manifest, "index.tsx": "export default () => {}", "a": "b"}
@@ -288,7 +338,8 @@ func TestErrors(t *testing.T) {
 		`{"name": "E", "api": 1, "app": "other.js"}`:                      {"E", `the "api" in plugin.json has to be 2`},
 		`{"name": "F", "api": 2}`:                                         {"F", `plugin.json names no part`},
 		`{"name": "G", "api": 2, "app": "index.js"}`:                      {"G", `Could not resolve "./index.js"`},
-		`{"name": "H", "api": 2, "app": "other.js", "server": "s.ts"}`:    {"H", `plugin.json names the part "server", which`},
+		`{"name": "H", "api": 2, "app": "other.js", "machine": "s.ts"}`:   {"H", `plugin.json names the part "machine", which`},
+		`{"name": "S", "api": 2, "server": "../s.ts"}`:                    {"S", `the "server" in plugin.json has to be the path`},
 		`{"name": "I", "api": 2, "entry": "other.js"}`:                    {"I", `plugin.json has a field "entry", which`},
 		`{"name": "J", "api": 2, "app": "../x.js"}`:                       {"J", `the "app" in plugin.json has to be the path`},
 		`{"name": "K", "api": 2, "app": "*.js"}`:                          {"K", `the "app" in plugin.json has to be the path`},

@@ -1,0 +1,8 @@
+{
+  "name": "hyperspanner",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./program": "./program.ts"
+  }
+}

@@ -25,6 +25,7 @@ type server struct {
 	provider atomic.Pointer[provider] // nil until the first sign-in has reached the login provider
 	conns    conns
 	runners  runners
+	hosts    runners // the plugin hosts
 	calls    calls
 	changes  changes
 	building sync.Mutex // held while the server builds a plugin
@@ -89,13 +90,14 @@ func Serve(ctx context.Context, c Config) error {
 }
 
 // route is one address of the server.
-// It has only one of the four handlers.
+// It has only one of the five handlers.
 type route struct {
 	pattern string
-	open    http.HandlerFunc                                  // anybody can call it
-	page    func(http.ResponseWriter, *http.Request, App)     // needs the cookie of a browser
-	app     func(http.ResponseWriter, *http.Request, App)     // needs the token of an app
-	runner  func(http.ResponseWriter, *http.Request, Machine) // needs the key of a runner
+	open    http.HandlerFunc                                     // anybody can call it
+	page    func(http.ResponseWriter, *http.Request, App)        // needs the cookie of a browser
+	app     func(http.ResponseWriter, *http.Request, App)        // needs the token of an app
+	runner  func(http.ResponseWriter, *http.Request, Machine)    // needs the key of a runner
+	host    func(http.ResponseWriter, *http.Request, pluginHost) // needs the key of a plugin host
 }
 
 // A test calls each of these without a token, each page without a cookie, and each page that takes a change from another site.
@@ -132,6 +134,8 @@ func (s *server) routes() []route {
 		{pattern: "GET /machines/{id}/deletion", page: s.deletionPage},
 		{pattern: "POST /machines/{id}/deletion", page: s.deleteMachineOnPage},
 		{pattern: "POST /machines/{id}/deletion/cancel", page: s.cancelDeletionOnPage},
+		{pattern: "GET /plugin-host", page: s.pluginHostPage},
+		{pattern: "POST /plugin-host", page: s.pluginHostTokenOnPage},
 		{pattern: "GET /api/apps", app: s.listApps},
 		{pattern: "DELETE /api/apps/{id}", app: s.removeApp},
 		{pattern: "GET /api/app/control", app: s.appControl},
@@ -154,6 +158,8 @@ func (s *server) routes() []route {
 		{pattern: "DELETE /api/plugins/{id}", app: s.removePlugin},
 		{pattern: "DELETE /api/plugins/{id}/link", app: s.unlinkPlugin},
 		{pattern: "GET /api/plugins/{id}/{hash}", app: s.pluginCode},
+		{pattern: "POST /api/plugins/{id}/server", app: s.allowServerPart},
+		{pattern: "GET /api/plugins/{id}/server/log", app: s.pluginLog},
 		{pattern: "POST /api/machines/{id}/update", app: s.updateMachine},
 		{pattern: "POST /api/runner/join", open: s.joinRunner},
 		{pattern: "GET /api/runner/control", runner: s.runnerControl},
@@ -169,6 +175,11 @@ func (s *server) routes() []route {
 		{pattern: "GET /api/runner/plugins", runner: s.runnerPlugins},
 		{pattern: "PUT /api/runner/plugins/{id}/source", runner: s.saveSource},
 		{pattern: "PUT /api/runner/plugins/{id}/error", runner: s.saveError},
+		{pattern: "POST /api/plugin-host/join", open: s.joinPluginHost},
+		{pattern: "GET /api/plugin-host/control", host: s.pluginHostControl},
+		{pattern: "GET /api/plugin-host/plugins", host: s.serverParts},
+		{pattern: "GET /api/plugin-host/plugins/{id}/{hash}", host: s.serverCode},
+		{pattern: "PUT /api/plugin-host/logs/{id}", host: s.takeLog},
 	}
 }
 
@@ -184,6 +195,9 @@ func (s *server) handler() http.Handler {
 		}
 		if r.runner != nil {
 			handle = with(s.authorizeRunner, r.runner)
+		}
+		if r.host != nil {
+			handle = with(s.authorizePluginHost, r.host)
 		}
 		mux.HandleFunc(r.pattern, handle)
 	}
@@ -300,6 +314,11 @@ var (
 	refusedNoPlugin    = &refusal{http.StatusNotFound, "no_plugin", "There is no such plugin, or its folder is not linked, or it has another build."}
 	refusedFolder      = &refusal{http.StatusBadRequest, "bad_folder", "The path of the folder has to have 1 to 1000 characters, and no invisible ones."}
 	refusedFolderTaken = &refusal{http.StatusConflict, "folder_taken", "This folder is the one of another plugin. Remove that one first."}
+
+	refusedUnknownHostKey = &refusal{http.StatusUnauthorized, "unknown_key", "The server does not know this key. Another plugin host may have joined."}
+	refusedHostToken      = &refusal{http.StatusForbidden, "bad_token", "This token does not work. A token works once, and only for an hour. Get a new one on the server's page for the plugin host."}
+	refusedNoPluginHost   = &refusal{http.StatusServiceUnavailable, "no_plugin_host", "The plugin host is not connected to the server."}
+	refusedHostSilent     = &refusal{http.StatusGatewayTimeout, "no_answer", "The plugin host did not answer."}
 
 	refusedNoRelease = &refusal{http.StatusNotFound, "no_release", "This server does not have a release, as one from the source."}
 

@@ -4,12 +4,15 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"log"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/ainvil/hyperspanner/runner/internal/runner"
 )
@@ -25,6 +28,9 @@ hyperspanner-runner join <address> [--state-dir <dir>]
   Connects the running runner to the server at this address. It reads the machine's token, which the server gave out, from its input.
 hyperspanner-runner mcp --session <id> [--state-dir <dir>]
   Gives the agent of this session tools that manage other sessions. It is an MCP server over stdin and stdout, which the chat host hands to the agent.
+hyperspanner-runner plugins --state-dir <dir> [--node <path>]
+  Runs the server parts of a person's plugins, until it is stopped. This is the program of the container beside the server (server/docs/deploy/README.md).
+  The variable HYPERSPANNER_PUBLIC_URL has the address of the server, and HYPERSPANNER_PLUGIN_HOST_TOKEN the token from its page.
 hyperspanner-runner install [--update=<version>]
   Makes this version the one that runs as the user's service (install/install-runner.sh).
   With --update, as a runner calls it that updates itself to this version of its server, the old version runs again if the new one does not reach the server.
@@ -83,6 +89,14 @@ func main() {
 		session := flags.String("session", "", "")
 		flags.Parse(os.Args[2:])
 		err = runner.ServeMCP(stateFolder(*stateDir), *session, version)
+	case "plugins":
+		c := runner.PluginHostConfig{Server: os.Getenv("HYPERSPANNER_PUBLIC_URL"), Token: os.Getenv(runner.PluginHostToken), Version: version}
+		flags.StringVar(&c.Node, "node", "node", "")
+		flags.Parse(os.Args[2:])
+		c.StateDir = stateFolder(*stateDir)
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		err = runner.ServePlugins(ctx, c)
 	case "install":
 		update := flags.String("update", "", "")
 		flags.Parse(os.Args[2:])

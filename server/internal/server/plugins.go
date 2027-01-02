@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"path"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -69,6 +68,9 @@ func (s *server) sendLists(l *link, owner string) {
 		var plugins []Plugin
 		if err == nil {
 			plugins, err = s.store.plugins(ctx, owner)
+		}
+		if err == nil {
+			err = s.describePlugins(ctx, owner, plugins)
 		}
 		if err != nil {
 			if l.ctx.Err() == nil {
@@ -206,7 +208,7 @@ func (s *server) linkPlugin(w http.ResponseWriter, r *http.Request, app App) {
 	}
 	s.changes.tell(app.owner, m.ID)
 	slog.Info("plugin linked", "plugin", plugin.ID, "machine", m.ID, "folder", folder, "by", app.ID)
-	answer(w, http.StatusOK, map[string]any{"plugin": plugin})
+	s.answerPlugin(ctx, w, app, plugin)
 }
 
 // movePlugin links a plugin to another folder. Its last build stays until that folder has one.
@@ -225,7 +227,16 @@ func (s *server) movePlugin(w http.ResponseWriter, r *http.Request, app App) {
 	}
 	s.changes.tell(app.owner, before, m.ID)
 	slog.Info("plugin moved", "plugin", plugin.ID, "machine", m.ID, "folder", folder, "by", app.ID)
-	answer(w, http.StatusOK, map[string]any{"plugin": plugin})
+	s.answerPlugin(ctx, w, app, plugin)
+}
+
+func (s *server) answerPlugin(ctx context.Context, w http.ResponseWriter, app App, plugin Plugin) {
+	one := []Plugin{plugin}
+	if err := s.describePlugins(ctx, app.owner, one); err != nil {
+		fail(w, err)
+		return
+	}
+	answer(w, http.StatusOK, map[string]any{"plugin": one[0]})
 }
 
 // unlinkPlugin ends the link. The plugin stays as it was last built.
@@ -246,7 +257,7 @@ func (s *server) endPlugin(w http.ResponseWriter, r *http.Request, app App, what
 		fail(w, err)
 		return
 	}
-	s.changes.tell(app.owner, machine)
+	s.changes.tell(app.owner, machine, pluginHost{app.owner}.key())
 	slog.Info(what, "plugin", id, "by", app.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -263,9 +274,7 @@ func (s *server) pluginCode(w http.ResponseWriter, r *http.Request, app App) {
 		fail(w, err)
 		return
 	}
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.Header().Set("Content-Length", strconv.Itoa(len(code)))
-	w.Write(code)
+	answerCode(w, code)
 }
 
 // saveSource takes the source of a plugin from the runner of the machine on which its folder is linked, and builds it.
@@ -302,8 +311,8 @@ func (s *server) saveSource(w http.ResponseWriter, r *http.Request, m Machine) {
 		fail(w, err)
 		return
 	}
-	s.changes.tell(owner, m.ID)
-	slog.Info("plugin built", "plugin", id, "version", version, "machine", m.ID, "hash", built.Hash, "bytes", len(built.App))
+	s.changes.tell(owner, m.ID, pluginHost{owner}.key())
+	slog.Info("plugin built", "plugin", id, "version", version, "machine", m.ID, "hash", built.Hash, "bytes", len(built.App), "serverHash", built.ServerHash, "serverBytes", len(built.Server))
 	w.WriteHeader(http.StatusNoContent)
 }
 
