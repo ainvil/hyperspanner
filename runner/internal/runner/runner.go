@@ -106,8 +106,9 @@ type Runner struct {
 	joining sync.Mutex // guards leave
 	leave   func()     // ends the connections to the server, or nil if there is none
 
-	updates updates
-	awake   awake
+	updates  updates
+	awake    awake
+	projects projects
 
 	refreshing sync.Mutex // held while a list is made, so that an older one never replaces a newer one
 
@@ -133,6 +134,7 @@ func socketPath(stateDir string) string {
 // It returns only if it fails.
 func Serve(c Config) error {
 	r := &Runner{Config: c, scriptTimeout: 10 * time.Minute, startTimeout: time.Minute, sessions: map[string]session{}, creating: map[string]*worktreeCreation{}, leaving: map[string]string{}, removed: map[string]removedSession{}, outboxes: map[string]*outbox{}, hearing: map[string]bool{}, unheard: map[string]time.Time{}, clients: map[*client]bool{}}
+	r.projects.changed = make(chan struct{}, 1)
 	sockets := filepath.Dir(socketPath(c.StateDir))
 	if err := os.MkdirAll(sockets, 0o700); err != nil {
 		return err
@@ -175,6 +177,7 @@ func Serve(c Config) error {
 		log.Printf("does not connect to the server: %v", err) // the Unix socket still works, also for a new join
 	}
 	go r.watch()
+	go r.keepSetUp()
 	for {
 		conn, err := l.Accept()
 		if err != nil {

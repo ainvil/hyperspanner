@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { type Machine, signedIn, test } from "./machine.ts";
-import type { TestServer } from "./server.ts";
+import { signInOnPage, type TestServer } from "./server.ts";
 import { screenshot } from "./window.ts";
 
 const ECHO = { default: [{ assistant: { text: "Fine." } }] };
@@ -193,6 +193,129 @@ test("a linked folder runs in place of what the repo has, moves to another machi
     "End the link of the plugin “Clock”?",
     "Link the plugin “Clock” to the folder “~/plugins/moved” on “second”?",
     "Remove the plugin “Clock”?",
+  ]);
+});
+
+test("the person publishes a folder, goes back to an earlier state, and turns a plugin off and on", async ({
+  machine,
+  server,
+  browser,
+}) => {
+  const m = machine(ECHO);
+  const s = await server(m);
+  const page = await signedIn(m);
+  const otherPage = await another(machine(ECHO), s);
+  // The first one, since the history in this row has items too.
+  const row = (name: string) => rows(page).filter({ hasText: name }).first();
+  const button = (name: string) => row("Clock").getByRole("button", { name, exact: true });
+  const changes = row("Clock").getByRole("region", { name: "Changes" });
+  const questions = () => m.questions().map((q) => q.message);
+  await m.accept("plugins/notes", says("Notes", "the notes"));
+  await m.linkPlugin("clock", says("Clock", "one"));
+  await expect(tab(otherPage, "Clock")).toBeVisible();
+  const shows = async (text: string) => {
+    await tab(otherPage, "Clock").click();
+    await expect(panel(otherPage)).toHaveText(text);
+    await tab(otherPage, "Notes").click();
+    await expect(panel(otherPage)).toHaveText("the notes");
+  };
+
+  // The person sees what changes. After a no, nothing has changed.
+  await openPlugins(page);
+  await button("Publish").click();
+  await expect(changes).toContainText("index.tsx added");
+  await expect(changes).toContainText('Panel: () => "one"');
+  await screenshot(page, "publish-a-plugin");
+  await button("Publish these changes…").click();
+  await expect.poll(questions).toEqual(["Publish the plugin “Clock”?"]);
+  await expect(button("Publish these changes…")).toBeEnabled();
+  await button("Show the history").click();
+  await expect(row("Clock")).toContainText("You have not published this plugin yet.");
+
+  // A save after that look needs another one.
+  await button("Publish").click();
+  await expect(changes).toContainText('Panel: () => "one"');
+  m.writePlugin("clock", says("Clock", "two"));
+  await shows("two");
+  m.answer("Publish");
+  await button("Publish these changes…").click();
+  await expect(changes.getByRole("alert")).toContainText("has changed since you looked at it");
+  await expect(changes).toContainText('Panel: () => "two"');
+  expect(questions()).toHaveLength(1);
+  await button("Publish these changes…").click();
+  await expect(changes).toHaveCount(0);
+
+  // The next time, only the difference shows.
+  m.writePlugin("clock", says("Clock", "three"));
+  await shows("three");
+  await button("Publish").click();
+  await expect(changes).toContainText('Panel: () => "two"');
+  await expect(changes).toContainText('Panel: () => "three"');
+  await expect(changes).not.toContainText("plugin.json");
+  await screenshot(page, "publish-a-change");
+  m.answer("Publish");
+  await button("Publish these changes…").click();
+  await expect(changes).toHaveCount(0);
+
+  // Going back ends the link. Each open app runs the earlier state, and the other plugin stays.
+  await button("Show the history").click();
+  const states = row("Clock").getByRole("list", { name: "States" }).getByRole("listitem");
+  await expect(states).toHaveCount(2);
+  await expect(states.first()).toContainText("This is how your repo has it now.");
+  await states.last().getByRole("button", { name: "Show what changes" }).click();
+  await expect(changes).toContainText('Panel: () => "three"');
+  await screenshot(page, "go-back-with-a-plugin");
+  m.answer("Go back");
+  await button("Go back to this…").click();
+  await expect(row("Clock")).toContainText("Not linked");
+  await shows("two");
+  await expect(states).toHaveCount(3);
+  await tab(page, "Clock").click();
+  await expect(panel(page)).toHaveText("two");
+
+  // A plugin that is off does nothing, and comes back.
+  await openPlugins(page);
+  await button("Turn off").click();
+  await expect(row("Clock")).toContainText("Turned off.");
+  for (const each of [page, otherPage]) {
+    await expect(tab(each, "Clock")).toHaveCount(0);
+    await expect(tab(each, "Notes")).toHaveCount(1);
+  }
+  await screenshot(page, "plugin-turned-off");
+  m.answer("Turn on");
+  await button("Turn on…").click();
+  await shows("two");
+
+  // A plugin whose dialog blocks the window. The app is not usable then, and a page of the server turns the plugin off.
+  await m.linkPlugin("wall", {
+    "plugin.json": JSON.stringify({ name: "Wall", api: 2, app: "index.tsx" }),
+    "index.tsx": `import { useEffect, useRef } from "react";
+function Wall() {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => dialog.current?.showModal(), []);
+  return <dialog ref={dialog} onCancel={(e) => e.preventDefault()}>Nothing else works.</dialog>;
+}
+export default (app) => app.addPanel({ id: "p", title: "Wall", Panel: Wall });`,
+  });
+  await expect(page.getByText("Nothing else works.")).toBeVisible();
+  await expect(tab(page, "Notes").click({ timeout: 1000 })).rejects.toThrow("Timeout");
+  const context = await browser.newContext({ viewport: { width: 320, height: 640 } });
+  const web = await context.newPage();
+  await signInOnPage(web, s);
+  await web.getByRole("link", { name: "Show the plugins" }).click();
+  const listed = web.getByRole("list", { name: "Plugins" }).getByRole("listitem").filter({ hasText: "Wall" });
+  await listed.getByRole("button", { name: "Turn off" }).click();
+  await expect(listed).toContainText("Turned off");
+  await expect(listed.getByRole("button")).toHaveCount(0);
+  await context.close();
+  for (const each of [page, otherPage]) await expect(tab(each, "Wall")).toHaveCount(0);
+  await tab(page, "Notes").click();
+  await expect(panel(page)).toHaveText("the notes");
+  expect(questions().slice(1)).toEqual([
+    "Publish the plugin “Clock”?",
+    "Publish the plugin “Clock”?",
+    expect.stringContaining("Take the plugin “Clock” back to how it was on"),
+    "Turn on the plugin “Clock”?",
   ]);
 });
 

@@ -112,6 +112,13 @@ function StartForm({ onStarted }: { onStarted: () => void }) {
           “{project.name}” is on no machine, so a session cannot start in it.
         </p>
       )}
+      {project?.setup && project.setup.state !== "done" && (
+        <p className="machine-problem" role="status">
+          {project.setup.state === "failed"
+            ? `The setup of “${project.name}” has failed, so something can be missing there.`
+            : `“${project.name}” is not set up yet, so something can be missing there.`}
+        </p>
+      )}
       {project && machine && !reachable && (
         <p className="machine-problem" role="status">
           {machineProblem(machine)}

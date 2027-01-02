@@ -65,7 +65,12 @@ type source struct {
 // It reads the list of them from the server each time changed has a value.
 func sendPlugins(ctx context.Context, s savedServer, changed <-chan struct{}) {
 	lists := make(chan []wire.LinkedPlugin)
-	go readLists(ctx, s, changed, lists)
+	go readAgain(ctx, s, "/api/runner/plugins", "plugins", changed, func(q struct{ Plugins []wire.LinkedPlugin }) {
+		select {
+		case lists <- q.Plugins:
+		case <-ctx.Done():
+		}
+	})
 	var all []*plugin
 	sent := make(chan func()) // what a request that has ended changes in its plugin
 	tick := time.NewTicker(pluginsInterval)
@@ -87,7 +92,8 @@ func sendPlugins(ctx context.Context, s savedServer, changed <-chan struct{}) {
 	}
 }
 
-func readLists(ctx context.Context, s savedServer, changed <-chan struct{}, lists chan<- []wire.LinkedPlugin) {
+// readAgain reads a list from the server each time changed has a value, until ctx ends. The path is its address, and `what` its name in the log.
+func readAgain[T any](ctx context.Context, s savedServer, path, what string, changed <-chan struct{}, take func(T)) {
 	for {
 		select {
 		case <-changed:
@@ -95,18 +101,15 @@ func readLists(ctx context.Context, s savedServer, changed <-chan struct{}, list
 			return
 		}
 		for wait := retryFirst; ; wait = min(2*wait, retryMost) {
-			list, err := readList(ctx, s)
+			list, err := readList[T](ctx, s, path)
 			if err == nil {
-				select {
-				case lists <- list:
-				case <-ctx.Done():
-				}
+				take(list)
 				break
 			}
 			if ctx.Err() != nil {
 				return
 			}
-			log.Printf("could not read the list of plugins: %v", err)
+			log.Printf("could not read the list of %s: %v", what, err)
 			select {
 			case <-time.After(wait):
 			case <-ctx.Done():
@@ -116,20 +119,19 @@ func readLists(ctx context.Context, s savedServer, changed <-chan struct{}, list
 	}
 }
 
-func readList(ctx context.Context, s savedServer) ([]wire.LinkedPlugin, error) {
+func readList[T any](ctx context.Context, s savedServer, path string) (list T, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	res, err := ask(ctx, s, http.MethodGet, "/api/runner/plugins", "", nil)
+	res, err := ask(ctx, s, http.MethodGet, path, "", nil)
 	if err != nil {
-		return nil, err
+		return list, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, wire.ReadRefusal(res)
+		return list, wire.ReadRefusal(res)
 	}
-	var q struct{ Plugins []wire.LinkedPlugin }
-	err = json.NewDecoder(res.Body).Decode(&q)
-	return q.Plugins, err
+	err = json.NewDecoder(res.Body).Decode(&list)
+	return list, err
 }
 
 // withList returns the plugins of a new list, which keep what the runner has found in their folders.

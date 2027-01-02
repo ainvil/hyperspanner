@@ -303,7 +303,7 @@ func (s *server) acceptBranch(ctx context.Context, owner, branch string, commit 
 		return nil, s.store.changeRepo(ctx, owner, saved, repoChange{main: commit, deleted: []string{branch}, built: built, removed: removed, projects: projects})
 	})
 	if err == nil {
-		s.changes.tell(owner, pluginHost{owner}.key())
+		s.changes.tell(owner, pluginHost{owner}.key(), projectsKey(owner))
 	}
 	return err
 }
@@ -318,7 +318,7 @@ func (s *server) removePlugin(w http.ResponseWriter, r *http.Request, app App) {
 		fail(w, err)
 		return
 	}
-	s.changes.tell(app.owner, machine, pluginHost{app.owner}.key())
+	s.changes.tell(app.owner, machine, pluginHost{app.owner}.key(), projectsKey(app.owner))
 	slog.Info("plugin removed", "plugin", id, "by", app.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -342,7 +342,7 @@ func (s *server) removePluginByID(ctx context.Context, owner, id string) (machin
 		return "", err
 	}
 	if _, ok := onMain[id]; ok {
-		commit, err := objects.RemovePlugin(saved.main, id)
+		commit, err := objects.SetPlugin(saved.main, id, repo.Hash{}, "Remove the plugin "+id)
 		if err != nil {
 			return "", err
 		}
@@ -360,11 +360,12 @@ func (s *server) removePluginByID(ctx context.Context, owner, id string) (machin
 	return removePlugin(ctx, s.store.db, owner, id)
 }
 
-// removePlugin removes the build that stays and the link, and returns the link's machine, or an empty text.
+// removePlugin removes the build that stays, the link and the note that the plugin is off, and returns the link's machine, or an empty text.
 func removePlugin(ctx context.Context, db querier, owner, id string) (machine string, err error) {
 	return ofPlugin(ctx, db, `
 		WITH stays AS (DELETE FROM plugins WHERE owner = $1 AND id = $2 RETURNING id),
-			link AS (DELETE FROM linked_folders WHERE owner = $1 AND plugin = $2 RETURNING machine)
+			link AS (DELETE FROM linked_folders WHERE owner = $1 AND plugin = $2 RETURNING machine),
+			gone AS (DELETE FROM plugins_off WHERE owner = $1 AND plugin = $2 AND (EXISTS (SELECT FROM stays) OR EXISTS (SELECT FROM link)))
 		SELECT coalesce((SELECT machine::text FROM link), '') WHERE EXISTS (SELECT FROM stays) OR EXISTS (SELECT FROM link)`, owner, id)
 }
 

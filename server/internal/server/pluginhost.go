@@ -350,7 +350,7 @@ func (s *store) allowServerPart(ctx context.Context, owner, id string, at place)
 	if _, err := s.ofPlugin(ctx, sql, args...); err != refusedNoPlugin {
 		return err
 	}
-	if _, err := s.ofPlugin(ctx, `SELECT id FROM `+runningPlugins+` WHERE id = $2`, owner, id); err != nil {
+	if err := s.hasPlugin(ctx, owner, id); err != nil {
 		return err
 	}
 	return refusedOtherPart

@@ -44,6 +44,7 @@ async function startInProject(page: Page, project: string, repo?: string): Promi
 test("the sessions are grouped by project, also after it has moved, and one starts in a project", async ({
   machine,
 }) => {
+  test.setTimeout(180_000);
   const [first, second] = [machine(ECHO), machine(ECHO)];
   for (const m of [first, second]) makeFolders(m);
   const page = await first.open();
@@ -53,7 +54,7 @@ test("the sessions are grouped by project, also after it has moved, and one star
 
   await first.accept("projects", {
     "blog/project.json": '{ "repos": ["https://example.com/site.git"] }',
-    "idea/project.json": '{ "repos": ["https://example.com/idea.git"] }',
+    "idea/project.json": '{ "repos": ["https://127.0.0.1:1/idea.git"] }',
     "shop/project.json": '{ "repos": ["https://example.com/web", "git@example.com:ada/shop-api.git"] }',
   });
   const ask = (method: string, project: string, machine?: Machine) =>
@@ -86,6 +87,10 @@ test("the sessions are grouped by project, also after it has moved, and one star
   await field(page, "Project").selectOption("idea");
   await expect(dialog(page)).toContainText("“idea” is on no machine");
   await expect(startButton(page)).toBeDisabled();
+  await ask("PUT", "idea", first); // where nobody can clone its repo
+  await expect(dialog(page)).toContainText("The setup of “idea” has failed");
+  await startButton(page).click();
+  await expect(dialog(page).getByRole("alert")).toContainText("does not exist");
   await page.keyboard.press("Escape");
 
   await ask("DELETE", "shop");

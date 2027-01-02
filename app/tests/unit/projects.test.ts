@@ -8,7 +8,13 @@ const machine = (id: string): MachineStatus => ({
   asks: false,
   connection: { state: "asleep" },
 });
-const project = (name: string, machines: string[]): Project => ({ name, repos: [], machine: null, machines });
+const project = (name: string, machines: string[]): Project => ({
+  name,
+  repos: [],
+  machine: null,
+  machines,
+  setup: null,
+});
 const session = (id: string, machine: string, project?: string) => ({ id, machine, project }) as Session;
 
 test("each session is in the group of its project, or else in that of its machine", () => {

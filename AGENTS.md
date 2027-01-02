@@ -7,6 +7,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It runs once on each machine, starts and stops the chat hosts, and passes records between them and the apps, as [`runner/docs/protocol.md`](runner/docs/protocol.md) says.
   It sends the server the list of its sessions (`list.go`), and what needs the machine, so that it does not sleep (`sleep.go`).
   It makes the Git worktrees of a session (`worktree.go`), archives and restores sessions (`archive.go`), and runs the person's scripts for both (`script.go`), as [`runner/docs/scripts.md`](runner/docs/scripts.md) says.
+  It sets up the machine and its projects with the scripts of the person's repo (`projects.go`), as [`runner/docs/projects.md`](runner/docs/projects.md) says.
   Before each start of pi, it runs the person's script `start` for the chat host (`start.go`).
   It finds what would be lost with its machine (`deletion.go`).
   The chat hosts and these scripts run in one systemd slice with a memory limit (`memory.go`). Start each further program of a session in it too, with `runInScope`.
@@ -37,8 +38,9 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It holds a Git repo for each person, whose branch `main` has the plugins that run and the person's projects (`repo.go`).
   Machines push other branches (`git.go`), and `main` moves only after the person's yes.
   The package `internal/repo/` reads and writes the objects of a repo.
+  The person publishes a linked folder there, or takes a plugin back to an earlier state (`publish.go`).
   The server builds the plugins on `main`, and those in linked folders, which run in place of them (`plugins.go`).
-  It reads the projects on `main`, and knows on which machine each one is (`projects.go`).
+  It reads the projects on `main`, and knows on which machine each one is and how far its setup is (`projects.go`).
   It holds the last list of each machine's sessions (`sessions.go`).
   It creates, starts and stops machines through a [backend](server/docs/backend.md), a program of its own (`backend.go`).
   It stops one that nothing needs, and starts it again once something does (`sleep.go`).
@@ -48,7 +50,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It lists the server parts of plugins for the plugin host, once the person has said yes to each (`pluginhost.go`). It never runs one itself.
   It passes calls from the apps to them and their updates to the apps, and holds a store for each (`plugincalls.go`).
   It signs tokens with which a machine or the server parts of plugins log in to another service (`identity.go`), as [`server/docs/identity.md`](server/docs/identity.md) says.
-  It has pages for a browser, on which the person manages their machines and apps (`pages.go`, `pages.tmpl`).
+  It has pages for a browser, on which the person manages their machines and apps, and turns a plugin off (`pages.go`, `pages.tmpl`).
   Its addresses are in `routes` in `internal/server/server.go`, and a test calls each of them without a token, a key or a cookie.
   An address for the apps and a page call the same function for the same work.
   A change to the tables is a new file in `internal/server/schema/`: never change one that is on `main`.
@@ -57,6 +59,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It also holds the backend for Proxmox (`cmd/hyperspanner-proxmox/`, `internal/proxmox/`).
   The folder [`server/docs/deploy/`](server/docs/deploy/README.md) has the examples of how to deploy it.
 - [`internal/wire/`](internal/wire/) holds what the server and the runner share: the WebSockets between them, with their pings, and the rules for a safe address, a name and a path.
+  It also has the name of the folder that a repo gets (`repo.go`).
 - [`internal/bundle/`](internal/bundle/) reads `plugin.json`, packs a plugin's source into an archive on its machine, and builds the plugin on the server, from that archive or from the person's Git repo.
   For the repo, it fetches packages from npm (`npm.go`).
 
@@ -140,7 +143,7 @@ Never point one at `~/.local/state` or `~/.pi`: chats that the user has open liv
 - **Logs and the database do not hold a token, a code, a key or the secret of a cookie.** The database holds only the SHA-256 of each.
   The private key for identities comes from a file that the environment names, and is not in the database at all.
 - **The app's token stays in its main process.** It opens all machines of the person, so neither the window nor a plugin may get it, also not in the text of an error.
-- **The main process asks before a change that a plugin must not make alone,** such as removing a machine or linking the folder of a plugin (`management.ts`).
+- **The main process asks before a change that a plugin must not make alone,** such as removing a machine, or linking or publishing the folder of a plugin (`management.ts`).
   It asks in a dialog of the system: plugins can draw in the window, and call all that the window can.
 - **Every old runner can update itself to every later build.** The server's protocol lists [what must never change](server/docs/protocol.md#what-must-never-change) for that.
 - **Our own features use the plugin interfaces.** Do not give the app, an adapter or a backend that ships with Hyperspanner a way in that a plugin lacks.

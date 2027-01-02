@@ -423,8 +423,9 @@ func (r *Repo) commit(h Hash) (tree Hash, parents []Hash, err error) {
 	return tree, parents, nil
 }
 
-// The modes of Git for what is not a file.
+// The modes of Git. A file that is a program has another one.
 const (
+	modeFile   = "100644"
 	modeFolder = "40000"
 	modeLink   = "120000"
 	modeModule = "160000"
