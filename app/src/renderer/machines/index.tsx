@@ -18,11 +18,14 @@ import {
   type SignedInApp,
   type SleepAfter,
   setSleepAfter,
+  setUpSSH,
   sleepAfter,
+  sshSetup,
+  undoSSH,
   updateMachine,
 } from "hyperspanner";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { time } from "./again.ts";
+import { time, useAgain } from "./again.ts";
 import { Created, NewMachine, SleepSelect, stateOf } from "./created.tsx";
 import { Plugins } from "./plugins.tsx";
 import { Projects } from "./projects.tsx";
@@ -105,7 +108,8 @@ function MachinesAndApps() {
     return added;
   };
 
-  const problem = failed ?? unread;
+  const { value: ssh, problem: sshUnread } = useAgain(sshSetup);
+  const problem = failed ?? unread ?? sshUnread;
   return (
     <div className="machines">
       {problem && (
@@ -123,6 +127,7 @@ function MachinesAndApps() {
                 key={machine.id}
                 machine={machine}
                 after={lists.after}
+                sshHost={ssh?.on ? ssh.hosts[machine.id] : undefined}
                 run={run}
                 offer={offer?.machine === machine.id ? offer : null}
                 onClose={() => setOffer(null)}
@@ -151,6 +156,21 @@ function MachinesAndApps() {
               return created;
             }}
           />
+          {ssh && (
+            <>
+              <h2>SSH</h2>
+              <p className="machines-quiet">
+                {ssh.on
+                  ? "The programs on this computer that use SSH, such as your editor, reach each machine by the name that it has above."
+                  : "Your editor and other programs on this computer can reach your machines over SSH, each by a name of its own."}
+              </p>
+              <div className="machines-buttons">
+                <button type="button" onClick={() => void run(ssh.on ? undoSSH : setUpSSH)}>
+                  {ssh.on ? "Undo the setup of SSH…" : "Set up SSH…"}
+                </button>
+              </div>
+            </>
+          )}
           <h2>Signed-in apps</h2>
           <ul aria-label="Signed-in apps">
             {lists.apps.map((app) => (
@@ -174,6 +194,8 @@ function MachinesAndApps() {
 type RowProps = {
   machine: Machine;
   after: SleepAfter;
+  /** Its name for SSH, if that is set up. */
+  sshHost: string | undefined;
   run(action: () => Promise<unknown>): Promise<boolean>;
   offer: Offer | null;
   onClose(): void;
@@ -185,7 +207,8 @@ type RowProps = {
 };
 
 function MachineRow(props: RowProps) {
-  const { machine, after, run, offer, onClose, onRename, onReachOthers, onNewCommand, onUpdate, onRemove } = props;
+  const { machine, after, sshHost, run, offer, onClose, onRename, onReachOthers, onNewCommand, onUpdate, onRemove } =
+    props;
   const [name, setName] = useState<string | null>(null);
   const rename = async (e: FormEvent) => {
     e.preventDefault();
@@ -214,6 +237,11 @@ function MachineRow(props: RowProps) {
         </form>
       )}
       <p className="machines-quiet">{updating ?? stateOf(machine)}</p>
+      {sshHost && (
+        <p className="machines-quiet">
+          <code>ssh {sshHost}</code>
+        </p>
+      )}
       {machine.update?.error && (
         <div className="machines-update">
           <p className="machines-warning">

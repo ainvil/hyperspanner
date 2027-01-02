@@ -24,7 +24,12 @@ const license = { fileName: "licenses.md" };
 
 export default defineConfig({
   main: {
-    build: { license },
+    build: {
+      license,
+      rollupOptions: {
+        input: ["index", "ssh-command"].map((name) => join(import.meta.dirname, `src/main/${name}.ts`)),
+      },
+    },
     define: { APP_VERSION: JSON.stringify(process.env.HYPERSPANNER_VERSION ?? "dev") },
   },
   // A preload script in Electron's sandbox has to be CommonJS.

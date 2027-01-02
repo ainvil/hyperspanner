@@ -121,6 +121,30 @@ export default {
 An agent finds the form of the addresses of its machine in the variable `HYPERSPANNER_WEB_ADDRESS`, as in `https://{port}--dev-box.apps.example.com`.
 If a session was already open when the server got its second domain, close the session and open it again.
 
+### Reach a machine over SSH
+
+An editor on your computer can open a folder on a machine over SSH, and so can every other program that uses OpenSSH and its settings.
+
+1. In the panel “Machines and apps”, choose “Set up SSH…”.
+   A dialog of the system shows the line that the app adds at the top of `~/.ssh/config`, and asks for your yes.
+2. The panel then shows the name of each machine for SSH:
+
+   ```sh
+   ssh dev-box.hyperspanner
+   ```
+
+The name comes from the one that the machine got first, and stays if you rename the machine.
+The app adds and removes names together with the machines, while it runs.
+You do not need a key or a password, since the app has a key of its own for this.
+Every program that runs as your user on your computer can log in to all your machines this way.
+
+The connection goes through the app, so the app has to be signed in.
+If it does not run, `ssh` starts it.
+A machine that sleeps starts for the connection, and stays awake until that ends.
+If you quit the app or sign out, all these connections end.
+
+“Undo the setup of SSH…” takes the line out again.
+
 ### Worktrees, and what happens with a finished session
 
 Before an agent first changes a repo, it gets a Git worktree of its own, on a branch of its own.

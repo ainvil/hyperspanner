@@ -78,8 +78,8 @@ export const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
 
 type Events = {
   /** From now on, the connection takes data. */
-  open?(send: (data: string) => void): void;
-  message(data: Buffer): void;
+  open?(send: (data: string) => void, ws: WebSocket): void;
+  message?(data: Buffer): void;
 };
 
 /** Holds a WebSocket open until `signal` ends it. The promise never resolves, and its error says why the connection ended. */
@@ -115,12 +115,14 @@ export function holdOpen(address: string, token: string, signal: AbortSignal, ev
     });
     ws.on("open", () => {
       ping = setInterval(() => ws.ping(), PING_MS);
-      silence = setTimeout(() => reject(new Error("The server does not answer.")), SILENCE_MS);
-      events.open?.((data) => ws.send(data));
+      // While the reader of a stream is slow, `ws` does not look for signs either.
+      const silent = () => (ws.isPaused ? silence?.refresh() : reject(new Error("The server does not answer.")));
+      silence = setTimeout(silent, SILENCE_MS);
+      events.open?.((data) => ws.send(data), ws);
     });
     for (const sign of ["message", "ping", "pong"]) ws.on(sign, () => silence?.refresh());
     ws.on("message", (data) => {
-      if (!signal.aborted) events.message(data as Buffer); // `ws` gives a Buffer unless told otherwise
+      if (!signal.aborted) events.message?.(data as Buffer); // `ws` gives a Buffer unless told otherwise
     });
   }).finally(() => {
     signal.removeEventListener("abort", stop);
