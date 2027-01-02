@@ -200,7 +200,7 @@ The app also refuses all else for which a browser asks the person, such as the l
 The entry function gets an object with one function for each place, and with two for the plugin's [part for the server](#call-the-part-for-the-server).
 The [types of the API](../src/renderer/plugins/api.ts) describe each field.
 The [app's own cards](../src/renderer/cards/), its [own commands](../src/renderer/commands/) and its [panels for machines, apps, projects, plugins and terminals](../src/renderer/machines/) are built with the same API.
-The four samples below are whole plugins in [`samples/`](samples/): to try one, copy its folder to a machine and link it.
+The four samples below are small plugins in [`samples/`](samples/), beside four [larger ones](#larger-samples): to try one, copy its folder to a machine and link it.
 
 | Function            | What it adds                                        | If several want one place                                                         |
 | ------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------- |
@@ -893,6 +893,86 @@ The `session` is as in `listSessions()`, and the `machine` as in `listMachines()
 - **The events can take a few seconds,** and those of a machine without a connection come once it is back.
 - **A slow plugin holds nobody up.** If 1000 events wait for it, it misses the next ones, and then gets `events_missed`.
 - **Sessions that started before an update** of their machine's runner bring `session_finished`, `session_failed` and `session_asks` only once their chat host has started again.
+
+### Find out what was missed
+
+Since nobody repeats an event, a plugin that must not miss one looks at the counts of the sessions too.
+The field `runs` of a session has how many runs have `finished` and `failed`, and how many `questions` they have asked since the session was started.
+It is null if the session's chat host is from before these counts.
+
+1. Keep the counts that the plugin has dealt with in the `store`.
+2. List the sessions at each start, after each event of a session, and after `events_missed`.
+3. Deal with each session whose counts have grown, and then keep the new ones.
+
+The sample [`phone`](samples/phone/) does this.
+
+The field `worktrees` of a session has the Git worktrees that were made for it, each with its `checkout`, `path` and `branch`.
+In the part for the app, a session has its `worktrees` too, but no `runs`.
+
+## Larger samples
+
+These four are plugins for daily use, and a start for your own.
+Copy the folder of one to a machine, link it, and say yes to its other part.
+
+| Sample                                    | What it does                                                               | Parts         |
+| ----------------------------------------- | -------------------------------------------------------------------------- | ------------- |
+| [`github-issues`](samples/github-issues/) | Lists the open issues of a repo, and starts a session for one              | App, server   |
+| [`old-worktrees`](samples/old-worktrees/) | Finds old Git worktrees on each machine, and removes those that you choose | App, machines |
+| [`phone`](samples/phone/)                 | Sends a message to your phone when an agent asks something or is done      | Server        |
+| [`openbao`](samples/openbao/)             | Shows whether your plugins can read a secret from OpenBao                  | App, server   |
+
+Three of them read variables of the plugin host, and [Deploy the server](../../server/docs/deploy/README.md#the-plugin-host) says how to set one.
+All server parts can read these variables.
+
+### Issues of a repo on GitHub
+
+The panel asks for the repo, and for the machine and the folder in which the sessions start.
+A session gets the title of the issue, and its first message has the number and the address.
+
+A public repo needs no login, but GitHub then answers only a few requests in an hour. For a private one, choose one of these:
+
+- **A variable:** set `GITHUB_TOKEN` to a token that can only read the issues of the repo.
+- **OpenBao or Vault:** the comment at `login` in the sample's `server.ts` says what to change. The plugin then reads the token each time it asks GitHub.
+
+For GitHub Enterprise Server, set `GITHUB_API_URL`, such as to `https://github.example.com/api/v3`.
+
+### Old worktrees
+
+The panel lists the worktrees of the repos in `~/projects/` and in the folders in it, if nobody has used them for 14 days.
+It looks on each machine that is connected. One that sleeps has a button that wakes it up.
+
+A worktree stays if something in it could be lost, and the panel says why:
+
+- It has changes or new files, or commits that no remote has now. Each remote of the repo has to answer for that.
+- Commits were made there on no branch and left behind, so that only the worktree still knows them.
+- A merge, a rebase or a bisect is not finished there, a stash can be from there, or another repo is in it.
+- Git was told not to look at some of its files, or the worktree is locked.
+- A session that is not archived uses it, or a program runs in it.
+
+The machine part checks all of this again right before it removes a worktree.
+The branch stays. Files that Git ignores go with the worktree, so the panel names them.
+
+### Messages to the phone
+
+1. Install the app of [ntfy](https://docs.ntfy.sh/) on your phone, and subscribe to a topic with a long random name.
+2. Set the variable `NTFY_URL` to its address, such as `https://ntfy.sh/<the name>`. If the topic needs a token, set `NTFY_TOKEN` too.
+
+A message has the title of the session, and the text of the question.
+Whoever knows the name of a topic on `ntfy.sh` can read these, so choose a name that nobody can guess, or run an ntfy of your own.
+
+Each question brings one message, also if the plugin starts again in between.
+If several runs of a session end before the plugin looks, they bring one message together.
+A question that somebody has answered by then brings none.
+
+### A secret from OpenBao
+
+1. Set up the [identity](../../server/docs/identity.md) on the server and the role `plugins` in OpenBao.
+   Take the address of OpenBao for `bound_audiences`, without a slash at its end.
+2. Set the variable `BAO_ADDR` to the same address.
+
+The panel says whether the server part can read `secret/data/plugins`, or what goes wrong.
+The secret itself stays in the server part.
+To use one in a plugin of yours, copy the file [`openbao.ts`](samples/openbao/openbao.ts) into its folder.
 
 ## What happens on each save
 

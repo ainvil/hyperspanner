@@ -1156,6 +1156,7 @@ The plugin host reads `GET /api/plugin-host/sessions`, and a runner `GET /api/ru
 ```
 
 - With `?machine=<id>`, the answer has that machine only.
+- A plugin gets the `runs` and the `worktrees` of each session too. Each is null if the runner or the chat host is too old to send it.
 - A runner gets the sessions of its own machine, and those of the others only if the person lets it [reach them](#connection-from-a-machine-to-another-one).
   Without that, it is refused with `no_permission` if it names another machine.
 - The address `GET /api/plugin-host/machines` answers as `GET /api/runner/machines` does, without `self` and `allowed`.

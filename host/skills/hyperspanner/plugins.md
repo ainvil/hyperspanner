@@ -27,7 +27,14 @@ The types say what each field means. Look up each one that you use, and do not g
 - **The module `hyperspanner`,** for the app: [api.ts](../../../app/src/renderer/plugins/api.ts), and [shared/api.ts](../../../app/src/shared/api.ts) with `Session`, `Machine` and `Item`.
 - **The module `hyperspanner/program`,** for the server and the machines: [program.ts](../../../runner/internal/runner/program/program.ts).
 
-Four small plugins are in [samples/](../../../app/docs/samples/). The app's own [cards](../../../app/src/renderer/cards/) and [panels](../../../app/src/renderer/machines/) use the same API.
+Start from a sample in [samples/](../../../app/docs/samples/) if one is close to what the person wants. The section “Larger samples” of the guide says how to set up these four:
+
+- [github-issues](../../../app/docs/samples/github-issues/): a panel with data from a web service, settings that the person enters, and a button that starts a session.
+- [old-worktrees](../../../app/docs/samples/old-worktrees/): a panel that runs commands on each machine, and deletes only what is safe to delete.
+- [phone](../../../app/docs/samples/phone/): a part for the server alone, which reacts to sessions and misses nothing after a restart.
+- [openbao](../../../app/docs/samples/openbao/): a secret from OpenBao or Vault, with a file that other plugins can copy.
+
+The others are small: [dusk](../../../app/docs/samples/dusk/) is a theme, [commit](../../../app/docs/samples/commit/) a command, [answer-length](../../../app/docs/samples/answer-length/) an item in the timeline, and [plan-first](../../../app/docs/samples/plan-first/) a button at the text box. The app's own [cards](../../../app/src/renderer/cards/) and [panels](../../../app/src/renderer/machines/) use the same API.
 
 ## 2. Write it
 
