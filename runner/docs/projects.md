@@ -15,6 +15,8 @@ projects/
     teardown     takes back what the setup has made outside of the project's folder
 ```
 
+The app's panel “Projects” adds a project for you, with its repos and a `setup`. For the rest, push a branch to your repo.
+
 All scripts are optional, and can be in any language.
 Git has to know that they are programs, so make them executable with `chmod +x` before you commit them.
 
@@ -37,6 +39,7 @@ If a project fails, the others go on.
 
 The runner works out when something is due, also while it has no connection to the server.
 You choose for each project whether it updates itself, and after how many days. The same goes for `personal/`.
+The app's panel “Projects” has these settings, and shows how far each setup is and what its script prints.
 Without a choice, it is a week.
 
 | What happens                                                  | What runs                                            |

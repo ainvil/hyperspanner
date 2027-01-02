@@ -30,7 +30,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   The window (`src/renderer/`) runs in Electron's sandbox, and can only call the functions of `src/shared/api.ts`.
   The plugin API is in `src/renderer/plugins/`: its types are in `api.ts`, and `hyperspanner.ts` is the module that plugins import from.
   [`docs/plugins.md`](app/docs/plugins.md) is the guide for the author of a plugin, and tests run its example and its samples in `docs/samples/`.
-  The app's own tool cards (`src/renderer/cards/`), its commands (`src/renderer/commands/`) and its panels with the machines, apps and plugins (`src/renderer/machines/`) are plugins too, and import from that module only.
+  The app's own tool cards (`src/renderer/cards/`), its commands (`src/renderer/commands/`) and its panels with the machines, apps, projects and plugins (`src/renderer/machines/`) are plugins too, and import from that module only.
 - [`install/`](install/) holds what builds, installs and updates the other three.
   Its `install.sh` installs the app on a Mac, and its `install-runner.sh` installs the runner and the chat host on a machine and joins it.
   People get both from their server, which fills in its own address, and the two download from that server.
@@ -153,7 +153,7 @@ Never point one at `~/.local/state` or `~/.pi`: chats that the user has open liv
 - **Logs and the database do not hold a token, a code, a key or the secret of a cookie.** The database holds only the SHA-256 of each.
   The private key for identities comes from a file that the environment names, and is not in the database at all.
 - **The app's token stays in its main process.** It opens all machines of the person, so neither the window nor a plugin may get it, also not in the text of an error.
-- **The main process asks before a change that a plugin must not make alone,** such as removing a machine, linking or publishing the folder of a plugin, or accepting a branch (`management.ts`).
+- **The main process asks before a change that a plugin must not make alone,** such as removing a machine, putting a project on one, linking or publishing the folder of a plugin, or accepting a branch (`management.ts`).
   It asks in a dialog of the system: plugins can draw in the window, and call all that the window can.
 - **Every old runner can update itself to every later build.** The server's protocol lists [what must never change](server/docs/protocol.md#what-must-never-change) for that.
 - **Our own features use the plugin interfaces.** Do not give the app, an adapter or a backend that ships with Hyperspanner a way in that a plugin lacks.

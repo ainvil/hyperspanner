@@ -1131,7 +1131,7 @@ So the sessions of a project stay together if it moves to another machine.
 
 ### A new project
 
-An app can add a project without a clone of the repo. `POST /api/projects` takes what the person has filled in:
+An app can add a project without a clone of the repo. The request `POST /api/projects` has what the person has filled in:
 
 ```jsonc
 {

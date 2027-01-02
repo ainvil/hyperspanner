@@ -71,6 +71,23 @@ An agent can only ask you to delete a machine.
 The panel and the server's pages show the request with the agent's session and with what would be lost, and the machine stays until you say yes.
 It is off for each new machine, and again after another “New command…” of this machine was used.
 
+### Add a project
+
+A project has one or more repos, and can have a script `setup` that gets a machine ready for them, such as by installing packages.
+
+1. In the panel “Projects” in the app, choose “New project”.
+2. Give it a name and the addresses of its repos.
+   Write the script if the project needs one.
+3. Pick a machine, or have your server create one.
+4. Choose “Add…”. A dialog of the system asks you, since the script then runs on that machine.
+
+The panel then shows which step runs, and what the script prints.
+If a script fails, the panel shows why, and “Run it again” tries it once more.
+You can start a session in the project meanwhile. The session says what can be missing there.
+
+The project is a folder in [your Git repo on the server](app/docs/plugins.md#keep-your-plugins-in-the-repo).
+It can have more scripts, which also run on updates and before the project leaves the machine: [Setting up projects](runner/docs/projects.md) has them all.
+
 ### Open a web server on a machine
 
 An agent can start a web server on a machine, such as to show you a page that it builds.

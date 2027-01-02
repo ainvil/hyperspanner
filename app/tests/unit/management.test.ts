@@ -9,6 +9,7 @@ import type {
   Plugin,
   PluginChanges,
   PluginRequest,
+  Project,
   Session,
 } from "../../src/shared/api.ts";
 import { random } from "./random.ts";
@@ -29,6 +30,7 @@ const asks = { machine: "m1", machineName: "devbox", asked: created, folder: "/h
 const server = {
   plugins: [plugin],
   pluginRequests: [{ ...asks, title: "Notes\nAnd more\u202e" }] as PluginRequest[],
+  projects: [] as Project[],
   server: "https://hyperspanner.example",
   request: async (method: string, path: string, body?: object) => {
     requests.push(
@@ -282,6 +284,133 @@ test("starting, stopping and the time until it sleeps need no question", async (
   ]);
   expect(questions).toEqual([]);
   special = {};
+});
+
+/** The functions for projects with this one on the server, and what they ask for and send. The server creates the machine `m9`. */
+function projectsWith(project: Partial<Project>, answers: string[], fails = "") {
+  const shop: Project = {
+    ...{ name: "shop", repos: ["https://example.com/shop.git"], folders: ["shop"], size: null },
+    ...{ machine: null, machines: [], setup: null, updateEvery: null, leaving: null, ...project },
+  };
+  const asked: Question[] = [];
+  const sent: string[] = [];
+  const request = async (method: string, path: string, body?: object) => {
+    if (method === "GET") return server.request(method, path);
+    sent.push(`${method} ${path} ${JSON.stringify(body)}`);
+    if (fails && path.endsWith(fails)) throw new Error("no way");
+    return { machine: { id: "m9" } };
+  };
+  const all = management(
+    { ...server, projects: [shop], request },
+    async (question) => {
+      asked.push(question);
+      return question.yes === answers.shift();
+    },
+    null,
+  );
+  return { all, asked, sent };
+}
+
+test("a new project is added and put on a machine only after a yes, which names its repos, its script and the machine", async () => {
+  const repos = ["https://example.com/blog.git", "git@example.com:ada/api.git"];
+  const lines = Array.from({ length: 20 }, (_, i) => `echo ${i}`);
+  const setup = `#!/bin/bash\n${lines.join("\n")}\n`;
+  const size = { cpus: 2, memoryMiB: 4096, diskGiB: 20 };
+  const blog = { name: "blog", repos, setup, size };
+  const no = projectsWith({}, []);
+  expect(await no.all.addProject(blog, null)).toBe(false);
+  expect(no.sent).toEqual([]);
+  expect(no.asked[0]?.message).toBe("Add the project “blog” on a new machine?");
+  const detail = no.asked[0]?.detail ?? "";
+  for (const text of [...repos, "#!/bin/bash", "echo 10", "and 9 more", "2 processors, 4096 MiB", "read the secrets"])
+    expect(detail).toContain(text);
+
+  const yes = projectsWith({}, ["Add"]);
+  expect(await yes.all.addProject(blog, null)).toBe(true);
+  expect(yes.sent).toEqual([
+    `POST /api/projects ${JSON.stringify(blog)}`,
+    `POST /api/machines ${JSON.stringify({ name: "blog", size })}`,
+    'PUT /api/projects/blog/machine {"machine":"m9"}',
+  ]);
+
+  const there = projectsWith({}, ["Add"]);
+  expect(await there.all.addProject({ ...blog, setup: " \n", size: null }, "m1")).toBe(true);
+  expect(there.asked[0]?.message).toContain("on “devbox”");
+  expect(there.asked[0]?.detail).toContain("The project has no script “setup”.");
+  expect(there.sent.at(-1)).toBe('PUT /api/projects/blog/machine {"machine":"m1"}');
+
+  const fails = projectsWith({}, ["Add"], "/machines");
+  await expect(fails.all.addProject(blog, null)).rejects.toThrow("is on no machine yet: no way");
+
+  const { all, asked } = projectsWith({}, []);
+  for (const name of ["", "Shop", "../x", "a\nb", {} as string])
+    await expect(all.addProject({ ...blog, name }, "m1")).rejects.toThrow("The name of a project");
+  await expect(all.addProject({ ...blog, name: "shop" }, "m1")).rejects.toThrow("already have a project “shop”");
+  await expect(all.addProject({ ...blog, repos: [] }, "m1")).rejects.toThrow("at least one repo");
+  await expect(all.addProject({ ...blog, size: { ...size, cpus: 0 } }, null)).rejects.toThrow("above 0");
+  await expect(all.addProject(blog, "m2")).rejects.toThrow("no such machine");
+  expect(asked).toEqual([]);
+});
+
+test("a project goes on a machine only after a yes, and a new machine gets the size of the project", async () => {
+  const no = projectsWith({}, []);
+  expect(await no.all.placeProject("shop", "m1")).toBe(false);
+  expect(no.asked[0]?.detail).toContain("read the secrets");
+  expect(no.sent).toEqual([]);
+  const yes = projectsWith({ size: { cpus: 1, memoryMiB: 1024, diskGiB: 10 } }, ["Create and put it there"]);
+  expect(await yes.all.placeProject("shop", null)).toBe(true);
+  expect(yes.sent[0]).toBe('POST /api/machines {"name":"shop","size":{"cpus":1,"memoryMiB":1024,"diskGiB":10}}');
+  await expect(yes.all.placeProject("none", "m1")).rejects.toThrow("no such project");
+});
+
+test("a project leaves its machine only after a yes, and after one more for the loss that the person has seen", async () => {
+  const on = { machine: "m1" };
+  const changes = Array.from({ length: 40 }, (_, i) => `M file${i}`);
+  const repos = [{ path: "~/projects/shop/shop", changes, commits: [], problem: "" }];
+  const loss = { unchecked: "", forgets: false, sessions: [], repos };
+  const leaving = { id: "l1", step: "asking" as const, loss };
+
+  const first = projectsWith(on, ["Take it off"]);
+  expect(await first.all.takeProjectOff("shop")).toBe(true);
+  expect(first.sent).toEqual(["POST /api/projects/shop/leaving {}"]);
+  const without = projectsWith(on, ["Take it off"]);
+  expect(await without.all.takeProjectOff("shop", true)).toBe(true);
+  expect(without.asked[0]?.message).toContain("without its script “teardown”");
+  expect(without.sent).toEqual(['POST /api/projects/shop/leaving {"skip":true}']);
+
+  const half = projectsWith({ ...on, leaving }, ["Next"]);
+  expect(await half.all.takeProjectOff("shop")).toBe(false);
+  expect(half.asked.length).toBeGreaterThan(1);
+  expect(half.sent).toEqual([]);
+  const all = projectsWith({ ...on, leaving: { ...leaving, skip: true } }, ["Next", "Take it off and lose it"]);
+  expect(await all.all.takeProjectOff("shop")).toBe(true);
+  for (const change of changes) expect(all.asked.map((q) => q.detail).join("\n")).toContain(change);
+  expect(all.sent).toEqual(['POST /api/projects/shop/leaving {"confirm":"l1","skip":true}']);
+
+  const unseen = { ...leaving, loss: { ...loss, repos: [], unchecked: "it is off" } };
+  const away = projectsWith({ ...on, leaving: unseen }, ["Take it off"]);
+  expect(await away.all.takeProjectOff("shop")).toBe(true);
+  expect(away.asked[0]?.detail).toContain("it is off\n\nSo the app cannot say");
+  await expect(projectsWith({}, []).all.takeProjectOff("shop")).rejects.toThrow("on no machine");
+});
+
+test("updates, their times and keeping a project need no question", async () => {
+  const { all, asked, sent } = projectsWith({ machine: "m1" }, []);
+  await all.updateProject("shop");
+  await all.updatePersonal("m1");
+  await all.setUpdateTimes({ personal: null });
+  await all.setUpdateTimes({ projects: 1 });
+  await all.setProjectUpdates("shop", "never");
+  await all.keepProject("shop");
+  expect(sent).toEqual([
+    "POST /api/projects/shop/update undefined",
+    "POST /api/machines/m1/personal/update undefined",
+    'PATCH /api/settings {"personalUpdateEvery":null}',
+    'PATCH /api/settings {"updateEvery":1}',
+    'PATCH /api/projects/shop {"updateEvery":"never"}',
+    "DELETE /api/projects/shop/leaving undefined",
+  ]);
+  expect(asked).toEqual([]);
 });
 
 test("without a server, nothing asks the person", async () => {
