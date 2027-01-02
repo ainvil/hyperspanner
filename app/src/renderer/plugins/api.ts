@@ -12,15 +12,19 @@ import type {
   Loss,
   Machine,
   MachineSize,
+  MachineStatus,
   Need,
   Plugin,
   PluginChanges,
   PluginRequest,
   PluginState,
+  Project,
   ServerPart,
   Session,
   SignedInApp,
   SleepAfter,
+  Terminal,
+  TerminalPlace,
 } from "../../shared/api.ts";
 
 export type {
@@ -32,15 +36,19 @@ export type {
   Loss,
   Machine,
   MachineSize,
+  MachineStatus,
   Need,
   Plugin,
   PluginChanges,
   PluginRequest,
   PluginState,
+  Project,
   ServerPart,
   Session,
   SignedInApp,
   SleepAfter,
+  Terminal,
+  TerminalPlace,
 };
 /** What the session's chat host says about it, such as its phase, its model and its queue (host/docs/protocol.md). */
 export type SessionState = ClientState;

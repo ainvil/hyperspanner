@@ -153,7 +153,7 @@ Leave `node_modules` out: the server ignores it, and fetches the packages itself
 
 ## What a plugin can use
 
-- **The module `hyperspanner`:** the hooks `useSession`, `useSessionState` and `useTimeline`, the functions `sendMessage` and `request`, and the app's components, such as `Card`, `Code`, `Diff`, `Markdown` and `Output`.
+- **The module `hyperspanner`:** the hooks `useSession`, `useSessionState` and `useTimeline`, the functions `sendMessage` and `request`, and the app's components, such as `Card`, `Code`, `Diff`, `Markdown`, `Output` and `TerminalView`.
   [Its functions](#read-and-change-the-app) are below.
 - **React:** the app's own, as `react`.
 - **Packages:** those that you install in the plugin's folder with `npm install`, if they are ES modules.
@@ -172,7 +172,7 @@ The app also refuses all else for which a browser asks the person, such as the l
 
 The entry function gets an object with one function for each place, and with two for the plugin's [part for the server](#call-the-part-for-the-server).
 The [types of the API](../src/renderer/plugins/api.ts) describe each field.
-The [app's own cards](../src/renderer/cards/), its [own commands](../src/renderer/commands/) and its [panels for machines, apps and plugins](../src/renderer/machines/) are built with the same API.
+The [app's own cards](../src/renderer/cards/), its [own commands](../src/renderer/commands/), its [panels for machines, apps and plugins](../src/renderer/machines/) and its [panel for terminals](../src/renderer/terminals/) are built with the same API.
 The four samples below are whole plugins in [`samples/`](samples/): to try one, copy its folder to a machine and link it.
 
 | Function            | What it adds                                        | If several want one place                                                         |
@@ -287,6 +287,7 @@ The hooks work in components only, and the other functions anywhere.
 | `useSessionState()`              | What the chat host says about it, such as its phase and its model                    |
 | `useTimeline()`                  | The items of its timeline, oldest first, as far as the app has loaded them           |
 | `timelineOf(session)`            | The same items, outside of a component                                               |
+| `useProjects()`                  | Your projects. The folder of each is `~/projects/` with its name, on its `machine`   |
 | `sendMessage(session, text)`     | Sends a message, as the text box does                                                |
 | `request(session, op, args)`     | Any other operation of the [chat host](../../host/docs/protocol.md), such as `abort` |
 | `startSession(folder, machine?)` | Starts a session in this folder, and shows it                                        |
@@ -322,6 +323,7 @@ After a no, they return null or false.
 
 | Function                          | What it does                                                                                | Asks |
 | --------------------------------- | ------------------------------------------------------------------------------------------- | ---- |
+| `useMachines()`                   | The machines in a component, each with this app's connection to it. Null at first           | no   |
 | `listMachines()`                  | The machines, and how each is: connected, asleep, or what keeps it awake                    | no   |
 | `addMachine(name)`                | Adds a machine, and returns the command that installs its runner and joins it               | yes  |
 | `renameMachine(id, name)`         | Renames a machine                                                                           | no   |
@@ -359,7 +361,51 @@ After a no, they return null or false.
 | `allowMachinePart(id)`            | Lets the plugin's part for your machines run                                                | yes  |
 | `pluginLog(id, machine?)`         | The end of what its part for the server has printed, or the one on this machine             | no   |
 
-The components are `Card`, `Code`, `Diff`, `DiffCounts`, `Markdown`, `Output` and `SessionLink`, and the hook `useFullOutput` loads the whole output of a tool call.
+The components are `Card`, `Code`, `Diff`, `DiffCounts`, `Markdown`, `Output`, `SessionLink` and [`TerminalView`](#show-a-terminal), and the hook `useFullOutput` loads the whole output of a tool call.
+
+### Show a terminal
+
+A terminal runs your login shell on a machine, and goes on while no app shows it.
+
+| Function            | What it does                                                                                                      |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `useTerminals()`    | The terminals that run, in a component, by the ID of their machine. A machine is missing until the app knows them |
+| `openTerminal(at)`  | Starts a terminal, and returns its ID. A machine that sleeps wakes up for it, and the call waits until then       |
+| `closeTerminal(id)` | Ends the terminal and all that runs in it                                                                         |
+
+The place for a new terminal is `{ machine, folder }`, or `{ session }` for the newest worktree of a session, or its folder if it has none.
+
+The component `<TerminalView terminal={id} />` shows a terminal, and you can type in it.
+It begins with the last part of the output, and fills the element around it, so give that one a height.
+With `focus`, it takes the keyboard as it appears.
+This panel has a terminal of its own for the session on screen:
+
+```tsx
+import { type Hyperspanner, openTerminal, showToast, TerminalView, useSession, useTerminals } from "hyperspanner";
+
+function Shell() {
+  const session = useSession();
+  const terminals = useTerminals();
+  if (!session) return <p>Choose a session.</p>;
+  const mine = terminals[session.machine]?.find((terminal) => terminal.session === session.id);
+  const open = () => openTerminal({ session: session.id }).catch((error) => showToast("error", error.message));
+  if (!mine) return <button onClick={open}>Open a terminal</button>;
+  return (
+    <div style={{ height: "100%" }}>
+      <TerminalView key={mine.id} terminal={mine.id} />
+    </div>
+  );
+}
+
+export default function shell(app: Hyperspanner) {
+  app.addPanel({ id: "shell", title: "Shell", Panel: Shell });
+}
+```
+
+- **The size:** the program in the terminal gets the size that fits into the element. If two apps show one terminal, it has the size of the app in which you typed last.
+- **In one window, a terminal shows in one place.** If two components show the same one, the last one has it.
+- **The end:** all terminals of a machine end when it goes to sleep. The component then still shows the last output, and what you type goes nowhere.
+- **Programs in the terminal** cannot read or set the clipboard. A link that they print opens only with your click, and shows its address while the mouse is on it.
 
 ## A part for the server
 

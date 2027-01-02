@@ -12,8 +12,10 @@ import type {
   PluginRequest,
   Project,
   Session,
+  Terminal,
 } from "../shared/api.ts";
 import { addOlder, applyRecord, type Chat, EMPTY } from "./chat.ts";
+import { toScreen } from "./components/screen.ts";
 import { PluginLoader } from "./plugins/loader.ts";
 import { deliverUpdate, noteReached } from "./plugins/updates.ts";
 import { createState } from "./state.ts";
@@ -32,6 +34,8 @@ export type State = {
   machines: MachineStatus[] | null;
   /** Those of all machines. Null until the first runner has sent its list. */
   sessions: Session[] | null;
+  /** By the ID of the machine, the oldest first. A machine is missing until its runner has sent its list. */
+  terminals: Record<string, Terminal[]>;
   /** Empty until the server has sent its list. */
   projects: Project[];
   /** The command that installs the server's version of the app, or null if this is that version. */
@@ -54,6 +58,7 @@ const state = createState<State>({
   connection: { state: "connecting", error: null },
   machines: null,
   sessions: null,
+  terminals: {},
   projects: [],
   appUpdate: null,
   messages: [],
@@ -170,6 +175,12 @@ function receive(event: AppEvent): void {
       break;
     case "sessions":
       set({ sessions: event.sessions });
+      break;
+    case "terminals":
+      set({ terminals: event.terminals });
+      break;
+    case "terminal":
+      toScreen(event.terminal, event.rec);
       break;
     case "unreachable":
       setChat(event.session, { ...(state.get().chats[event.session] ?? EMPTY), unreachable: event.error });

@@ -1,3 +1,4 @@
+@import "@xterm/xterm/css/xterm.css";
 @import "./base.css";
 @import "./controls.css";
 @import "./sidebar.css";
@@ -11,3 +12,4 @@
 @import "./code.css";
 @import "./panel.css";
 @import "./machines.css";
+@import "./terminals.css";

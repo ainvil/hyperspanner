@@ -224,6 +224,12 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     return (await this.apps.at(-1)?.evaluate(({ clipboard }) => clipboard.readText())) ?? "";
   }
 
+  /** How many MiB the processes of the app use together. */
+  async appMemory(): Promise<number> {
+    const metrics = await this.apps.at(-1)?.evaluate(({ app }) => app.getAppMetrics());
+    return (metrics ?? []).reduce((sum, { memory }) => sum + memory.workingSetSize, 0) / 1024;
+  }
+
   /** The key with which the machine's runner connects to the server. */
   key(): string {
     return JSON.parse(readFileSync(join(this.state, "server.json"), "utf8")).key;

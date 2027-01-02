@@ -5,6 +5,7 @@ export { Code } from "../components/Code.tsx";
 export { Diff, DiffCounts } from "../components/Diff.tsx";
 export { Markdown } from "../components/Markdown.tsx";
 export { Output, useFullOutput } from "../components/Output.tsx";
+export { TerminalView } from "../components/TerminalView.tsx";
 export { togglePanel } from "../panel/layout.ts";
 export { openPicker } from "../session/pickers.ts";
 export { SessionLink } from "../sessions/SessionLink.tsx";
@@ -27,6 +28,7 @@ export {
   startMachine,
   stopMachine,
   updateMachine,
+  useMachines,
 } from "./machines.ts";
 export {
   acceptBranch,
@@ -62,7 +64,9 @@ export {
   showToast,
   startSession,
   timelineOf,
+  useProjects,
   useSession,
   useSessionState,
   useTimeline,
 } from "./session.ts";
+export { closeTerminal, openTerminal, useTerminals } from "./terminals.ts";

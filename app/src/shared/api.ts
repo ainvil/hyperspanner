@@ -40,6 +40,27 @@ export type Session = {
   opening?: boolean;
 };
 
+/**
+ * A terminal that runs on a machine (runner/docs/protocol.md). `id`: names it over all machines. `machine`: the machine's
+ * ID. `folder`: the one in which it started. `session`: the `id` of the one that the person opened it from, if they did.
+ * `created`: as an ISO time.
+ */
+export type Terminal = { id: string; machine: string; folder: string; session?: string; created: string };
+
+/** Where a terminal starts: in a folder of a machine, or where the agent of a session runs its commands. */
+export type TerminalPlace = { machine: string; folder: string } | { session: string };
+
+/**
+ * What a terminal sends. `reset`: clear all before this `data`. `seen`: a window has had this data before, and has
+ * answered the questions of programs in it.
+ */
+export type TerminalRecord =
+  { t: "size"; cols: number; rows: number } | { t: "output"; reset?: boolean; seen?: boolean; data: Uint8Array };
+
+/** What a window sends to a terminal. `ack`: it has shown so many more bytes of the output. */
+export type TerminalInput =
+  { t: "input"; text: string } | { t: "size"; cols: number; rows: number } | { t: "ack"; bytes: number };
+
 /** `checkout`: the repo's main checkout. `branch`: the one that the worktree is on now, or empty if it is on none. */
 export type Worktree = { checkout: string; path: string; branch: string };
 
@@ -304,6 +325,10 @@ export type AppEvent =
   | { type: "machines"; machines: MachineStatus[] }
   /** The sessions of all machines, the oldest first. A machine that is cut off keeps those of its last list. */
   | { type: "sessions"; sessions: Session[] }
+  /** By the ID of the machine, the oldest first. A machine is missing until its runner has sent its list. */
+  | { type: "terminals"; terminals: Record<string, Terminal[]> }
+  /** From a terminal that the window shows. */
+  | { type: "terminal"; terminal: string; rec: TerminalRecord }
   /** The command that installs the server's version of the app, or null if this is that version. */
   | { type: "app-update"; update: AppUpdate | null }
   | { type: "plugins"; plugins: Plugin[] }
@@ -361,6 +386,17 @@ export type Api = {
    */
   savedSessions(machine: string, query: string, refresh: boolean): Promise<SavedList>;
   closeSavedSessions(machine: string): Promise<void>;
+  /** Starts a terminal, and returns its ID. It fails and waits as `startSession` does, and wakes the machine too. */
+  openTerminal(place: TerminalPlace): Promise<string>;
+  /** Ends the terminal and all that runs in it. */
+  closeTerminal(terminal: string): Promise<void>;
+  /**
+   * The window shows this terminal from now on, or no longer. While it does, it gets the terminal's records, each time
+   * from a `reset` on that begins the last part of the output. After a lost connection, they come again by themselves.
+   */
+  showTerminal(terminal: string, shows: boolean): Promise<void>;
+  /** Without a connection to the terminal, this gets lost: a command must not run later than the person expects. */
+  toTerminal(terminal: string, rec: TerminalInput): Promise<void>;
   /**
    * Any operation of the session's host but `send`. While the app attaches to the selected session, it waits. It fails
    * if the connection ends. An answer to a question wakes the session's machine, and waits until the host is there.

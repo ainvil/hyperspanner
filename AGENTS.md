@@ -30,7 +30,8 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   The window (`src/renderer/`) runs in Electron's sandbox, and can only call the functions of `src/shared/api.ts`.
   The plugin API is in `src/renderer/plugins/`: its types are in `api.ts`, and `hyperspanner.ts` is the module that plugins import from.
   [`docs/plugins.md`](app/docs/plugins.md) is the guide for the author of a plugin, and tests run its example and its samples in `docs/samples/`.
-  The app's own tool cards (`src/renderer/cards/`), its commands (`src/renderer/commands/`) and its panels with the machines, apps and plugins (`src/renderer/machines/`) are plugins too, and import from that module only.
+  The app's own tool cards (`src/renderer/cards/`), its commands (`src/renderer/commands/`), its panels with the machines, apps and plugins (`src/renderer/machines/`) and its panel with the terminals (`src/renderer/terminals/`) are plugins too, and import from that module only.
+  The component `TerminalView` shows a terminal with xterm.js (`src/renderer/components/screen.ts`).
 - [`install/`](install/) holds what builds, installs and updates the other three.
   Its `install.sh` installs the app on a Mac, and its `install-runner.sh` installs the runner and the chat host on a machine and joins it.
   People get both from their server, which fills in its own address, and the two download from that server.

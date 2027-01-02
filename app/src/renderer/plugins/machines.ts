@@ -1,7 +1,13 @@
 // What a plugin can do with the person's machines and signed-in apps on the server. Without a server in the settings, all of it fails.
 
-import type { JoinCommand, Machine, MachineSize, SignedInApp, SleepAfter } from "../../shared/api.ts";
+import type { JoinCommand, Machine, MachineSize, MachineStatus, SignedInApp, SleepAfter } from "../../shared/api.ts";
+import { useApp } from "../store.ts";
 import { fromHere } from "./problems.ts";
+
+/** The machines with this app's connection to each, in the order in which the person added them. Null until the server has sent them. */
+export function useMachines(): MachineStatus[] | null {
+  return useApp((s) => s.machines);
+}
 
 export function listMachines(): Promise<Machine[]> {
   return fromHere(() => window.hyperspanner.listMachines());
