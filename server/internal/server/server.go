@@ -353,8 +353,8 @@ var (
 	refusedOwnMachine     = &refusal{http.StatusBadRequest, "own_machine", "This is the machine that asks."}
 	refusedOldRunner      = &refusal{http.StatusServiceUnavailable, "old_runner", "The runner of this machine is too old for connections of other machines."}
 
-	refusedNoPorts = &refusal{http.StatusServiceUnavailable, "old_runner", "The runner of this machine is too old for web addresses."}
-	refusedNoPort  = &refusal{http.StatusBadGateway, "no_port", "Nothing listens on this port of the machine."}
+	refusedOldForPorts = &refusal{http.StatusServiceUnavailable, "old_runner", "The runner of this machine is too old for web addresses."}
+	refusedNoPort      = &refusal{http.StatusBadGateway, "no_port", "Nothing listens on this port of the machine."}
 
 	refusedNoBackend = &refusal{http.StatusConflict, "no_backend", "The server has no backend that could do this. A machine that joined with a command cannot be started or stopped."}
 	refusedSize      = &refusal{http.StatusBadRequest, "bad_size", "A machine needs at least one processor, one MiB of memory and one GiB of disk."}

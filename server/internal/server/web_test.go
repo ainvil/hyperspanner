@@ -219,7 +219,27 @@ func TestWebSocketAtWebAddress(t *testing.T) {
 	s := newWebServer(t, "ada")
 	app := s.signIn("ada", "Mac")
 	app.webMachine("box")
+	left := make(chan struct{})
 	port := serve(t, "127.0.0.1:0", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/broken" {
+			conn, _, _ := w.(http.Hijacker).Hijack()
+			io.WriteString(conn, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhalf")
+			time.Sleep(200 * time.Millisecond)
+			conn.(*net.TCPConn).SetLinger(0) // so that it breaks off
+			conn.Close()
+			return
+		}
+		if r.URL.Path == "/not-http" {
+			conn, _, _ := w.(http.Hijacker).Hijack()
+			io.WriteString(conn, "hello\r\n")
+			conn.Close()
+			return
+		}
+		if r.URL.Path == "/zeros" {
+			io.Copy(w, zeros{})
+			close(left)
+			return
+		}
 		if r.URL.Path == "/endless" {
 			w.Write([]byte("begun\n"))
 			w.(http.Flusher).Flush()
@@ -250,8 +270,20 @@ func TestWebSocketAtWebAddress(t *testing.T) {
 		}
 	}
 
+	// Half an answer does not look whole.
+	res, err := b.Do(request(t, "GET", address+"/broken", nil))
+	check(t, err)
+	half, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	if string(half) != "half" || err == nil {
+		t.Errorf("the browser got %q and %v", half, err)
+	}
+	wrong := do(t, b, request(t, "GET", address+"/not-http", nil))
+	equal(t, wrong.StatusCode, http.StatusBadGateway)
+	equal(t, strings.Contains(wrong.body, refusedNoAnswerOnPort.Text), true)
+
 	// The person removes the browser.
-	res, err := b.Do(request(t, "GET", address+"/endless", nil))
+	res, err = b.Do(request(t, "GET", address+"/endless", nil))
 	check(t, err)
 	defer res.Body.Close()
 	endless := bufio.NewReader(res.Body)
@@ -259,6 +291,11 @@ func TestWebSocketAtWebAddress(t *testing.T) {
 	check(t, err)
 	var apps struct{ Apps []App }
 	check(t, json.Unmarshal([]byte(app.call("GET", "/api/apps").body), &apps))
+	// This answer is stuck, since the browser does not read it.
+	stuck, err := b.Do(request(t, "GET", address+"/zeros", nil))
+	check(t, err)
+	defer stuck.Body.Close()
+	time.Sleep(500 * time.Millisecond)
 	for _, a := range apps.Apps {
 		if a.ID != app.id {
 			equal(t, app.call("DELETE", "/api/apps/"+a.ID).StatusCode, http.StatusNoContent)
@@ -270,6 +307,7 @@ func TestWebSocketAtWebAddress(t *testing.T) {
 		return nil
 	})
 	check(t, ctx.Err())
+	within(t, 5*time.Second, "the web server loses the browser", func() error { <-left; return nil })
 	equal(t, do(t, b, request(t, "GET", address+"/x.js", nil, "Sec-Fetch-Site", "same-origin")).StatusCode, http.StatusUnauthorized)
 	_, way := s.visit(b, "ada", address+"/")
 	equal(t, strings.HasPrefix(way[2], issuer), true)
@@ -361,7 +399,7 @@ func TestWebAddressRefuses(t *testing.T) {
 	(&testRunner{s: s, id: m.ID, key: app.newToken(m.ID).join().key, v: servesPorts - 1}).connect()
 	res, _ = s.visit(b, "ada", address+"/")
 	equal(t, res.StatusCode, http.StatusServiceUnavailable)
-	if !strings.Contains(res.body, refusedNoPorts.Text) {
+	if !strings.Contains(res.body, refusedOldForPorts.Text) {
 		t.Errorf("the page says\n%s", res.body)
 	}
 

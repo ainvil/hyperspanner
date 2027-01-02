@@ -148,6 +148,8 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 400    | `own_machine`     | A machine asked for a connection to itself                                                                            |
 | 503    | `old_runner`      | The machine's runner is too old for a connection from another machine, for machine parts, or for web addresses        |
 | 502    | `no_port`         | Nothing listens on this port of the machine. Only a page of a [web address](#web-addresses) says so                   |
+| 502    | `no_connection`   | The machine could not connect to the port for another reason, which the text has. Only such a page says so            |
+| 502    | `port_no_http`    | The web server there ended the connection, or does not speak HTTP. Only such a page says so                           |
 | 409    | `no_backend`      | The server has no backend that could create, start or stop this machine                                               |
 | 400    | `bad_size`        | A machine cannot have this size                                                                                       |
 | 409    | `too_many`        | The server has created as many machines as its setting allows                                                         |
@@ -295,7 +297,8 @@ A request without a cookie that works gets 401, unless it is for a page in a tab
 
 **From elsewhere:** the server refuses a request with 403 if a page of another address sends it.
 For this, the other web addresses and the server itself are elsewhere too, although a browser takes them for the same site.
-It decides by the header `Sec-Fetch-Site`, by the `Origin` in a browser that does not send that one, and always by the `Origin` for a WebSocket.
+It decides by the header `Sec-Fetch-Site`, and for a WebSocket always by the `Origin`.
+A browser from before 2023 may not send `Sec-Fetch-Site`. The server then decides by the `Origin`, which such a browser leaves out of a `GET` for an image or a script.
 A link still works: a `GET` with `Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document` may come from anywhere.
 So a page of another address cannot show this one in a frame.
 
@@ -1208,7 +1211,7 @@ The runner sends the first record, its hello, and the server answers with its `w
 { "t": "connect", "id": "…", "machine": { "id": "…", "name": "laptop" } } // the same for another machine of the person
 { "t": "connect", "id": "…", "server": true } // the same for the server itself, which deletes the machine
 { "t": "connect", "id": "…", "for": "port", "port": 5173 } // from the server: open a connection to this port of the machine
-{ "t": "connect", "id": "…", "error": "…" } // the runner's answer if nothing listens there
+{ "t": "connect", "id": "…" } // the runner's answer if nothing listens there, or with an "error" if it could not connect for another reason
 { "t": "plugins" } // from the server, after the welcome and after each change: read the list of linked folders
 { "t": "projects" } // from the server, at the same times: read the list of projects
 { "t": "folder", "id": "…", "folder": "~/plugins/clock" } // from the server: does this folder exist?
@@ -1287,6 +1290,7 @@ The server opens these for the requests to a [web address](#web-addresses), and 
 The messages are as for an [app](#connection-from-an-app-to-a-runner), with one difference.
 If the program at the port ends its connection, the runner sends a binary message without anything in it.
 The server can then read the rest at its own pace, and ends the connection.
+If that connection breaks off instead, the runner ends this one with 1011.
 If the server ends the connection, the runner ends the one to the port.
 
 ### Connection from a machine to another one

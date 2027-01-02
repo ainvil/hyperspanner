@@ -575,6 +575,11 @@ func TestReadConfig(t *testing.T) {
 		check(t, err)
 		equal(t, c.Web.String(), strings.Replace(web, "*.", "", 1))
 	}
+	usual := maps.Clone(good)
+	usual["HYPERSPANNER_WEB_URL"] = "https://*.apps.example:443"
+	c, err = read(usual)
+	check(t, err)
+	equal(t, c.Web.String(), "https://apps.example")
 	for name := range good {
 		env := maps.Clone(good)
 		delete(env, name)

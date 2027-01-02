@@ -144,5 +144,9 @@ func parseWebURL(value string, public *url.URL) (*url.URL, error) {
 	if strings.HasSuffix("."+strings.ToLower(public.Hostname()), "."+u.Hostname()) {
 		return nil, errors.New("its domain contains the server's own address. Take one beside or below that, such as https://*.apps.example.com for https://hyperspanner.example.com")
 	}
+	// A browser leaves the usual port out of the origin that it names.
+	if port := u.Port(); u.Scheme == "https" && port == "443" || u.Scheme == "http" && port == "80" {
+		u.Host = u.Hostname()
+	}
 	return u, nil
 }

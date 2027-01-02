@@ -2,13 +2,17 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log"
 	"net"
 	"net/url"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/ainvil/hyperspanner/internal/wire"
 )
@@ -17,23 +21,30 @@ import (
 const portTimeout = 3 * time.Second
 
 // dialPort connects to a port of this machine, and never to another computer.
-func dialPort(ctx context.Context, port int) (conn net.Conn, err error) {
+func dialPort(ctx context.Context, port int) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, portTimeout)
 	defer cancel()
-	for _, host := range []string{"127.0.0.1", "::1"} {
-		if conn, err = new(net.Dialer).DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port))); err == nil {
-			return conn, nil
+	conn, err := new(net.Dialer).DialContext(ctx, "tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		// A machine without IPv6 has an error of its own here, which says nothing about the port.
+		if six, noSix := new(net.Dialer).DialContext(ctx, "tcp6", net.JoinHostPort("::1", strconv.Itoa(port))); noSix == nil {
+			return six, nil
 		}
 	}
-	return nil, err
+	return conn, err
 }
 
-// servePort joins the connection with this ID to a port of this machine. If nothing listens there, it says so on the control connection.
+// servePort joins the connection with this ID to a port of this machine. If that does not work, it says so on the control connection.
 func servePort(ctx context.Context, s savedServer, control *wire.Conn, id string, port int) {
 	local, err := dialPort(ctx, port)
 	if err != nil {
-		// Not in the log, since a page can look again every few seconds.
-		control.WriteRecord(map[string]any{"t": "connect", "id": id, "error": err.Error()})
+		answer := map[string]any{"t": "connect", "id": id}
+		// That nothing listens is not in the log, since a page can look again every few seconds.
+		if !errors.Is(err, syscall.ECONNREFUSED) {
+			log.Printf("could not connect to port %d: %v", port, err)
+			answer["error"] = wire.ErrorText(err)
+		}
+		control.WriteRecord(answer)
 		return
 	}
 	defer local.Close()
@@ -45,8 +56,13 @@ func servePort(ctx context.Context, s savedServer, control *wire.Conn, id string
 	defer keep(ctx, conn)()
 	var back sync.WaitGroup
 	back.Go(func() {
-		if _, err := io.Copy(conn, local); err != nil || conn.EndWriting() != nil {
-			conn.Close()
+		_, err := io.Copy(conn, local)
+		if err == nil {
+			err = conn.EndWriting()
+		}
+		if err != nil {
+			// Not as a normal end, with which half an answer could look whole.
+			conn.End(websocket.CloseError{Code: websocket.StatusInternalError})
 		}
 	})
 	io.Copy(local, conn)

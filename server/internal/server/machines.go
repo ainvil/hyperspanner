@@ -454,7 +454,11 @@ func (s *server) readRunner(c *runnerLink, m Machine) {
 		}
 		if q.T == "connect" {
 			if waiting := s.calls.take(q.ID, m.ID); waiting != nil {
-				waiting.none <- struct{}{}
+				err := refusedNoPort
+				if q.Error != "" {
+					err = &refusal{http.StatusBadGateway, "no_connection", "The machine could not connect: " + q.Error}
+				}
+				waiting.failed <- err
 			}
 		}
 		if q.T == "plugin_update" {
@@ -509,7 +513,7 @@ func (s *server) notConnected(m Machine) error {
 type call struct {
 	machine string
 	runner  chan *link
-	none    chan struct{} // has a value if the runner has nothing to connect to
+	failed  chan error    // has a value if the runner could not connect
 	gone    chan struct{} // closed once nobody waits any more
 }
 
@@ -524,7 +528,7 @@ func (cs *calls) add(machine string) (id string, c *call) {
 	if cs.waiting == nil {
 		cs.waiting = map[string]*call{}
 	}
-	id, c = newSecret(), &call{machine, make(chan *link), make(chan struct{}, 1), make(chan struct{})}
+	id, c = newSecret(), &call{machine, make(chan *link), make(chan error, 1), make(chan struct{})}
 	cs.waiting[id] = c
 	return id, c
 }
@@ -715,8 +719,8 @@ func (s *server) askRunner(ctx context.Context, m Machine, what map[string]any) 
 	select {
 	case runner := <-waiting.runner:
 		return runner, nil
-	case <-waiting.none:
-		return nil, refusedNoPort
+	case err := <-waiting.failed:
+		return nil, err
 	case <-time.After(answerTimeout):
 		return nil, refusedNoAnswer
 	case <-c.ctx.Done():

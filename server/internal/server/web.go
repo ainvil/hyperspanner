@@ -89,7 +89,7 @@ func isNavigation(r *http.Request) bool {
 }
 
 // fromElsewhere says whether a page of another address sends the request. The other web addresses and the server itself count too, although they are the same site for a browser.
-// A link there may still lead here.
+// A link there may still lead here. A browser from before 2023 only says so for a WebSocket and for what is not a GET.
 func fromElsewhere(r *http.Request, own string) bool {
 	origin := r.Header.Get("Origin")
 	if r.Header.Get("Upgrade") != "" {
@@ -155,11 +155,21 @@ func (s *server) useWebCookie(r *http.Request, a webAddress) (App, Machine, erro
 	return s.store.useWebLogin(ctx, cookie.Value, a, s.Allowed)
 }
 
+// refusedNoAnswerOnPort is for what the connection to the web server ends with, such as an answer that is not HTTP.
+var refusedNoAnswerOnPort = &refusal{http.StatusBadGateway, "port_no_http", "The web server ended the connection, or does not speak HTTP."}
+
 // passOn sends the request to the web server on the machine, until it has the answer or l ends.
 func (s *server) passOn(w http.ResponseWriter, r *http.Request, a webAddress, m Machine, l *link) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	defer context.AfterFunc(l.ctx, cancel)()
+	control := http.NewResponseController(w)
+	defer context.AfterFunc(l.ctx, func() {
+		cancel()
+		// A browser that does not read would hold up the end. The second is for a page that says why.
+		soon := time.Now().Add(time.Second)
+		control.SetReadDeadline(soon)
+		control.SetWriteDeadline(soon)
+	})()
 	err := s.reach(ctx, m, false, func() error {
 		if s.runners.get(m.ID) == nil {
 			return s.notConnected(m)
@@ -171,7 +181,7 @@ func (s *server) passOn(w http.ResponseWriter, r *http.Request, a webAddress, m 
 		return
 	}
 	// An upload, and an answer that goes on, can take as long as they need.
-	if err := http.NewResponseController(w).SetReadDeadline(time.Time{}); err != nil {
+	if err := control.SetReadDeadline(time.Time{}); err != nil {
 		showWebError(w, r, a, m, err)
 		return
 	}
@@ -185,10 +195,14 @@ func (s *server) passOn(w http.ResponseWriter, r *http.Request, a webAddress, m 
 			dropCookies(p.Out.Header, s.cookieName(webCookie), s.cookieName(webStateCookie))
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			slog.Debug("a request got no answer from a web server", "machine", m.ID, "port", a.port, "error", err)
+			var why *refusal
 			if context.Cause(l.ctx) == closeStop {
 				err = refusedStop
 			} else if l.ctx.Err() != nil {
 				err = refusedUnknown
+			} else if !errors.As(err, &why) {
+				err = refusedNoAnswerOnPort
 			}
 			showWebError(w, r, a, m, err)
 		},
@@ -235,7 +249,7 @@ func (s *server) dialPort(ctx context.Context, _, address string) (net.Conn, err
 	}
 	m := Machine{ID: machine}
 	if c := s.runners.get(m.ID); c != nil && c.v < servesPorts {
-		return nil, refusedNoPorts
+		return nil, refusedOldForPorts
 	}
 	runner, err := s.askRunner(ctx, m, map[string]any{"for": "port", "port": port})
 	if err != nil {
@@ -262,21 +276,18 @@ func (c portConn) SetWriteDeadline(time.Time) error { return errors.ErrUnsupport
 
 // showWebError says why a request did not get to the web server on the machine.
 func showWebError(w http.ResponseWriter, r *http.Request, a webAddress, m Machine, err error) {
-	status, p := http.StatusBadGateway, page{
-		Title: "The web server did not answer",
-		Text:  "The one on port " + strconv.Itoa(a.port) + " of “" + m.Name + "” ended the connection, or does not speak HTTP.",
-	}
 	var why *refusal
-	switch {
-	case errors.Is(err, refusedUnknown):
-		status, p = http.StatusUnauthorized, page{Title: "You are not signed in any more", Text: "Load the page again to sign in."}
-	case errors.Is(err, refusedNoPort):
-		p = page{Title: "Nothing listens on port " + strconv.Itoa(a.port), Text: "On “" + m.Name + "”, no web server uses this port."}
-	case errors.As(err, &why):
-		status, p = why.status, page{Title: "That did not work", Text: why.Text}
+	if !errors.As(err, &why) {
+		why = refusalOf(err) // with the error in the log
 	}
-	// Not in the log above this level, since a page that looks again and again would fill it.
-	slog.Debug("a request did not get to a web server", "machine", m.ID, "port", a.port, "error", err)
+	// A refusal is not in the log, since a page that looks again and again would fill it.
+	status, p := why.status, page{Title: "That did not work", Text: why.Text}
+	switch why {
+	case refusedUnknown:
+		p = page{Title: "You are not signed in any more", Text: "Load the page again to sign in."}
+	case refusedNoPort:
+		p = page{Title: "Nothing listens on port " + strconv.Itoa(a.port), Text: "On “" + m.Name + "”, no web server uses this port."}
+	}
 	if status >= 500 && isNavigation(r) {
 		p.Text += " This page looks again every few seconds."
 		w.Header().Set("Refresh", refreshAfter)
@@ -345,6 +356,7 @@ func (s *server) loginWeb(w http.ResponseWriter, r *http.Request) {
 		showRefusal(w, err, "")
 		return
 	}
+	s.setBrowserCookie(w, s.browserSecret(r)) // so that its 30 days begin again
 	s.toWebAddress(w, r, browser, web)
 }
 
