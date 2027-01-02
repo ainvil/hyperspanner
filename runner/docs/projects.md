@@ -38,14 +38,14 @@ The runner works out when something is due, also while it has no connection to t
 You choose for each project whether it updates itself, and after how many days. The same goes for `personal/`.
 Without a choice, it is a week.
 
-| What happens                                                  | What runs                                                 |
-| ------------------------------------------------------------- | --------------------------------------------------------- |
-| Something in the script's folder changes on `main`            | `setup`                                                   |
-| The time since the last `setup` or `update` that worked is up | `update`                                                  |
-| You ask for an update                                         | `update`, or `setup` if something has changed             |
-| A shared folder changes                                       | Nothing. The next run of any kind is a `setup`            |
-| A `setup` was cut off, as by a restart                        | `setup`                                                   |
-| A script has failed                                           | The same again, a day later or after the next change      |
+| What happens                                                  | What runs                                            |
+| ------------------------------------------------------------- | ---------------------------------------------------- |
+| Something in the script's folder changes on `main`            | `setup`                                              |
+| The time since the last `setup` or `update` that worked is up | `update`                                             |
+| You ask for an update                                         | `update`, or `setup` if something has changed        |
+| A shared folder changes                                       | Nothing. The next run of any kind is a `setup`       |
+| A `setup` was cut off, as by a restart                        | `setup`                                              |
+| A script has failed                                           | The same again, a day later or after the next change |
 
 - **Without a script `update`,** `setup` runs in its place. So a tool that does both needs only one script.
 - **A shared folder** is each one outside of `projects/`, `personal/` and `plugins/`, since a script of each project can use it.
@@ -73,10 +73,10 @@ If you keep a project after its `teardown`, its `setup` runs again.
 It runs in its own folder in the runner's clone of your repo, with the environment of your login shell.
 So it can use the other folders of the repo, as in `../../ansible/`.
 
-| Variable                   | What it holds                                                             |
-| -------------------------- | ------------------------------------------------------------------------- |
-| `HYPERSPANNER_PROJECT`     | The name of the project. It is missing for the scripts of `personal/`     |
-| `HYPERSPANNER_PROJECT_DIR` | The full path of `~/projects/<name>/`. It is missing for those           |
+| Variable                   | What it holds                                                         |
+| -------------------------- | --------------------------------------------------------------------- |
+| `HYPERSPANNER_PROJECT`     | The name of the project. It is missing for the scripts of `personal/` |
+| `HYPERSPANNER_PROJECT_DIR` | The full path of `~/projects/<name>/`. It is missing for those        |
 
 The clone belongs to the runner, which puts back the files that Git knows before each run and can delete the whole clone.
 To change a script, work in [a clone of your own](../../app/docs/plugins.md#keep-your-plugins-in-the-repo), push a branch, and say yes to it.

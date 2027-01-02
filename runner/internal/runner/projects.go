@@ -281,6 +281,7 @@ func (k keptSetup) dueAt(now time.Time, j job) int {
 
 // next returns what the runner can do now, or nil. It is due also if there is something that waits for the agents or for the server.
 func (s *setup) next(now time.Time, agentsWork func() bool) (next *job, due bool) {
+	agentsWork = sync.OnceValue(agentsWork) // it reads files
 	canFetch := s.unfetched == nil || !now.Before(s.again)
 	fetches, changed := false, false
 	offer := func(j job, needsRepo bool) {
@@ -343,6 +344,9 @@ func (s *setup) next(now time.Time, agentsWork func() bool) (next *job, due bool
 // agentsWork says whether an agent on this machine works, by what the hosts have written down.
 func (r *Runner) agentsWork() bool {
 	return slices.ContainsFunc(r.allSessions(), func(s session) bool {
+		if s.archived() {
+			return false
+		}
 		h, running := r.readHost(s.ID)
 		// The host of an old runner does not say it.
 		return running && (h.Works == nil || *h.Works || h.Subagents > 0)

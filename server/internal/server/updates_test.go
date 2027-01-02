@@ -193,7 +193,7 @@ func TestProjectUpdates(t *testing.T) {
 	equal(t, app.machine(b.id).Setup.OutOfDate, true)
 	equal(t, app.updates("a").StatusCode, http.StatusNoContent)
 	b.runsNext(ran, "a/setup")
-	equal(t, app.call("POST", "/api/machines/"+b.id+"/personal", "").StatusCode, http.StatusNoContent)
+	equal(t, app.call("POST", "/api/machines/"+b.id+"/personal/update", "").StatusCode, http.StatusNoContent)
 	b.runsNext(ran, "personal/setup")
 	equal(t, app.machine(b.id).Setup.OutOfDate, false)
 	stands(t, list, map[string]string{"a": "done", "b": "done old", "off": "done old"})
@@ -248,10 +248,10 @@ func TestProjectUpdatesWait(t *testing.T) {
 	stands(t, list, map[string]string{"a": "done old", "b": "done old", "off": "done old"})
 	app.sleepsAfter(m.id, "1")
 	app.must(m.id, "start")
-	app.reaches(m.id, stateStopped)
 	*ran = append(*ran, "personal/update", "a/setup", "b/setup")
+	eventually(t, 20*time.Second, "what was due has run", func() bool { return slices.Equal(m.ran(), *ran) })
+	m.sleeps()
 	m.hasRun(*ran...)
-	app.sleepsAfter(m.id, `"never"`)
 
 	// A request wakes it.
 	equal(t, app.updates("off").StatusCode, http.StatusNoContent)
@@ -322,6 +322,9 @@ func TestTakingOffWithTeardown(t *testing.T) {
 	m.local(`"op":"create_worktree","session":"one","repo":` + fmt.Sprintf("%q", clone) + `,"branch":"fix-y"`)
 	check(t, os.WriteFile(filepath.Join(clone, "secret-file"), nil, 0o600))
 	check(t, os.WriteFile(filepath.Join(projects, "a", "secret-beside"), nil, 0o600))
+	check(t, os.Mkdir(filepath.Join(projects, "a", "data"), 0o700))
+	check(t, os.WriteFile(filepath.Join(projects, "a", "data", "secret-too"), nil, 0o600))
+	m.git(clone, "clone", "--quiet", m.git(clone, "remote", "get-url", "origin"), filepath.Join(projects, "a", "data", "tool"))
 	equal(t, app.takeOff("a").StatusCode, http.StatusNoContent)
 	l := app.leavesAt(list, "a", wire.LeavingAsks)
 	equal(t, l.Loss.Unchecked, "")
@@ -329,7 +332,7 @@ func TestTakingOffWithTeardown(t *testing.T) {
 	for _, r := range l.Loss.Repos {
 		places[r.Path] = fmt.Sprint(r.Changes)
 	}
-	if want := map[string]string{clone: "[?? secret-file]", filepath.Join(projects, "a"): "[?? secret-beside]"}; !maps.Equal(places, want) {
+	if want := map[string]string{clone: "[?? secret-file]", filepath.Join(projects, "a"): "[?? data/secret-too ?? secret-beside]"}; !maps.Equal(places, want) {
 		t.Fatalf("the loss is %+v, want %v", l.Loss, want)
 	}
 	if slices.ContainsFunc(l.Loss.Sessions, func(s LostSession) bool { return s.ID != "one" }) {
@@ -386,6 +389,18 @@ func TestTakingOffWithTeardown(t *testing.T) {
 		all := app.sessionList(m.id)
 		return len(all.Sessions) == 1 && all.Sessions[0].ID == "elsewhere" && len(all.Archived) == 1 && all.Archived[0].ID == "one"
 	})
+
+	// The person can also go without a teardown that hangs.
+	g.scripts(map[string]string{"projects/b/teardown": "echo b/teardown >>~/ran\nsleep 1000\n"})
+	g.commit(nil)
+	g.accepts(app)
+	m.runsNext(ran, "b/setup")
+	equal(t, app.takeOff("b").StatusCode, http.StatusNoContent)
+	m.runsNext(ran, "b/teardown")
+	setupIs(t, app.setupOf(list, "b"), wire.SetupRuns, wire.StepTeardown)
+	equal(t, app.call("POST", "/api/projects/b/leaving", `{"skip":true}`).StatusCode, http.StatusNoContent)
+	app.isOff(list, "b")
+	equal(t, isThere("b"), false)
 	if strings.Contains(s.log.String(), "secret") || strings.Contains(m.log.String(), "secret") {
 		t.Error("a log has the name of a file")
 	}
@@ -412,7 +427,6 @@ type folderModel struct {
 	failed         string
 	failedAt       int
 	asked          bool
-	tornDown       bool
 }
 
 // TestProjectUpdatesInAnyOrder compares which scripts run, and how all projects stand, with a model.
@@ -429,7 +443,7 @@ func TestProjectUpdatesInAnyOrder(t *testing.T) {
 	r := rand.New(rand.NewPCG(seed, 0))
 
 	// The scripts of a folder by its version. The project z gets a new version in each step.
-	const setupFails, updateFails, noUpdate = 3, 4, 5
+	const teardownFails, setupFails, updateFails, noUpdate = 2, 3, 4, 5
 	names := []string{"a", "b", "c", "z"}
 	versions, shared := map[string]int{}, 1
 	every, standard, ofPersonal := map[string]int{}, 7, -1 // -1 is for the setting above it, and 0 for never
@@ -453,10 +467,10 @@ func TestProjectUpdatesInAnyOrder(t *testing.T) {
 				continue
 			}
 			code := 0
-			if script == "setup" && version == setupFails || script == "update" && version == updateFails {
+			if script == "setup" && version == setupFails || script == "update" && version == updateFails || script == "teardown" && version == teardownFails {
 				code = 1
 			}
-			g.scripts(map[string]string{path + "/" + script: fmt.Sprintf("echo %s %s %d >>~/ran\nexit %d\n", name, script, version, code)})
+			g.scripts(map[string]string{path + "/" + script: fmt.Sprintf("echo %s %s %d >>~/ran\nsleep 0.1\nexit %d\n", name, script, version, code)})
 		}
 	}
 	runs := func(name string, k *folderModel) string {
@@ -503,7 +517,7 @@ func TestProjectUpdatesInAnyOrder(t *testing.T) {
 				on[name] = k
 				script := runs(name, k)
 				want = append(want, fmt.Sprintf("%s %s %d", name, script, versions[name]))
-				k.asked, k.tornDown, k.failed, byPlan = false, false, "", false
+				k.asked, k.failed, byPlan = false, "", false
 				if script == "setup" && versions[name] == setupFails || script == "update" && versions[name] == updateFails {
 					if script == "setup" {
 						k.folder, k.shared = 0, 0
@@ -537,7 +551,8 @@ func TestProjectUpdatesInAnyOrder(t *testing.T) {
 				got[personalName] = statesOf([]Project{{Machine: &m.id, Setup: s}})[""]
 			}
 			ran := m.ran()
-			if maps.Equal(got, states) && slices.Equal(ran, want) {
+			// A script that was cut off runs again.
+			if maps.Equal(got, states) && slices.Equal(slices.Compact(ran), slices.Compact(slices.Clone(want))) {
 				return
 			}
 			if time.Now().After(deadline) {
@@ -558,7 +573,7 @@ func TestProjectUpdatesInAnyOrder(t *testing.T) {
 	settles(0, settle())
 	m.open(app, "one")
 	l := m.attached("one")
-	for step := 1; step <= 60; step++ {
+	for step := 1; step <= 40; step++ {
 		name := names[r.IntN(len(names))]
 		switch action := r.IntN(20); {
 		case action < 5:
@@ -581,12 +596,47 @@ func TestProjectUpdatesInAnyOrder(t *testing.T) {
 				placed[name] = true
 				break
 			}
-			done = append(done, "take off "+name)
+			// With work that would be lost, the person decides, and can have the project stay.
+			lost := filepath.Join(filepath.Dir(m.state), "projects", name, "lost")
+			asks := r.IntN(2) == 0 && on[name] != nil
+			if asks {
+				check(t, os.WriteFile(lost, nil, 0o600))
+			}
+			done = append(done, fmt.Sprintf("take off %s, asks %v", name, asks))
 			equal(t, app.takeOff(name).StatusCode, http.StatusNoContent)
-			app.isOff(list, name)
+			stay := func() {
+				done = append(done, "but it stays")
+				if asks {
+					check(t, os.Remove(lost))
+				}
+				equal(t, app.call("DELETE", "/api/projects/"+name+"/leaving", "").StatusCode, http.StatusNoContent)
+			}
+			if asks {
+				l := app.leavesAt(list, name, wire.LeavingAsks)
+				if r.IntN(2) == 0 {
+					stay()
+					break
+				}
+				equal(t, app.confirmsLeaving(name, l, "").StatusCode, http.StatusNoContent)
+			}
 			if on[name] != nil {
 				want = append(want, fmt.Sprintf("%s teardown %d", name, versions[name]))
+				if versions[name] == teardownFails {
+					app.leavesAt(list, name, wire.LeavingFailed)
+					*on[name] = folderModel{}
+					if r.IntN(2) == 0 {
+						stay()
+						break
+					}
+					done = append(done, "without teardown")
+					equal(t, app.call("POST", "/api/projects/"+name+"/leaving", `{"skip":true}`).StatusCode, http.StatusNoContent)
+					if asks {
+						l := app.leavesAt(list, name, wire.LeavingAsks)
+						equal(t, app.confirmsLeaving(name, l, `,"skip":true`).StatusCode, http.StatusNoContent)
+					}
+				}
 			}
+			app.isOff(list, name)
 			delete(on, name)
 			delete(placed, name)
 		case action < 11:
@@ -598,7 +648,7 @@ func TestProjectUpdatesInAnyOrder(t *testing.T) {
 				}
 			} else {
 				done = append(done, "ask for personal")
-				equal(t, app.call("POST", "/api/machines/"+m.id+"/personal", "").StatusCode, http.StatusNoContent)
+				equal(t, app.call("POST", "/api/machines/"+m.id+"/personal/update", "").StatusCode, http.StatusNoContent)
 				on[personalName].asked = true
 			}
 		case action < 14:
@@ -637,6 +687,7 @@ func TestProjectUpdatesInAnyOrder(t *testing.T) {
 			}
 			day += days
 			eventually(t, 20*time.Second, "the runner is back", func() bool { return app.connected(m.id) })
+			m.open(app, "one")
 			l = m.attached("one")
 		default:
 			if works = !works; works {
@@ -648,6 +699,14 @@ func TestProjectUpdatesInAnyOrder(t *testing.T) {
 				m.toSession(l, "one", `"op":"abort"`)
 				m.needs("agent", false)
 			}
+		}
+		if r.IntN(3) == 0 { // in the middle of what runs now, if something does
+			time.Sleep(time.Duration(r.IntN(400)) * time.Millisecond)
+			done = append(done, "restart")
+			m.stop()
+			m.start()
+			eventually(t, 20*time.Second, "the runner is back", func() bool { return app.connected(m.id) })
+			l = m.attached("one")
 		}
 		settles(step, settle())
 	}

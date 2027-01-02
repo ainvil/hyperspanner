@@ -35,7 +35,7 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `POST /api/machines/<id>/start`                         | an app's token          | Starts a machine that the server has created                                                                                                |
 | `POST /api/machines/<id>/stop`                          | an app's token          | Shuts down a machine that the server has created                                                                                            |
 | `POST /api/machines/<id>/update`                        | an app's token          | Has the runner try a failed [update](#updates-of-a-runner) again. It answers 204                                                            |
-| `POST /api/machines/<id>/personal`                      | an app's token          | Runs the scripts of `personal/` on a machine [now](#updating-a-project). It answers 204                                                     |
+| `POST /api/machines/<id>/personal/update`               | an app's token          | Runs the scripts of `personal/` on a machine [now](#updating-a-project). It answers 204                                                     |
 | `GET /api/machines/<id>/connect`                        | an app's token          | Opens a [connection to the machine's runner](#connection-from-an-app-to-a-runner)                                                           |
 | `GET /api/machines/<id>/sessions`                       | an app's token          | Gives out the last [list of the machine's sessions](#lists-of-sessions)                                                                     |
 | `GET /api/archived`                                     | an app's token          | Lists the archived sessions of [deleted machines](#deleting-a-machine)                                                                      |
@@ -1032,6 +1032,8 @@ The server gives it the person's settings and requests, and tells the apps how e
 | failed                        | the `state` is `failed`                                   |
 | waiting for the agents to end | `waitsSince` is there, with the state from before the run |
 
+Most of these waits are short, so an app need not show one that is younger than a day.
+
 - **Out of date:** the server compares the hashes of the runner's last report with those of `main`, so it also knows this of a machine that sleeps.
   The project's own folder counts, and so does each folder outside of `projects/`, `personal/` and `plugins/`, since a script can use it.
   The `setup` of a machine says the same about `personal/`.
@@ -1041,7 +1043,7 @@ The server gives it the person's settings and requests, and tells the apps how e
   The request `PATCH /api/projects/<name>` with `{"updateEvery":1}` gives a project a time of its own, and `null` takes that back.
 - **Now:** `POST /api/projects/<name>/update` runs the scripts at once, also if the person has turned automatic updates off or if an agent works.
   It wakes a machine that sleeps. If nothing can wake the machine, the server refuses with `not_connected`.
-  The request `POST /api/machines/<id>/personal` does the same for `personal/`.
+  The request `POST /api/machines/<id>/personal/update` does the same for `personal/`.
 - **An automatic run never wakes a machine.** A machine that is awake does not go to sleep before a run that is due.
 
 ### Taking a project off its machine
@@ -1074,7 +1076,7 @@ type Leaving = {
 
 - **If `teardown` fails,** or another step does, the step is `failed`, and the project stays.
   A new request tries it again.
-  With `{"skip":true}`, also together with `confirm`, the project leaves without its `teardown`, and leaves behind what cannot be deleted.
+  With `{"skip":true}`, also together with `confirm`, the project leaves without its `teardown`. This also ends a `teardown` that runs.
 - **To have the project stay,** the person sends `DELETE /api/projects/<name>/leaving`.
   After a `teardown`, the runner then sets the project up again. In the step `deleting`, the server refuses this with `leaving`.
 - **If nobody can reach the machine,** the `loss` has an `unchecked` that says why.

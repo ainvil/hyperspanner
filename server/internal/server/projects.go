@@ -197,7 +197,7 @@ func (s *server) changeProject(w http.ResponseWriter, r *http.Request, app App) 
 		err = json.Unmarshal(q.UpdateEvery, &every)
 	}
 	if err == nil {
-		err = s.store.ofProject(r.Context(), `UPDATE projects SET update_every = $3 WHERE owner = $1 AND name = $2 RETURNING 0`, app.owner, r.PathValue("name"), every)
+		err = s.store.setUpdateEvery(r.Context(), app.owner, r.PathValue("name"), every)
 	}
 	if err == nil {
 		s.changes.tell(app.owner, projectsKey(app.owner))
@@ -217,7 +217,10 @@ func (s *server) updateProject(w http.ResponseWriter, r *http.Request, app App) 
 		err = refusedLeaves
 	}
 	if err == nil {
-		err = s.askUpdate(ctx, app, p.machine, `UPDATE project_machines SET update_asked = $4 WHERE owner = $1 AND machine = $2 AND name = $3`, name)
+		err = s.askUpdate(ctx, app, p.machine, name, func(id string) error {
+			_, err := s.store.db.Exec(ctx, `UPDATE project_machines SET update_asked = $4 WHERE owner = $1 AND name = $2 AND machine = $3`, app.owner, name, p.machine, id)
+			return err
+		})
 	}
 	answerDone(w, err)
 }
@@ -226,11 +229,18 @@ func (s *server) updateProject(w http.ResponseWriter, r *http.Request, app App) 
 func (s *server) updatePersonal(w http.ResponseWriter, r *http.Request, app App) {
 	ctx, cancel := changing(r)
 	defer cancel()
-	answerDone(w, s.askUpdate(ctx, app, r.PathValue("id"), `UPDATE machines SET update_asked = $4 WHERE owner = $1 AND id = $2 AND $3 = ''`, ""))
+	machine := r.PathValue("id")
+	answerDone(w, s.askUpdate(ctx, app, machine, personalFolder, func(id string) error {
+		_, err := s.store.db.Exec(ctx, `UPDATE machines SET update_asked = $3 WHERE owner = $1 AND id = $2`, app.owner, machine, id)
+		return err
+	}))
 }
 
-// askUpdate notes the person's request, which the runner finds in its list, and wakes the machine.
-func (s *server) askUpdate(ctx context.Context, app App, machine, sql, name string) error {
+// personalFolder stands for the folder personal/ in the log.
+const personalFolder = "personal/"
+
+// askUpdate notes the ID of the person's request, which the runner finds in its list, and wakes the machine.
+func (s *server) askUpdate(ctx context.Context, app App, machine, what string, note func(id string) error) error {
 	m, err := s.store.machine(ctx, app.owner, machine)
 	if err != nil {
 		return err
@@ -243,10 +253,10 @@ func (s *server) askUpdate(ctx context.Context, app App, machine, sql, name stri
 	case !s.backend.has(m) && s.runners.get(m.ID) == nil:
 		return s.notConnected(m) // nothing can wake it
 	}
-	if _, err := s.store.db.Exec(ctx, sql, app.owner, m.ID, name, newSecret()); err != nil {
+	if err := note(newSecret()); err != nil {
 		return err
 	}
-	slog.Info("update asked for", "project", name, "machine", m.ID, "by", app.ID)
+	slog.Info("update asked for", "of", what, "machine", m.ID, "by", app.ID)
 	return s.wakeForProjects(ctx, m)
 }
 
@@ -457,10 +467,10 @@ func (s *store) placeProject(ctx context.Context, owner, name, machine string) e
 
 const foreignKeyViolation = "23503"
 
-// ofProject changes something about a project of the person's with a statement that returns a row.
-func (s *store) ofProject(ctx context.Context, sql string, args ...any) error {
-	err := s.db.QueryRow(ctx, sql, args...).Scan(nil)
-	if errors.Is(err, pgx.ErrNoRows) {
+// setUpdateEvery sets how often a project updates itself. With nil, it follows the person's own setting.
+func (s *store) setUpdateEvery(ctx context.Context, owner, name string, every *updateEvery) error {
+	done, err := s.db.Exec(ctx, `UPDATE projects SET update_every = $3 WHERE owner = $1 AND name = $2`, owner, name, every)
+	if err == nil && done.RowsAffected() == 0 {
 		err = refusedNoProject
 	}
 	return err

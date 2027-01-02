@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,7 +36,7 @@ func (s *setup) leave(ctx context.Context, j job) {
 		err = s.tearDown(ctx, j, dir)
 	}
 	if err == nil && l.Step == wire.LeavingDeletes {
-		err = s.r.deleteProject(dir, l.Skip)
+		err = s.r.deleteProject(dir)
 	} else if err == nil {
 		loss = s.r.projectLoss(dir)
 	}
@@ -138,13 +139,10 @@ func (p *projects) checkStays(uses func(folder string) bool) error {
 // projectLoss looks for what would be lost with the folder of a project, and changes nothing.
 func (r *Runner) projectLoss(dir string) *projectLoss {
 	loss := &projectLoss{losses: losses{[]lostSession{}, []lostRepo{}}}
-	env, err := loginEnv()
-	if err == nil {
-		_, err = os.Stat(dir)
-	}
-	if errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
 		return loss
 	}
+	env, err := loginEnv()
 	if err != nil {
 		loss.Unchecked = wire.ErrorText(err)
 		return loss
@@ -166,53 +164,50 @@ func (r *Runner) projectLoss(dir string) *projectLoss {
 	return loss
 }
 
-// looseFiles names what is directly in a project's folder beside the repos, as Git would name new files.
+// looseFiles names what is in a project's folder beside the repos, as Git would name new files.
 func looseFiles(top string, repos []string) (loose []string, err error) {
-	entries, err := os.ReadDir(top)
-	for _, e := range entries {
-		path := filepath.Join(top, e.Name())
-		// The folder .sessions has the worktrees of sessions.
-		if e.Name() == ".sessions" || slices.ContainsFunc(repos, func(repo string) bool { return within(path, repo) || within(repo, path) }) {
-			continue
+	repos = slices.DeleteFunc(slices.Clone(repos), func(repo string) bool { return !within(top, repo) })
+	var look func(folder string) error
+	look = func(folder string) error {
+		entries, err := os.ReadDir(folder)
+		for _, e := range entries {
+			path := filepath.Join(folder, e.Name())
+			name, _ := filepath.Rel(top, path)
+			switch {
+			// The folder .sessions has the worktrees of sessions.
+			case name == ".sessions" || slices.ContainsFunc(repos, func(repo string) bool { return within(repo, path) }):
+			case slices.ContainsFunc(repos, func(repo string) bool { return within(path, repo) }):
+				err = errors.Join(err, look(path))
+			case e.IsDir():
+				loose = append(loose, "?? "+name+"/")
+			default:
+				loose = append(loose, "?? "+name)
+			}
 		}
-		name := e.Name()
-		if e.IsDir() {
-			name += "/"
-		}
-		loose = append(loose, "?? "+name)
+		return err
 	}
+	err = look(top)
 	return loose, err
 }
 
 // deleteProject archives the sessions of a project, and deletes its folder.
-// If the person wants the project gone in any case, what cannot be archived or deleted stays.
-func (r *Runner) deleteProject(dir string, anyway bool) error {
+func (r *Runner) deleteProject(dir string) error {
 	for before := -1; ; {
-		var err error
 		left := r.sessionsOf(dir)
+		if len(left) == 0 {
+			return removeAll(dir)
+		}
+		var err error
 		for _, s := range left {
 			// The person has said yes to what the runner has just found.
 			if _, why := r.archive(s.ID, true); why != nil {
 				err = errors.Join(err, fmt.Errorf("the session %q (%s) could not be archived: %w", r.title(s.ID), s.ID, why))
 			}
 		}
-		if err == nil {
-			break
-		}
 		// One that failed can have waited for another one, which worked in its folder.
 		if len(left) == before {
-			if !anyway {
-				return err
-			}
-			log.Print("a project leaves, and some of its sessions could not be archived")
-			break
+			return cmp.Or(err, errLeaving)
 		}
 		before = len(left)
 	}
-	err := removeAll(dir)
-	if err != nil && anyway {
-		log.Printf("a project leaves, and a part of its folder stays: %v", err)
-		err = nil
-	}
-	return err
 }

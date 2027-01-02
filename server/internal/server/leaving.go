@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -13,7 +15,8 @@ import (
 	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
-// A project leaves its machine only after the runner has run its script teardown there (docs/protocol.md, "Taking a project off its machine").
+// Before a project leaves its machine, the runner there runs its script teardown, unless the person goes without it
+// or nobody can reach the machine (docs/protocol.md, "Taking a project off its machine").
 // The runner finds the step that it has to take in its list of projects, and says with its setups how the step has ended.
 // As in a deletion, no log here may have a path or a commit.
 
@@ -69,6 +72,11 @@ func (s *server) beginLeaving(ctx context.Context, owner, name, confirm string, 
 		return refusedDeleting
 	}
 	before := p.leaving
+	if before.active() && skip && !before.Skip && before.Step != wire.LeavingDeletes {
+		next := *before
+		next.ID, next.Skip = newSecret(), true // with a new ID, the runner ends a teardown that hangs
+		return s.stepLeaving(ctx, p, &next)
+	}
 	if before.active() {
 		if confirm == "" || confirm == before.Confirms {
 			return nil // a repeat
@@ -151,8 +159,8 @@ func (s *server) goOnLeaving(ctx context.Context, m Machine, name string, left w
 	return ignoreMoved(s.stepLeaving(ctx, p, &next))
 }
 
-// errMoved is for a step that somebody else has ended meanwhile.
-var errMoved = refusedLoss
+// errMoved is for a step that has ended meanwhile.
+var errMoved = &refusal{http.StatusConflict, "leaving", "The project has just gone on to another step. Look at it again."}
 
 func ignoreMoved(err error) error {
 	if errors.Is(err, errMoved) {
@@ -189,6 +197,11 @@ func (s *server) watchLeaving(ctx context.Context) {
 			return
 		}
 		all, err := s.store.leaving(ctx)
+		if err == nil {
+			maps.DeleteFunc(away, func(machine string, _ time.Time) bool {
+				return !slices.ContainsFunc(all, func(p placedProject) bool { return p.machine == machine })
+			})
+		}
 		for _, p := range all {
 			if err != nil {
 				break

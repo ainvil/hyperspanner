@@ -181,7 +181,7 @@ func (s *server) routes() []route {
 		{pattern: "POST /api/projects/{name}/update", app: s.updateProject},
 		{pattern: "POST /api/projects/{name}/leaving", app: s.takeProjectOff},
 		{pattern: "DELETE /api/projects/{name}/leaving", app: s.keepProject},
-		{pattern: "POST /api/machines/{id}/personal", app: s.updatePersonal},
+		{pattern: "POST /api/machines/{id}/personal/update", app: s.updatePersonal},
 		{pattern: "POST /api/plugins/{id}/server", app: s.allowPart(ofServer)},
 		{pattern: "GET /api/plugins/{id}/server/log", app: s.pluginLog},
 		{pattern: "POST /api/plugins/{id}/server/call", app: s.callServerPart},

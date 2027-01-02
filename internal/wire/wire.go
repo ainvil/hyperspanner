@@ -355,7 +355,7 @@ type MachineProject struct {
 type Leaving struct {
 	ID   string `json:"id"` // a new one for each request of the person's
 	Step string `json:"step"`
-	Skip bool   `json:"skip,omitempty"` // the person wants the project gone without its teardown, and whatever fails
+	Skip bool   `json:"skip,omitempty"` // the person wants the project gone without its teardown
 }
 
 // The steps of a Leaving. In the last two, the server waits for the person.
