@@ -514,9 +514,9 @@ test("the yes to a branch names both commits that the person has seen, and the d
     },
     files: [
       { ...file("plugins/c1/index.ts"), hidden: true },
+      file("README.md"),
       file("projects/shop/project.json"),
       file("personal/a\nb.md", "added"),
-      file("plugins/README.md"),
     ],
     plugins: [
       ...many.map((i) => ({
@@ -572,7 +572,8 @@ test("the yes to a branch names both commits that the person has seen, and the d
       "  and 5 more",
       "These packages from npm change:\n  left 1.0.0 → 2.0.0, in c1",
       "These projects change:\n  shop, with https://example.com/shop.git\n  blog (removed)",
-      "These other files of your repo change:\n  personal/a b.md (added)\n  plugins/README.md",
+      "These other files of your repo change:\n  personal/a b.md (added)\n  README.md",
+      "Your machines also run the scripts “setup”",
       "Your yes counts for the parts on your server too.",
     ])
       expect(question?.detail).toContain(text);

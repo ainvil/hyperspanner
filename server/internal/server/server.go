@@ -195,6 +195,8 @@ func (s *server) routes() []route {
 		{pattern: "GET /api/runner/plugins", runner: s.runnerPlugins},
 		{pattern: "GET /api/runner/all-plugins", runner: s.pluginsForAgents},
 		{pattern: "POST /api/runner/link-requests", runner: s.askForLink},
+		{pattern: "GET /api/runner/projects", runner: s.runnerProjects},
+		{pattern: "PUT /api/runner/setups", runner: s.saveSetups},
 		{pattern: "PUT /api/runner/plugins/{id}/source", runner: s.saveSource},
 		{pattern: "PUT /api/runner/plugins/{id}/error", runner: s.saveError},
 		{pattern: "POST /api/runner/identity", runner: s.machineIdentity},

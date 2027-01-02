@@ -15,6 +15,7 @@ The script `start` runs each time before pi starts, and can give the session a t
 | `start`    | Each time before pi starts in a session, also after `/reload`         | Set variables that are not saved, such as a token from Vault                     |
 
 You need none of them.
+The scripts that set up a machine and its projects are [others](projects.md).
 Without `archive`, the files of an archived session stay on the machine.
 
 ## Add a script

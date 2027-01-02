@@ -68,7 +68,7 @@ func (r *Runner) startVariables(ctx context.Context, s session) (map[string]stri
 		env = append(env, "HYPERSPANNER_SESSION_DIR="+s.Dir)
 	}
 	return readVariables(path, file, func() error {
-		return r.runInLimit(ctx, startScope(s.ID), r.startTimeout, r.scriptOutput(s.ID, path), path, s.Folder, env)
+		return r.runInLimit(ctx, startScope(s.ID), r.startTimeout, r.scriptOutput(s.ID, path), s.Folder, env, "the script "+path, path)
 	})
 }
 

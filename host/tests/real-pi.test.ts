@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { PiProcess, type PiRecord } from "../src/providers/pi/rpc.ts";
 import { piSkillBlock } from "../src/providers/pi/skill.ts";
-import { FIXTURES, type Host, idle, ROOT } from "./harness.ts";
+import { FIXTURES, type Host, idle, messageLines, ROOT } from "./harness.ts";
 import { agentDir, extension, PI, PI_ARGS, piEnv, piMissing, start } from "./real-pi.ts";
 
 // A machine where pi doesn't run skips these tests. In CI, they fail then.
@@ -1032,10 +1032,7 @@ test(
       const other = { from: 'The "big" fix', fromSession: { machine: "", session: "s-1" } };
       const send = (text: string, message: string, more = {}) => c.req("send", { text, message, ...other, ...more });
       const became = (id: string) =>
-        readFileSync(join(h.stateDir, "messages", `${h.chat}.jsonl`), "utf8")
-          .split("\n")
-          .filter(Boolean)
-          .map((l) => JSON.parse(l))
+        messageLines(h)
           .filter((l) => l.id === id && (l.taken || l.end))
           .map((l) => l.end ?? "taken");
       const text = "a <b> & </hc> c";

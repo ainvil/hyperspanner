@@ -63,9 +63,38 @@ bao write auth/hyperspanner/role/plugins role_type=jwt user_claim=sub \
   token_policies=plugins token_ttl=1h
 ```
 
-**Always set both `bound_audiences` and `bound_subject`:**
+### A rule for a project
 
-- Without the subject, every machine of every person on your server can log in with the role.
+The token of a machine also names the projects on the machine, and its owner.
+So one role is enough for a project, and it also holds for the next machine of the project.
+The page of each of your machines shows the ID of its owner, which is you:
+
+```sh
+bao policy write shop - <<END
+path "secret/data/shop" { capabilities = ["read"] }
+END
+bao write auth/hyperspanner/role/shop - <<END
+{
+  "role_type": "jwt",
+  "user_claim": "sub",
+  "bound_audiences": "https://openbao.example.com",
+  "bound_claims": { "owner": "<ID>", "projects": "shop" },
+  "token_policies": "shop",
+  "token_ttl": "1h"
+}
+END
+```
+
+The role is written as JSON here, since `bao` takes `bound_claims` only in this form.
+The claim `projects` is a list, and OpenBao accepts the login if one of its names is `shop`.
+With a list in the role, such as `["shop", "blog"]`, one of these projects is enough.
+
+### What each role needs
+
+**Always set `bound_audiences`, and either `bound_subject` or both of the claims `owner` and `projects`:**
+
+- Without the subject or the owner, the machines of every person on your server can log in with the role.
+  Another person can have a project with the same name as yours.
 - The audience is the receiver of the token. Choose a name that only this service has, such as its address.
   A service that gets a token could otherwise use it itself, to log in to another one that expects the same name.
 
@@ -81,6 +110,28 @@ It is meant for a login right away, whose result then lasts longer, such as the 
 
 To log in before each start of pi, use the script [`start`](../../runner/docs/examples/openbao/start), which [the docs on scripts](../../runner/docs/scripts.md) explain.
 The session's commands then have the variable `BAO_TOKEN`, and Hyperspanner does not save it.
+
+### In the script `setup` of a project
+
+This script logs in with the role of the project, and keeps a secret in a file that only your user can read:
+
+```sh
+#!/bin/sh
+set -eu
+export BAO_ADDR=https://openbao.example.com
+
+identity=$("$HOME/.local/bin/hyperspanner-runner" identity --audience https://openbao.example.com)
+
+# Over the input, since other users can see the arguments of a program.
+BAO_TOKEN=$(printf %s "$identity" | bao write -field=token auth/hyperspanner/login role=shop jwt=-)
+export BAO_TOKEN
+
+umask 077
+mkdir -p "$HOME/.config/shop"
+bao kv get -field=token secret/shop >"$HOME/.config/shop/token"
+```
+
+It needs the program `bao`, and must not print the secret.
 
 ## Use it in a plugin
 
@@ -113,9 +164,13 @@ export default (async () => {
 
 - **All programs of your user on a machine can get the machine's identity,** and so can every agent there.
   So allow a machine only what each of them may read.
+- **All programs on a machine can read the secrets of all projects there,** since they run as the same user.
+  A project that must be kept apart needs a machine of its own.
 - **A machine that may reach your others can get their identities too,** since its agents can start a session there.
 - **The identity belongs to the machine's entry on the server.**
   If you get a new command for the machine and run it on another computer, that one has the identity from then on.
+- **If you take a project off its machine,** the machine's new tokens do not name the project any more.
+  What the machine has already stays valid: a token as below, a login as long as the role says, and a secret that a script has saved until you change the secret.
 - **All server parts share one identity.**
   They run side by side and can read the key of the plugin host, so each can do what any other can.
   Allow `plugins:<ID>` only what every server part may read.
@@ -128,13 +183,15 @@ export default (async () => {
 
 The token is a JWT, signed with RS256:
 
-| Claim | What it holds                                                                     |
-| ----- | --------------------------------------------------------------------------------- |
-| `iss` | The server's public address, without a slash at its end                           |
-| `aud` | The receiver, as the program has named it                                         |
-| `sub` | `machine:<the machine's ID>`, or `plugins:<the person's ID>` for the server parts |
-| `iat` | The time at which the server has signed it                                        |
-| `exp` | Five minutes later                                                                |
+| Claim      | What it holds                                                                     |
+| ---------- | --------------------------------------------------------------------------------- |
+| `iss`      | The server's public address, without a slash at its end                           |
+| `aud`      | The receiver, as the program has named it                                         |
+| `sub`      | `machine:<the machine's ID>`, or `plugins:<the person's ID>` for the server parts |
+| `owner`    | Only for a machine: the ID of the person it belongs to                            |
+| `projects` | Only for a machine with projects: the list of their names                         |
+| `iat`      | The time at which the server has signed it                                        |
+| `exp`      | Five minutes later                                                                |
 
 The server has its public key at `/.well-known/jwks.json`.
 At `/.well-known/openid-configuration`, it says so with the fields of [OpenID Connect Discovery](https://openid.net/specs/openid-connect-discovery-1_0.html), without the addresses for a sign-in, which it does not offer.

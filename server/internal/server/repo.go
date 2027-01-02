@@ -317,7 +317,7 @@ func (s *server) acceptBranch(ctx context.Context, owner, branch string, commit 
 			answer: &personsAnswer{Machine: machine, Branch: branch, Commit: commit.String(), Yes: true}})
 	})
 	if err == nil {
-		s.changes.tell(owner, pluginHost{owner}.key())
+		s.changes.tell(owner, pluginHost{owner}.key(), projectsKey(owner))
 	}
 	return err
 }
@@ -332,7 +332,7 @@ func (s *server) removePlugin(w http.ResponseWriter, r *http.Request, app App) {
 		fail(w, err)
 		return
 	}
-	s.changes.tell(app.owner, machine, pluginHost{app.owner}.key())
+	s.changes.tell(app.owner, machine, pluginHost{app.owner}.key(), projectsKey(app.owner))
 	slog.Info("plugin removed", "plugin", id, "by", app.ID)
 	w.WriteHeader(http.StatusNoContent)
 }

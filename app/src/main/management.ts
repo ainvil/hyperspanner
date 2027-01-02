@@ -165,7 +165,10 @@ function changedByBranch(changes: BranchChanges, linked: (plugin: string) => boo
   const onServer = (p: BranchChanges["plugins"][number]) => p.parts.includes("server");
   const plugins = changes.plugins.toSorted((a, b) => Number(onServer(b)) - Number(onServer(a)));
   const named = [...plugins.map((p) => `plugins/${p.id}/`), ...projects.map((p) => `projects/${p.name}/`)];
-  const other = files.filter(({ path }) => !named.some((folder) => path.startsWith(folder)));
+  const ofAll = (path: string) => Number(path.startsWith("personal/"));
+  const other = files
+    .filter(({ path }) => !named.some((folder) => path.startsWith(folder)))
+    .toSorted((a, b) => ofAll(b.path) - ofAll(a.path)); // its script runs on every machine
   const hidden = files.filter((file) => file.hidden);
   return [
     ...(hidden.length
@@ -586,6 +589,8 @@ export function management(
         message: `Accept the branch “${oneLine(branch)}” from “${oneLine(machineName)}”?`,
         detail: [
           `Its last commit is “${oneLine(text)}”. The branch main of your repo on the server gets all that this branch has: ${files.length} ${files.length === 1 ? "file changes" : "files change"}. All your apps then run its plugins, which can do there what you can do in the app, such as send messages to pi.`,
+          files.some(({ path }) => !path.startsWith("plugins/")) &&
+            "Your machines also run the scripts “setup” that the branch has in “personal” and in the folders of your projects. They can do there what you can do.",
           ...changedByBranch(changes, linked),
           server &&
             "Your yes counts for the parts on your server too. They run beside it all the time, and can use the network.",
