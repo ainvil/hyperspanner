@@ -103,7 +103,7 @@ An agent can start a web server on a machine, such as to show you a page that it
 You open it in your browser, at an address with its port and the short name of the machine:
 
 ```
-https://5173--dev-box.apps.example.com
+https://5173--dev-box.apps.example.net
 ```
 
 The [server's page](#run-the-server-from-the-source) of the machine shows that address.
@@ -120,11 +120,11 @@ For [Vite](https://vite.dev), allow the names of your server in `vite.config.js`
 
 ```js
 export default {
-  server: { allowedHosts: [".apps.example.com"] },
+  server: { allowedHosts: [".apps.example.net"] },
 };
 ```
 
-An agent finds the form of the addresses of its machine in the variable `HYPERSPANNER_WEB_ADDRESS`, as in `https://{port}--dev-box.apps.example.com`.
+An agent finds the form of the addresses of its machine in the variable `HYPERSPANNER_WEB_ADDRESS`, as in `https://{port}--dev-box.apps.example.net`.
 If a session was already open when the server got its second domain, close the session and open it again.
 
 ### Reach a machine over SSH
@@ -320,7 +320,7 @@ Environment variables configure the server, and it does not start if one is miss
 | `HYPERSPANNER_IDENTITY_KEY_FILE`  | The file with the key for [identities](server/docs/identity.md). Without it, there are none            |
 | `HYPERSPANNER_REMOTE_LOGINS_FILE` | The file with the logins for [remotes](server/docs/protocol.md#the-remote). Without it, there are none |
 | `HYPERSPANNER_NPM_REGISTRY`       | The npm registry for the packages of plugins. Without it, this is `https://registry.npmjs.org`         |
-| `HYPERSPANNER_WEB_URL`            | The [web addresses](server/docs/protocol.md#web-addresses), as in `https://*.apps.example.com`         |
+| `HYPERSPANNER_WEB_URL`            | The [web addresses](server/docs/protocol.md#web-addresses), as in `https://*.apps.example.net`         |
 
 ```sh
 go build ./server/cmd/hyperspanner-server

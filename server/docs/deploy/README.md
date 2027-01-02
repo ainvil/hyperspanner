@@ -24,7 +24,7 @@ Without it, the server works as before, and the app says that server parts canno
 Three things hold for every deployment:
 
 - **One server for each database.** Stop the old one before the new one starts.
-- **Something in front of the server adds TLS.** It lets WebSockets and requests of 16 MiB through, gives a request five minutes to arrive, and limits the rate of requests to `/login`.
+- **Something in front of the server adds TLS.** It lets WebSockets and requests of 64 MiB through, gives a request five minutes to arrive, and limits the rate of requests to `/login`.
 - **The server ends if it cannot reach the database when it starts.** So something has to start it again.
 
 ## With Docker Compose
@@ -38,7 +38,13 @@ It needs Docker Compose 2.23.1 or newer, and a computer that the internet reache
 
 To update the server, change `HYPERSPANNER_COMMIT` and run the same command again.
 
-If you have copied an older version of the example, take over the service `plugins`, its network and its volume, and the `networks` of the service `proxy`.
+Docker keeps at most 50 MB of logs for each service, and then deletes the oldest ones.
+Without this limit, requests from strangers could fill the disk, which the database needs too.
+
+If you have copied an older version of the example, take over:
+
+- the service `plugins`, its network and its volume, and the `networks` of the service `proxy`
+- `x-logging`, and the line `logging` of each service
 
 ## On Kubernetes
 
@@ -52,6 +58,19 @@ It does not contain a database, so you need a PostgreSQL, version 13 or newer, t
 4. Create the secret from it: `kubectl create secret generic hyperspanner-server --namespace hyperspanner --from-env-file secret.env`.
 5. Put the certificate in the secret `hyperspanner-tls`, or let [cert-manager](https://cert-manager.io) do it.
 6. Run `kubectl apply --filename kubernetes.yaml`.
+
+To update the server:
+
+1. Make a dump of the database. An update can change the tables, and an older server does not start with the tables of a newer one.
+2. In `kubernetes.yaml`, set the tag of both images, `hyperspanner-server` and `hyperspanner-plugins`, to the same new commit.
+3. Run `kubectl apply --filename kubernetes.yaml`.
+4. Run `kubectl rollout status deployment hyperspanner-server --namespace hyperspanner`, which waits until the new server answers.
+   If it does not, `kubectl logs deployment/hyperspanner-server --namespace hyperspanner` shows why.
+
+Kubernetes stops the old server before it starts the new one, so the server is away for a moment.
+The sessions on your machines go on meanwhile.
+
+Kubernetes limits the logs of each container itself, to 50 MiB unless the cluster has another setting.
 
 The example also has the plugin host, with a volume for its key.
 
@@ -71,12 +90,18 @@ Some also end a WebSocket that is quiet for a while, but the server sends a ping
 
 ## Web addresses
 
-With a second domain, you open the web servers on your machines in a browser, at addresses such as `https://5173--dev-box.apps.example.com`.
+With a second domain, you open the web servers on your machines in a browser, at addresses such as `https://5173--dev-box.apps.example.net`.
 Only the person who owns a machine can open its addresses, as the [protocol](../protocol.md#web-addresses) says.
 
-Choose a domain such as `apps.example.com`, and point all names below it to the same place as the server, with a DNS entry for `*.apps.example.com`.
-It must not contain the server's own address: with the server at `hyperspanner.example.com`, the domain cannot be `example.com`.
-It needs a certificate for `*.apps.example.com`, which Let's Encrypt only gives to someone who can change the domain's DNS.
+Register a domain only for this, such as `example.net` if the server is at `hyperspanner.example.com`.
+A page at a web address shares cookies with everything below the same registered domain.
+With web addresses below `example.com`, a page on a machine could set cookies for your other services there, such as the login provider.
+The web server on the machine would also get each cookie that one of them sets for all of `example.com`.
+The web addresses share cookies with each other too, so do not put anything else below the new domain.
+
+Choose a name below it, such as `apps.example.net`, and point all names below that one to the same place as the server, with a DNS entry for `*.apps.example.net`.
+The server refuses a domain that contains its own address, such as `example.com` here.
+The domain needs a certificate for `*.apps.example.net`, which Let's Encrypt only gives to someone who can change the domain's DNS.
 
 - **With Docker Compose,** Traefik changes the DNS itself:
   1. In `.env`, take away the `#` before `HYPERSPANNER_WEB_DOMAIN` and `HYPERSPANNER_DNS_PROVIDER`.
@@ -90,6 +115,61 @@ It needs a certificate for `*.apps.example.com`, which Let's Encrypt only gives 
 
 The server has no limit for the time that an upload to a web server takes, but Traefik has one for every request: 60 seconds, or five minutes in the example for Docker Compose.
 To upload for longer, raise its `readtimeout`.
+
+## Your own certificate authority
+
+If you have a certificate authority of your own, the server has to know it before it can reach a service with a certificate from it.
+This holds for the login provider, a [remote](#a-remote-for-the-repo) and an npm registry.
+The API of Proxmox has [a setting of its own](proxmox.md#settings) instead.
+
+Put the authority's certificate into a file `own-ca.pem`, in the PEM format.
+The server then accepts it in addition to the authorities that it already knows.
+
+- **With Docker Compose,** put the file beside `compose.yaml`, and let the server's user read it: `chmod 644 own-ca.pem`.
+  In `compose.yaml`, take away the `#` before `volumes` of the service `server` and before the line with `own-ca.pem`.
+  Then run `docker compose up --detach`.
+- **On Kubernetes,** run `kubectl create configmap hyperspanner-own-ca --namespace hyperspanner --from-file own-ca.pem`.
+  In `kubernetes.yaml`, take away the `#` before the two places that name `own-ca`, and apply the file again.
+
+If the certificate changes later, replace the file or the config map, and restart the server: `docker compose restart server`, or `kubectl rollout restart deployment hyperspanner-server --namespace hyperspanner`.
+
+The server parts of plugins run in Node, which has a list of its own.
+If one of them has to reach such a service, mount the file in the plugin host too, and set the variable `NODE_EXTRA_CA_CERTS` there to its path.
+
+**The server's own address needs a certificate that every system accepts,** such as one from Let's Encrypt.
+The app does not use the authorities that you have added to your Mac, so it cannot connect to a server with a certificate from your own one.
+Let's Encrypt also gives a certificate to a server that the internet does not reach, if you prove with a DNS entry that the domain is yours.
+
+## If the login provider gets a new address
+
+The server knows a person by the address of the login provider, `HYPERSPANNER_OIDC_ISSUER`, together with their `sub`.
+With only a new address in the settings, everybody is a new person to the server.
+It then refuses the apps, the machines and the plugin host that you had, and whoever signs in again finds no machines, projects or plugins.
+Nothing is deleted, so you can also do the following afterwards:
+
+1. Stop the server: `docker compose stop server`, or `kubectl scale deployment hyperspanner-server --namespace hyperspanner --replicas 0`.
+2. Make a dump of the database.
+3. Set `HYPERSPANNER_OIDC_ISSUER` to the new address, exactly as the provider writes it.
+4. Run this in the database, with your two addresses. With Docker Compose, `docker compose exec database psql --username hyperspanner` opens it.
+
+   <!-- A test runs these. -->
+
+   ```sql
+   BEGIN;
+   -- Whoever has signed in since the change is there twice. This puts the new one aside.
+   UPDATE people SET issuer = 'unused ' || now() WHERE issuer = 'https://new-login.example.com'
+     AND sub IN (SELECT sub FROM people WHERE issuer = 'https://login.example.com');
+   UPDATE people SET issuer = 'https://new-login.example.com' WHERE issuer = 'https://login.example.com';
+   COMMIT;
+   ```
+
+5. Start the server: `docker compose up --detach`, or `kubectl apply --filename kubernetes.yaml`.
+
+The apps, the machines and the plugin host then connect again by themselves.
+
+The steps only work if the provider still has the same `sub` for each person, which the page after a refused sign-in shows.
+If yours has changed, as with another program as the provider, set the new one in `HYPERSPANNER_ALLOWED_SUBS`.
+Also run `UPDATE people SET sub = '<new>' WHERE sub = '<old>';` in the database, before the commands of step 4.
 
 ## A signed identity
 

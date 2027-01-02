@@ -47,7 +47,7 @@ type serverState struct {
 	Reached bool   `json:"reached"`           // at least once since the runner's start
 	Error   string `json:"error,omitempty"`   // why the last try failed or the last connection ended
 	Machine string `json:"machine,omitempty"` // the ID that this machine had there last
-	Web     string `json:"web,omitempty"`     // the form of its web addresses, such as https://{port}--dev-box.apps.example.com, or empty if the server has none
+	Web     string `json:"web,omitempty"`     // the form of its web addresses, such as https://{port}--dev-box.apps.example.net, or empty if the server has none
 }
 
 func (r *Runner) noteServer(change func(*serverState)) {
