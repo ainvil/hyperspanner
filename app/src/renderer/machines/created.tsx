@@ -167,7 +167,7 @@ function Needs({ needs }: { needs: Need[] }) {
   );
 }
 
-/** The kinds are those of runner/docs/protocol.md. A newer runner can have more. */
+/** The kinds are those of runner/docs/protocol.md, and `web` of server/docs/protocol.md. A newer runner can have more. */
 function needText({ kind, text }: Need): ReactNode {
   switch (kind) {
     case "agent":
@@ -184,6 +184,8 @@ function needText({ kind, text }: Need): ReactNode {
       return `an operation of the runner (${text})`;
     case "use":
       return "your use";
+    case "web":
+      return `your use of the web address ${text}`;
     case "terminal":
       return text ? `a command in a terminal (${text})` : "your typing in a terminal";
     case "ssh":
