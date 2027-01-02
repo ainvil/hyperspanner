@@ -194,7 +194,7 @@ function receive(event: AppEvent): void {
     case "host": {
       const { session, rec } = event;
       if (rec.t === "toast") {
-        toast(rec.level, rec.text);
+        if (!isInChat(rec.text)) toast(rec.level, rec.text);
         break;
       }
       const chat = applyRecord(state.get().chats[session] ?? EMPTY, rec);
@@ -228,12 +228,31 @@ let toasts = 0;
 export function toast(level: Toast["level"], text: string): void {
   const id = ++toasts;
   set({ toasts: [...state.get().toasts, { id, level, text }] });
-  setTimeout(() => set({ toasts: state.get().toasts.filter((t) => t.id !== id) }), TOAST_MS);
+  setTimeout(() => closeToast(id), TOAST_MS);
 }
 
-/** Shows why something that the person asked for did not work. */
+export function closeToast(id: number): void {
+  set({ toasts: state.get().toasts.filter((t) => t.id !== id) });
+}
+
+/** Shows why something that the person asked for did not work, unless the chat on screen says it already. */
 export function report(e: unknown): void {
-  toast("error", e instanceof Error ? e.message : String(e));
+  const text = e instanceof Error ? e.message : String(e);
+  if (!isInChat(text)) toast("error", text);
+}
+
+/** Whether the chat on screen shows this error: above its text box, as its last item, or at a message that was not sent. */
+function isInChat(error: string): boolean {
+  const session = sessionOnScreen();
+  if (!session) return false;
+  const { state: host, items } = chatOf(session.id);
+  const last = items.at(-1);
+  const shown = [
+    session.running ? host?.error : null,
+    last?.kind === "notice" ? last.text : last?.kind === "assistant" ? last.error : null,
+    ...state.get().messages.map((m) => (m.session === session.id && m.state === "failed" ? m.error : null)),
+  ];
+  return shown.some((text) => text?.includes(error));
 }
 
 /** Without a note, the session has none any more. */
