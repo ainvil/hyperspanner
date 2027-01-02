@@ -352,6 +352,10 @@
   width: 100%;
 }
 
+.machine-body .machines-others input {
+  margin-left: 0;
+}
+
 /* A narrow window has no room for two columns. */
 @media (max-width: 600px) {
   .machine-facts > div {
