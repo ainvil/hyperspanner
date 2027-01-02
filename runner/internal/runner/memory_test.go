@@ -95,7 +95,8 @@ func TestMemoryLimit(t *testing.T) {
 		}
 		return result != ""
 	})
-	for _, want := range []string{"takes memory", "went on", "Linux has ended a program of this session"} {
+	// Linux may end more than one program of the command, and the text then has their number.
+	for _, want := range []string{"takes memory", "went on", "Linux has ended "} {
 		if !strings.Contains(result, want) {
 			t.Errorf("the result lacks %q: %s", want, result)
 		}
