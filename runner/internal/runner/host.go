@@ -29,6 +29,8 @@ type hostFile struct {
 	// How many runs there were in a row without a message of the person.
 	// A host without it is too old for messages of other sessions.
 	RunsWithoutPerson *int `json:"runsWithoutPerson"`
+	// The host can tell a message of a plugin from one of the person.
+	TakesPlugins bool `json:"takesPlugins"`
 	// The open questions of a run, which the session's next host asks again.
 	Questions []json.RawMessage `json:"questions"`
 	// What an end of the host would cut off. A host without Works is too old to say so.
@@ -92,6 +94,9 @@ func (r *Runner) inScope(pid int, id string) bool {
 // If that fails, nothing of the host is left running.
 func (r *Runner) startHost(s session) error {
 	id, folder := s.ID, s.Folder
+	if err := r.projects.checkStays(s.uses); err != nil {
+		return err
+	}
 	if err := checkFolder(folder); err != nil {
 		return err
 	}
@@ -134,47 +139,60 @@ func (r *Runner) startHost(s session) error {
 	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // a Ctrl-C for the runner in a terminal is not for the host
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	exited := make(chan struct{})
-	go func() {
-		cmd.Wait()
-		close(exited)
-	}()
-
-	timeout := time.After(hostStartTimeout)
-	for {
-		// For a scope, systemd-run becomes the program that it starts, so the host has its pid.
-		if h, running := r.readHost(id); running && h.Pid == cmd.Process.Pid {
-			return nil
-		}
-		select {
-		case <-time.After(50 * time.Millisecond):
-			continue
-		case <-exited:
-			err = errors.New("the chat host ended as it started")
-		case <-timeout:
-			err = fmt.Errorf("the chat host did not start within %s", hostStartTimeout)
-			cmd.Process.Kill() // also if it is still systemd-run, outside the scope
-		}
+	_, err = awaitStart(cmd, "the chat host", func() bool {
+		h, running := r.readHost(id)
+		return running && h.Pid == cmd.Process.Pid
+	})
+	if err != nil {
 		if text := fileTail(outPath); text != "" {
 			err = fmt.Errorf("%w: %s", err, text)
 		}
 		return errors.Join(err, r.stopScope(id))
 	}
+	return nil
+}
+
+// awaitStart starts a program in a scope, and waits until it is ready. The channel is closed once the program has ended.
+// For a scope, systemd-run becomes the program that it starts, so the program has the pid of cmd.
+func awaitStart(cmd *exec.Cmd, what string, ready func() bool) (exited chan struct{}, err error) {
+	exited = make(chan struct{})
+	if err := cmd.Start(); err != nil {
+		close(exited)
+		return exited, err
+	}
+	go func() {
+		cmd.Wait()
+		close(exited)
+	}()
+	timeout := time.After(hostStartTimeout)
+	for !ready() {
+		select {
+		case <-time.After(50 * time.Millisecond):
+		case <-exited:
+			return exited, fmt.Errorf("%s ended as it started", what)
+		case <-timeout:
+			cmd.Process.Kill() // also if it is still systemd-run, outside the scope
+			return exited, fmt.Errorf("%s did not start within %s", what, hostStartTimeout)
+		}
+	}
+	return exited, nil
 }
 
 // stopHost ends the session's host and all that it started.
 // The host first gets the time to end pi and to write its file.
 func (r *Runner) stopHost(id string) error {
 	if h, running := r.readHost(id); running {
-		syscall.Kill(h.Pid, syscall.SIGTERM)
-		for end := time.Now().Add(hostStopTimeout); r.inScope(h.Pid, id) && time.Now().Before(end); {
-			time.Sleep(20 * time.Millisecond)
-		}
+		r.askToEnd(h.Pid, id)
 	}
 	return errors.Join(r.stopScope(id), r.stopStart(id))
+}
+
+// askToEnd gives the main process of a scope the time to end by itself.
+func (r *Runner) askToEnd(pid int, scope string) {
+	syscall.Kill(pid, syscall.SIGTERM)
+	for end := time.Now().Add(hostStopTimeout); r.inScope(pid, scope) && time.Now().Before(end); {
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // stopScope ends everything in the session's scope, and waits for it.
@@ -213,6 +231,8 @@ func (r *Runner) removeSessionFiles(id string) error {
 		filepath.Join("logs", id+".restore.out"),
 		filepath.Join("setup", id+".env"),
 		filepath.Join("archive", id),
+		agentPartsFolder(id),
+		agentPartsFolder(id) + ".new",
 		filepath.Join("chats", id+".lock"),
 	} {
 		errs = append(errs, os.RemoveAll(filepath.Join(r.StateDir, path)))

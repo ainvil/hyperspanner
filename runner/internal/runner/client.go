@@ -3,6 +3,7 @@ package runner
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,8 +11,11 @@ import (
 	"log"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
 // ProtocolVersion is the `v` of the runner's welcome (runner/docs/protocol.md).
@@ -25,18 +29,19 @@ const hostWriteTimeout = 10 * time.Second
 type client struct {
 	r *Runner
 	origin
-	changed chan struct{} // the list of sessions has changed
+	changed chan struct{} // the list of sessions or of terminals has changed
 	gone    chan struct{} // closed once the client sends no more
 
-	writing sync.Mutex // guards conn's output and the next three
-	conn    io.ReadWriteCloser
-	sent    int  // the version of the list of sessions that the client has
-	passes  bool // the client now speaks with another machine, and gets nothing of this runner
+	writing       sync.Mutex // guards conn's output and the next four
+	conn          io.ReadWriteCloser
+	sent          int  // the version of the list of sessions that the client has
+	sentTerminals int  // the same for the terminals
+	passes        bool // the client now speaks with another machine, and gets nothing of this runner
 
 	attaching sync.Mutex // held by attach and detach
 
 	mu    sync.Mutex
-	hosts map[string]*hostConn // by session ID
+	conns map[target]*targetConn
 
 	saved *sessionsProcess // nil unless the person has the list of saved sessions open; whose turn it is may use it
 }
@@ -47,10 +52,17 @@ type origin struct {
 	app     string // its name on the server, if it is an app
 	machine named  // empty unless it is the runner of another machine
 	server  bool   // it is the server itself
+	plugins bool   // it is the plugin host: a server part of a plugin asks, and can do no more than forPlugins
 }
 
-// hostConn is a client's own connection to a session's host.
-type hostConn struct {
+// target is what a client can be attached to: the chat host of a session, or a terminal.
+type target struct {
+	kind string // "session" or "terminal", as in the records to it and from it
+	id   string
+}
+
+// targetConn is a client's own connection to a session's host or to a terminal.
+type targetConn struct {
 	conn  net.Conn
 	ended chan struct{} // closed once nothing more of it goes to the client
 }
@@ -71,11 +83,15 @@ type request struct {
 	Branch string `json:"branch"`
 	Base   string `json:"base"`
 	On     *bool  `json:"on"`
-	Lose   bool   `json:"lose"`
+
+	Terminal string `json:"terminal"`
+	terminalSize
+
+	Lose bool `json:"lose"`
 
 	Archived *time.Time `json:"archived"` // for remove: which archive of the session the person wants to delete
 
-	By        *ref   `json:"by"` // the session that asks, or nil if the person does
+	By        *ref   `json:"by"` // the session or the plugin that asks, or nil if the person does
 	Message   string `json:"message"`
 	Text      string `json:"text"`
 	Mode      string `json:"mode"`
@@ -90,6 +106,16 @@ type request struct {
 	Attempt string          `json:"attempt"`
 	Name    string          `json:"name"`
 	Size    json.RawMessage `json:"size"`
+
+	// These are for call_tool.
+	Plugin    string          `json:"plugin"`
+	Tool      string          `json:"tool"`
+	Arguments json.RawMessage `json:"arguments"`
+
+	// These are for start_session and read_session.
+	Title  string `json:"title"`
+	Model  string `json:"model"`
+	Before string `json:"before"`
 
 	turn turn
 }
@@ -111,7 +137,7 @@ func record(rec any) []byte {
 
 // serveClient talks to a program until its connection ends.
 func (r *Runner) serveClient(conn io.ReadWriteCloser, from origin) {
-	c := &client{r: r, origin: from, conn: conn, changed: make(chan struct{}, 1), gone: make(chan struct{}), hosts: map[string]*hostConn{}}
+	c := &client{r: r, origin: from, conn: conn, changed: make(chan struct{}, 1), gone: make(chan struct{}), conns: map[target]*targetConn{}}
 	welcome := map[string]any{"t": "welcome", "v": ProtocolVersion, "version": r.Version}
 	if c.local {
 		r.mu.Lock()
@@ -146,15 +172,20 @@ func (r *Runner) serveClient(conn io.ReadWriteCloser, from origin) {
 			break
 		}
 		var env struct {
-			Session *string         `json:"session"`
-			Rec     json.RawMessage `json:"rec"`
+			Session  *string         `json:"session"`
+			Terminal *string         `json:"terminal"`
+			Rec      json.RawMessage `json:"rec"`
 		}
 		if err := json.Unmarshal(line, &env); err != nil || env.Rec == nil {
 			log.Printf("dropped a client's record of %d bytes, which is not {\"rec\": …}: %v", len(line), err)
 			continue
 		}
 		if env.Session != nil {
-			c.toHost(*env.Session, env.Rec)
+			c.toTarget(target{"session", *env.Session}, env.Rec)
+			continue
+		}
+		if env.Terminal != nil {
+			c.toTarget(target{"terminal", *env.Terminal}, env.Rec)
 			continue
 		}
 		var q request
@@ -189,7 +220,7 @@ func (r *Runner) serveClient(conn io.ReadWriteCloser, from origin) {
 	conn.Close()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, h := range c.hosts {
+	for _, h := range c.conns {
 		h.conn.Close()
 	}
 }
@@ -212,9 +243,10 @@ func (c *client) request(q request) {
 }
 
 func (c *client) answer(q request, data any, err error) {
+	about := cmp.Or(q.Terminal, q.Session)
 	res := map[string]any{"t": "res", "id": q.ID, "ok": true, "data": data}
 	if err != nil {
-		log.Printf("%s %q%s: %v", q.Op, q.Session, c.by(), err)
+		log.Printf("%s %q%s: %v", q.Op, about, c.by(), err)
 		res = map[string]any{"t": "res", "id": q.ID, "ok": false, "error": err.Error()}
 		if _, ok := errors.AsType[unsure](err); ok {
 			res["unsure"] = true
@@ -222,8 +254,8 @@ func (c *client) answer(q request, data any, err error) {
 		if lost, ok := errors.AsType[lostWorkError](err); ok {
 			res["data"] = lost
 		}
-	} else if slices.Contains([]string{"start", "open", "close", "remove", "archive", "restore", "create_worktree", "set_guard", "send_message", "stop_run", "create_machine", "start_machine", "stop_machine", "delete_machine", "link_plugin"}, q.Op) {
-		log.Printf("%s %q%s", q.Op, q.Session, c.by())
+	} else if slices.Contains([]string{"start", "open", "close", "remove", "archive", "restore", "create_worktree", "set_guard", "start_session", "send_message", "stop_run", "create_machine", "start_machine", "stop_machine", "delete_machine", "link_plugin", "open_terminal", "close_terminal"}, q.Op) {
+		log.Printf("%s %q%s", q.Op, about, c.by())
 	}
 	// As with a host, the client has an operation's effects before its answer.
 	c.r.refresh()
@@ -243,17 +275,26 @@ func (o origin) who() string {
 	if o.server {
 		return "the server"
 	}
+	if o.plugins {
+		return "the plugin host"
+	}
 	if o.machine.ID != "" {
 		return fmt.Sprintf("the machine %q", o.machine.Name)
 	}
 	return fmt.Sprintf("the app %q", o.app)
 }
 
-// asker returns the session that asks for something.
+// asker returns the session or the plugin that asks for something.
 // Its machine is the one that the server named for this connection, whatever the request says.
 func (c *client) asker(by *ref) (*ref, error) {
 	if by == nil {
 		return nil, nil
+	}
+	if by.Plugin != "" {
+		if !wire.ValidRepoFolder(by.Plugin) {
+			return nil, errNoPlugin
+		}
+		return &ref{Plugin: by.Plugin}, nil
 	}
 	if c.machine.ID == "" && by.Machine != "" {
 		return nil, errors.New("the session that asks for this has to be on this machine")
@@ -261,7 +302,7 @@ func (c *client) asker(by *ref) (*ref, error) {
 	if c.machine.ID != "" && !validID.MatchString(by.Session) {
 		return nil, errNoAsker
 	}
-	return &ref{c.machine.ID, by.Session}, nil
+	return &ref{Machine: c.machine.ID, Session: by.Session}, nil
 }
 
 // do returns the answer's data.
@@ -269,6 +310,9 @@ func (c *client) do(q request) (any, error) {
 	var err error
 	if q.By, err = c.asker(q.By); err != nil {
 		return nil, err
+	}
+	if c.plugins && (!slices.Contains(forPlugins, q.Op) || q.By == nil || q.By.Plugin == "") {
+		return nil, errOnlyPlugins
 	}
 	if q.Machine != "" {
 		return c.doOnMachine(q)
@@ -318,16 +362,32 @@ func (c *client) do(q request) (any, error) {
 		return c.r.findLoss(c, q.Stop)
 	case "run_start":
 		return c.runStart(q.Session)
+	case "agent_parts":
+		return c.agentParts(q.Session)
+	case "list_tools":
+		return c.pluginTools()
+	case "call_tool":
+		return c.callPluginTool(q)
 	case "create_worktree":
 		return c.r.createWorktree(q)
 	case "open", "archive", "restore":
 		return c.r.doWithWarnings(q)
 	case "archived_sessions":
 		return map[string]any{"sessions": c.r.archivedSessions()}, nil
+	case "start_session":
+		return struct{}{}, c.r.startSession(q)
+	case "read_session":
+		return c.r.readSession(q)
 	case "send_message":
+		if err := c.r.countMessage(q); err != nil {
+			return nil, err
+		}
 		return c.r.sendMessage(q)
 	case "await_message":
 		return c.awaitMessage(q)
+	}
+	if strings.HasSuffix(q.Op, "_terminal") {
+		return struct{}{}, c.doWithTerminal(q)
 	}
 	return struct{}{}, c.doWithSession(q)
 }
@@ -349,6 +409,26 @@ func (c *client) doOnMachine(q request) (any, error) {
 		return c.r.manageMachine(q)
 	}
 	return nil, fmt.Errorf("the operation %q does not take a machine", q.Op)
+}
+
+func (c *client) doWithTerminal(q request) error {
+	if !validID.MatchString(q.Terminal) {
+		return errBadTerminalID
+	}
+	switch q.Op {
+	case "open_terminal":
+		return c.r.openTerminal(q)
+	case "close_terminal":
+		return c.r.closeTerminal(q.Terminal)
+	case "attach_terminal":
+		return c.attachTerminal(q.Terminal)
+	case "detach_terminal":
+		c.attaching.Lock()
+		defer c.attaching.Unlock()
+		c.detach(target{"terminal", q.Terminal})
+		return nil
+	}
+	return fmt.Errorf("the runner has no operation %q", q.Op)
 }
 
 func (c *client) doWithSession(q request) error {
@@ -379,7 +459,7 @@ func (c *client) doWithSession(q request) error {
 	case "detach":
 		c.attaching.Lock()
 		defer c.attaching.Unlock()
-		c.detach(q.Session)
+		c.detach(target{"session", q.Session})
 		return nil
 	}
 	return fmt.Errorf("the runner has no operation %q", q.Op)
@@ -395,16 +475,21 @@ func (c *client) send(line []byte) {
 	}
 }
 
-// sendList sends the newest list of sessions, unless the client has them.
+// sendList sends the newest lists of sessions and of terminals, unless the client has them.
 func (c *client) sendList() {
 	c.writing.Lock()
 	defer c.writing.Unlock()
 	c.r.mu.Lock()
 	list, version := c.r.list, c.r.version
+	terminals, terminalVersion := c.r.terminalList, c.r.terminalVersion
 	c.r.mu.Unlock()
 	if version != c.sent && !c.passes {
 		c.sent = version
 		c.conn.Write(list)
+	}
+	if terminalVersion != c.sentTerminals && !c.passes {
+		c.sentTerminals = terminalVersion
+		c.conn.Write(terminals)
 	}
 }
 
@@ -416,29 +501,34 @@ func (c *client) attach(id string) error {
 	}
 	c.attaching.Lock()
 	defer c.attaching.Unlock()
-	c.detach(id)
+	c.detach(target{"session", id})
 	host, running := c.r.readHost(id)
 	if !running {
 		return errNoHost
 	}
-	conn, err := net.Dial("unix", host.Socket)
+	return c.connect(target{"session", id}, host.Socket)
+}
+
+// connect opens the client's connection to this target, which has the socket. The caller holds c.attaching, and has called detach.
+func (c *client) connect(to target, socket string) error {
+	conn, err := net.Dial("unix", socket)
 	if err != nil {
 		return err
 	}
-	h := &hostConn{conn: conn, ended: make(chan struct{})}
+	h := &targetConn{conn: conn, ended: make(chan struct{})}
 	c.mu.Lock()
-	c.hosts[id] = h
+	c.conns[to] = h
 	c.mu.Unlock()
-	go c.fromHost(id, h)
+	go c.fromTarget(to, h)
 	return nil
 }
 
-// detach ends the connection to the session's host, if there is one.
+// detach ends the connection to a session's host or to a terminal, if there is one.
 // After it, nothing more of that connection reaches the client.
-func (c *client) detach(id string) {
+func (c *client) detach(from target) {
 	c.mu.Lock()
-	h := c.hosts[id]
-	delete(c.hosts, id)
+	h := c.conns[from]
+	delete(c.conns, from)
 	c.mu.Unlock()
 	if h != nil {
 		h.conn.Close()
@@ -446,7 +536,7 @@ func (c *client) detach(id string) {
 	}
 }
 
-func (c *client) fromHost(id string, h *hostConn) {
+func (c *client) fromTarget(from target, h *targetConn) {
 	defer close(h.ended)
 	in := bufio.NewReader(h.conn)
 	for {
@@ -455,48 +545,56 @@ func (c *client) fromHost(id string, h *hostConn) {
 			break
 		}
 		// The content passes unread, so the runner knows nothing about pi.
-		b := make([]byte, 0, len(line)+len(id)+24)
-		b = append(b, `{"session":"`+id+`","rec":`...)
+		b := make([]byte, 0, len(line)+len(from.id)+25)
+		b = append(b, `{"`+from.kind+`":"`+from.id+`","rec":`...)
 		b = append(b, bytes.TrimRight(line, "\r\n")...)
 		c.send(append(b, '}', '\n'))
 	}
 	h.conn.Close()
 	c.mu.Lock()
-	lost := c.hosts[id] == h // else the client detached
+	lost := c.conns[from] == h // else the client detached
 	if lost {
-		delete(c.hosts, id)
+		delete(c.conns, from)
 	}
 	c.mu.Unlock()
 	if lost {
-		c.sendDetached(id)
+		if from.kind == "terminal" { // the list then says whether it has ended
+			c.r.refresh()
+			c.sendList()
+		}
+		c.sendDetached(from)
 	}
 }
 
-func (c *client) toHost(id string, rec []byte) {
+func (c *client) toTarget(to target, rec []byte) {
 	a := &c.r.awake
 	a.gate.RLock()
 	defer a.gate.RUnlock()
 	if a.asleep {
-		c.sendDetached(id)
+		c.sendDetached(to)
 		return
 	}
-	a.mu.Lock()
-	a.record = time.Now()
-	a.mu.Unlock()
+	if to.kind == "terminal" {
+		a.noteTyping(rec)
+	} else {
+		a.mu.Lock()
+		a.record = time.Now()
+		a.mu.Unlock()
+	}
 	c.mu.Lock()
-	h := c.hosts[id]
+	h := c.conns[to]
 	c.mu.Unlock()
 	if h == nil {
-		c.sendDetached(id)
+		c.sendDetached(to)
 		return
 	}
 	h.conn.SetWriteDeadline(time.Now().Add(hostWriteTimeout))
 	if _, err := h.conn.Write(append(bytes.Clone(rec), '\n')); err != nil {
-		h.conn.Close() // fromHost then tells the client
+		h.conn.Close() // fromTarget then tells the client
 	}
 }
 
-// sendDetached tells the client that it has no connection to the session's host.
-func (c *client) sendDetached(id string) {
-	c.send(record(map[string]any{"t": "detached", "session": id}))
+// sendDetached tells the client that it has no connection to the session's host or to the terminal.
+func (c *client) sendDetached(from target) {
+	c.send(record(map[string]any{"t": "detached", from.kind: from.id}))
 }

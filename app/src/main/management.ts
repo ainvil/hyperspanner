@@ -8,6 +8,7 @@
 // - the server part of a plugin runs beside the server, or its machine part on the machines,
 // - a linked folder is published, a plugin goes back to an earlier state, or one is turned on again,
 // - the branch of an agent comes to `main`, whose plugins then run,
+// - the repo on the server goes to a remote, or no longer,
 // - archiving a session loses work, or an archived one is deleted.
 //
 // A dialog names what the ID stands for on the server. A plugin can have renamed a machine before, so the dialog also says
@@ -28,6 +29,7 @@ import type {
   Plugin,
   PluginChanges,
   PluginState,
+  RepoRemote,
   SignedInApp,
   SleepAfter,
 } from "../shared/api.ts";
@@ -35,7 +37,7 @@ import { appSessionId } from "./client.ts";
 import { WAKING_MS } from "./link.ts";
 import type { Machines } from "./machines.ts";
 import type { ServerLink } from "./server.ts";
-import { runnerInstallCommand } from "./settings.ts";
+import { runnerInstallCommand, takesSecrets } from "./settings.ts";
 import { Refused, WAKING } from "./socket.ts";
 
 /** `yes`: what the button says that the person has to choose. */
@@ -67,6 +69,7 @@ type Management = Pick<
   | "removePlugin"
   | "allowServerPart"
   | "allowMachinePart"
+  | "allowAgentPart"
   | "callMachinePart"
   | "pluginLog"
   | "pluginHistory"
@@ -77,6 +80,10 @@ type Management = Pick<
   | "acceptBranch"
   | "refuseBranch"
   | "answerLinkRequest"
+  | "repoRemote"
+  | "setRepoRemote"
+  | "removeRepoRemote"
+  | "syncRepoRemote"
   | "turnPluginOff"
   | "turnPluginOn"
   | "callServerPart"
@@ -136,6 +143,19 @@ function lostWork({ path, changes, commits, problem }: LostWork, max: number): s
 /** The server fetches packages from npm before it answers, and ends that after three minutes (server/internal/server/repo.go). */
 const BUILD_MS = 5 * 60_000;
 
+/** The server ends a look at the remote after twelve minutes (server/internal/server/remote.go). */
+const REMOTE_MS = 13 * 60_000;
+
+/** The address of a repo as the server takes it, or an error. Written by `URL`, it cannot look like another one in the dialog. */
+function remoteAddress(text: unknown): string {
+  const url = typeof text === "string" && URL.canParse(text.trim()) ? new URL(text.trim()) : null;
+  if (!url || !takesSecrets(url) || url.search || url.hash || url.pathname === "/" || url.href.length > 1000)
+    throw new Error("The address has to be one such as https://github.com/example/plugins.git.");
+  if (url.username || url.password)
+    throw new Error("Leave the login out of the address. Your server has it in a file.");
+  return url.href;
+}
+
 /** How many files and packages a dialog names. */
 const MAX_CHANGES = 8;
 
@@ -161,19 +181,19 @@ function changedFiles({ files, packages }: PluginChanges): string {
 }
 
 /** Where the parts of a plugin run. */
-const RUNS = { app: "in your apps", server: "on your server", machine: "on your machines" };
+const RUNS = { app: "in your apps", server: "on your server", machine: "on your machines", agent: "with the agent" };
 
 /** How many lines of each list a dialog about a branch has, of which there can be four. */
 const MAX_IN_BRANCH = 4;
 
-/** All that the yes to a branch changes, for the same reason. What runs on the machines comes first, and then what runs on the server, since a list can be cut. */
+/** All that the yes to a branch changes, for the same reason. What runs on the machines comes first, as the part for the agent does, and then what runs on the server, since a list can be cut. */
 function changedByBranch(changes: BranchChanges, linked: (plugin: string) => boolean): string[] {
   const { files, projects } = changes;
   const list = (title: string, all: string[]) =>
     all.length ? [[title, ...firstOnes(all, MAX_IN_BRANCH)].join("\n")] : [];
   /** How much a plugin can do outside of the apps. */
   const reach = ({ parts }: BranchChanges["plugins"][number]) =>
-    2 * Number(parts.includes("machine")) + Number(parts.includes("server"));
+    2 * Number(parts.includes("machine") || parts.includes("agent")) + Number(parts.includes("server"));
   const plugins = changes.plugins.toSorted((a, b) => reach(b) - reach(a));
   const named = [...plugins.map((p) => `plugins/${p.id}/`), ...projects.map((p) => `projects/${p.name}/`)];
   const ofAll = (path: string) => Number(path.startsWith("personal/"));
@@ -338,6 +358,8 @@ export function management(
       "GET",
       `/api/repo/changes?${new URLSearchParams({ branch: String(branch) })}`,
     )) as BranchChanges;
+  const repoRemote = async () =>
+    ((await need().request("GET", "/api/repo/remote")) as { remote: RepoRemote | null }).remote;
   /** Asks whether to link a folder, and then has `send` do it. `asks`: who wants this, if it is an agent. */
   const link = async (
     machine: string,
@@ -354,7 +376,7 @@ export function management(
     const yes = await ask({
       yes: "Link",
       message: `Link ${plugin ? `the plugin “${plugin.name}” to ` : ""}the folder “${folder}” on “${name}”?`,
-      detail: `${asks}You added this machine on ${day(created)}. All your apps then run the code in this folder, now and after each saved change. It can do there what you can do in the app, such as send messages to pi. Until you end the link, every program that runs as your user on “${name}” can change that code, and so act in your apps and, through them, on all your machines. If the plugin has a part for your server or your machines, the app asks you again before that part runs. After that yes, such a program can also change what runs there.`,
+      detail: `${asks}You added this machine on ${day(created)}. All your apps then run the code in this folder, now and after each saved change. It can do there what you can do in the app, such as send messages to pi. Until you end the link, every program that runs as your user on “${name}” can change that code, and so act in your apps and, through them, on all your machines. If the plugin has a part for your server, your machines or the agent, the app asks you again before that part runs. After that yes, such a program can also change what runs there.`,
     });
     if (yes) await send({ machine: id, folder });
     return yes;
@@ -628,19 +650,22 @@ export function management(
       const linked = (id: string) => need().plugins?.some((p) => p.id === id && p.folder !== null) ?? false;
       const server = changes.plugins.some((p) => p.parts.includes("server"));
       const onMachines = changes.plugins.filter((p) => p.parts.includes("machine")).length;
+      const forAgent = changes.plugins.filter((p) => p.parts.includes("agent")).length;
       const yes = await ask({
         yes: "Accept",
         message: `Accept the branch “${oneLine(branch)}” from “${oneLine(machineName)}”?`,
         detail: [
           `Its last commit is “${oneLine(text)}”. The branch main of your repo on the server gets all that this branch has: ${files.length} ${files.length === 1 ? "file changes" : "files change"}. All your apps then run its plugins, which can do there what you can do in the app, such as send messages to pi.`,
           files.some(({ path }) => !path.startsWith("plugins/")) &&
-            "Your machines also run the scripts “setup” that the branch has in “personal” and in the folders of your projects. They can do there what you can do.",
+            "Your machines also run the scripts “setup” and “update” that the branch has in “personal” and in the folders of your projects, and the script “teardown” of a project that leaves its machine. They can do there what you can do.",
           ...changedByBranch(changes, linked),
           [
             server &&
-              "Your yes counts for the parts on your server too. They run beside it all the time, and can use the network.",
+              "Your yes counts for the parts on your server too. They run beside it all the time, can use the network, and can start, read and message sessions on all your machines.",
             onMachines > 0 &&
               `Your yes counts for the part on your machines too, which ${onMachines} of these plugins ${onMachines === 1 ? "has" : "have"}. It runs as your user on each machine on which the plugin calls it, and can read and change all your files there.`,
+            forAgent > 0 &&
+              `Your yes counts for the part for the agent too, which ${forAgent} of these plugins ${forAgent === 1 ? "has" : "have"}. Pi loads it in each session that starts on your machines. Its extensions run as your user, and can read and change all your files there.`,
           ]
             .filter(Boolean)
             .join(" "),
@@ -651,6 +676,43 @@ export function management(
       if (yes) await need().request("POST", "/api/repo/main", { branch, commit, main }, BUILD_MS);
       return yes;
     },
+    repoRemote,
+    setRepoRemote: async (text) => {
+      need();
+      const address = remoteAddress(text);
+      const before = await repoRemote();
+      const yes = await ask({
+        yes: "Push it there",
+        message: `Push your whole repo to “${address}”?`,
+        detail: [
+          "Your server pushes the branch main there with its whole history, now and after each change. Whoever can read the repo at this address sees all your plugins and projects.",
+          "What others push to main there comes to you as a request, and nothing of it runs before your yes.",
+          before &&
+            before.address !== address &&
+            `This takes the place of “${before.address}”, which keeps what it has.`,
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+      });
+      if (yes) await need().request("PUT", "/api/repo/remote", { address });
+      return yes;
+    },
+    removeRepoRemote: async () => {
+      const remote = await repoRemote();
+      if (!remote) throw new Error("Your repo has no remote any more.");
+      const yes = await ask({
+        yes: "Remove",
+        message: `Remove the remote “${remote.address}”?`,
+        detail:
+          "Your server no longer pushes there, and no longer looks at what others push. The repo there keeps what it has.",
+      });
+      if (yes) await need().request("DELETE", "/api/repo/remote");
+      return yes;
+    },
+    // Without a question, since the server does this by itself every few minutes.
+    syncRepoRemote: async () =>
+      ((await need().request("POST", "/api/repo/remote/sync", undefined, REMOTE_MS)) as { remote: RepoRemote | null })
+        .remote,
     // Without a question, since a no changes nothing that runs.
     refuseBranch: async (branch, commit) => {
       await need().request("POST", "/api/repo/refuse", { branch, commit });
@@ -693,7 +755,7 @@ export function management(
         plugin,
         "server",
         `Run the server part of the plugin “${plugin.name}”?`,
-        "It runs beside your server all the time, also while your apps are closed and your machines are off. It can use the network, can read what the other server parts hold, and can call the machine parts of your plugins on all your machines.",
+        "It runs beside your server all the time, also while your apps are closed and your machines are off. It can use the network, can read what the other server parts hold, and can call the machine parts of your plugins on all your machines. It can also start sessions on all your machines, and read, message, stop and archive those that are there.",
         "what runs on your server",
       );
     },
@@ -706,6 +768,18 @@ export function management(
         `Run the machine part of the plugin “${plugin.name}” on all your machines?`,
         "It runs on each machine on which the plugin calls it, also on those that you add later. It runs there as your user, so it can read and change all your files, and run commands.",
         "what runs on all your machines",
+      );
+    },
+    allowAgentPart: async (id) => {
+      const plugin = pluginWith(id);
+      if (plugin.agentPart !== "asks")
+        throw new Error("This plugin has no part for the agent that waits for your yes.");
+      return allow(
+        plugin,
+        "agent",
+        `Give the agent the part of the plugin “${plugin.name}” on all your machines?`,
+        "Pi loads it in each session that starts from now on, also on the machines that you add later. Its skills and prompts tell the agent what to do. Its extensions run as your user, so they can read and change all your files, and run commands.",
+        "what the agent does on all your machines",
       );
     },
     pluginHistory: async (id) =>
@@ -722,9 +796,11 @@ export function management(
           changedFiles(changes),
           error && "The files in the folder cannot be built as they are now. This publishes the last ones that could.",
           changes.parts.includes("server") &&
-            "The plugin has a part for your server. Your yes counts for that part too: once the link ends, it runs beside your server all the time and can use the network.",
+            "The plugin has a part for your server. Your yes counts for that part too: once the link ends, it runs beside your server all the time, can use the network, and can start, read and message sessions on all your machines.",
           changes.parts.includes("machine") &&
             "The plugin has a part for your machines. Your yes counts for that part too: once the link ends, it runs as your user on each machine on which the plugin calls it, and can read and change all your files there.",
+          changes.parts.includes("agent") &&
+            "The plugin has a part for the agent. Your yes counts for that part too: once the link ends, pi loads it in each session that starts on your machines. Its extensions run as your user, and can read and change all your files there.",
           off && "The plugin is turned off, and stays so.",
         ]
           .filter(Boolean)
@@ -747,9 +823,11 @@ export function management(
           folder && `The link of the folder “${folder}” ends. The folder itself stays as it is.`,
           changedFiles(changes),
           changes.parts.includes("server") &&
-            "This state has a part for your server. Your yes counts for that part too: it runs beside your server all the time and can use the network.",
+            "This state has a part for your server. Your yes counts for that part too: it runs beside your server all the time, can use the network, and can start, read and message sessions on all your machines.",
           changes.parts.includes("machine") &&
             "This state has a part for your machines. Your yes counts for that part too: it runs as your user on each machine on which the plugin calls it, and can read and change all your files there.",
+          changes.parts.includes("agent") &&
+            "This state has a part for the agent. Your yes counts for that part too: pi loads it in each session that starts on your machines. Its extensions run as your user, and can read and change all your files there.",
           off && "The plugin is turned off, and stays so.",
         ]
           .filter(Boolean)
@@ -769,7 +847,7 @@ export function management(
         yes: "Turn on",
         message: `Turn on the plugin “${name}”?`,
         detail:
-          "Its code runs in all your apps again. If it has a part for your server or your machines that you have allowed, that part can run again too.",
+          "Its code runs in all your apps again. If it has a part for your server, your machines or the agent that you have allowed, that part can run again too.",
       });
       if (yes) await need().request("POST", `${pathOfPlugin(id)}/on`);
       return yes;

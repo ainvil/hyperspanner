@@ -39,6 +39,8 @@ hyperspanner-runner plugins --state-dir <dir> [--node <path>]
 hyperspanner-runner install [--update=<version>]
   Makes this version the one that runs as the user's service (install/install-runner.sh).
   With --update, as a runner calls it that updates itself to this version of its server, the old version runs again if the new one does not reach the server.
+hyperspanner-runner terminal --id <id> [--session <id>] [--cols <n>] [--rows <n>] [--state-dir <dir>]
+  Holds a terminal with a shell in the current folder, which goes on without the runner. The runner itself calls it.
 The default state folder is ~/.local/state/hyperspanner.
 `
 
@@ -94,6 +96,15 @@ func main() {
 		session := flags.String("session", "", "")
 		flags.Parse(os.Args[2:])
 		err = runner.ServeMCP(stateFolder(*stateDir), *session, version)
+	case "terminal":
+		id, session := flags.String("id", "", ""), flags.String("session", "", "")
+		cols, rows := flags.Uint("cols", 0, ""), flags.Uint("rows", 0, "")
+		flags.Parse(os.Args[2:])
+		if *id == "" {
+			flags.Usage()
+			os.Exit(2)
+		}
+		err = runner.ServeTerminal(stateFolder(*stateDir), *id, *session, uint16(*cols), uint16(*rows))
 	case "identity":
 		audience := flags.String("audience", "", "")
 		flags.Parse(os.Args[2:])

@@ -1,5 +1,5 @@
-// Messages of other sessions, and what became of each message (protocol.md "Messages of other sessions" and "What became
-// of a message").
+// Messages of other sessions, and what became of each message (protocol.md "Messages of other sessions and plugins" and
+// "What became of a message").
 
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
@@ -32,7 +32,8 @@ const tool = (name: string, more: object) => [
 /** What a message makes the fake Pi do, by a word in it. */
 const SCENARIO = {
   prompts: [
-    { match: "work", steps: [...tool("work", { duration: 400 }), { assistant: { text: "Worked." } }] },
+    // The tool lasts long enough for a test on a busy computer to see it run.
+    { match: "work", steps: [...tool("work", { duration: 3000 }), { assistant: { text: "Worked." } }] },
     { match: "long", steps: tool("long", { until: "abort", every: 50 }) },
     { match: "fail", steps: [{ assistant: { text: "", stopReason: "error", errorMessage: "overloaded" } }] },
     {
@@ -83,8 +84,9 @@ test("any name, text and pair of IDs comes out of the envelope as it went in, an
     const r = dice(seed);
     const some = (min = 0) => Array.from({ length: min + r(7) }, () => PARTS[r(PARTS.length)]).join("");
     const text = some();
-    const sender = { from: some(1), fromSession: { machine: some(), session: some(1) } };
-    const envelope = hcEnvelope(text, sender.from, sender.fromSession);
+    const from = some(1);
+    const sender = r(3) ? { from, fromSession: { machine: some(), session: some(1) } } : { from, fromPlugin: some(1) };
+    const envelope = hcEnvelope(text, sender);
     assert.deepEqual(parseHcEnvelope(envelope), { text, ...sender }, `seed ${seed}`);
     assert.equal(envelope.match(/<\/hc/gi)!.length, 1, `seed ${seed}`);
   }
@@ -520,6 +522,36 @@ test("a line that the disk didn't take is logged, and written before the next on
     jsonLines(path).map((l) => `${l.id} ${Object.keys(l)[1]}`),
     ["a open", "a data", "a taken", "a end", "b open", "b data"],
   );
+});
+
+test("a message of a plugin names it to Pi and on the timeline, and the person's commands are not for it", async () => {
+  const sender = { from: "triage", fromPlugin: "triage" };
+  await chat("plugin", async (h, c) => {
+    await c.req("send", { text: "Look at this", ...sender, message: "p1" });
+    await c.waitFor((x) => idle(x) && x.items.length === 2, 10_000);
+    const [item] = c.items;
+    assert.deepEqual(
+      [item.text, item.from, item.fromPlugin, item.fromSession],
+      ["Look at this", "triage", "triage", undefined],
+    );
+    assert.match(
+      prompts(h)[0],
+      /^<hc from="triage" plugin="triage" note="Sent by a plugin of the user, not by the user\.">/,
+    );
+    await assert.rejects(
+      c.req("send", { text: "/compact", ...sender }),
+      /Only the person can run \/compact, not a plugin/,
+    );
+    await assert.rejects(c.req("send", { text: "x", fromPlugin: "triage" }), /needs `from`/);
+    assert.equal(readRegistry(h.stateDir, h.chat)!.runsWithoutPerson, 1);
+    assert.equal(readRegistry(h.stateDir, h.chat)!.takesPlugins, true);
+    await h.stop();
+    writeRegistry(h.stateDir, { ...readRegistry(h.stateDir, h.chat)!, runsWithoutPerson: 100 });
+    await restarted(h, async (_next, d) => {
+      assert.equal(d.items[0].fromPlugin, "triage", "it is the plugin's after a restart too");
+      await assert.rejects(d.req("send", { text: "more", ...sender }), /100 runs in a row/);
+    });
+  });
 });
 
 test("runs without the person count up across restarts and kills, and a message of the person starts again", async () => {

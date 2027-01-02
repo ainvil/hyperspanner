@@ -323,7 +323,10 @@ func (b *box) abort(a testApp, session string) {
 }
 
 // texts returns the messages that pi of a session got.
-func (b *box) texts(session string) (texts []string) {
+func (b *box) texts(session string) []string { return b.textsOf(session, "user") }
+
+// textsOf returns the texts of all messages of this role in a session.
+func (b *box) textsOf(session, role string) (texts []string) {
 	var chat struct{ SessionFile string }
 	j, _ := os.ReadFile(filepath.Join(b.state, "chats", session+".json"))
 	json.Unmarshal(j, &chat)
@@ -335,7 +338,7 @@ func (b *box) texts(session string) (texts []string) {
 				Content json.RawMessage
 			}
 		}
-		if json.Unmarshal([]byte(line), &l) != nil || l.Message.Role != "user" {
+		if json.Unmarshal([]byte(line), &l) != nil || l.Message.Role != role {
 			continue
 		}
 		var text string

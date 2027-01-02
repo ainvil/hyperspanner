@@ -44,6 +44,7 @@ export class TestServer {
     this.env = {
       HYPERSPANNER_LISTEN: `127.0.0.1:${port}`,
       HYPERSPANNER_PUBLIC_URL: address,
+      HYPERSPANNER_WEB_URL: `http://*.apps.localhost:${new URL(address).port}`,
       HYPERSPANNER_DATABASE_URL: `${process.env.POSTGRES_URL}/${database}`,
       HYPERSPANNER_OIDC_ISSUER: process.env.OIDC_ISSUER ?? "",
       HYPERSPANNER_OIDC_CLIENT_ID: "hyperspanner",
@@ -88,6 +89,18 @@ export class TestServer {
       if (tries === 100) throw new Error("The server does not start");
       await wait(100);
     }
+  }
+
+  /** Starts the server anew, with this variable too. */
+  async restartWith(name: string, value: string): Promise<void> {
+    await this.stop();
+    this.env[name] = value;
+    await this.start();
+  }
+
+  /** The address of a web server on this port of a machine with this short name. A browser finds such a name on its own computer. */
+  webAddress(machine: string, port: number): string {
+    return `http://${port}--${machine}.apps.localhost:${new URL(this.address).port}`;
   }
 
   /** Changes the server's database. */

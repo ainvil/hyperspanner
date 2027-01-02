@@ -19,7 +19,11 @@ services:
       HYPERSPANNER_ALLOWED_SUBS: ${HYPERSPANNER_ALLOWED_SUBS?}
       # For signed identities, which server/docs/identity.md explains. Without it, the server signs none.
       HYPERSPANNER_IDENTITY_KEY_FILE: ${HYPERSPANNER_IDENTITY_KEY_FILE:-}
+      # For a remote of a person's Git repo, which README.md explains.
+      HYPERSPANNER_REMOTE_LOGINS_FILE: ${HYPERSPANNER_REMOTE_LOGINS_FILE:-}
       HYPERSPANNER_NPM_REGISTRY: ${HYPERSPANNER_NPM_REGISTRY:-}
+      # For the addresses of web servers on machines. Without it, there are none.
+      HYPERSPANNER_WEB_URL: ${HYPERSPANNER_WEB_DOMAIN:+https://*.${HYPERSPANNER_WEB_DOMAIN:-}}
       # For machines on Proxmox, which proxmox.md explains. Without the first one, the server creates no machines.
       HYPERSPANNER_BACKEND: ${HYPERSPANNER_BACKEND:-}
       HYPERSPANNER_MAX_MACHINES: ${HYPERSPANNER_MAX_MACHINES:-}
@@ -32,6 +36,7 @@ services:
       HYPERSPANNER_PROXMOX_TEMPLATE: ${HYPERSPANNER_PROXMOX_TEMPLATE:-}
     # volumes:
     #   - ./identity.pem:/identity.pem:ro # the key for HYPERSPANNER_IDENTITY_KEY_FILE
+    #   - ./logins.json:/logins.json:ro # the logins for HYPERSPANNER_REMOTE_LOGINS_FILE
     #   - ./pve-root-ca.pem:/pve-root-ca.pem:ro # the certificate for HYPERSPANNER_PROXMOX_CA_FILE
 
   database:
@@ -77,7 +82,11 @@ services:
       - --entrypoints.https.transport.respondingtimeouts.readtimeout=5m # else a large plugin has one minute to arrive
       - --certificatesresolvers.letsencrypt.acme.tlschallenge=true
       - --certificatesresolvers.letsencrypt.acme.storage=/certificates/acme.json
+      # For the certificate of the second domain.
+      # - --certificatesresolvers.dns.acme.dnschallenge.provider=${HYPERSPANNER_DNS_PROVIDER:?}
+      # - --certificatesresolvers.dns.acme.storage=/certificates/dns.json # a file of its own for each dnschallenge
       - --providers.file.filename=/routes.yaml
+    # env_file: dns.env # what the DNS provider asks for
     networks:
       default:
       plugins:
@@ -107,6 +116,12 @@ configs:
             tls: {certResolver: letsencrypt}
             service: server
             middlewares: [login-rate]
+          # The addresses of web servers on machines.
+          # web:
+          #   rule: HostRegexp(`^[a-z0-9-]+\.${HYPERSPANNER_WEB_DOMAIN:-}$$`)
+          #   entryPoints: [https]
+          #   tls: {certResolver: dns, domains: [{main: "*.${HYPERSPANNER_WEB_DOMAIN:-}"}]}
+          #   service: server
         middlewares:
           login-rate: # for each address that requests come from
             rateLimit: {average: 30, period: 1m, burst: 20}

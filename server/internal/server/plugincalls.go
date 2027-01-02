@@ -78,19 +78,19 @@ func (c *partCalls) take(id string) *partCall {
 
 // callServerPart has the server part of a plugin answer a call of the app. The answer has a value, or the error of the function.
 func (s *server) callServerPart(w http.ResponseWriter, r *http.Request, app App) {
-	answerCall(w, r, func(ctx context.Context, body []byte) ([]byte, error) {
+	answerCall(w, r, readCall, func(ctx context.Context, body []byte) ([]byte, error) {
 		return s.callPart(ctx, app.owner, r.PathValue("id"), body)
 	})
 }
 
 // answerCall reads a call, and answers with what it returns within wire.CallTimeout.
-func answerCall(w http.ResponseWriter, r *http.Request, call func(ctx context.Context, body []byte) ([]byte, error)) {
+func answerCall(w http.ResponseWriter, r *http.Request, read func(http.ResponseWriter, *http.Request) ([]byte, error), call func(ctx context.Context, body []byte) ([]byte, error)) {
 	// Otherwise the server's limit for reading would end the request while the function runs.
 	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(2 * wire.CallTimeout)); err != nil {
 		fail(w, err)
 		return
 	}
-	body, err := readCall(w, r)
+	body, err := read(w, r)
 	if err != nil {
 		fail(w, err)
 		return
@@ -108,18 +108,30 @@ func answerCall(w http.ResponseWriter, r *http.Request, call func(ctx context.Co
 	answerJSON(w, answered)
 }
 
+// readCall refuses a call in the name of an agent, which only callTool makes.
 func readCall(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	body, err := readCallBody(w, r)
+	if err != nil {
+		return nil, err
+	}
+	var q wire.Call
+	if json.Unmarshal(body, &q) != nil || q.By != nil || q.Function == "" || len(q.Args) == 0 || q.Args[0] != '[' {
+		return nil, refusedRequest
+	}
+	if len(q.Args) > wire.MaxCallBytes {
+		return nil, refusedTooLong
+	}
+	return body, nil
+}
+
+func readCallBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, wire.MaxCallBytes+callRoom))
 	var tooLong *http.MaxBytesError
 	if errors.As(err, &tooLong) {
 		return nil, refusedTooLong
 	}
-	var q wire.Call
-	if err != nil || json.Unmarshal(body, &q) != nil || q.Function == "" || len(q.Args) == 0 || q.Args[0] != '[' {
+	if err != nil {
 		return nil, refusedRequest
-	}
-	if len(q.Args) > wire.MaxCallBytes {
-		return nil, refusedTooLong
 	}
 	return body, nil
 }

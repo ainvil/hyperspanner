@@ -71,6 +71,30 @@ An agent can only ask you to delete a machine.
 The panel and the server's pages show the request with the agent's session and with what would be lost, and the machine stays until you say yes.
 It is off for each new machine, and again after another “New command…” of this machine was used.
 
+### Open a web server on a machine
+
+An agent can start a web server on a machine, such as to show you a page that it builds.
+You open it in your browser, at an address with its port and the short name of the machine:
+
+```
+https://5173--dev-box.apps.example.com
+```
+
+The [server's page](#run-the-server-from-the-source) of the machine shows that address.
+Only you can open it. A browser that is not signed in to the server goes to the sign-in first.
+The web server can listen on 127.0.0.1 only, and the machine does not need an open port.
+
+Whoever runs the server has to [set up the second domain](server/docs/deploy/README.md#web-addresses) for this.
+
+Some web servers only answer to names that they know.
+For [Vite](https://vite.dev), allow the names of your server in `vite.config.js`:
+
+```js
+export default {
+  server: { allowedHosts: [".apps.example.com"] },
+};
+```
+
 ### Worktrees, and what happens with a finished session
 
 Before an agent first changes a repo, it gets a Git worktree of its own, on a branch of its own.
@@ -223,22 +247,24 @@ The server stands between the app and the runners: it signs in people and their 
 
 It needs a PostgreSQL, version 13 or newer, and a client at an OIDC login provider.
 At the provider, allow the redirect address `<public address>/login/callback`.
-Environment variables configure the server, and it does not start if one is missing, other than the last four:
+Environment variables configure the server, and it does not start if one is missing, other than the last six:
 
-| Variable                          | What it holds                                                                                      |
-| --------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `HYPERSPANNER_LISTEN`             | The address and port to listen on, such as `127.0.0.1:8080`                                        |
-| `HYPERSPANNER_PUBLIC_URL`         | The server's address for browsers and apps. It starts with `https://`, except on your own computer |
-| `HYPERSPANNER_DATABASE_URL`       | The database, as in `postgres://user:password@host/name`                                           |
-| `HYPERSPANNER_OIDC_ISSUER`        | The issuer's address, exactly as the login provider writes it                                      |
-| `HYPERSPANNER_OIDC_CLIENT_ID`     | The ID of the client                                                                               |
-| `HYPERSPANNER_OIDC_CLIENT_SECRET` | The secret of the client                                                                           |
-| `HYPERSPANNER_OIDC_SCOPES`        | The scopes, separated by spaces, such as `openid`                                                  |
-| `HYPERSPANNER_ALLOWED_SUBS`       | The people who can sign in, by the provider's `sub`, separated by commas                           |
-| `HYPERSPANNER_BACKEND`            | The [backend](server/docs/backend.md), a program that creates machines. Without it, there is none  |
-| `HYPERSPANNER_MAX_MACHINES`       | How many machines the server creates at most. Without it, there are 10                             |
-| `HYPERSPANNER_IDENTITY_KEY_FILE`  | The file with the key for [identities](server/docs/identity.md). Without it, there are none        |
-| `HYPERSPANNER_NPM_REGISTRY`       | The npm registry for the packages of plugins. Without it, this is `https://registry.npmjs.org`     |
+| Variable                          | What it holds                                                                                          |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `HYPERSPANNER_LISTEN`             | The address and port to listen on, such as `127.0.0.1:8080`                                            |
+| `HYPERSPANNER_PUBLIC_URL`         | The server's address for browsers and apps. It starts with `https://`, except on your own computer     |
+| `HYPERSPANNER_DATABASE_URL`       | The database, as in `postgres://user:password@host/name`                                               |
+| `HYPERSPANNER_OIDC_ISSUER`        | The issuer's address, exactly as the login provider writes it                                          |
+| `HYPERSPANNER_OIDC_CLIENT_ID`     | The ID of the client                                                                                   |
+| `HYPERSPANNER_OIDC_CLIENT_SECRET` | The secret of the client                                                                               |
+| `HYPERSPANNER_OIDC_SCOPES`        | The scopes, separated by spaces, such as `openid`                                                      |
+| `HYPERSPANNER_ALLOWED_SUBS`       | The people who can sign in, by the provider's `sub`, separated by commas                               |
+| `HYPERSPANNER_BACKEND`            | The [backend](server/docs/backend.md), a program that creates machines. Without it, there is none      |
+| `HYPERSPANNER_MAX_MACHINES`       | How many machines the server creates at most. Without it, there are 10                                 |
+| `HYPERSPANNER_IDENTITY_KEY_FILE`  | The file with the key for [identities](server/docs/identity.md). Without it, there are none            |
+| `HYPERSPANNER_REMOTE_LOGINS_FILE` | The file with the logins for [remotes](server/docs/protocol.md#the-remote). Without it, there are none |
+| `HYPERSPANNER_NPM_REGISTRY`       | The npm registry for the packages of plugins. Without it, this is `https://registry.npmjs.org`         |
+| `HYPERSPANNER_WEB_URL`            | The [web addresses](server/docs/protocol.md#web-addresses), as in `https://*.apps.example.com`         |
 
 ```sh
 go build ./server/cmd/hyperspanner-server

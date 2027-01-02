@@ -6,13 +6,16 @@ The runner gets the machine ready for them with the scripts in your [Git repo on
 ```
 personal/
   setup          what you want on every machine, such as your login for Git
+  update         brings that up to date
 projects/
   shop/
     project.json
     setup        what this project needs, such as its languages and packages
+    update       brings that up to date, without the work of a whole setup
+    teardown     takes back what the setup has made outside of the project's folder
 ```
 
-Both scripts are optional, and can be in any language.
+All scripts are optional, and can be in any language.
 Git has to know that they are programs, so make them executable with `chmod +x` before you commit them.
 
 ## What happens on a machine
@@ -29,24 +32,52 @@ Meanwhile, you can use the machine and start sessions.
 Without the repo or `personal/setup`, no project is set up.
 If a project fails, the others go on.
 
-**When a script runs again:** the runner looks for changes when it connects to the server, and after each change of `main` or of the projects on the machine.
+## When a script runs again
 
-- It runs a `setup` only if something in the script's folder has changed since this `setup` last worked.
-  A change elsewhere in the repo, such as in a folder that several projects share, does not count.
-- If a `setup` was cut off, as by a restart, the runner runs it again.
-- If a step has failed, the runner tries again only after a change in the folder or in `personal/`.
-  It also tries a clone again when the runner starts, and fetches your repo again until that works.
-- If a project leaves the machine, the runner ends its setup. If it comes back later, it is set up as a new one.
+The runner works out when something is due, also while it has no connection to the server.
+You choose for each project whether it updates itself, and after how many days. The same goes for `personal/`.
+Without a choice, it is a week.
+
+| What happens                                                  | What runs                                            |
+| ------------------------------------------------------------- | ---------------------------------------------------- |
+| Something in the script's folder changes on `main`            | `setup`                                              |
+| The time since the last `setup` or `update` that worked is up | `update`                                             |
+| You ask for an update                                         | `update`, or `setup` if something has changed        |
+| A shared folder changes                                       | Nothing. The next run of any kind is a `setup`       |
+| A `setup` was cut off, as by a restart                        | `setup`                                              |
+| A script has failed                                           | The same again, a day later or after the next change |
+
+- **Without a script `update`,** `setup` runs in its place. So a tool that does both needs only one script.
+- **A shared folder** is each one outside of `projects/`, `personal/` and `plugins/`, since a script of each project can use it.
+- **If a project does not update itself,** only its first `setup`, one that was cut off, and what you ask for runs.
+- **After a failure,** a change in `personal/` counts as well. It can have brought what the project lacked.
+  A clone is also tried again when the runner starts, and the fetch of your repo until it works.
+- **If an agent on the machine works,** an automatic run waits until all of them pause. What you ask for does not wait, and neither does a first `setup`.
+- **If the machine sleeps,** no automatic run wakes it. What is due runs once something else has woken the machine, before it sleeps again.
+
+## When a project leaves the machine
+
+The [docs of the server](../../server/docs/protocol.md#taking-a-project-off-its-machine) have the steps.
+
+1. The runner looks for work in `~/projects/<name>/` that is nowhere else, and you decide about it.
+2. It closes the project's sessions, ends the [terminals](protocol.md#terminals) in its folder and in the worktrees of its repos, and runs the script `teardown` in the same way as `setup`. The clones are still there.
+3. It looks for such work again.
+4. It deletes `~/projects/<name>/`, and before that the worktrees of these sessions. Their own script [`teardown`](scripts.md) runs then.
+   The closed sessions stay in your list.
+
+The script does not run if nothing has ever run for the project on this machine, or if the machine itself is deleted.
+If the script fails, the project stays. You can then take it off without the script.
+If you keep a project after its `teardown`, its `setup` runs again.
 
 ## What a script gets
 
 It runs in its own folder in the runner's clone of your repo, with the environment of your login shell.
 So it can use the other folders of the repo, as in `../../ansible/`.
 
-| Variable                   | What it holds                                                             |
-| -------------------------- | ------------------------------------------------------------------------- |
-| `HYPERSPANNER_PROJECT`     | The name of the project. It is missing for `personal/setup`               |
-| `HYPERSPANNER_PROJECT_DIR` | The full path of `~/projects/<name>/`. It is missing for `personal/setup` |
+| Variable                   | What it holds                                                         |
+| -------------------------- | --------------------------------------------------------------------- |
+| `HYPERSPANNER_PROJECT`     | The name of the project. It is missing for the scripts of `personal/` |
+| `HYPERSPANNER_PROJECT_DIR` | The full path of `~/projects/<name>/`. It is missing for those        |
 
 The clone belongs to the runner, which puts back the files that Git knows before each run and can delete the whole clone.
 To change a script, work in [a clone of your own](../../app/docs/plugins.md#keep-your-plugins-in-the-repo), push a branch, and say yes to it.
@@ -54,7 +85,7 @@ To change a script, work in [a clone of your own](../../app/docs/plugins.md#keep
 ## The clones of a project's repos
 
 - **The runner clones a repo only if its folder is missing.**
-  It never changes or deletes what is there.
+  It never changes what is there, and deletes it only when the project [leaves](#when-a-project-leaves-the-machine).
   If you change a repo's address in `project.json` and the folder keeps its name, the old clone stays.
   Move it away to get a new one with the next setup.
 - **A private repo** needs a login for Git on the machine, which `personal/setup` has to bring.
@@ -72,6 +103,6 @@ To change a script, work in [a clone of your own](../../app/docs/plugins.md#keep
   If the script fails, the server keeps the end of the output, and your apps can read it.
 - **All that it starts ends with it, and it shares its memory with the sessions.**
   The [scripts of a session](scripts.md#rules-for-a-script) have the same two rules.
-- **The machine stays awake** until the setup has ended.
+- **The machine stays awake** until the script has ended.
   If your repo cannot be fetched, only the first try keeps it awake.
-  The setup does not keep you from deleting the machine, which ends the script.
+  A script does not keep you from deleting the machine, which ends the script.

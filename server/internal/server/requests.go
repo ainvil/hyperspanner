@@ -25,7 +25,8 @@ import (
 // Each machine can ask the person to let main move to a branch, by pushing it, and to link a folder (docs/protocol.md, "Requests for plugins").
 // Nothing of either runs before the yes, so this does not need the permission to reach the other machines.
 
-// pluginRequest is such a request, as the apps see it. It has either a branch with its commit, or a folder with the session that asks.
+// pluginRequest is such a request, as the apps see it. What somebody has pushed to the remote asks in the same way: then the machine is empty,
+// and its name is the host of the remote (remote.go). A request has either a branch with its commit, or a folder with the session that asks.
 type pluginRequest struct {
 	Machine     string    `json:"machine"`
 	MachineName string    `json:"machineName"`
@@ -37,14 +38,17 @@ type pluginRequest struct {
 	Title       string    `json:"title,omitempty"`
 }
 
+// remoteHost is the host of the address of the person's remote. The query has a column named owner.
+const remoteHost = `(SELECT split_part(address, '/', 3) FROM remotes WHERE remotes.owner = waiting.owner)`
+
 // requests lists those that wait for the person's answer, the oldest one first.
 func (s *store) requests(ctx context.Context, owner string) ([]pluginRequest, error) {
 	rows, _ := s.db.Query(ctx, `
-		SELECT machine, machines.name, asked, branch, commit, folder, session, title FROM (
-			SELECT machine, pushed AS asked, name AS branch, commit, '' AS folder, '' AS session, '' AS title
+		SELECT coalesce(machine::text, ''), coalesce(machines.name, `+remoteHost+`, ''), asked, branch, commit, folder, session, title FROM (
+			SELECT owner, machine, pushed AS asked, name AS branch, commit, '' AS folder, '' AS session, '' AS title
 			FROM branches WHERE owner = $1 AND NOT refused
-			UNION ALL SELECT machine, asked, '', '', folder, session, title FROM link_requests WHERE owner = $1
-		) AS waiting JOIN machines ON machines.id = machine ORDER BY asked, branch, folder`, owner)
+			UNION ALL SELECT owner, machine, asked, '', '', folder, session, title FROM link_requests WHERE owner = $1
+		) AS waiting LEFT JOIN machines ON machines.id = machine ORDER BY asked, branch, folder`, owner)
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[pluginRequest])
 }
 
@@ -64,7 +68,7 @@ const keptAnswers = 50
 // queueAnswer keeps an answer, and forgets the oldest ones.
 // It takes a lock on the machine, which comes before the one on the person's row (schema/16.sql).
 func queueAnswer(batch *pgx.Batch, owner string, a personsAnswer) {
-	batch.Queue(`INSERT INTO answers (owner, machine, branch, commit, folder, yes) VALUES ($1, $2, nullif($3, ''), nullif($4, ''), nullif($5, ''), $6)`,
+	batch.Queue(`INSERT INTO answers (owner, machine, branch, commit, folder, yes) VALUES ($1, nullif($2, '')::uuid, nullif($3, ''), nullif($4, ''), nullif($5, ''), $6)`,
 		owner, a.Machine, a.Branch, a.Commit, a.Folder, a.Yes)
 	batch.Queue(`DELETE FROM answers WHERE owner = $1 AND id <= (SELECT id FROM answers WHERE owner = $1 ORDER BY id DESC OFFSET $2 LIMIT 1)`, owner, keptAnswers)
 }
@@ -78,7 +82,7 @@ func saveAnswer(ctx context.Context, tx pgx.Tx, owner string, a personsAnswer) e
 // answers returns the last ones, the newest one first. Of the folders, it has only those on this machine.
 func (s *store) answers(ctx context.Context, owner, machine string) ([]personsAnswer, error) {
 	rows, _ := s.db.Query(ctx, `
-		SELECT machine, coalesce(branch, ''), coalesce(commit, ''), coalesce(folder, ''), yes, answered
+		SELECT coalesce(machine::text, ''), coalesce(branch, ''), coalesce(commit, ''), coalesce(folder, ''), yes, answered
 		FROM answers WHERE owner = $1 AND (folder IS NULL OR machine = $2) ORDER BY id DESC`, owner, machine)
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[personsAnswer])
 }
@@ -90,7 +94,7 @@ type branchChanges struct {
 	Main    string `json:"main"`   // the commit that main has now, or empty
 	Author  string `json:"author"` // of the commit, as whoever made it wrote it, like the text
 	Text    string `json:"text"`
-	Machine string `json:"machineName"` // that pushed the branch
+	Machine string `json:"machineName"` // that pushed the branch, or the host of the remote
 	// Files are all that differ, also those outside of plugins/ and those that no build reads.
 	Files    []fileChange    `json:"files"`
 	Plugins  []branchPlugin  `json:"plugins"`
@@ -149,18 +153,27 @@ func (s *server) changesOfBranch(ctx context.Context, owner, branch string) (*br
 	for _, d := range differs {
 		c.Files = append(c.Files, viewChange(d, room))
 	}
-	if c.Plugins, err = pluginsOfBranch(objects, saved.main, commit); err != nil {
-		return nil, err
+	// A machine cannot push a branch with such a problem, but somebody can push one to the remote.
+	var projects map[string]mainProject
+	if c.Plugins, err = pluginsOfBranch(objects, saved.main, commit); err == nil {
+		c.Projects, projects, err = projectsOfBranch(objects, saved.main, commit)
 	}
-	if c.Projects, err = projectsOfBranch(objects, saved.main, commit); err != nil {
-		return nil, err
+	if err != nil {
+		c.Plugins, c.Projects = []branchPlugin{}, []branchProject{}
+		c.Problem, err = problemOf(err)
+		return c, err
 	}
 	state, err := branchState(objects, saved.main, commit)
 	switch state {
 	case branchBehind:
-		c.Problem = refusedBehind.Text
+		c.Problem = behind(branch).Text
 	case branchOnMain:
 		c.Problem = refusedOnMain.Text
+	case branchAhead:
+		err = projectsStay(ctx, s.store.db, owner, projects)
+		if no, ok := errors.AsType[*refusal](err); ok {
+			c.Problem, err = no.Text, nil
+		}
 	}
 	return c, err
 }
@@ -230,7 +243,7 @@ func pluginsOfBranch(objects *repo.Repo, main, commit repo.Hash) ([]branchPlugin
 		if files[1] != nil {
 			source, err := bundle.New(files[1])
 			if err != nil {
-				return err
+				return missing{id: id}.refused(&bundle.SourceError{Err: err})
 			}
 			p.Parts = partsIn(source)
 		}
@@ -239,20 +252,21 @@ func pluginsOfBranch(objects *repo.Repo, main, commit repo.Hash) ([]branchPlugin
 	})
 }
 
-func projectsOfBranch(objects *repo.Repo, main, commit repo.Hash) ([]branchProject, error) {
+// projectsOfBranch also returns all projects of the commit.
+func projectsOfBranch(objects *repo.Repo, main, commit repo.Hash) ([]branchProject, map[string]mainProject, error) {
 	var trees [2]map[string]repo.Hash
-	var files [2]map[string]projectFile
+	var files [2]map[string]mainProject
 	for i, c := range []repo.Hash{main, commit} {
 		var err error
 		if trees[i], err = objects.ProjectTrees(c); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if files[i], err = projectsOf(objects, c); err != nil {
-			return nil, err
+		if files[i], _, err = projectsOf(objects, c); err != nil {
+			return nil, nil, err
 		}
 	}
 	found := []branchProject{}
-	return found, changedFolders(trees[0], trees[1], func(name, change string) error {
+	err := changedFolders(trees[0], trees[1], func(name, change string) error {
 		p := branchProject{Name: name, Change: change}
 		if now := files[1][name].Repos; !reflect.DeepEqual(now, files[0][name].Repos) {
 			p.Repos = now
@@ -260,6 +274,7 @@ func projectsOfBranch(objects *repo.Repo, main, commit repo.Hash) ([]branchProje
 		found = append(found, p)
 		return nil
 	})
+	return found, files[1], err
 }
 
 // How a branch is to main. The person's yes goes by the same.
@@ -282,11 +297,12 @@ func branchState(objects *repo.Repo, main, commit repo.Hash) (string, error) {
 	return branchAhead, nil
 }
 
-// pushedBy returns the machine that pushed a branch last, which can be removed by now.
+// pushedBy returns the machine that pushed a branch last, which can be removed by now. For the branch of the remote, the ID is empty.
 func (s *store) pushedBy(ctx context.Context, owner, branch string) (id, name string, err error) {
 	err = s.db.QueryRow(ctx, `
-		SELECT machines.id, machines.name FROM branches JOIN machines ON machines.id = branches.machine
-		WHERE branches.owner = $1 AND branches.name = $2`, owner, branch).Scan(&id, &name)
+		SELECT coalesce(machines.id::text, ''), coalesce(machines.name, `+remoteHost+`, '')
+		FROM branches AS waiting LEFT JOIN machines ON machines.id = machine
+		WHERE waiting.owner = $1 AND waiting.name = $2`, owner, branch).Scan(&id, &name)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = refusedNoBranch
 	}
@@ -315,7 +331,7 @@ func (s *store) refuseBranch(ctx context.Context, owner, branch, commit string) 
 		a := personsAnswer{Branch: branch, Commit: commit}
 		var now string
 		var refused bool
-		err := tx.QueryRow(ctx, `SELECT machine, commit, refused FROM branches WHERE owner = $1 AND name = $2 FOR UPDATE`, owner, branch).Scan(&a.Machine, &now, &refused)
+		err := tx.QueryRow(ctx, `SELECT coalesce(machine::text, ''), commit, refused FROM branches WHERE owner = $1 AND name = $2 FOR UPDATE`, owner, branch).Scan(&a.Machine, &now, &refused)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			return refusedNoBranch
@@ -347,7 +363,7 @@ func (s *server) askForLink(w http.ResponseWriter, r *http.Request, m Machine) {
 		fail(w, refusedFolder)
 		return
 	}
-	if !repo.ValidPluginID(path.Base(q.Folder)) {
+	if !wire.ValidRepoFolder(path.Base(q.Folder)) {
 		fail(w, refusedPluginID)
 		return
 	}

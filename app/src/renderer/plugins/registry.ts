@@ -107,6 +107,11 @@ export function loadPlugin(plugin: Loadable, entry: Entry, origin = OWN): () => 
   const addTimelineItem = adder("timelineItems");
   const addComposerButton = adder("composerButtons");
   const addUpdateListener = adder("updateListeners");
+  const end = (op: "stop_run" | "archive", session: string) =>
+    fromHere(() => {
+      needText(session, "the ID of the session");
+      return window.hyperspanner.pluginEndsSession(origin.id, op, session);
+    });
   const app: Hyperspanner = {
     addToolCard: (card) => {
       needText(card.tool, "the `tool` of a card");
@@ -154,6 +159,26 @@ export function loadPlugin(plugin: Loadable, entry: Entry, origin = OWN): () => 
         return window.hyperspanner.callMachinePart(origin.id, on.machine, on.wake === true, name, args) as Promise<T>;
       }),
     onUpdate: (update, missed) => addUpdateListener({ update, missed }),
+    startSession: (session) =>
+      fromHere(() => {
+        needText(session?.machine, "the ID of the machine");
+        needText(session.folder, "the folder");
+        needText(session.message, "the message");
+        return window.hyperspanner.pluginStartsSession(origin.id, session);
+      }),
+    readSession: (session, options = {}) =>
+      fromHere(() => {
+        needText(session, "the ID of the session");
+        return window.hyperspanner.pluginReadsSession(origin.id, session, options);
+      }),
+    sendMessage: (session, text, { afterRun = false } = {}) =>
+      fromHere(() => {
+        needText(session, "the ID of the session");
+        needText(text, "the message");
+        return window.hyperspanner.pluginSendsMessage(origin.id, session, text, afterRun);
+      }),
+    stopRun: async (session) => void (await end("stop_run", session)),
+    archiveSession: (session) => end("archive", session),
   };
   const remove = () => {
     loaded = false;

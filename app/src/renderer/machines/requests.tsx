@@ -48,8 +48,10 @@ export function Request({ request, onLater }: { request: PluginRequest; onLater?
           </p>
         ) : (
           <p role="status">
-            “{machineName}” asks to change your plugins or projects with the branch “{branch}”. Nothing of it runs
-            before your yes. {problem}
+            {machine
+              ? `“${machineName}” asks to change your plugins or projects with the branch “${branch}”.`
+              : `Somebody has pushed changes of your plugins or projects to the remote on “${machineName}”.`}{" "}
+            Nothing of it runs before your yes. {problem}
           </p>
         )}
         <div className="machines-buttons">
@@ -136,8 +138,8 @@ function Branch({ branch, newest, onSeen }: { branch: string; newest: string; on
           ))}
           {changes.files.some(({ path }) => !path.startsWith("plugins/")) && (
             <p className="machines-quiet">
-              After your yes, your machines also run the scripts “setup” that the branch has in “personal” and in the
-              folders of your projects.
+              After your yes, your machines also run the scripts “setup” and “update” that the branch has in “personal”
+              and in the folders of your projects, and the script “teardown” of a project that leaves its machine.
             </p>
           )}
           {hidden.length > 0 && (
@@ -167,7 +169,12 @@ function Branch({ branch, newest, onSeen }: { branch: string; newest: string; on
   );
 }
 
-const PART = { app: "in your apps", server: "on your server", machine: "as your user on your machines" };
+const PART = {
+  app: "in your apps",
+  server: "on your server",
+  machine: "as your user on your machines",
+  agent: "with the agent, as your user",
+};
 
 /** The plugins and projects that change, before the files in them. */
 function Summary({ changes: { plugins, projects } }: { changes: BranchChanges }) {

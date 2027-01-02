@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -31,7 +32,9 @@ type server struct {
 	changes  changes
 	updates  updates
 	repos    repoLocks
-	backend  *backend // nil if the server has none
+	remotes  ownerLocks      // one look at a time at each remote, beside the work on its repo
+	backend  *backend        // nil if the server has none
+	ports    *http.Transport // to the web servers on machines
 	// runnerSHA256 is that of the archive with the runner, or empty if there is no release.
 	runnerSHA256 string
 }
@@ -44,6 +47,7 @@ func Serve(ctx context.Context, c Config) error {
 	}
 	defer store.db.Close()
 	s := &server{Config: c, store: store}
+	s.ports = s.newPortTransport()
 	if err := s.ownPages.AddTrustedOrigin(c.Public.String()); err != nil {
 		return err
 	}
@@ -66,6 +70,10 @@ func Serve(ctx context.Context, c Config) error {
 			return err
 		}
 	}
+	if err := s.readFolders(ctx); err != nil {
+		return err
+	}
+	go s.watchLeaving(ctx)
 	h := &http.Server{
 		Handler:           s.handler(),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -73,6 +81,18 @@ func Serve(ctx context.Context, c Config) error {
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    16 << 10,
 	}
+	unit, err := time.ParseDuration(minute)
+	if err != nil {
+		return err
+	}
+	// The last server can have stopped in the middle of the work on a remote.
+	if _, err := s.store.db.Exec(ctx, `UPDATE remotes SET due = now()`); err != nil {
+		return err
+	}
+	following, stop := context.WithCancel(ctx)
+	var followed sync.WaitGroup
+	followed.Go(func() { s.followRemotes(following, unit) })
+	defer func() { stop(); followed.Wait() }()
 	served := make(chan error, 1)
 	go func() { served <- h.Serve(listener) }()
 	slog.Info("listening", "address", listener.Addr(), "version", c.Version)
@@ -115,6 +135,7 @@ func (s *server) routes() []route {
 		{pattern: "GET " + keysPath, open: s.identityKeys},
 		{pattern: "GET /login", open: s.login},
 		{pattern: "GET /login/browser", open: s.loginBrowser},
+		{pattern: "GET /login/web", open: s.loginWeb},
 		{pattern: "GET /login/callback", open: s.callback},
 		{pattern: "POST /login/confirm", open: s.confirm},
 		{pattern: "POST /login/token", open: s.exchange},
@@ -174,13 +195,22 @@ func (s *server) routes() []route {
 		{pattern: "POST /api/repo/main", app: s.moveMain},
 		{pattern: "GET /api/repo/changes", app: s.showBranch},
 		{pattern: "POST /api/repo/refuse", app: s.refuseBranch},
+		{pattern: "GET /api/repo/remote", app: s.showRemote},
+		{pattern: "PUT /api/repo/remote", app: s.setRemote},
+		{pattern: "DELETE /api/repo/remote", app: s.removeRemote},
+		{pattern: "POST /api/repo/remote/sync", app: s.syncRemoteNow},
 		{pattern: "POST /api/link-requests/answer", app: s.answerLink},
 		{pattern: "PUT /api/projects/{name}/machine", app: s.placeProject},
-		{pattern: "DELETE /api/projects/{name}/machine", app: s.takeProjectOff},
+		{pattern: "PATCH /api/projects/{name}", app: s.changeProject},
+		{pattern: "POST /api/projects/{name}/update", app: s.updateProject},
+		{pattern: "POST /api/projects/{name}/leaving", app: s.takeProjectOff},
+		{pattern: "DELETE /api/projects/{name}/leaving", app: s.keepProject},
+		{pattern: "POST /api/machines/{id}/personal/update", app: s.updatePersonal},
 		{pattern: "POST /api/plugins/{id}/server", app: s.allowPart(ofServer)},
 		{pattern: "GET /api/plugins/{id}/server/log", app: s.pluginLog},
 		{pattern: "POST /api/plugins/{id}/server/call", app: s.callServerPart},
 		{pattern: "POST /api/plugins/{id}/machine", app: s.allowPart(ofMachine)},
+		{pattern: "POST /api/plugins/{id}/agent", app: s.allowPart(ofAgent)},
 		{pattern: "GET /api/plugins/{id}/machines/{machine}/log", app: s.machinePartLog},
 		{pattern: "POST /api/plugins/{id}/machines/{machine}/call", app: s.callMachinePart},
 		{pattern: "POST /api/machines/{id}/update", app: s.updateMachine},
@@ -195,6 +225,7 @@ func (s *server) routes() []route {
 		{pattern: "POST /api/runner/machines/{id}/stop", runner: s.stopForAgent},
 		{pattern: "POST /api/runner/machines/{id}/deletion", runner: s.deletionForAgent},
 		{pattern: "PUT /api/runner/sessions", runner: s.saveSessions},
+		{pattern: "GET /api/runner/sessions", runner: s.runnerSessions},
 		{pattern: "GET /api/runner/plugins", runner: s.runnerPlugins},
 		{pattern: "GET /api/runner/all-plugins", runner: s.pluginsForAgents},
 		{pattern: "POST /api/runner/link-requests", runner: s.askForLink},
@@ -204,6 +235,10 @@ func (s *server) routes() []route {
 		{pattern: "PUT /api/runner/plugins/{id}/error", runner: s.saveError},
 		{pattern: "GET /api/runner/parts", runner: s.machineParts},
 		{pattern: "GET /api/runner/parts/{id}/{hash}", runner: s.machineCode},
+		{pattern: "GET /api/runner/agent-parts", runner: s.agentParts},
+		{pattern: "GET /api/runner/agent-parts/{id}/{hash}", runner: s.agentCode},
+		{pattern: "GET /api/runner/tools", runner: s.agentTools},
+		{pattern: "POST /api/runner/tools/{id}/{tool}", runner: s.callTool},
 		{pattern: "PUT /api/runner/logs/{id}", runner: s.takeMachineLog},
 		{pattern: "GET /api/runner/calls/{id}", runner: s.giveMachineCall},
 		{pattern: "PUT /api/runner/calls/{id}", runner: s.takeMachineAnswer},
@@ -219,6 +254,9 @@ func (s *server) routes() []route {
 		{pattern: "GET /api/plugin-host/calls/{id}", host: s.giveCall},
 		{pattern: "PUT /api/plugin-host/calls/{id}", host: s.takeAnswer},
 		{pattern: "POST /api/plugin-host/plugins/{id}/machines/{machine}/call", host: s.callFromPluginHost},
+		{pattern: "GET /api/plugin-host/machines", host: s.pluginHostMachines},
+		{pattern: "GET /api/plugin-host/machines/{id}/connect", host: s.connectPluginHost},
+		{pattern: "GET /api/plugin-host/sessions", host: s.pluginHostSessions},
 		{pattern: "GET /api/plugin-host/plugins/{id}/store", host: s.storedKeys},
 		{pattern: "GET /api/plugin-host/plugins/{id}/store/value", host: s.storedValue},
 		{pattern: "PUT /api/plugin-host/plugins/{id}/store/value", host: s.setStored},
@@ -249,10 +287,18 @@ func (s *server) handler() http.Handler {
 		mux.HandleFunc(r.pattern, handle)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if part, ok := s.webPart(r.Host); ok {
+			s.serveWeb(w, r, part)
+			return
+		}
+		noStore(w.Header())
 		mux.ServeHTTP(w, r)
 	})
+}
+
+func noStore(h http.Header) {
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
 }
 
 // with lets only those through to handle whose token or key works.
@@ -347,6 +393,9 @@ var (
 	refusedOwnMachine     = &refusal{http.StatusBadRequest, "own_machine", "This is the machine that asks."}
 	refusedOldRunner      = &refusal{http.StatusServiceUnavailable, "old_runner", "The runner of this machine is too old for connections of other machines."}
 
+	refusedOldForPorts = &refusal{http.StatusServiceUnavailable, "old_runner", "The runner of this machine is too old for web addresses."}
+	refusedNoPort      = &refusal{http.StatusBadGateway, "no_port", "Nothing listens on this port of the machine."}
+
 	refusedNoBackend = &refusal{http.StatusConflict, "no_backend", "The server has no backend that could do this. A machine that joined with a command cannot be started or stopped."}
 	refusedSize      = &refusal{http.StatusBadRequest, "bad_size", "A machine needs at least one processor, one MiB of memory and one GiB of disk."}
 	refusedCreating  = &refusal{http.StatusConflict, "creating", "The server is still creating this machine, which then joins by itself."}
@@ -374,14 +423,21 @@ var (
 	refusedNoBranch     = &refusal{http.StatusNotFound, "no_branch", "There is no such branch."}
 	refusedCommit       = &refusal{http.StatusConflict, "other_commit", "The branch has another commit by now. Look at that one first."}
 	refusedBehind       = &refusal{http.StatusConflict, "behind_main", "The branch main has commits that this branch lacks. Have an agent merge main into the branch, and push it again. If the branch began before main did, git merge needs --allow-unrelated-histories."}
+	refusedBothChanged  = &refusal{http.StatusConflict, "behind_main", "Both your repo and its remote have commits that the other one lacks, so the server does not push. Have an agent merge the branch remote/main into a new branch from main, and push that one. After your yes to it, the remote gets the result. If the two began apart, git merge needs --allow-unrelated-histories."}
 	refusedOnMain       = &refusal{http.StatusConflict, "no_change", "The branch main has all of this branch already."}
 	refusedOtherMain    = &refusal{http.StatusConflict, "other_main", "The branch main has changed since you looked at this branch. Look at it again."}
 	refusedNoRequest    = &refusal{http.StatusNotFound, "no_request", "This request does not wait for your answer any more."}
 	refusedManyRequests = &refusal{http.StatusConflict, "many_requests", "The person has not answered the last 20 requests of this machine yet."}
+	refusedRemote       = &refusal{http.StatusBadRequest, "bad_remote", "The address of a remote has to be one such as https://github.com/example/plugins.git, without a login in it."}
 	refusedMoved        = &refusal{http.StatusConflict, "repo_changed", "Your repo has just changed. Try again."}
 
 	refusedNoProject = &refusal{http.StatusNotFound, "no_project", "There is no such project on the branch main of your repo."}
 	refusedPlaced    = &refusal{http.StatusConflict, "on_machine", "The project is on another machine. Take it off that one first."}
+
+	refusedNotPlaced = &refusal{http.StatusConflict, "on_no_machine", "The project is on no machine."}
+	refusedLeaves    = &refusal{http.StatusConflict, "leaving", "The project leaves its machine now."}
+	refusedLoss      = &refusal{http.StatusConflict, "other_loss", "What would be lost with this project is not what you have confirmed. Look at it again."}
+	refusedUpdates   = &refusal{http.StatusBadRequest, "bad_update_time", "Updates run after a whole number of days, from 1 up to a year, or never."}
 
 	refusedUnknownHostKey = &refusal{http.StatusUnauthorized, "unknown_key", "The server does not know this key. Another plugin host may have joined."}
 	refusedHostToken      = &refusal{http.StatusForbidden, "bad_token", "This token does not work. A token works once, and only for an hour. Get a new one on the server's page for the plugin host."}
@@ -393,6 +449,8 @@ var (
 	refusedTooManyCalls   = &refusal{http.StatusTooManyRequests, "too_many_calls", "This part of the plugin has not answered the last 100 calls yet."}
 	refusedNoMachinePart  = &refusal{http.StatusConflict, "no_machine_part", "No machine part of this plugin runs: it has none, you have not said yes to it yet, or the plugin is turned off."}
 	refusedNoParts        = &refusal{http.StatusServiceUnavailable, "old_runner", "The runner of this machine is too old to run a part of a plugin."}
+	refusedNoTool         = &refusal{http.StatusNotFound, "no_tool", "There is no such tool any more. The plugin has changed, is turned off, or waits for the person's yes. Once the agent starts again, it has the tools that there are."}
+	refusedNoPlugins      = &refusal{http.StatusServiceUnavailable, "old_runner", "The runner of this machine is too old to let a plugin manage its sessions."}
 	refusedTooLong        = &refusal{http.StatusRequestEntityTooLarge, "too_long", "The arguments of a call can have at most 1 MiB."}
 	refusedStoreFull      = &refusal{http.StatusConflict, "store_full", "The store of a plugin can have at most 1 MiB, with its keys."}
 

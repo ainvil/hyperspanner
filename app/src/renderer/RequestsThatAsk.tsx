@@ -14,7 +14,7 @@ export function RequestsThatAsk() {
   const now = requests.filter((q) => !later.includes(nameOf(q)));
   if (!now.length) return null;
   return (
-    <section className="requests" aria-label="Requests of agents">
+    <section className="requests" aria-label="Requests that wait for you">
       {now.slice(0, MOST).map((q) => (
         <Request key={requestKey(q)} request={q} onLater={() => setLater([...later, nameOf(q)])} />
       ))}
