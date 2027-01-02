@@ -153,6 +153,9 @@ test("two machines with the same session IDs and files, as after a VM was cloned
   await send(page, "to the second");
   await expectTimeline(page, ["user: to the second", "assistant: Fine."]);
 
+  // The runner sends its list to the server at most once a second.
+  const lastList = () => first.server?.ask(first.token(), "GET", `/api/machines/${second.id}/sessions`);
+  await expect.poll(lastList).toMatchObject({ sessions: [{ id: "same" }] });
   // A message waits for the second one, also while the app is closed.
   network.breakOff();
   await expect(noConnection(page)).toBeVisible();
