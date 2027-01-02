@@ -612,7 +612,7 @@ A minute after the app has asked, the server answers with `call_timeout`. The fu
 **An update** goes the other way: the plugin host sends the record `update`, and the server sends it on to all apps of the person that are connected, as the record [`plugin_update`](#control-connection-of-an-app).
 Its value has at most 16 KiB.
 The server keeps no update for an app that is away.
-It ends the connection of an app that reads so slowly that a hundred updates wait for it, and the app connects again.
+It ends the connection of an app that reads so slowly that a thousand updates wait for it, and the app connects again.
 An app that reaches a server part again tells the app part that it can have missed updates.
 It takes this from the `server` of the [plugin](#plugins), whose state has to be `running`.
 

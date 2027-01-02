@@ -24,8 +24,8 @@ const (
 	callRoom = 64 << 10
 	// maxOpenCalls is how many calls of one plugin can wait for their answers, in case it hangs.
 	maxOpenCalls = 100
-	// waitingUpdates is how many updates can wait for an app that reads slowly.
-	waitingUpdates = 100
+	// waitingUpdates is how many updates can wait for an app that reads slowly. Each program can send a hundred at once.
+	waitingUpdates = 1000
 )
 
 // partCall is a call that waits for its answer.
@@ -192,6 +192,9 @@ func (s *server) takeAnswer(w http.ResponseWriter, r *http.Request, h pluginHost
 		fail(w, refusedRequest)
 		return
 	}
+	if len(q.Value) > wire.MaxCallBytes { // not from the module hyperspanner/program
+		body = []byte(`{"error":"The answer has more than 1 MiB."}`)
+	}
 	if c := s.hosts.get(h.owner); c != nil {
 		if call := c.called.take(r.PathValue("id")); call != nil {
 			call.answer <- body
@@ -268,9 +271,9 @@ func (u *updates) send(owner, plugin string, value json.RawMessage) {
 	}
 }
 
-// storeKeys lists the keys in the store of a plugin.
-func (s *server) storeKeys(w http.ResponseWriter, r *http.Request, h pluginHost) {
-	keys, err := s.store.storeKeys(r.Context(), h.owner, r.PathValue("id"))
+// storedKeys lists the keys in the store of a plugin.
+func (s *server) storedKeys(w http.ResponseWriter, r *http.Request, h pluginHost) {
+	keys, err := s.store.storedKeys(r.Context(), h.owner, r.PathValue("id"))
 	if err != nil {
 		fail(w, err)
 		return
@@ -293,7 +296,7 @@ func (s *server) storedValue(w http.ResponseWriter, r *http.Request, h pluginHos
 	answerJSON(w, b)
 }
 
-func (s *server) storeValue(w http.ResponseWriter, r *http.Request, h pluginHost) {
+func (s *server) setStored(w http.ResponseWriter, r *http.Request, h pluginHost) {
 	key := r.URL.Query().Get("key")
 	value, err := io.ReadAll(http.MaxBytesReader(w, r.Body, wire.MaxCallBytes))
 	var tooLong *http.MaxBytesError
@@ -305,7 +308,7 @@ func (s *server) storeValue(w http.ResponseWriter, r *http.Request, h pluginHost
 		fail(w, refusedRequest)
 		return
 	}
-	answerDone(w, s.store.storeValue(r.Context(), h.owner, r.PathValue("id"), key, string(value)))
+	answerDone(w, s.store.setStored(r.Context(), h.owner, r.PathValue("id"), key, string(value)))
 }
 
 func (s *server) deleteStored(w http.ResponseWriter, r *http.Request, h pluginHost) {
@@ -331,11 +334,11 @@ func (s *store) runningHash(ctx context.Context, owner, plugin string) (string, 
 	return *hash, nil
 }
 
-func (s *store) storeKeys(ctx context.Context, owner, plugin string) ([]string, error) {
+func (s *store) storedKeys(ctx context.Context, owner, plugin string) ([]string, error) {
 	if _, err := s.runningHash(ctx, owner, plugin); err != nil {
 		return nil, err
 	}
-	rows, _ := s.db.Query(ctx, `SELECT key FROM plugin_store WHERE plugin::text = $1 ORDER BY key COLLATE "C"`, plugin)
+	rows, _ := s.db.Query(ctx, `SELECT key FROM plugin_store WHERE plugin = $1 ORDER BY key COLLATE "C"`, plugin)
 	return pgx.AppendRows([]string{}, rows, pgx.RowTo[string])
 }
 
@@ -344,14 +347,14 @@ func (s *store) storedValue(ctx context.Context, owner, plugin, key string) (val
 	if _, err := s.runningHash(ctx, owner, plugin); err != nil {
 		return nil, err
 	}
-	err = s.db.QueryRow(ctx, `SELECT value FROM plugin_store WHERE plugin::text = $1 AND key = $2`, plugin, key).Scan(&value)
+	err = s.db.QueryRow(ctx, `SELECT value FROM plugin_store WHERE plugin = $1 AND key = $2`, plugin, key).Scan(&value)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	return value, err
 }
 
-func (s *store) storeValue(ctx context.Context, owner, plugin, key, value string) error {
+func (s *store) setStored(ctx context.Context, owner, plugin, key, value string) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		// Two values at the same time could otherwise both fit, and be too long together.
 		var id string
@@ -382,6 +385,6 @@ func (s *store) deleteStored(ctx context.Context, owner, plugin, key string) err
 	if _, err := s.runningHash(ctx, owner, plugin); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(ctx, `DELETE FROM plugin_store WHERE plugin::text = $1 AND key = $2`, plugin, key)
+	_, err := s.db.Exec(ctx, `DELETE FROM plugin_store WHERE plugin = $1 AND key = $2`, plugin, key)
 	return err
 }

@@ -60,7 +60,7 @@ func newProgramRun(ctx context.Context, h *pluginHost, plugin string) *programRu
 }
 
 // write sends the records to the program until its run ends.
-// It is the only one to wait for a program that hangs. The others give up after a while.
+// If the program hangs, this waits for it, and so do the answers to what it has asked for. A call gives up after a minute.
 func (r *programRun) write(to *os.File) {
 	for {
 		select {
@@ -176,20 +176,19 @@ func (h *pluginHost) call(ctx context.Context, s savedServer, id, plugin string)
 	ctx, cancel := context.WithTimeout(ctx, wire.CallTimeout)
 	defer cancel()
 	path := "/api/plugin-host/calls/" + url.PathEscape(id)
-	b, err := fetch(ctx, s, path)
+	b, err := fetch(ctx, s, http.MethodGet, path, nil)
 	var q wire.Call
 	if err == nil {
 		err = json.Unmarshal(b, &q)
-	}
-	if err != nil {
-		log.Printf("could not get a call for the plugin %s: %v", plugin, err)
-		return
 	}
 	h.mu.Lock()
 	p := h.programs[plugin]
 	h.mu.Unlock()
 	answer := &programRecord{Error: "The server part does not run."}
-	if p != nil {
+	if err != nil {
+		log.Printf("could not get a call for the plugin %s: %v", plugin, err)
+		answer.Error = "The plugin host could not get the call from the server."
+	} else if p != nil {
 		if run := p.running(); run != nil {
 			answer = run.call(ctx, id, q)
 		}
@@ -202,7 +201,7 @@ func (h *pluginHost) call(ctx context.Context, s savedServer, id, plugin string)
 		said["error"] = answer.Error
 	}
 	if b, err = wire.JSONWith(said, "value", answer.Value); err == nil {
-		_, err = h.request(ctx, s, http.MethodPut, path, b)
+		_, err = fetch(ctx, s, http.MethodPut, path, b)
 	}
 	if err != nil && ctx.Err() == nil && refusedWith(err) != "no_call" { // whoever has called can have gone away
 		log.Printf("could not send the answer of the plugin %s: %v", plugin, err)
@@ -217,13 +216,13 @@ func (h *pluginHost) ask(ctx context.Context, plugin string, q programRecord) (j
 	var err error
 	switch q.Op {
 	case "store_get":
-		b, err = h.request(ctx, h.server, http.MethodGet, value, nil)
+		b, err = fetch(ctx, h.server, http.MethodGet, value, nil)
 	case "store_set":
-		_, err = h.request(ctx, h.server, http.MethodPut, value, q.Value)
+		_, err = fetch(ctx, h.server, http.MethodPut, value, q.Value)
 	case "store_delete":
-		_, err = h.request(ctx, h.server, http.MethodDelete, value, nil)
+		_, err = fetch(ctx, h.server, http.MethodDelete, value, nil)
 	case "store_keys":
-		b, err = h.request(ctx, h.server, http.MethodGet, store, nil)
+		b, err = fetch(ctx, h.server, http.MethodGet, store, nil)
 	default:
 		err = fmt.Errorf("the plugin host does not know %q", q.Op)
 	}
@@ -237,8 +236,8 @@ func (h *pluginHost) ask(ctx context.Context, plugin string, q programRecord) (j
 	return answer.Value, nil
 }
 
-// request returns the body of the answer, which is nil if the server has nothing to say.
-func (h *pluginHost) request(ctx context.Context, s savedServer, method, path string, body []byte) ([]byte, error) {
+// fetch returns the body of the answer, which is nil if the server has nothing to say.
+func fetch(ctx context.Context, s savedServer, method, path string, body []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	kind := ""

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -254,7 +253,7 @@ func (h *pluginHost) follow(ctx context.Context, s savedServer, changed <-chan s
 // update ends the programs that the server does not list any more, and replaces those with another build.
 // The build before goes on until the new one is here.
 func (h *pluginHost) update(ctx context.Context, s savedServer) error {
-	b, err := fetch(ctx, s, "/api/plugin-host/plugins")
+	b, err := fetch(ctx, s, http.MethodGet, "/api/plugin-host/plugins", nil)
 	if err != nil {
 		return err
 	}
@@ -279,7 +278,7 @@ func (h *pluginHost) update(ctx context.Context, s savedServer) error {
 		if p != nil && p.now().Hash == part.Hash {
 			continue
 		}
-		code, err := fetch(ctx, s, "/api/plugin-host/plugins/"+url.PathEscape(part.ID)+"/"+url.PathEscape(part.Hash))
+		code, err := fetch(ctx, s, http.MethodGet, "/api/plugin-host/plugins/"+url.PathEscape(part.ID)+"/"+url.PathEscape(part.Hash), nil)
 		if refusedWith(err) == "no_plugin" {
 			continue // it has changed again, which the server tells too
 		}
@@ -355,19 +354,4 @@ func (h *pluginHost) sendLog(ctx context.Context, s savedServer, id, plugin stri
 		return
 	}
 	res.Body.Close()
-}
-
-// fetch reads an answer of the server as a whole.
-func fetch(ctx context.Context, s savedServer, path string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	res, err := ask(ctx, s, http.MethodGet, path, "", nil)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, wire.ReadRefusal(res)
-	}
-	return io.ReadAll(res.Body)
 }

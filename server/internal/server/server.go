@@ -184,9 +184,9 @@ func (s *server) routes() []route {
 		{pattern: "PUT /api/plugin-host/logs/{id}", host: s.takeLog},
 		{pattern: "GET /api/plugin-host/calls/{id}", host: s.giveCall},
 		{pattern: "PUT /api/plugin-host/calls/{id}", host: s.takeAnswer},
-		{pattern: "GET /api/plugin-host/plugins/{id}/store", host: s.storeKeys},
+		{pattern: "GET /api/plugin-host/plugins/{id}/store", host: s.storedKeys},
 		{pattern: "GET /api/plugin-host/plugins/{id}/store/value", host: s.storedValue},
-		{pattern: "PUT /api/plugin-host/plugins/{id}/store/value", host: s.storeValue},
+		{pattern: "PUT /api/plugin-host/plugins/{id}/store/value", host: s.setStored},
 		{pattern: "DELETE /api/plugin-host/plugins/{id}/store/value", host: s.deleteStored},
 	}
 }

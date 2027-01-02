@@ -69,6 +69,14 @@ func TestCallsOfServerParts(t *testing.T) {
 	equal(t, app.callsPart(p, "echo", "[]"), "no_server_part")
 	box.saves(p, withServer("Calls", `import { addFunction } from "hyperspanner/program";
 import { spawn } from "node:child_process";
+import { writeSync } from "node:fs";
+const parse = JSON.parse;
+JSON.parse = (text) => {
+	const record = parse(text);
+	if (record.function === "past the module")
+		for (let rest = Buffer.from(JSON.stringify({ t: "answer", id: record.id, value: "<".repeat(1 << 20) }) + "\n"); rest.length; ) rest = rest.subarray(writeSync(4, rest));
+	return record;
+};
 export default () => {
 	addFunction("echo", (...args) => args);
 	addFunction("nothing", () => {});
@@ -79,6 +87,7 @@ export default () => {
 	addFunction("no JSON", () => 1n);
 	addFunction("a function", () => () => {});
 	addFunction("never", () => new Promise(() => {}));
+	addFunction("past the module", () => {});
 	addFunction("prints", () => {
 		process.stdout.write('{"t":"answer","id":"1","value":1}\n');
 		// It has neither of the files for the records.
@@ -114,6 +123,7 @@ export default () => {
 		{"long", "[1048575]", `{"error":"The answer has more than 1024 KiB."}`},
 		{"echo", `["` + strings.Repeat("<", 1<<20-4) + `"]`, `{"value":["` + strings.Repeat("<", 1<<20-4) + `"]}`},
 		{"echo", `["` + strings.Repeat("\u2028", (1<<20-4)/3) + `"]`, `{"value":["` + strings.Repeat("\u2028", (1<<20-4)/3) + `"]}`},
+		{"past the module", "[]", `{"error":"The answer has more than 1 MiB."}`},
 		{"echo", "[1,\n2]", `{"value":[1,2]}`},
 		{"echo", `["` + strings.Repeat("<", 1<<20-3) + `"]`, "too_long"},
 		{"echo", `["` + strings.Repeat("<", 2<<20) + `"]`, "too_long"},

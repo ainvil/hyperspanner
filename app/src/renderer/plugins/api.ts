@@ -59,7 +59,7 @@ export type Hyperspanner = {
   callServer<T = unknown>(name: string, ...args: unknown[]): Promise<T>;
   /**
    * Runs `listener` with each value that the plugin's server part sends with `sendUpdate`, and returns what ends this.
-   * Nobody keeps an update, so the app misses those that come while it is not connected. `missed` runs once the app
+   * Nobody keeps an update, so the app misses those that come while it is not connected. The app runs `missed` once it
    * reaches the server part again, also after a restart of that one: ask there for what the updates could have said.
    */
   onUpdate(listener: (value: unknown) => void, missed?: () => void): () => void;

@@ -109,7 +109,7 @@ export class ServerLink {
 
   /**
    * Sends one of the requests in server/docs/protocol.md. It goes on if the connections end, as after the app removed
-   * itself. `limit`: how long the server has for its answer, in milliseconds.
+   * itself. The server has `limit` milliseconds for its answer.
    */
   async request(method: string, path: string, body?: object, limit?: number): Promise<unknown> {
     if (!this.token) throw new Error("The app is not signed in.");
