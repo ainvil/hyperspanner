@@ -1,13 +1,38 @@
-// What a plugin can do with the person's plugins on the server. Each change but turning one off asks the person in a dialog of
-// the system, and returns false after a no. Without a server in the settings, all of them fail.
+// What a plugin can do with the person's plugins on the server. Each change but turning one off and saying no asks the person in
+// a dialog of the system, and returns false after a no. Without a server in the settings, all of them fail.
 
-import type { Plugin, PluginChanges, PluginState } from "../../shared/api.ts";
-import { installed } from "../store.ts";
+import type { BranchChanges, Plugin, PluginChanges, PluginRequest, PluginState } from "../../shared/api.ts";
+import { installed, pluginRequests } from "../store.ts";
 import { fromHere } from "./problems.ts";
 
 /** The installed plugins, the last one at the end. Null until the server has sent the list. */
 export function usePlugins(): Plugin[] | null {
   return installed.use((plugins) => plugins);
+}
+
+/** What agents ask the person for, the oldest request first. Nothing of it runs before their yes. */
+export function usePluginRequests(): PluginRequest[] {
+  return pluginRequests.use((requests) => requests);
+}
+
+/** What would change on `main` if the person said yes to this branch. */
+export function branchChanges(branch: string): Promise<BranchChanges> {
+  return fromHere(() => window.hyperspanner.branchChanges(branch));
+}
+
+/** Moves `main` to the branch, as `branchChanges` has shown it. It fails if the branch or `main` has changed since. */
+export function acceptBranch(branch: string, seen: BranchChanges): Promise<boolean> {
+  return fromHere(() => window.hyperspanner.acceptBranch(branch, seen));
+}
+
+/** Says no to this commit of a branch. The next push to the branch asks again. */
+export function refuseBranch(branch: string, commit: string): Promise<void> {
+  return fromHere(() => window.hyperspanner.refuseBranch(branch, commit));
+}
+
+/** Says yes or no to the request for a link of this folder. */
+export function answerLinkRequest(machine: string, folder: string, yes: boolean): Promise<boolean> {
+  return fromHere(() => window.hyperspanner.answerLinkRequest(machine, folder, yes));
 }
 
 /** Installs the plugin in this folder of a connected machine, for all of the person's apps. The name of the folder is its ID. */

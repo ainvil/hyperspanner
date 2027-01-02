@@ -348,7 +348,7 @@ func (l *logTail) Write(p []byte) (int, error) {
 	defer l.mu.Unlock()
 	l.b = append(l.b, p...)
 	if len(l.b) > 2*wire.MaxLogBytes { // not at each write
-		l.b = bytes.Clone(l.b[len(l.b)-wire.MaxLogBytes:])
+		l.b = bytes.Clone(l.b[len(l.b)-wire.MaxLogBytes-1:]) // with one byte more, so that String sees the cut
 	}
 	return len(p), nil
 }

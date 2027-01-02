@@ -154,6 +154,7 @@ func (m testMachine) join() *testRunner {
 	return &testRunner{s: m.s, id: m.id, key: got.Key}
 }
 
+// tryConnect returns once the server counts the machine as connected, which is only after its welcome.
 func (r *testRunner) tryConnect() error {
 	conn, err := r.s.dial("/api/runner/control", r.key)
 	if err != nil {
@@ -167,6 +168,13 @@ func (r *testRunner) tryConnect() error {
 	}
 	apps, lost := make(chan connectRecord, 100), make(chan error, 1)
 	r.conn, r.apps, r.lost = conn, apps, lost
+	connected := make(chan error, 1)
+	settle := func(err error) {
+		select {
+		case connected <- err:
+		default:
+		}
+	}
 	go func() {
 		for {
 			var q struct {
@@ -175,6 +183,7 @@ func (r *testRunner) tryConnect() error {
 			}
 			if err := conn.ReadRecord(context.Background(), &q); err != nil {
 				lost <- err
+				settle(err)
 				return
 			}
 			switch q.T {
@@ -182,6 +191,7 @@ func (r *testRunner) tryConnect() error {
 				r.readPlugins()
 			case "projects": // it sets up none
 				r.projects.Add(1)
+				settle(nil) // the server says this to each runner as soon as it counts the machine as connected
 			case "folder":
 				answer := findFolder(q.Folder)
 				answer["t"], answer["id"] = "folder", q.ID
@@ -191,7 +201,7 @@ func (r *testRunner) tryConnect() error {
 			}
 		}
 	}()
-	return nil
+	return <-connected
 }
 
 func (r *testRunner) connect() *testRunner {
@@ -382,7 +392,7 @@ func TestAppFollowsTheMachines(t *testing.T) {
 		defer cancel()
 		_, record, err := conn.Read(ctx)
 		check(t, err)
-		for range 2 { // the plugins and the projects
+		for range 3 { // the plugins, the projects and the requests
 			_, _, err = conn.Read(ctx)
 			check(t, err)
 		}

@@ -203,7 +203,7 @@ func TestPublishWithPackages(t *testing.T) {
 	c = app.changes("clock", "")
 	equal(t, c.Problem, "")
 	equal(t, fmt.Sprint(c.Packages), "[{left  1.0.0}]")
-	equal(t, c.Files[0], fileChange{"image.png", "added", ""})
+	equal(t, c.Files[0], fileChange{Path: "image.png", Change: "added", Hidden: true})
 }
 
 func TestTurnedOff(t *testing.T) {

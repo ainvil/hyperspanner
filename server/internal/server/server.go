@@ -175,6 +175,9 @@ func (s *server) routes() []route {
 		{pattern: "POST /api/plugins/{id}/off", app: s.turnPlugin(true)},
 		{pattern: "POST /api/plugins/{id}/on", app: s.turnPlugin(false)},
 		{pattern: "POST /api/repo/main", app: s.moveMain},
+		{pattern: "GET /api/repo/changes", app: s.showBranch},
+		{pattern: "POST /api/repo/refuse", app: s.refuseBranch},
+		{pattern: "POST /api/link-requests/answer", app: s.answerLink},
 		{pattern: "PUT /api/projects/{name}/machine", app: s.placeProject},
 		{pattern: "DELETE /api/projects/{name}/machine", app: s.takeProjectOff},
 		{pattern: "POST /api/plugins/{id}/server", app: s.allowPart(ofServer)},
@@ -196,6 +199,8 @@ func (s *server) routes() []route {
 		{pattern: "POST /api/runner/machines/{id}/deletion", runner: s.deletionForAgent},
 		{pattern: "PUT /api/runner/sessions", runner: s.saveSessions},
 		{pattern: "GET /api/runner/plugins", runner: s.runnerPlugins},
+		{pattern: "GET /api/runner/all-plugins", runner: s.pluginsForAgents},
+		{pattern: "POST /api/runner/link-requests", runner: s.askForLink},
 		{pattern: "GET /api/runner/projects", runner: s.runnerProjects},
 		{pattern: "PUT /api/runner/setups", runner: s.saveSetups},
 		{pattern: "PUT /api/runner/plugins/{id}/source", runner: s.saveSource},
@@ -380,10 +385,14 @@ var (
 	refusedNoState     = &refusal{http.StatusNotFound, "no_state", "The branch main has no such state of this plugin."}
 	refusedSame        = &refusal{http.StatusConflict, "no_change", "The branch main already has the plugin like this."}
 
-	refusedNoBranch = &refusal{http.StatusNotFound, "no_branch", "There is no such branch."}
-	refusedCommit   = &refusal{http.StatusConflict, "other_commit", "The branch has another commit by now. Look at that one first."}
-	refusedBehind   = &refusal{http.StatusConflict, "behind_main", "The branch main has commits that this branch lacks. Merge main into the branch, and push it again."}
-	refusedMoved    = &refusal{http.StatusConflict, "repo_changed", "Your repo has just changed. Try again."}
+	refusedNoBranch     = &refusal{http.StatusNotFound, "no_branch", "There is no such branch."}
+	refusedCommit       = &refusal{http.StatusConflict, "other_commit", "The branch has another commit by now. Look at that one first."}
+	refusedBehind       = &refusal{http.StatusConflict, "behind_main", "The branch main has commits that this branch lacks. Have an agent merge main into the branch, and push it again. If the branch began before main did, git merge needs --allow-unrelated-histories."}
+	refusedOnMain       = &refusal{http.StatusConflict, "no_change", "The branch main has all of this branch already."}
+	refusedOtherMain    = &refusal{http.StatusConflict, "other_main", "The branch main has changed since you looked at this branch. Look at it again."}
+	refusedNoRequest    = &refusal{http.StatusNotFound, "no_request", "This request does not wait for your answer any more."}
+	refusedManyRequests = &refusal{http.StatusConflict, "many_requests", "The person has not answered the last 20 requests of this machine yet."}
+	refusedMoved        = &refusal{http.StatusConflict, "repo_changed", "Your repo has just changed. Try again."}
 
 	refusedNoProject = &refusal{http.StatusNotFound, "no_project", "There is no such project on the branch main of your repo."}
 	refusedPlaced    = &refusal{http.StatusConflict, "on_machine", "The project is on another machine. Take it off that one first."}
