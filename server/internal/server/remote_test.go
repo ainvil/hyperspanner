@@ -419,7 +419,10 @@ func TestRemoteInAnyOrder(t *testing.T) {
 				if random.IntN(3) == 0 {
 					app.refuses(remoteBranch, at)
 				} else if res := app.says(remoteBranch, at); res.StatusCode != http.StatusOK && res.refusedWith() != "behind_main" {
-					t.Fatalf("step %d: %s", step, res.body)
+					// While the remote is away, its branch stays on the server, also if main has got its commits with another branch.
+					if res.refusedWith() != "no_change" || !contains(app.mainNow(), at) {
+						t.Fatalf("step %d: %s", step, res.body)
+					}
 				}
 			}
 		}
