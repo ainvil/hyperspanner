@@ -248,7 +248,7 @@ func (s *server) answerPlugin(ctx context.Context, w http.ResponseWriter, owner,
 	answer(w, http.StatusOK, map[string]any{"plugin": plugins[at]})
 }
 
-// unlinkPlugin ends the link. The plugin goes on with what main has, and stops if main does not have it.
+// unlinkPlugin ends the link. The plugin goes on with the build that stays, and stops if there is none.
 func (s *server) unlinkPlugin(w http.ResponseWriter, r *http.Request, app App) {
 	ctx, cancel := changing(r)
 	defer cancel()

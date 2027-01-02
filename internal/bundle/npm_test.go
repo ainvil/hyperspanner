@@ -7,6 +7,7 @@ import (
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -187,6 +188,13 @@ func TestRefusedPackages(t *testing.T) {
 		if _, err := buildWith(t, r, `import one from "one"; export default one;`, text); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v", lock, err)
 		}
+	}
+	// A registry that is down is not an error of the source.
+	var registry *RegistryError
+	var bad *SourceError
+	down := &fakeRegistry{address: &url.URL{Scheme: "http", Host: "127.0.0.1:1"}}
+	if _, err := buildWith(t, down, `import one from "one"; export default one;`, lockOf(map[string]any{"node_modules/one": good})); !errors.As(err, &registry) || errors.As(err, &bad) {
+		t.Errorf("without a registry: %v", err)
 	}
 	// A package cannot bring a file from outside of its own folder into the build, as a plugin's own code cannot.
 	evil := r.add("evil", map[string]string{"index.js": `export { default } from "../../../../../../../../etc/hostname" with { type: "text" };`})

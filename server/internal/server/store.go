@@ -803,9 +803,18 @@ func (s *store) saveError(ctx context.Context, machine, id, folder, name, proble
 		machine, id, folder, name, problem)
 }
 
-// ofPlugin runs a query about one plugin, and returns the one text that it gives.
 func (s *store) ofPlugin(ctx context.Context, sql string, args ...any) (text string, err error) {
-	err = s.db.QueryRow(ctx, sql, args...).Scan(&text)
+	return ofPlugin(ctx, s.db, sql, args...)
+}
+
+// querier is the database, or a transaction there.
+type querier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// ofPlugin runs a query about one plugin, and returns the one text that it gives.
+func ofPlugin(ctx context.Context, db querier, sql string, args ...any) (text string, err error) {
+	err = db.QueryRow(ctx, sql, args...).Scan(&text)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = refusedNoPlugin
 	}

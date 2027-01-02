@@ -309,7 +309,7 @@ export type Api = {
   linkPlugin(machine: string, folder: string): Promise<boolean>;
   /** Links the plugin to another folder. Its last build stays until that folder has one. */
   movePlugin(plugin: string, machine: string, folder: string): Promise<boolean>;
-  /** Ends the link. Then the plugin runs as the branch `main` has it, and stops if `main` lacks it. */
+  /** Ends the link. The plugin goes on only if `main` has it, or if it is an old mod: see `stays`. */
   unlinkPlugin(plugin: string): Promise<boolean>;
   removePlugin(plugin: string): Promise<boolean>;
 };

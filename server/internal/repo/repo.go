@@ -1,5 +1,6 @@
 // Package repo holds a person's Git repo in memory, and reads and writes it as one pack.
 // It knows neither the database nor HTTP.
+// From go-git, it uses only the reader of packs: go-git's own commits and trees would bring code for OpenPGP and more into the server.
 package repo
 
 import (

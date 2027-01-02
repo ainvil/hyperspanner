@@ -132,6 +132,7 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 409    | `other_commit`   | The branch has another commit than the one in the request                                                             |
 | 409    | `behind_main`    | The branch `main` has commits that this branch lacks                                                                  |
 | 409    | `repo_changed`   | The repo has changed while the server worked on the request. The same request can work now                            |
+| 502    | `no_registry`    | The server could not reach the npm registry. The text says why                                                        |
 | 400    | `bad_request`    | The body of the request is not valid                                                                                  |
 | 503    | `stopping`       | The server is stopping                                                                                                |
 | 500    | `failed`         | The server has a problem, such as a database that does not answer                                                     |
@@ -506,7 +507,7 @@ type Plugin = {
   The machine has to be connected, since its runner checks that the folder exists and answers with its full path.
   The app asks the person before it sends one of these requests, since the plugin's code then runs in all of their apps.
 - **Before the folder has a build,** what ran before goes on.
-- **The end of a link:** the plugin goes on as `main` has it, and stops if `main` does not have it.
+- **The end of a link:** the plugin goes on as `main` has it, or else with the last build of an old [mod](#mods). If there is neither, it stops.
   The field `stays` says which, so that the app can tell the person before.
   Removing the machine also ends the links of its folders.
 - **Removing** a plugin ends its link too. If `main` has the plugin, the server adds a commit there that removes its folder.
@@ -568,11 +569,11 @@ The repo can have other folders, such as `projects/` and `personal/`, which mean
   So the key is neither in the address nor in the clone.
 - **The protocol** is version 0 of [Git's protocol over HTTP](https://git-scm.com/docs/http-protocol), without shallow clones.
   Errors are texts, which git prints.
-- **The branch `main`** is what runs. Nobody can push it: only [the person's yes](#the-yes) moves it, and the removal of a plugin.
+- **The branch `main`** is what runs. Nobody can push it. The server moves it only when [the person says yes](#the-yes) or removes a plugin.
   A new repo is empty, and the first yes makes `main`.
 - **Other branches** are open to each machine of the person, which can push, move and delete them.
   A branch's name has at most 100 characters. The server takes no tags.
-  It keeps which machine pushed each branch last, and when.
+  It keeps which machine pushed each branch last.
 - **A push** counts as a whole: the server takes all of its branches, at most 100, or none.
   Before that, it builds each plugin that differs from the one on `main`.
   If one cannot be built, the server refuses the push, and git prints the reason.
@@ -580,7 +581,8 @@ The repo can have other folders, such as `projects/` and `personal/`, which mean
   The server drops what no branch needs any more.
 - **Secrets** do not belong in the repo: each machine of the person can read all of it, and the history keeps what a later commit removes.
 
-One request at a time changes a person's repo, and the next one waits.
+One request at a time changes a person's repo.
+A push or a yes fetches packages and builds before its turn, for three minutes at most, so that it does not hold up the others.
 
 ### The yes
 
@@ -594,7 +596,7 @@ The server refuses in these cases, and then changes nothing:
 - The branch has another commit by now (`other_commit`), such as after another push.
 - The branch lacks a commit of `main` (`behind_main`), since `main` only goes forward.
   Then merge `main` into the branch and push it again. The person has to look at the result.
-- A plugin cannot be built (`bad_source`).
+- A plugin cannot be built (`bad_source`), or the npm registry does not answer (`no_registry`).
 
 Only an app's token can say this yes, and never a machine's key.
 The app's window has no function for it yet.

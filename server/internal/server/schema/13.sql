@@ -13,7 +13,6 @@ CREATE TABLE branches (
   name    text NOT NULL,
   commit  text NOT NULL,
   machine uuid NOT NULL REFERENCES machines,  -- whose key pushed it
-  pushed  timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (owner, name)
 );
 

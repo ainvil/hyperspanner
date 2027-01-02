@@ -429,7 +429,7 @@ export function management(
         detail:
           state === "gone"
             ? `You added it on ${day(created)}. It does not exist any more, and this takes it from the list. Its archived sessions stay in theirs.`
-            : `You added it on ${day(created)}. It loses its connection at once. Its sessions go on there, but the app cannot reach them any more. The links of folders there end. Their plugins go on only if the branch main of your repo on the server has them.`,
+            : `You added it on ${day(created)}. It loses its connection at once. Its sessions go on there, but the app cannot reach them any more. The links of folders there end. Their plugins go on only if the branch main of your repo on the server has them, or if they are old mods.`,
       });
       if (yes) await need().request("DELETE", pathOf(id));
       return yes;

@@ -23,6 +23,7 @@ import (
 
 // The server speaks version 0 of Git's protocol over HTTP, which every git knows:
 // https://git-scm.com/docs/http-protocol and https://git-scm.com/docs/pack-protocol.
+// The few messages that it needs are written here, since go-git's package for them also brings in the reading of Git's settings and files.
 
 // withGit lets only a machine of the person through. The key of its runner is the password that git sends, and the name beside it does not count.
 func (s *server) withGit(handle func(http.ResponseWriter, *http.Request, Machine)) http.HandlerFunc {
@@ -243,7 +244,7 @@ func branchOf(ref string) (string, error) {
 	switch {
 	case !ok:
 		return "", refusedBranch("the server takes only branches")
-	case name == mainBranch:
+	case name == mainBranch || strings.HasPrefix(name, mainBranch+"/"): // git cannot have both
 		return "", refusedBranch("main moves only after the person’s yes, so push a branch with another name")
 	case name == "HEAD" || !wire.ValidName(name) || plumbing.ReferenceName(ref).Validate() != nil:
 		return "", refusedBranch("the server does not take a branch with this name, which can have at most 100 characters")

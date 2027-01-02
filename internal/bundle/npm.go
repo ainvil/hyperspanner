@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ainvil/hyperspanner/internal/wire"
@@ -38,6 +39,7 @@ const (
 
 // BuildWithPackages builds a source that lacks the files of its npm packages. It fetches those that the code imports from the registry,
 // and checks each against the hash in the plugin's package-lock.json. It runs no script of a package.
+// If the registry does not answer, the error is a *RegistryError.
 func (s *Source) BuildWithPackages(ctx context.Context, registry *url.URL) (*Build, error) {
 	return s.build(func(dir, entry string) ([]byte, []string, []bare, error) {
 		p, err := newInstaller(s.files[lockFile], dir, registry)
@@ -61,6 +63,14 @@ func (s *Source) BuildWithPackages(ctx context.Context, registry *url.URL) (*Bui
 		}
 	})
 }
+
+// RegistryError says why the server could not fetch a package, which can work later.
+type RegistryError struct{ Err error }
+
+func (e *RegistryError) Error() string {
+	return "the server could not fetch a package from npm: " + e.Err.Error()
+}
+func (e *RegistryError) Unwrap() error { return e.Err }
 
 // installer puts the packages that a lock file names into a folder.
 type installer struct {
@@ -166,15 +176,18 @@ func download(ctx context.Context, address string) ([]byte, error) {
 	}
 	res, err := (&http.Client{CheckRedirect: wire.NoRedirect}).Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("the server could not fetch it: %w", err)
+		return nil, &fault{&RegistryError{err}}
 	}
 	defer res.Body.Close()
+	if res.StatusCode >= 500 || res.StatusCode == http.StatusTooManyRequests {
+		return nil, &fault{&RegistryError{fmt.Errorf("%s answers %s", address, res.Status)}}
+	}
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("the server could not fetch it: %s answers %s", address, res.Status)
 	}
 	archive, err := io.ReadAll(io.LimitReader(res.Body, maxPackage+1))
 	if err != nil {
-		return nil, fmt.Errorf("the server could not fetch it: %w", err)
+		return nil, &fault{&RegistryError{err}}
 	}
 	if len(archive) > maxPackage {
 		return nil, fmt.Errorf("its archive has more than %d MiB", maxPackage>>20)
@@ -211,10 +224,17 @@ func checkIntegrity(archive []byte, integrity string) error {
 func (p *installer) unpack(archive []byte, folder string) error {
 	root, err := os.OpenRoot(p.dir) // no name can lead out of it
 	if err != nil {
-		return err
+		return &fault{err}
 	}
 	defer root.Close()
 	damaged := func(err error) error { return fmt.Errorf("its archive is damaged: %w", err) }
+	// With a name that is a file and a folder, the archive is wrong. Otherwise it is this computer, such as with a full disk.
+	notWritten := func(err error) error {
+		if errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.EISDIR) || errors.Is(err, fs.ErrExist) {
+			return damaged(err)
+		}
+		return &fault{err}
+	}
 	z, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {
 		return damaged(err)
@@ -249,10 +269,10 @@ func (p *installer) unpack(archive []byte, folder string) error {
 		}
 		file := filepath.Join(filepath.FromSlash(folder), filepath.FromSlash(name))
 		if err := root.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-			return damaged(err)
+			return notWritten(err)
 		}
 		if err := root.WriteFile(file, text, 0o600); err != nil {
-			return damaged(err)
+			return notWritten(err)
 		}
 	}
 }

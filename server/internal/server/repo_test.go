@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -344,7 +345,21 @@ func TestPluginWithPackages(t *testing.T) {
 		return out.Bytes()
 	}
 	good, other := archive(`module.exports = "from npm"`), archive(`module.exports = "something else"`)
+	var fetched atomic.Int32
+	var down atomic.Bool
+	arrived, goOn := make(chan struct{}), make(chan struct{})
 	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fetched.Add(1)
+		if down.Load() {
+			http.Error(w, "", http.StatusServiceUnavailable)
+			return
+		}
+		if r.URL.Path == "/slow/-/slow-1.0.0.tgz" {
+			arrived <- struct{}{}
+			<-goOn
+			w.Write(good)
+			return
+		}
 		w.Write(map[string][]byte{"/good/-/good-1.0.0.tgz": good, "/bad/-/bad-1.0.0.tgz": other}[r.URL.Path])
 	}))
 	defer registry.Close()
@@ -368,6 +383,30 @@ func TestPluginWithPackages(t *testing.T) {
 	g.commit(uses("bad"))
 	g.refuses("the package bad from package-lock.json:", "push", "origin", "HEAD:change")
 	equal(t, len(g.onServer()), 1)
+
+	// The registry does not answer, which is not the plugin's fault.
+	g.run("reset", "--hard", "HEAD^")
+	slow := g.commit(uses("slow"))
+	down.Store(true)
+	g.refuses("The plugin “packed” is not built:\nthe server could not fetch a package from npm:", "push", "origin", "HEAD:change")
+	down.Store(false)
+	equal(t, strings.Contains(s.log.String(), "could not fetch a package"), true)
+
+	// While a push waits for the registry, the person can remove the plugin. Two branches with the same plugin need one build.
+	before := fetched.Load()
+	pushed := make(chan error, 1)
+	go func() {
+		_, err := g.try("push", "origin", "HEAD:refs/heads/change", "HEAD:refs/heads/same")
+		pushed <- err
+	}()
+	<-arrived
+	equal(t, app.call("DELETE", "/api/plugins/packed").StatusCode, http.StatusNoContent)
+	goOn <- struct{}{}
+	check(t, <-pushed)
+	equal(t, fetched.Load(), before+1)
+	eventually(t, time.Second, "the plugin is gone", func() bool { return len(list()) == 0 })
+	equal(t, app.says("change", slow).refusedWith(), "behind_main")
+	equal(t, len(g.onServer()), 3)
 }
 
 func TestRefusedPushes(t *testing.T) {
@@ -380,6 +419,7 @@ func TestRefusedPushes(t *testing.T) {
 	g.run("push", "origin", "good")
 	g.run("tag", "v1")
 	g.refuses("only branches", "push", "origin", "v1")
+	g.refuses("so push a branch", "push", "origin", "HEAD:main/more")
 	g.refuses("there is a branch good", "push", "origin", "HEAD:good/more")
 	g.refuses("at most 100 characters", "push", "origin", "HEAD:"+strings.Repeat("x", 101))
 	g.refuses("all branches of a push or none", "push", "origin", "HEAD:next", "HEAD:main")

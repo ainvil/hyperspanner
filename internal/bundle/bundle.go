@@ -238,6 +238,10 @@ func (s *Source) build(run func(dir, entry string) ([]byte, []string, []bare, er
 		}
 	}
 	code, _, _, err := run(dir, s.manifest.App)
+	var mine *fault
+	if errors.As(err, &mine) {
+		return nil, mine.error
+	}
 	if err != nil {
 		return nil, &SourceError{err}
 	}
@@ -246,6 +250,9 @@ func (s *Source) build(run func(dir, entry string) ([]byte, []string, []bare, er
 	hash.Write(code)
 	return &Build{Hash: hex.EncodeToString(hash.Sum(nil))[:16], App: code}, nil
 }
+
+// fault is an error of this computer or of the registry, and not of the source.
+type fault struct{ error }
 
 // SourceError says what is wrong with a plugin's source, for its author.
 type SourceError struct{ Err error }

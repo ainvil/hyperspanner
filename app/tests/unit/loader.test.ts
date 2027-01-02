@@ -30,7 +30,7 @@ test("whatever order the builds arrive in, the newest of each plugin runs, once 
       };
       return new Promise((resolve) => arriving.push(() => resolve({ default: entry as never })));
     });
-    const list = new Map<string, string>();
+    const list = new Map<string, string | null>();
     const arrive = async () => {
       arriving.splice(r(arriving.length), 1)[0]?.();
       await new Promise(setImmediate);
@@ -38,13 +38,14 @@ test("whatever order the builds arrive in, the newest of each plugin runs, once 
     for (let step = 0; step < 20; step++) {
       const id = ["a", "b"][r(2)] ?? "";
       if (r(4) === 0) list.delete(id);
-      else list.set(id, String(r(3))); // a build can come back
+      // A build can come back. Without one, the linked folder failed, and `main` lost the plugin.
+      else list.set(id, ["0", "1", "2", null][r(4)] ?? null);
       loader.update([...list].map(([id, hash]) => plugin(id, hash)));
       if (r(2)) await arrive();
     }
     while (arriving.length) await arrive();
-    expect([...running].sort()).toEqual([...list].sort());
-    for (const id of ["a", "b"]) expect(toolCard(id)?.plugin).toBe(list.has(id) ? id : undefined);
+    expect([...running].sort()).toEqual([...list].filter(([, hash]) => hash !== null).sort());
+    for (const id of ["a", "b"]) expect(toolCard(id)?.plugin).toBe(list.get(id) ? id : undefined);
     loader.update([]);
     expect(running.size).toBe(0);
   }

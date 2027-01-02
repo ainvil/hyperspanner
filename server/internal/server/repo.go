@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ainvil/hyperspanner/internal/bundle"
+	"github.com/ainvil/hyperspanner/internal/wire"
 	"github.com/ainvil/hyperspanner/server/internal/repo"
 )
 
@@ -25,8 +26,7 @@ import (
 
 const mainBranch = "main"
 
-// repoLocks lets one request at a time change a repo, and make the builds for that.
-// Nobody holds a connection to the database meanwhile, since fetching packages can take minutes.
+// repoLocks lets one request at a time change a repo. It makes the builds for that before, which can take minutes.
 type repoLocks struct {
 	owners  sync.Map   // a channel with room for one value, by the owner's ID
 	sending sync.Mutex // held while the server packs commits for git, since a large repo needs much memory
@@ -92,7 +92,8 @@ type repoChange struct {
 	machine string               // that pushed them
 	deleted []string             // branches
 	built   map[string]*builtPlugin
-	removed []string // plugins
+	removed []string           // plugins
+	also    func(pgx.Tx) error // in the same transaction, or nil
 }
 
 type builtPlugin struct {
@@ -121,7 +122,7 @@ func (s *store) changeRepo(ctx context.Context, owner string, read *savedRepo, c
 		var batch pgx.Batch
 		for name, commit := range c.pushed {
 			batch.Queue(`INSERT INTO branches (owner, name, commit, machine) VALUES ($1, $2, $3, $4)
-				ON CONFLICT (owner, name) DO UPDATE SET commit = excluded.commit, machine = excluded.machine, pushed = now()`,
+				ON CONFLICT (owner, name) DO UPDATE SET commit = excluded.commit, machine = excluded.machine`,
 				owner, name, commit.String(), c.machine)
 		}
 		batch.Queue(`DELETE FROM branches WHERE owner = $1 AND name = ANY($2)`, owner, c.deleted)
@@ -134,58 +135,112 @@ func (s *store) changeRepo(ctx context.Context, owner string, read *savedRepo, c
 				owner, id, p.manifest.Name, p.manifest.API, p.build.Hash, p.build.App)
 		}
 		batch.Queue(`DELETE FROM plugins WHERE owner = $1 AND id = ANY($2)`, owner, c.removed)
-		return tx.SendBatch(ctx, &batch).Close()
+		if err := tx.SendBatch(ctx, &batch).Close(); err != nil || c.also == nil {
+			return err
+		}
+		return c.also(tx)
 	})
 }
 
 // buildsTimeout ends the builds of one push or one yes, most of whose time goes to fetching packages.
 const buildsTimeout = 3 * time.Minute
 
-// buildChanges builds the plugins of a commit that differ from those of main, and lists those that only main has.
-func (s *server) buildChanges(ctx context.Context, r *repo.Repo, main, commit repo.Hash) (built map[string]*builtPlugin, removed []string, err error) {
+// missing is a plugin that has to be built before the repo can change.
+type missing struct {
+	id, ref string // the plugin, and the reference that was pushed with it
+	tree    repo.Hash
+	source  *bundle.Source
+}
+
+// builds are plugins that were built for one request, by the trees of their folders.
+type builds map[repo.Hash]*builtPlugin
+
+// withBuilds calls change while nobody else changes the repo. If change returns plugins that it needs, it has changed nothing.
+// Then withBuilds builds them while others can use the repo, and calls change again.
+func (s *server) withBuilds(ctx context.Context, owner string, change func(builds) ([]missing, error)) error {
 	ctx, cancel := context.WithTimeout(ctx, buildsTimeout)
 	defer cancel()
+	done := builds{}
+	for {
+		unlock, err := s.repos.lock(ctx, owner)
+		if err != nil {
+			return err
+		}
+		needed, err := change(done)
+		unlock()
+		if err != nil || len(needed) == 0 {
+			return err
+		}
+		for _, m := range needed {
+			if done[m.tree] != nil {
+				continue // two branches have the same
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			build, err := m.source.BuildWithPackages(ctx, s.NPMRegistry)
+			if err != nil {
+				return m.refused(err)
+			}
+			done[m.tree] = &builtPlugin{m.source.Manifest(), build}
+		}
+	}
+}
+
+// refused says which plugin has the error.
+func (m missing) refused(err error) error {
+	var wrong *repo.Error
+	var bad *bundle.SourceError
+	var registry *bundle.RegistryError
+	switch {
+	case errors.As(err, &wrong) || errors.As(err, &bad):
+		err = refusedSource(fmt.Errorf("The plugin “%s” cannot be built:\n%w", m.id, err))
+	case errors.As(err, &registry):
+		slog.Error("could not fetch a package", "plugin", m.id, "error", err)
+		err = &refusal{http.StatusBadGateway, "no_registry", fmt.Sprintf("The plugin “%s” is not built:\n%s", m.id, wire.ErrorText(err))}
+	}
+	if m.ref != "" {
+		err = &refusedRef{m.ref, err}
+	}
+	return err
+}
+
+// compare returns the builds of the plugins that differ between main and a commit, and lists the plugins that only main has.
+// If there are builds that it lacks, it returns only those.
+func (done builds) compare(r *repo.Repo, main, commit repo.Hash, ref string) (built map[string]*builtPlugin, removed []string, needed []missing, err error) {
 	before, err := r.Plugins(main)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	after, err := r.Plugins(commit)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	built = map[string]*builtPlugin{}
 	for _, id := range slices.Sorted(maps.Keys(after)) {
-		if after[id] == before[id] {
+		tree := after[id]
+		if tree == before[id] {
 			continue
 		}
-		if built[id], err = s.buildTree(ctx, r, after[id]); err != nil {
-			var wrong *repo.Error
-			var bad *bundle.SourceError
-			if errors.As(err, &wrong) || errors.As(err, &bad) {
-				err = refusedSource(fmt.Errorf("The plugin “%s” cannot be built:\n%w", id, err))
-			}
-			return nil, nil, err
+		if built[id] = done[tree]; built[id] != nil {
+			continue
 		}
+		m := missing{id: id, ref: ref, tree: tree}
+		files, err := r.Files(tree)
+		if err != nil {
+			return nil, nil, nil, m.refused(err)
+		}
+		if m.source, err = bundle.New(files); err != nil {
+			return nil, nil, nil, m.refused(&bundle.SourceError{Err: err})
+		}
+		needed = append(needed, m)
 	}
 	for id := range before {
 		if _, stays := after[id]; !stays {
 			removed = append(removed, id)
 		}
 	}
-	return built, removed, nil
-}
-
-func (s *server) buildTree(ctx context.Context, r *repo.Repo, tree repo.Hash) (*builtPlugin, error) {
-	files, err := r.Files(tree)
-	if err != nil {
-		return nil, err
-	}
-	source, err := bundle.New(files)
-	if err != nil {
-		return nil, &bundle.SourceError{Err: err}
-	}
-	build, err := source.BuildWithPackages(ctx, s.NPMRegistry)
-	return &builtPlugin{source.Manifest(), build}, err
+	return built, removed, needed, nil
 }
 
 // moveMain is the person's yes to a branch: main moves to its commit, and the plugins there run in all apps.
@@ -198,7 +253,7 @@ func (s *server) moveMain(w http.ResponseWriter, r *http.Request, app App) {
 	// It goes on if the app goes away, as every change does.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), buildsTimeout+time.Minute)
 	defer cancel()
-	if err := s.takeBranch(ctx, app.owner, q.Branch, plumbing.NewHash(q.Commit)); err != nil {
+	if err := s.acceptBranch(ctx, app.owner, q.Branch, plumbing.NewHash(q.Commit)); err != nil {
 		fail(w, err)
 		return
 	}
@@ -206,47 +261,44 @@ func (s *server) moveMain(w http.ResponseWriter, r *http.Request, app App) {
 	answer(w, http.StatusOK, map[string]any{"main": q.Commit})
 }
 
-func (s *server) takeBranch(ctx context.Context, owner, branch string, commit repo.Hash) error {
-	unlock, err := s.repos.lock(ctx, owner)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	saved, err := s.store.repo(ctx, owner, true)
-	if err != nil {
-		return err
-	}
-	if at, ok := saved.branches[branch]; !ok {
-		return refusedNoBranch
-	} else if at != commit {
-		return refusedCommit
-	}
-	objects, err := repo.Open(saved.pack)
-	if err != nil {
-		return err
-	}
-	if !saved.main.IsZero() {
-		if forward, err := objects.Contains(commit, saved.main); err != nil {
-			return err
-		} else if !forward {
-			return refusedBehind
+func (s *server) acceptBranch(ctx context.Context, owner, branch string, commit repo.Hash) error {
+	err := s.withBuilds(ctx, owner, func(done builds) ([]missing, error) {
+		saved, err := s.store.repo(ctx, owner, true)
+		if err != nil {
+			return nil, err
 		}
+		if at, ok := saved.branches[branch]; !ok {
+			return nil, refusedNoBranch
+		} else if at != commit {
+			return nil, refusedCommit
+		}
+		objects, err := repo.Open(saved.pack)
+		if err != nil {
+			return nil, err
+		}
+		if !saved.main.IsZero() {
+			if forward, err := objects.Contains(commit, saved.main); err != nil {
+				return nil, err
+			} else if !forward {
+				return nil, refusedBehind
+			}
+		}
+		built, removed, needed, err := done.compare(objects, saved.main, commit, "")
+		if err != nil || needed != nil {
+			return needed, err
+		}
+		// The branch has got what it asked for.
+		return nil, s.store.changeRepo(ctx, owner, saved, repoChange{main: commit, deleted: []string{branch}, built: built, removed: removed})
+	})
+	if err == nil {
+		s.changes.tell(owner)
 	}
-	built, removed, err := s.buildChanges(ctx, objects, saved.main, commit)
-	if err != nil {
-		return err
-	}
-	// The branch has got what it asked for.
-	if err := s.store.changeRepo(ctx, owner, saved, repoChange{main: commit, deleted: []string{branch}, built: built, removed: removed}); err != nil {
-		return err
-	}
-	s.changes.tell(owner)
-	return nil
+	return err
 }
 
 // removePlugin ends the plugin's link and removes what runs without one. If main has the plugin, a commit on main removes its folder.
 func (s *server) removePlugin(w http.ResponseWriter, r *http.Request, app App) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), buildsTimeout+time.Minute) // a push can hold the repo
+	ctx, cancel := changing(r)
 	defer cancel()
 	id := r.PathValue("id")
 	machine, err := s.removePluginByID(ctx, app.owner, id)
@@ -287,16 +339,18 @@ func (s *server) removePluginByID(ctx context.Context, owner, id string) (machin
 		if err != nil {
 			return "", err
 		}
-		if err := s.store.changeRepo(ctx, owner, saved, repoChange{pack: pack, main: commit}); err != nil {
-			return "", err
-		}
+		err = s.store.changeRepo(ctx, owner, saved, repoChange{pack: pack, main: commit, also: func(tx pgx.Tx) error {
+			machine, err = removePlugin(ctx, tx, owner, id)
+			return err
+		}})
+		return machine, err
 	}
-	return s.store.removePlugin(ctx, owner, id)
+	return removePlugin(ctx, s.store.db, owner, id)
 }
 
 // removePlugin removes the build that stays and the link, and returns the link's machine, or an empty text.
-func (s *store) removePlugin(ctx context.Context, owner, id string) (machine string, err error) {
-	return s.ofPlugin(ctx, `
+func removePlugin(ctx context.Context, db querier, owner, id string) (machine string, err error) {
+	return ofPlugin(ctx, db, `
 		WITH stays AS (DELETE FROM plugins WHERE owner = $1 AND id = $2 RETURNING id),
 			link AS (DELETE FROM linked_folders WHERE owner = $1 AND plugin = $2 RETURNING machine)
 		SELECT coalesce((SELECT machine::text FROM link), '') WHERE EXISTS (SELECT FROM stays) OR EXISTS (SELECT FROM link)`, owner, id)
@@ -310,58 +364,61 @@ type pushedBranch struct {
 
 // takePush changes all of these branches or none. An error can be a *refusedRef, if it is about one of them.
 func (s *server) takePush(ctx context.Context, m Machine, pushed []pushedBranch, pack []byte) error {
-	unlock, err := s.repos.lock(ctx, m.owner)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	saved, err := s.store.repo(ctx, m.owner, true)
-	if err != nil {
-		return err
-	}
-	next := savedRepo{main: saved.main, branches: maps.Clone(saved.branches)}
-	change := repoChange{pushed: map[string]repo.Hash{}, machine: m.ID}
-	for _, p := range pushed {
-		name, err := branchOf(p.ref)
+	return s.withBuilds(ctx, m.owner, func(done builds) ([]missing, error) {
+		saved, err := s.store.repo(ctx, m.owner, true)
 		if err != nil {
-			return &refusedRef{p.ref, err}
+			return nil, err
 		}
-		if saved.branches[name] != p.old {
-			return &refusedRef{p.ref, refusedBranch("the branch has moved meanwhile, so fetch it first")}
-		}
-		delete(next.branches, name)
-		if p.new.IsZero() {
-			change.deleted = append(change.deleted, name)
-		} else {
-			change.pushed[name], next.branches[name] = p.new, p.new
-		}
-	}
-	for name := range change.pushed {
-		for other := range next.branches {
-			// Git keeps a branch in a file, whose name cannot be the one of a folder too.
-			if strings.HasPrefix(other, name+"/") || strings.HasPrefix(name, other+"/") {
-				return &refusedRef{"refs/heads/" + name, refusedBranch("there is a branch " + other + ", beside which Git allows no such name")}
+		next := savedRepo{main: saved.main, branches: maps.Clone(saved.branches)}
+		change := repoChange{pushed: map[string]repo.Hash{}, machine: m.ID}
+		for _, p := range pushed {
+			name, err := branchOf(p.ref)
+			if err != nil {
+				return nil, &refusedRef{p.ref, err}
+			}
+			if saved.branches[name] != p.old {
+				return nil, &refusedRef{p.ref, refusedBranch("the branch has moved meanwhile, so fetch it first")}
+			}
+			delete(next.branches, name)
+			if p.new.IsZero() {
+				change.deleted = append(change.deleted, name)
+			} else {
+				change.pushed[name], next.branches[name] = p.new, p.new
 			}
 		}
-	}
-	objects, err := repo.Open(saved.pack)
-	if err != nil {
-		return err
-	}
-	if len(pack) > 0 {
-		if err := objects.Add(pack); err != nil {
-			return err
+		for name := range change.pushed {
+			for other := range next.branches {
+				// Git keeps a branch in a file, whose name cannot be the one of a folder too.
+				if strings.HasPrefix(other, name+"/") || strings.HasPrefix(name, other+"/") {
+					return nil, &refusedRef{"refs/heads/" + name, refusedBranch("there is a branch " + other + ", beside which Git allows no such name")}
+				}
+			}
 		}
-	}
-	if change.pack, err = objects.Pack(next.tips()); err != nil { // also if a commit is missing
-		return err
-	}
-	for name, commit := range change.pushed {
-		if _, _, err := s.buildChanges(ctx, objects, saved.main, commit); err != nil {
-			return &refusedRef{"refs/heads/" + name, err}
+		objects, err := repo.Open(saved.pack)
+		if err != nil {
+			return nil, err
 		}
-	}
-	return s.store.changeRepo(ctx, m.owner, saved, change)
+		if len(pack) > 0 {
+			if err := objects.Add(pack); err != nil {
+				return nil, err
+			}
+		}
+		if change.pack, err = objects.Pack(next.tips()); err != nil { // also if a commit is missing
+			return nil, err
+		}
+		var needed []missing
+		for name, commit := range change.pushed {
+			_, _, more, err := done.compare(objects, saved.main, commit, "refs/heads/"+name)
+			if err != nil {
+				return nil, err
+			}
+			needed = append(needed, more...)
+		}
+		if needed != nil {
+			return needed, nil
+		}
+		return nil, s.store.changeRepo(ctx, m.owner, saved, change)
+	})
 }
 
 // refusedRef is an error that is about one of the references that were pushed.

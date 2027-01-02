@@ -20,7 +20,7 @@ export function movePlugin(plugin: string, machine: string, folder: string): Pro
   return fromHere(() => window.hyperspanner.movePlugin(plugin, machine, folder));
 }
 
-/** Ends the link. Then the plugin runs as the branch `main` of the person's repo has it, and stops if `main` lacks it. */
+/** Ends the link. The plugin goes on only if the branch `main` of the person's repo has it, or if it is an old mod: see `stays`. */
 export function unlinkPlugin(plugin: string): Promise<boolean> {
   return fromHere(() => window.hyperspanner.unlinkPlugin(plugin));
 }

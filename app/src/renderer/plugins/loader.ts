@@ -39,6 +39,11 @@ export class PluginLoader {
         const stays = plugin.hash ? " Its last working version stays." : "";
         setProblem(plugin.id, "build", `The plugin “${plugin.name}” could not be built.${stays}`, plugin.error);
       } else clearProblem(plugin.id, "build");
+      if (!plugin.hash && this.wanted.delete(plugin.id)) {
+        // The branch `main` lost the plugin while its linked folder has no build.
+        clearProblem(plugin.id, "run");
+        this.remove(plugin.id);
+      }
       if (plugin.hash && plugin.hash !== this.wanted.get(plugin.id)) {
         this.wanted.set(plugin.id, plugin.hash);
         void this.load(plugin, plugin.hash);
