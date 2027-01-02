@@ -1,6 +1,6 @@
 import { readFileSync, rmSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
-import type { AppUpdate, Connection, Plugin } from "../shared/api.ts";
+import type { AppUpdate, Connection, Plugin, Project } from "../shared/api.ts";
 import { writePrivate } from "./files.ts";
 import { type Link, type LinkEvents, RETRY_MS, recordFramer, WAKING_MS } from "./link.ts";
 import { appInstallCommand } from "./settings.ts";
@@ -51,13 +51,15 @@ type Events = {
   sessionsChanged(machine: string): void;
   /** The same for the plugins. */
   plugins(plugins: Plugin[]): void;
+  /** The same for the projects. */
+  projects(projects: Project[]): void;
   /** The server part of a plugin has sent this value, or its machine part on this machine. */
   pluginUpdate(plugin: string, value: unknown, machine: string | null): void;
 };
 
 /**
  * The app's sign-in and its connections to the server. The control connection shows that the server speaks the app's
- * version, and brings the lists of machines and plugins. Each machine has one more (`linkTo`), which the server joins to
+ * version, and brings the lists of machines, plugins and projects. Each machine has one more (`linkTo`), which the server joins to
  * the machine's runner.
  *
  * The app's token opens all of the person's machines. It stays in here, in the file and in the headers of the requests:
@@ -79,6 +81,8 @@ export class ServerLink {
   private signingIn: SignIn | null = null;
   /** The newest list of plugins, or null until the server has sent one. */
   plugins: Plugin[] | null = null;
+  /** The same for the projects. */
+  projects: Project[] | null = null;
   /** Ends with the control connection, and the requests that would otherwise wait for a lost network end too. */
   private control: AbortSignal = AbortSignal.abort();
 
@@ -217,6 +221,10 @@ export class ServerLink {
             this.plugins = rec.plugins as Plugin[];
             this.events.plugins(this.plugins);
           }
+          if (rec?.t === "projects") {
+            this.projects = rec.projects as Project[];
+            this.events.projects(this.projects);
+          }
           if (rec?.t === "plugin_update")
             this.events.pluginUpdate(String(rec.plugin), rec.value, rec.machine ? String(rec.machine) : null);
           if (rec?.t === "sessions_changed") this.events.sessionsChanged(String(rec.machine));
@@ -349,7 +357,9 @@ export class ServerLink {
   }
 }
 
-type Parsed = Partial<Record<"t" | "v" | "version" | "machine" | "machines" | "plugins" | "plugin" | "value", unknown>>;
+type Parsed = Partial<
+  Record<"t" | "v" | "version" | "machine" | "machines" | "plugins" | "plugin" | "projects" | "value", unknown>
+>;
 
 function parse(text: string): Parsed | null {
   try {

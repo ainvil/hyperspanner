@@ -938,9 +938,11 @@ type Project = {
   name: string;
   description: string; // empty if project.json has none
   repos: string[];
+  folders: string[]; // the name of each repo's folder in the project's folder, in the order of the repos
   size: null | { cpus: number; memoryMiB: number; diskGiB: number };
   timeout: number | null;
   machine: string | null; // the ID of the machine that the project is on
+  machines: string[]; // the IDs of all machines that have or had it, without those that are removed
   setup: Setup | null; // how far it is set up there, or null if the machine's runner has not said it
 };
 ```
@@ -950,8 +952,12 @@ type Project = {
   A project is on one machine at a time, so the server refuses with `on_machine` if it is on another one.
 - **Off it:** `DELETE /api/projects/<name>/machine` also works if the project is on no machine.
 - **If the machine is deleted** or removed from the list, its projects are on no machine.
-- **If `main` no longer has the project,** the server forgets its machine.
+- **If `main` no longer has the project,** the server forgets its machines.
   A later project with the same name is on no machine.
+
+On its machine, a project has the folder `~/projects/<name>/`, with a folder for each repo in it.
+A [session](../../runner/docs/protocol.md#records-of-the-runner) belongs to a project if it is on one of the project's `machines`, and its `project` is the project's name.
+So the sessions of a project stay together if it moves to another machine.
 
 ### Setting up a project
 

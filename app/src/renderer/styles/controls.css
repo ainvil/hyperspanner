@@ -54,12 +54,12 @@
   border-radius: 5px;
 }
 
-.machine-select {
+.select {
   display: block;
   margin-bottom: 12px;
 }
 
-.resume .machine-select {
+.resume .select {
   margin-bottom: 0;
 }
 

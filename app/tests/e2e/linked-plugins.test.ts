@@ -159,7 +159,7 @@ test("a linked folder runs in place of what the repo has, moves to another machi
   await expect(panel(otherPage)).toHaveText("one");
 
   // The branch main of the repo gets the plugin. The folder goes on until its link ends.
-  await m.acceptPlugin("clock", says("Clock", "from main"));
+  await m.accept("plugins/clock", says("Clock", "from main"));
   await page.waitForTimeout(1000);
   await expect(panel(otherPage)).toHaveText("one");
   await openPlugins(page);
@@ -210,7 +210,7 @@ test("the person publishes a folder, goes back to an earlier state, and turns a 
   const button = (name: string) => row("Clock").getByRole("button", { name, exact: true });
   const changes = row("Clock").getByRole("region", { name: "Changes" });
   const questions = () => m.questions().map((q) => q.message);
-  await m.acceptPlugin("notes", says("Notes", "the notes"));
+  await m.accept("plugins/notes", says("Notes", "the notes"));
   await m.linkPlugin("clock", says("Clock", "one"));
   await expect(tab(otherPage, "Clock")).toBeVisible();
   const shows = async (text: string) => {
