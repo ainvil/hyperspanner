@@ -287,6 +287,9 @@ type process struct {
 // It also returns the commands that run in terminals.
 func (r *Runner) processes(hosts map[string]int) (needs []need) {
 	for id, all := range r.scopes() {
+		if strings.HasSuffix(id, partSuffix) {
+			continue // it needs the machine only during a call (machineparts.go)
+		}
 		if id == projectsScope {
 			needs = append(needs, setupNeed)
 			continue
@@ -317,7 +320,7 @@ func (r *Runner) processes(hosts map[string]int) (needs []need) {
 	return needs
 }
 
-// scopes returns the processes in each scope of this runner, by the session's ID, its scriptScope or its startScope, the terminalScope of a terminal, or by projectsScope.
+// scopes returns the processes in each scope of this runner, by the session's ID, its scriptScope or its startScope, the partScope of a plugin, the terminalScope of a terminal, or by projectsScope.
 func (r *Runner) scopes() map[string][]process {
 	found := map[string][]process{}
 	before, after, _ := strings.Cut(r.scope("\x00"), "\x00")

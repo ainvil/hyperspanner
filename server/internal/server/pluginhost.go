@@ -33,9 +33,20 @@ type ServerPart struct {
 }
 
 const (
-	partAsks         = "asks"          // it waits for the person's yes
+	partAsks         = "asks"          // it waits for the person's yes, also for a machine part
 	partNoHost       = "no_host"       // no plugin host has ever joined
 	partNotConnected = "not_connected" // the plugin host is away
+)
+
+// partAllowed is for a machine part: each machine can run it, and the server does not know whether one does.
+const partAllowed = "allowed"
+
+// partKind is a part of a plugin that runs as a program. It begins the names of its columns.
+type partKind string
+
+const (
+	ofServer  partKind = "server"  // it runs in the plugin host
+	ofMachine partKind = "machine" // it runs on the machines
 )
 
 // describePlugins fills in what the database does not know.
@@ -150,7 +161,7 @@ func (s *server) pluginHostControl(w http.ResponseWriter, r *http.Request, h plu
 			c.programs.Store(q.Plugin, q.Program)
 			s.changes.tell(h.owner)
 		case "update":
-			s.updates.send(h.owner, q.Plugin, q.Value)
+			s.updates.send(h.owner, q.Plugin, "", q.Value)
 		}
 	}
 	slog.Info("plugin host lost", "person", h.owner, "why", context.Cause(l.ctx))
@@ -158,7 +169,7 @@ func (s *server) pluginHostControl(w http.ResponseWriter, r *http.Request, h plu
 
 // serverParts lists what the plugin host has to run.
 func (s *server) serverParts(w http.ResponseWriter, r *http.Request, h pluginHost) {
-	list, err := s.store.serverParts(r.Context(), h.owner)
+	list, err := s.store.parts(r.Context(), h.owner, ofServer)
 	if err != nil {
 		fail(w, err)
 		return
@@ -167,7 +178,7 @@ func (s *server) serverParts(w http.ResponseWriter, r *http.Request, h pluginHos
 }
 
 func (s *server) serverCode(w http.ResponseWriter, r *http.Request, h pluginHost) {
-	code, err := s.store.serverCode(r.Context(), h.owner, r.PathValue("id"), r.PathValue("hash"))
+	code, err := s.store.partCode(r.Context(), h.owner, ofServer, r.PathValue("id"), r.PathValue("hash"))
 	if err != nil {
 		fail(w, err)
 		return
@@ -181,8 +192,12 @@ func answerCode(w http.ResponseWriter, code []byte) {
 	w.Write(code)
 }
 
-// allowServerPart takes the person's yes to the server part of a plugin.
-func (s *server) allowServerPart(w http.ResponseWriter, r *http.Request, app App) {
+// allowPart takes the person's yes to one part of a plugin.
+func (s *server) allowPart(kind partKind) func(http.ResponseWriter, *http.Request, App) {
+	return func(w http.ResponseWriter, r *http.Request, app App) { s.allowPartOf(w, r, app, kind) }
+}
+
+func (s *server) allowPartOf(w http.ResponseWriter, r *http.Request, app App, kind partKind) {
 	// The link that the person was asked about. Without one, they were asked about the build of an old mod.
 	var q place
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&q); err != nil {
@@ -192,12 +207,12 @@ func (s *server) allowServerPart(w http.ResponseWriter, r *http.Request, app App
 	ctx, cancel := changing(r)
 	defer cancel()
 	id := r.PathValue("id")
-	if err := s.store.allowServerPart(ctx, app.owner, id, q); err != nil {
+	if err := s.store.allowPart(ctx, app.owner, id, kind, q); err != nil {
 		fail(w, err)
 		return
 	}
 	s.changes.tell(app.owner, pluginHost{app.owner}.key())
-	slog.Info("server part allowed", "plugin", id, "by", app.ID)
+	slog.Info("part of a plugin allowed", "part", kind, "plugin", id, "by", app.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -208,32 +223,41 @@ func (s *server) pluginLog(w http.ResponseWriter, r *http.Request, app App) {
 		fail(w, refusedNoPluginHost)
 		return
 	}
+	c.sendLog(w, r, refusedNoPluginHost, refusedHostSilent)
+}
+
+// sendLog answers with the log that the plugin host or runner sends. The refusals are for one that is away or does not answer.
+func (c *runnerLink) sendLog(w http.ResponseWriter, r *http.Request, away, silent error) {
 	id, sent := newSecret(), make(chan []byte, 1)
 	c.asked.Store(id, sent)
 	defer c.asked.Delete(id)
 	if err := c.conn.WriteRecord(map[string]any{"t": "log", "id": id, "plugin": r.PathValue("id")}); err != nil {
-		fail(w, refusedNoPluginHost)
+		fail(w, away)
 		return
 	}
 	select {
 	case text := <-sent:
 		answer(w, http.StatusOK, map[string]any{"log": strings.ToValidUTF8(string(text), "")})
 	case <-time.After(answerTimeout):
-		fail(w, refusedHostSilent)
+		fail(w, silent)
 	case <-c.ctx.Done():
-		fail(w, refusedNoPluginHost)
+		fail(w, away)
 	case <-r.Context().Done(): // nobody is there to read it
 	}
 }
 
-// takeLog takes the log that pluginLog has asked for with this ID.
 func (s *server) takeLog(w http.ResponseWriter, r *http.Request, h pluginHost) {
+	s.hosts.get(h.owner).takeLog(w, r)
+}
+
+// takeLog takes the log that sendLog has asked for with this ID. The connection can have ended, and is then nil.
+func (c *runnerLink) takeLog(w http.ResponseWriter, r *http.Request) {
 	text, err := io.ReadAll(http.MaxBytesReader(w, r.Body, wire.MaxLogBytes))
 	if err != nil {
 		fail(w, refusedRequest)
 		return
 	}
-	if c := s.hosts.get(h.owner); c != nil {
+	if c != nil {
 		if sent, ok := c.asked.LoadAndDelete(r.PathValue("id")); ok {
 			sent.(chan []byte) <- text
 			w.WriteHeader(http.StatusNoContent)
@@ -320,34 +344,37 @@ func (s *store) hasPluginHost(ctx context.Context, owner string) (joined bool, e
 	return joined, err
 }
 
-// serverParts are those that run, each after the person's yes.
-func (s *store) serverParts(ctx context.Context, owner string) ([]wire.ServerPart, error) {
-	rows, _ := s.db.Query(ctx, `
-		SELECT id, server_hash FROM `+runningPlugins+` WHERE server_hash IS NOT NULL AND server_yes ORDER BY created, id`, owner)
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[wire.ServerPart])
+// of puts the kind into the names of the columns in a query, in place of each "part_".
+func (kind partKind) of(sql string) string { return strings.ReplaceAll(sql, "part_", string(kind)+"_") }
+
+// parts are those of a kind that can run, each after the person's yes.
+func (s *store) parts(ctx context.Context, owner string, kind partKind) ([]wire.Part, error) {
+	rows, _ := s.db.Query(ctx, kind.of(`
+		SELECT id, part_hash FROM `+runningPlugins+` WHERE part_hash IS NOT NULL AND part_yes ORDER BY created, id`), owner)
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[wire.Part])
 }
 
-func (s *store) serverCode(ctx context.Context, owner, id, hash string) (code []byte, err error) {
-	err = s.db.QueryRow(ctx, `
-		SELECT server_code FROM `+runningPlugins+` WHERE id = $2 AND server_hash = $3 AND server_yes`, owner, id, hash).Scan(&code)
+func (s *store) partCode(ctx context.Context, owner string, kind partKind, id, hash string) (code []byte, err error) {
+	err = s.db.QueryRow(ctx, kind.of(`
+		SELECT part_code FROM `+runningPlugins+` WHERE id = $2 AND part_hash = $3 AND part_yes`), owner, id, hash).Scan(&code)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = refusedNoPlugin
 	}
 	return code, err
 }
 
-// allowServerPart keeps the person's yes, if the plugin still has the link that they were told, or none if at is empty.
-func (s *store) allowServerPart(ctx context.Context, owner, id string, at place) error {
+// allowPart keeps the person's yes, if the plugin still has the link that they were told, or none if at is empty.
+func (s *store) allowPart(ctx context.Context, owner, id string, kind partKind, at place) error {
 	sql, args := `
-		UPDATE linked_folders SET server_yes = 'link'
-		WHERE owner = $1 AND plugin = $2 AND machine::text = $3 AND folder = $4 AND server_hash IS NOT NULL RETURNING plugin`, []any{owner, id, at.Machine, at.Folder}
+		UPDATE linked_folders SET part_yes = 'link'
+		WHERE owner = $1 AND plugin = $2 AND machine::text = $3 AND folder = $4 AND part_hash IS NOT NULL RETURNING plugin`, []any{owner, id, at.Machine, at.Folder}
 	if at == (place{}) {
 		sql, args = `
-			UPDATE plugins SET server_yes = 'build'
-			WHERE owner = $1 AND id = $2 AND server_hash IS NOT NULL AND NOT EXISTS (SELECT FROM linked_folders WHERE owner = $1 AND plugin = $2)
+			UPDATE plugins SET part_yes = 'build'
+			WHERE owner = $1 AND id = $2 AND part_hash IS NOT NULL AND NOT EXISTS (SELECT FROM linked_folders WHERE owner = $1 AND plugin = $2)
 			RETURNING id`, []any{owner, id}
 	}
-	if _, err := s.ofPlugin(ctx, sql, args...); err != refusedNoPlugin {
+	if _, err := s.ofPlugin(ctx, kind.of(sql), args...); err != refusedNoPlugin {
 		return err
 	}
 	if err := s.hasPlugin(ctx, owner, id); err != nil {

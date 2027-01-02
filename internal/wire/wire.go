@@ -368,8 +368,8 @@ const (
 	StepSetup = "setup" // the script
 )
 
-// ServerPart is the server part of a plugin, as the server tells the plugin host.
-type ServerPart struct {
+// Part is the server part of a plugin, as the server tells the plugin host, or the machine part, as it tells the runners.
+type Part struct {
 	ID   string `json:"id"`   // the plugin's
 	Hash string `json:"hash"` // of the build
 }
@@ -392,7 +392,7 @@ const (
 // MaxProgramError is for the error of a Program. In JSON, a byte of it can take six, and a record has at most 32 KiB.
 const MaxProgramError = 4 << 10
 
-// MaxLogBytes is how much of a program's log the plugin host keeps.
+// MaxLogBytes is how much of a program's log the plugin host or the runner keeps.
 const MaxLogBytes = 64 << 10
 
 // CallTimeout is how long a function of a plugin's part has to answer a call.

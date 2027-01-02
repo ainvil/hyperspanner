@@ -160,6 +160,8 @@ export default (async () => {
 }) satisfies Program;
 ```
 
+In the machine part of a plugin, `identity` returns a token with the identity of its machine.
+
 ## What an identity is worth
 
 - **All programs of your user on a machine can get the machine's identity,** and so can every agent there.

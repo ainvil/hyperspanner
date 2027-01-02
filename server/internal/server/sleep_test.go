@@ -50,6 +50,7 @@ func (a testApp) sleeperOf(f backendFiles, id string) *sleepBox {
 	_, token, _ := strings.Cut(f.read(id+".token"), "\n")
 	s := &sleepBox{a.boxOf(id, token), a, f}
 	s.login("")
+	f.write(id+".on", "") // the fake backend starts the machine again only once it is off
 	done, ended := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(ended)
@@ -63,14 +64,20 @@ func (a testApp) sleeperOf(f backendFiles, id string) *sleepBox {
 			if now := f.power(id) == stateRunning; now != on {
 				on = now
 				if on {
+					f.write(id+".on", "")
 					s.start()
 				} else {
 					s.powerOff()
+					f.remove(id + ".on")
 				}
 			}
 		}
 	}()
-	a.s.t.Cleanup(func() { close(done); <-ended })
+	a.s.t.Cleanup(func() {
+		close(done)
+		<-ended
+		os.Remove(filepath.Join(f.dir, id+".on"))
+	})
 	return s
 }
 

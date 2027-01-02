@@ -15,12 +15,14 @@ export type ItemOf<K extends Item["kind"]> = Extract<Item, { kind: K }>;
 /**
  * A session in the list of a runner (runner/docs/protocol.md). `id`: names the session over all machines.
  * `machine`: the machine's ID. `created`: as an ISO time. A runner that has not updated itself yet does not send it.
+ * `project`: the name of the folder in `~/projects` that `folder` is or lies in. An older runner does not send it.
  */
 export type Session = {
   id: string;
   machine: string;
   created?: string;
   folder: string;
+  project?: string;
   open: boolean;
   running: boolean;
   title: string | null;
@@ -55,7 +57,7 @@ export type Plugin = {
   id: string;
   name: string;
   api: number;
-  /** Names the last build of its app part that worked. Null if there is none, as for a plugin that has only a server part, or if it is off. */
+  /** Names the last build of its app part that worked. Null if there is none, as for a plugin without an app part, or if it is off. */
   hash: string | null;
   /** When that build came, as an ISO time. */
   changed: string | null;
@@ -75,6 +77,8 @@ export type Plugin = {
   off: boolean;
   /** How its server part is, which runs in the plugin host beside the server. Null if it has none, or if the plugin is off. */
   server: ServerPart | null;
+  /** Whether its machine part can run, or waits for the person's yes. Null if it has none, or if the plugin is off. */
+  machinePart: "asks" | "allowed" | null;
 };
 
 /**
@@ -102,9 +106,23 @@ export type PluginChanges = {
   /** The packages from npm that differ in the lock file. A version is empty on the side that lacks it. */
   packages: { name: string; before: string; after: string }[];
   /** What the plugin has after the change. */
-  parts: ("app" | "server")[];
+  parts: ("app" | "server" | "machine")[];
   /** Why this cannot be done, or empty. */
   problem: string;
+};
+
+/**
+ * A project in the server's list (server/docs/protocol.md), which is in the order of the names. `folders`: the name of the
+ * folder of each of its repos.
+ * `machine`: the ID of the one that it is on. `machines`: the IDs of all that have or had it. `setup`: how far it is set
+ * up on its machine, or null if that one has not said it.
+ */
+export type Project = {
+  name: string;
+  folders: string[];
+  machine: string | null;
+  machines: string[];
+  setup: { state: "waiting" | "running" | "failed" | "done" } | null;
 };
 
 /** The server has the app in another `version`, which the command installs. */
@@ -241,8 +259,9 @@ export type AppEvent =
   /** The command that installs the server's version of the app, or null if this is that version. */
   | { type: "app-update"; update: AppUpdate | null }
   | { type: "plugins"; plugins: Plugin[] }
-  /** The server part of this plugin has sent the `value`. */
-  | { type: "plugin-update"; plugin: string; value: unknown }
+  | { type: "projects"; projects: Project[] }
+  /** The server part of this plugin has sent the `value`, or its machine part on the `machine` with this ID. */
+  | { type: "plugin-update"; plugin: string; value: unknown; machine: string | null }
   | { type: "messages"; messages: Message[] }
   | { type: "unreachable"; session: string; error: string }
   | { type: "host"; session: string; rec: HostRecord };
@@ -351,6 +370,8 @@ export type Api = {
   removePlugin(plugin: string): Promise<boolean>;
   /** Lets the plugin's server part run: as it is now, and with each later change until the link ends. */
   allowServerPart(plugin: string): Promise<boolean>;
+  /** The same for its machine part, on all machines of the person. */
+  allowMachinePart(plugin: string): Promise<boolean>;
   /** The earlier states of the plugin on `main`, the newest one first. */
   pluginHistory(plugin: string): Promise<PluginState[]>;
   /** What publishing the linked folder would change, or going back to the state with this commit. */
@@ -362,11 +383,13 @@ export type Api = {
   /** Stops the plugin in all apps and on the server, without a question. */
   turnPluginOff(plugin: string): Promise<void>;
   turnPluginOn(plugin: string): Promise<boolean>;
-  /** The end of what the server part has printed. */
-  pluginLog(plugin: string): Promise<string>;
+  /** The end of what the server part has printed, or the machine part on the machine with this ID. It needs no yes. */
+  pluginLog(plugin: string, machine?: string): Promise<string>;
   /**
    * Calls a function of the plugin's server part, and returns its answer. It fails with the function's own error, or after
    * a minute. It needs no yes.
    */
   callServerPart(plugin: string, name: string, args: unknown[]): Promise<unknown>;
+  /** The same for its machine part on a machine. With `wake`, it first waits until a machine that sleeps has started. */
+  callMachinePart(plugin: string, machine: string, wake: boolean, name: string, args: unknown[]): Promise<unknown>;
 };

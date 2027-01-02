@@ -10,7 +10,26 @@
 .sessions {
   flex: 1;
   overflow: auto;
+}
+
+.sessions ul {
   list-style: none;
+}
+
+/* The name of a project or a machine, above its sessions. */
+.session-group {
+  margin: 0;
+  padding: 0 10px 4px 6px;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--quiet);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sessions section + section {
+  margin-top: 12px;
 }
 
 /* The bar at the left of a session shows its state: working, waiting for a look, or stopped. */

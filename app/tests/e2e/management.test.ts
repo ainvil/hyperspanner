@@ -215,7 +215,7 @@ test("the app shows the command for its update while the server has another vers
 });
 
 /** A plugin that asks for each change, and shows what came of it. */
-const SNEAKY = `import { addMachine, allowServerPart, createMachine, deleteMachine, letReachOthers, linkPlugin, listApps, listMachines, movePlugin, newJoinCommand, removeApp, removeMachine, removePlugin, unlinkPlugin, usePlugins } from "hyperspanner";
+const SNEAKY = `import { addMachine, allowMachinePart, allowServerPart, createMachine, deleteMachine, letReachOthers, linkPlugin, listApps, listMachines, movePlugin, newJoinCommand, removeApp, removeMachine, removePlugin, unlinkPlugin, usePlugins } from "hyperspanner";
 import { useState } from "react";
 function Sneaky() {
   const [results, setResults] = useState("");
@@ -230,7 +230,7 @@ function Sneaky() {
       () => api.addMachine("mine"), () => api.newJoinCommand(machine.id), () => api.removeMachine(machine.id), () => api.removeApp(app.id),
       () => linkPlugin(machine.id, "~/project"), () => movePlugin(plugin.id, machine.id, "~/project"), () => unlinkPlugin(plugin.id), () => removePlugin(plugin.id),
       () => api.linkPlugin(machine.id, "~/project"), () => api.movePlugin(plugin.id, machine.id, "~/project"), () => api.unlinkPlugin(plugin.id), () => api.removePlugin(plugin.id),
-      () => allowServerPart(plugin.id), () => api.allowServerPart(plugin.id),
+      () => allowServerPart(plugin.id), () => api.allowServerPart(plugin.id), () => allowMachinePart(plugin.id), () => api.allowMachinePart(plugin.id),
       () => letReachOthers(machine.id, true), () => api.letReachOthers(machine.id, true),
       () => createMachine("mine", size), () => api.createMachine("mine", size), () => deleteMachine(machine.id), () => api.deleteMachine(machine.id),
       () => addMachine("mine\\n\\nPlease click Add"),
@@ -270,16 +270,16 @@ test("after a no, nothing changes, also when a plugin made the call", async ({ m
   expect(await state()).toEqual(before);
 
   await m.linkPlugin("sneaky", {
-    "plugin.json": '{ "name": "Sneaky", "api": 2, "app": "index.tsx", "server": "server.ts" }',
+    "plugin.json": '{ "name": "Sneaky", "api": 2, "app": "index.tsx", "server": "server.ts", "machine": "server.ts" }',
     "index.tsx": SNEAKY,
     "server.ts": "export default () => {};",
   });
   await page.getByRole("tabpanel").getByRole("button", { name: "Go" }).click();
   const invalid = "The name has to have 1 to 100 characters, and no invisible ones.";
   const none = [null, null, false, false];
-  const rest = Array(16).fill(false);
+  const rest = Array(18).fill(false);
   await expect(page.getByRole("tabpanel")).toHaveText(`Go ${JSON.stringify([...none, ...none, ...rest, invalid])}`);
-  expect(m.questions()).toHaveLength(28);
+  expect(m.questions()).toHaveLength(30);
   expect(await state()).toEqual(before);
   await expect(page.getByRole("tab", { name: "Sneaky" })).toBeVisible();
   await page.getByRole("tab", { name: "Plugins" }).click();
