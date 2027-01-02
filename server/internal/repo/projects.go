@@ -78,9 +78,12 @@ type Folders struct {
 	Shared   string            // one for all folders that projects can share
 }
 
-// Folders returns those of a commit whose projects are valid.
+// Folders returns those of a commit whose projects are valid. The commit can be zero, and then has none.
 func (r *Repo) Folders(commit Hash) (f Folders, err error) {
 	f.Projects = map[string]string{}
+	if commit.IsZero() {
+		return f, nil
+	}
 	projects, err := r.foldersBelow(commit, projectsFolder)
 	if err != nil {
 		return f, err
