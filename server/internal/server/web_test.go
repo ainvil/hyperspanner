@@ -633,7 +633,12 @@ func TestShortNames(t *testing.T) {
 
 	// An older database has machines without such names.
 	s.stop()
-	s.sql(`DROP TABLE web_logins; DROP FUNCTION new_short_name; ALTER TABLE machines DROP short_name; DELETE FROM schema_version WHERE version >= (SELECT max(version) FROM schema_version)`)
+	s.sql(`DROP TABLE web_logins; DROP FUNCTION new_short_name; ALTER TABLE machines DROP short_name`)
+	update, err := schema.ReadFile("schema/23.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.sql(string(update))
 	s.start()
 	check("after the update")
 

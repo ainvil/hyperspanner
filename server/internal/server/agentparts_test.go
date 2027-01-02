@@ -178,12 +178,12 @@ func TestPartsForAgents(t *testing.T) {
 	two.reloads(app, "a")
 	want := fmt.Sprintf(`{"found":"x","by":{"machine":%q,"session":"a"}}`, two.id)
 	equal(t, tool(two, "a", ofPlugin+"search", `{"text":"x"}`), want)
-	contains(tool(two, "a", ofPlugin+"search", `{"text":7}`), "The arguments do not fit the tool")
 	app.allow(two.id, false) // during the session
 	contains(tool(two, "a", ofPlugin+"search", `{"text":"x"}`), "does not allow this machine")
 
 	for body, want := range map[string]string{
 		`{"session":"a","arguments":{}}`:                "bad_arguments",
+		`{"session":"a","arguments":{"name":7}}`:        "bad_arguments",
 		`{"session":"a b","arguments":{"name":"name"}}`: "bad_request",
 		`{"arguments":{"name":"name"}}`:                 "bad_request",
 		`{"session":"a"}`:                               "bad_request",
