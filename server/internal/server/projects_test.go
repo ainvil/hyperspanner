@@ -352,3 +352,61 @@ func TestProjectsInAnyOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestNewProjects(t *testing.T) {
+	s := newServer(t, "ada,alan")
+	ada, alan := s.signIn("ada", "Mac"), s.signIn("alan", "Mac")
+	box := ada.addMachine("box").join()
+	list, atAlan := ada.followProjects(), alan.followProjects()
+	add := func(name, more string) reply {
+		t.Helper()
+		return ada.call("POST", "/api/projects", fmt.Sprintf(`{"name":%q,"repos":["https://example.com/code.git"]%s}`, name, more))
+	}
+
+	// The first commit of a repo, and one on top of what it has.
+	equal(t, add("blog", "").StatusCode, http.StatusNoContent)
+	g := box.git().clone()
+	g.commit(map[string]string{"projects/README.md": "My projects", "personal/setup": "#!/bin/sh\n"})
+	g.accepts(ada)
+	equal(t, add("shop", `,"size":{"cpus":2},"setup":"#!/bin/bash\r\nset -eu\r\n\n"`).StatusCode, http.StatusNoContent)
+	eventually(t, 2*time.Second, "both are there", func() bool {
+		return maps.Equal(placesOf(list()), map[string]string{"blog": "", "shop": ""}) && *list()[1].Size == Size{2, 8192, 40}
+	})
+	equal(t, len(atAlan()), 0)
+
+	g.run("pull", "--quiet", "--ff-only", "origin", "main")
+	equal(t, g.run("show", "HEAD:projects/shop/setup"), "#!/bin/bash\nset -eu")
+	equal(t, g.run("show", "--format=%an: %s", "--summary", "HEAD"),
+		"Hyperspanner: Add the project shop\n\n create mode 100644 projects/shop/project.json\n create mode 100755 projects/shop/setup")
+	equal(t, g.run("ls-tree", "--name-only", "HEAD", "projects/blog/"), "projects/blog/project.json")
+	g.run("fsck", "--strict")
+
+	for name, more := range map[string]string{
+		"../shop": "", "Shop": "", "": "",
+		"login":  `,"repos":["https://ada:secret@example.com/code.git"]`,
+		"no":     `,"repos":[]`,
+		"twice":  `,"repos":["https://example.com/a/code","https://example.com/b/code"]`,
+		"tiny":   `,"size":{"cpus":-1}`,
+		"script": `,"setup":"npm ci"`,
+		"long":   `,"setup":"#!` + strings.Repeat("a", maxSetupScript) + `"`,
+	} {
+		if r := add(name, more); r.refusedWith() != "bad_project" || strings.Contains(r.body, "secret") {
+			t.Errorf("%q: %s", name, r.body)
+		}
+	}
+	equal(t, add("shop", "").refusedWith(), "project_exists")
+	equal(t, ada.call("POST", "/api/projects", "no").StatusCode, http.StatusBadRequest)
+	head := g.run("rev-parse", "HEAD")
+	g.run("fetch", "--quiet", "origin")
+	equal(t, g.run("rev-parse", "origin/main"), head)
+	if strings.Contains(s.log.String(), "set -eu") {
+		t.Error("the script is in the log")
+	}
+
+	// The output comes from the runner, so the server refuses without one that can send it.
+	equal(t, ada.call("GET", "/api/projects/shop/output").refusedWith(), "on_no_machine")
+	equal(t, ada.call("GET", "/api/projects/none/output").refusedWith(), "no_project")
+	equal(t, ada.place("shop", box.id).StatusCode, http.StatusNoContent)
+	equal(t, ada.call("GET", "/api/projects/shop/output").refusedWith(), "not_connected")
+	equal(t, alan.call("GET", "/api/machines/"+box.id+"/personal/output").refusedWith(), "no_machine")
+}

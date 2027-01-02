@@ -229,21 +229,35 @@ func (s *server) pluginLog(w http.ResponseWriter, r *http.Request, app App) {
 
 // sendLog answers with the log that the plugin host or runner sends. The refusals are for one that is away or does not answer.
 func (c *runnerLink) sendLog(w http.ResponseWriter, r *http.Request, away, silent error) {
-	id, sent := newSecret(), make(chan []byte, 1)
-	c.asked.Store(id, sent)
-	defer c.asked.Delete(id)
-	if err := c.conn.WriteRecord(map[string]any{"t": "log", "id": id, "plugin": r.PathValue("id")}); err != nil {
-		fail(w, away)
+	sent, err := c.askLog(r.Context(), map[string]any{"t": "log", "plugin": r.PathValue("id")}, away, silent)
+	if err != nil {
+		fail(w, err)
 		return
 	}
+	answer(w, http.StatusOK, map[string]any{"log": sent.text})
+}
+
+// sentLog is the end of a program's output. The step is that of the script that has printed it, if it is one of a project or of personal/.
+type sentLog struct{ step, text string }
+
+// askLog sends the record, and waits for the log that it asks for.
+func (c *runnerLink) askLog(ctx context.Context, record map[string]any, away, silent error) (log sentLog, err error) {
+	id, sent := newSecret(), make(chan sentLog, 1)
+	c.asked.Store(id, sent)
+	defer c.asked.Delete(id)
+	record["id"] = id
+	if err := c.conn.WriteRecord(record); err != nil {
+		return log, away
+	}
 	select {
-	case text := <-sent:
-		answer(w, http.StatusOK, map[string]any{"log": strings.ToValidUTF8(string(text), "")})
+	case log = <-sent:
+		return log, nil
 	case <-time.After(answerTimeout):
-		fail(w, silent)
+		return log, silent
 	case <-c.ctx.Done():
-		fail(w, away)
-	case <-r.Context().Done(): // nobody is there to read it
+		return log, away
+	case <-ctx.Done(): // nobody is there to read it
+		return log, silent
 	}
 }
 
@@ -251,7 +265,7 @@ func (s *server) takeLog(w http.ResponseWriter, r *http.Request, h pluginHost) {
 	s.hosts.get(h.owner).takeLog(w, r)
 }
 
-// takeLog takes the log that sendLog has asked for with this ID. The connection can have ended, and is then nil.
+// takeLog takes the log that askLog has asked for with this ID. The connection can have ended, and is then nil.
 func (c *runnerLink) takeLog(w http.ResponseWriter, r *http.Request) {
 	text, err := io.ReadAll(http.MaxBytesReader(w, r.Body, wire.MaxLogBytes))
 	if err != nil {
@@ -260,7 +274,7 @@ func (c *runnerLink) takeLog(w http.ResponseWriter, r *http.Request) {
 	}
 	if c != nil {
 		if sent, ok := c.asked.LoadAndDelete(r.PathValue("id")); ok {
-			sent.(chan []byte) <- text
+			sent.(chan sentLog) <- sentLog{r.URL.Query().Get("step"), strings.ToValidUTF8(string(text), "")}
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}

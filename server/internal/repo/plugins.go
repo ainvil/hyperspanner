@@ -200,6 +200,11 @@ func (r *Repo) putFiles(tree Hash, files map[string][]byte) (Hash, error) {
 // SetPlugin adds a commit to the repo that comes after the given one, and gives the plugin's folder this tree. Without a tree, the folder goes.
 // The given commit can be zero.
 func (r *Repo) SetPlugin(commit Hash, id string, tree Hash, text string) (Hash, error) {
+	return r.setFolder(commit, pluginsFolder, id, tree, text)
+}
+
+// setFolder does the same for a folder in any folder at the top.
+func (r *Repo) setFolder(commit Hash, in, name string, tree Hash, text string) (Hash, error) {
 	var root Hash
 	parent := ""
 	if !commit.IsZero() {
@@ -209,7 +214,7 @@ func (r *Repo) SetPlugin(commit Hash, id string, tree Hash, text string) (Hash, 
 		}
 		parent = fmt.Sprintf("parent %s\n", commit)
 	}
-	root, err := r.set(root, tree, pluginsFolder, id)
+	root, err := r.set(root, tree, in, name)
 	if err != nil {
 		return Hash{}, err
 	}
@@ -231,7 +236,7 @@ func (r *Repo) set(tree, folder Hash, path ...string) (Hash, error) {
 	}
 	at := slices.IndexFunc(entries, func(e entry) bool { return e.name == path[0] })
 	if at >= 0 && entries[at].mode != modeFolder {
-		return Hash{}, errorf("the repo has a file %q where the folder of the plugin would be", path[0])
+		return Hash{}, errorf("the repo has a file %q where a folder would be", path[0])
 	}
 	if len(path) > 1 {
 		var below Hash

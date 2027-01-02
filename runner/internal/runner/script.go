@@ -113,17 +113,20 @@ func (r *Runner) runInLimit(ctx context.Context, scope string, timeout time.Dura
 }
 
 // fileTail returns the end of a file with a program's output, for an error text.
-func fileTail(path string) string {
+func fileTail(path string) string { return tail(fileEnd(path, 4000)) }
+
+// fileEnd returns at most the last n bytes of a file, or nothing if there is none.
+func fileEnd(path string, n int64) []byte {
 	f, err := os.Open(path)
 	if err != nil {
-		return ""
+		return nil
 	}
 	defer f.Close()
 	if info, err := f.Stat(); err == nil {
-		f.Seek(max(0, info.Size()-4000), io.SeekStart)
+		f.Seek(max(0, info.Size()-n), io.SeekStart)
 	}
-	b, _ := io.ReadAll(f)
-	return tail(b)
+	b, _ := io.ReadAll(io.LimitReader(f, n)) // a script can go on printing meanwhile
+	return b
 }
 
 // readVariables runs a script with an empty file, and returns the variables that the script has written there.

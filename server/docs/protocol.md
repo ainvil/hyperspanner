@@ -36,6 +36,7 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `POST /api/machines/<id>/start`                         | an app's token          | Starts a machine that the server has created                                                                                                |
 | `POST /api/machines/<id>/stop`                          | an app's token          | Shuts down a machine that the server has created                                                                                            |
 | `POST /api/machines/<id>/update`                        | an app's token          | Has the runner try a failed [update](#updates-of-a-runner) again. It answers 204                                                            |
+| `GET /api/machines/<id>/personal/output`                | an app's token          | Gives out what the last script of `personal/` on the machine has [printed](#the-output-of-a-script)                                         |
 | `POST /api/machines/<id>/personal/update`               | an app's token          | Runs the scripts of `personal/` on a machine [now](#updating-a-project). It answers 204                                                     |
 | `GET /api/machines/<id>/connect`                        | an app's token          | Opens a [connection to the machine's runner](#connection-from-an-app-to-a-runner)                                                           |
 | `GET /api/machines/<id>/ssh?key=…`                      | an app's token          | Opens an [SSH connection to the machine](#ssh-connection-to-a-machine)                                                                      |
@@ -67,9 +68,11 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `DELETE /api/repo/remote`                               | an app's token          | Removes the remote. It answers 204                                                                                                          |
 | `POST /api/repo/remote/sync`                            | an app's token          | Fetches from the remote and pushes to it, and answers once that is done                                                                     |
 | `POST /api/link-requests/answer`                        | an app's token          | Takes the person's answer to a [request for a link](#requests-for-plugins). It answers 204                                                  |
+| `POST /api/projects`                                    | an app's token          | Adds a [project](#a-new-project) to `main`. It answers 204                                                                                  |
 | `PUT /api/projects/<name>/machine`                      | an app's token          | Puts a [project](#projects) on a machine. It answers 204                                                                                    |
 | `PATCH /api/projects/<name>`                            | an app's token          | Changes how often a project [updates](#updating-a-project) itself. It answers 204                                                           |
 | `POST /api/projects/<name>/update`                      | an app's token          | [Updates](#updating-a-project) a project now. It answers 204                                                                                |
+| `GET /api/projects/<name>/output`                       | an app's token          | Gives out what the project's [last script](#the-output-of-a-script) has printed                                                             |
 | `POST /api/projects/<name>/leaving`                     | an app's token          | Takes a project [off its machine](#taking-a-project-off-its-machine). It answers 204                                                        |
 | `DELETE /api/projects/<name>/leaving`                   | an app's token          | Has it stay there after all. It answers 204                                                                                                 |
 | `GET /repo.git/info/refs`                               | a runner's key          | Lists the branches of the person's [Git repo](#the-git-repo) for git                                                                        |
@@ -169,7 +172,7 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 404    | `no_call`            | Nobody waits for a connection with this ID to this machine, for a log with this ID, or for the answer to this call    |
 | 403    | `no_permission`      | The person does not allow this machine to reach their others, or to use this tool                                     |
 | 400    | `own_machine`        | A machine asked for a connection to itself                                                                            |
-| 503    | `old_runner`         | The machine's runner is too old for another machine, for a plugin's parts or sessions, for web addresses or for SSH   |
+| 503    | `old_runner`         | The machine's runner is too old for what the request needs from it                                                    |
 | 502    | `no_port`            | Nothing listens on this port of the machine. Only a page of a [web address](#web-addresses) says so                   |
 | 502    | `no_connection`      | The machine could not connect to the port, or could not start an `sshd`. The text says why                            |
 | 400    | `bad_key`            | This is not the public part of a key for [SSH](#ssh-connection-to-a-machine)                                          |
@@ -217,7 +220,8 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 409    | `many_requests`      | The person has not answered the last 20 requests for links of this machine                                            |
 | 409    | `repo_changed`       | The repo has changed while the server worked on the request. The same request can work now                            |
 | 502    | `no_registry`        | The server could not reach the npm registry. The text says why                                                        |
-| 400    | `bad_project`        | A project on the branch is not valid. The text says why                                                               |
+| 400    | `bad_project`        | A project on the branch, or the new one, is not valid. The text says why                                              |
+| 409    | `project_exists`     | There is already a project with this name                                                                             |
 | 404    | `no_project`         | The branch `main` has no project with this name                                                                       |
 | 409    | `on_machine`         | The project is on another machine                                                                                     |
 | 409    | `on_no_machine`      | The project is on no machine                                                                                          |
@@ -1256,6 +1260,26 @@ On its machine, a project has the folder `~/projects/<name>/`, with a folder for
 A [session](../../runner/docs/protocol.md#records-of-the-runner) belongs to a project if it is on one of the project's `machines`, and its `project` is the project's name.
 So the sessions of a project stay together if it moves to another machine.
 
+### A new project
+
+An app can add a project without a clone of the repo. The request `POST /api/projects` has what the person has filled in:
+
+```jsonc
+{
+  "name": "shop",
+  "repos": ["https://github.com/example/shop.git"],
+  "size": { "cpus": 4, "memoryMiB": 8192, "diskGiB": 40 }, // of a new machine for it. It can be missing
+  "setup": "#!/bin/bash\nset -eu\nnpm ci\n" // the script setup, or empty for a project without one
+}
+```
+
+The server makes a commit on `main` that adds `project.json` and the script, which Git then knows as a program.
+Nobody gives a yes to this commit at the server, so an app has to ask the person before it sends the request.
+
+- The server refuses a name that `main` has already (`project_exists`), and a project that is not valid (`bad_project`).
+- The script has at most 256 KiB, and begins with `#!`. Its lines end as on Linux, whatever the request has.
+- The project is on no machine at first.
+
 ### Setting up a project
 
 The [docs of the runner](../../runner/docs/projects.md) say how it sets up a machine and its projects with the scripts in the person's repo.
@@ -1311,6 +1335,19 @@ type Setup = {
 - **The server's copy can be old,** like the [list of sessions](#lists-of-sessions): a machine that is not connected has not seen what has changed since.
   A project that is new on a machine does not wake it, and is set up once the machine runs.
 - **An older runner** ignores the record, and the `setup` stays null.
+
+#### The output of a script
+
+The server has only the end of what a failed script has printed, as part of the `error`.
+An app gets more with `GET /api/projects/<name>/output`, and with `GET /api/machines/<id>/personal/output` for `personal/`:
+
+```jsonc
+{ "step": "setup", "output": "…" } // the step is empty if none has run
+```
+
+It is for the step that has begun last, also while that step runs: `clone`, `setup`, `update` or `teardown`.
+The server asks the runner each time, which sends at most the last 64 KiB. The server neither keeps the output nor logs it.
+The request does not wake a machine: without its runner, the server refuses with `not_connected`.
 
 ### Updating a project
 
@@ -1498,7 +1535,7 @@ The server sends the first record:
 Then it sends the lists of the person's [machines](#machines), [plugins](#plugins), [projects](#projects) and [requests for plugins](#requests-for-plugins), now and after each change:
 
 ```jsonc
-{ "t": "machines", "machines": [{ "id": "…", "name": "devbox", "asks": true }, …] } // in the order in which they were added
+{ "t": "machines", "machines": [{ "id": "…", "name": "devbox", "asks": true, "setup": Setup }, …] } // in the order in which they were added
 { "t": "plugins", "plugins": [Plugin, …] }
 { "t": "projects", "projects": [Project, …] }
 { "t": "requests", "requests": [Request, …] } // what the agents ask the person for
@@ -1531,7 +1568,7 @@ An app does not send any records yet.
 The runner sends the first record, its hello, and the server answers with its `welcome`:
 
 ```jsonc
-{ "t": "hello", "v": 6, "version": "…" }   // from the runner: its version of these records, and its build
+{ "t": "hello", "v": 7, "version": "…" }   // from the runner: its version of these records, and its build
 { "t": "welcome", "v": 1, "version": "…", "sha256": "…", "machine": { "id": "…", "name": "devbox" }, "asleep": false } // from the server: its build, the archive with its runner, which machine this is, and whether it is about to be stopped
 { "t": "connect", "id": "…", "app": "Ada's Mac" } // from the server: this app wants to reach the runner
 { "t": "connect", "id": "…", "machine": { "id": "…", "name": "laptop" } } // the same for another machine of the person
@@ -1557,15 +1594,17 @@ The runner sends the first record, its hello, and the server answers with its `w
 { "t": "call", "id": "…", "plugin": "…", "hash": "…" } // from the server: fetch this call, and have this build of the machine part answer it
 { "t": "log", "id": "…", "plugin": "…" } // from the server: send the log of this machine part to PUT /api/runner/logs/<id>
 { "t": "plugin_update", "plugin": "…", "value": … } // from the runner: send this on to the apps
+{ "t": "output", "id": "…", "project": "shop" } // from the server: send the output of this project's last script to PUT /api/runner/logs/<id>?step=<step>. An empty name is for personal/
 ```
 
 A runner whose `v` is 1 does not know the `machine` of a `connect`, and would take the other machine for an app.
 So the server does not ask it, and refuses the other machine with `old_runner`.
-One whose `v` is below 3 does not know the last four records. The server sends it none of them, and refuses a call with `old_runner`.
+One whose `v` is below 3 does not know `parts`, `call`, `log` and `plugin_update`. The server sends it none of them, and refuses a call with `old_runner`.
 One whose `v` is below 4 does not look at the `for` of a `connect`, and would take the connection for one of an app.
 So the server does not ask it for a port, and the page of a web address says that the runner is too old.
 One whose `v` is below 5 does not know the `plugins` of a `connect`, so the server refuses the plugin host with `old_runner`.
 One whose `v` is below 6 does not know the `for` with the value `ssh`. The server refuses the app with `old_runner`.
+One whose `v` is below 7 does not know `output`, and the server refuses a request for an output with `old_runner`.
 
 The `for` of a `connect` says what the connection is for. Without it, the connection is one to the runner itself.
 A runner does not answer a `for` that it does not know.
@@ -1581,7 +1620,7 @@ Otherwise the new one takes its place, as after a network cut.
 The records are like those of a runner:
 
 ```jsonc
-{ "t": "hello", "v": 6, "version": "…" }   // from the plugin host
+{ "t": "hello", "v": 7, "version": "…" }   // from the plugin host
 { "t": "welcome", "v": 1, "version": "…" } // from the server, with the same fields as for an app
 { "t": "plugins" } // from the server, after the welcome and after each change: read the list of the server parts
 { "t": "program", "plugin": "…", "hash": "…", "state": "failed", "error": "…" } // from the plugin host, for each program after the welcome, and after each change

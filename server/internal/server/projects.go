@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -164,6 +165,101 @@ func refusedProject(err error) error {
 	return &refusal{http.StatusBadRequest, "bad_project", wire.ErrorText(err)}
 }
 
+// maxSetupScript is for the script in the request for a new project.
+const maxSetupScript = 256 << 10
+
+// addProject is the person's yes to a new project, which a commit on main brings. It changes nothing that main has.
+func (s *server) addProject(w http.ResponseWriter, r *http.Request, app App) {
+	var q struct {
+		Name  string
+		Repos []string
+		Setup string
+		Size  *Size
+	}
+	// In JSON, a byte of the script can take six.
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 6*maxSetupScript)).Decode(&q); err != nil {
+		fail(w, refusedRequest)
+		return
+	}
+	ctx, cancel := changing(r)
+	defer cancel()
+	file, err := newProjectFile(q.Repos, q.Size)
+	var setup []byte
+	if err == nil {
+		setup, err = newScript(q.Setup)
+	}
+	if err == nil {
+		err = s.commitProject(ctx, app.owner, q.Name, file, setup)
+	}
+	if err == nil {
+		s.changes.tell(app.owner, projectsKey(app.owner))
+		slog.Info("project added", "project", q.Name, "by", app.ID)
+	}
+	answerDone(w, err)
+}
+
+// newProjectFile writes a project.json, without what the person has left out.
+func newProjectFile(repos []string, size *Size) ([]byte, error) {
+	text, err := json.MarshalIndent(struct {
+		Repos []string `json:"repos"`
+		Size  *Size    `json:"size,omitempty"`
+	}{repos, size}, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := readProject(text); err != nil {
+		return nil, refusedProject(fmt.Errorf("The project is not valid: %w", err))
+	}
+	return append(text, '\n'), nil
+}
+
+// newScript returns the file for a script that the person has typed, or nil if they have typed nothing.
+func newScript(text string) ([]byte, error) {
+	text = strings.TrimRight(strings.ReplaceAll(text, "\r\n", "\n"), " \t\n")
+	switch {
+	case text == "":
+		return nil, nil
+	case len(text) > maxSetupScript:
+		return nil, refusedProject(fmt.Errorf("The script has more than %d KiB.", maxSetupScript>>10))
+	case !strings.HasPrefix(text, "#!"):
+		return nil, refusedProject(errors.New("The script has to begin with a line that names its language, such as #!/bin/bash."))
+	}
+	return []byte(text + "\n"), nil
+}
+
+func (s *server) commitProject(ctx context.Context, owner, name string, file, setup []byte) error {
+	unlock, err := s.repos.lock(ctx, owner)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	saved, objects, err := s.openRepo(ctx, owner)
+	if err != nil {
+		return err
+	}
+	commit, err := objects.AddProject(saved.main, name, file, setup)
+	var wrong *repo.Error
+	if errors.Is(err, repo.ErrProjectExists) {
+		return refusedProjectExists
+	} else if errors.As(err, &wrong) {
+		return refusedProject(wrong)
+	} else if err != nil {
+		return err
+	}
+	projects, folders, err := projectsOf(objects, commit)
+	if err != nil {
+		return err
+	}
+	next := savedRepo{main: commit, branches: saved.branches}
+	pack, err := objects.Pack(next.tips())
+	if errors.As(err, &wrong) {
+		return refusedProject(wrong)
+	} else if err != nil {
+		return err
+	}
+	return s.store.changeRepo(ctx, owner, saved, repoChange{pack: pack, main: commit, projects: projects, folders: folders})
+}
+
 // placeProject puts a project on a machine.
 func (s *server) placeProject(w http.ResponseWriter, r *http.Request, app App) {
 	var q struct{ Machine string }
@@ -207,6 +303,39 @@ func (s *server) changeProject(w http.ResponseWriter, r *http.Request, app App) 
 		s.changes.tell(app.owner, projectsKey(app.owner))
 	}
 	answerDone(w, err)
+}
+
+// projectOutput gives out what the last script of a project has printed on its machine.
+func (s *server) projectOutput(w http.ResponseWriter, r *http.Request, app App) {
+	name := r.PathValue("name")
+	p, err := s.store.placed(r.Context(), app.owner, name)
+	if err == nil && p.machine == "" {
+		err = refusedNotPlaced
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	s.answerOutput(w, r, app.owner, p.machine, name)
+}
+
+// personalOutput does the same for the scripts in the folder personal/.
+func (s *server) personalOutput(w http.ResponseWriter, r *http.Request, app App) {
+	s.answerOutput(w, r, app.owner, r.PathValue("id"), "")
+}
+
+// answerOutput asks the runner of the machine, which has the output. It does not wake a machine. Without a project, it is for personal/.
+func (s *server) answerOutput(w http.ResponseWriter, r *http.Request, owner, machine, project string) {
+	c, err := s.runnerFrom(r.Context(), owner, machine, false, sendsOutput, refusedNoOutput)
+	var sent sentLog
+	if err == nil {
+		sent, err = c.askLog(r.Context(), map[string]any{"t": "output", "project": project}, refusedNotConnected, refusedNoAnswer)
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	answer(w, http.StatusOK, map[string]any{"step": sent.step, "output": sent.text})
 }
 
 // updateProject has the machine of a project update it now.

@@ -5,7 +5,7 @@ import type { Project } from "../../shared/api.ts";
 import { machineProblem } from "../ConnectionBar.tsx";
 import { isReachable, machineOf, report, sessionOnScreen, sleeps, startSession, useApp } from "../store.ts";
 import { MachineSelect, useChosenMachine } from "./MachineSelect.tsx";
-import { projectOf } from "./projects.ts";
+import { isCloned, projectOf, setupProblem } from "./projects.ts";
 import { Select } from "./Select.tsx";
 
 export function NewSession() {
@@ -39,8 +39,11 @@ function StartForm({ onStarted }: { onStarted: () => void }) {
   const [chosen, setChosen] = useState(() => usualProject(projects));
   const project = projects.find((p) => p.name === chosen);
   const repos = project?.folders ?? [];
-  /** What the person can choose from in the project. The empty text is the project's folder itself. */
-  const inProject = repos.length > 1 ? [...repos, ""] : repos;
+  /**
+   * What the person can choose from in the project. The empty text is the project's folder itself, which is there before the
+   * repos are, so an agent can also work in it if they could not be cloned.
+   */
+  const inProject = project && !isCloned(project) ? ["", ...repos] : repos.length > 1 ? [...repos, ""] : repos;
   const [chosenRepo, setRepo] = useState<string | null>(null);
   const repo = inProject.find((r) => r === chosenRepo) ?? inProject[0];
 
@@ -53,6 +56,7 @@ function StartForm({ onStarted }: { onStarted: () => void }) {
   const [typed, setTyped] = useState<string | null>(null);
   const typedFolder = typed ?? folders[0] ?? "~/";
   const folder = project ? `~/projects/${project.name}${repo ? `/${repo}` : ""}` : typedFolder;
+  const incomplete = project?.machine ? setupProblem(project.name, project.setup) : null;
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -103,7 +107,7 @@ function StartForm({ onStarted }: { onStarted: () => void }) {
         <Select id="repo" label="Repo" value={repo ?? ""} onChoose={choose(setRepo)}>
           {inProject.map((name) => (
             <option key={name} value={name}>
-              {name || "All of them, in the project’s folder"}
+              {name || (repos.length > 1 ? "All of them, in the project’s folder" : "None, only the project’s folder")}
             </option>
           ))}
         </Select>
@@ -112,14 +116,12 @@ function StartForm({ onStarted }: { onStarted: () => void }) {
       {!project && <FolderInput folder={typedFolder} folders={folders} onType={setTyped} />}
       {project && !project.machine && (
         <p className="machine-problem" role="status">
-          “{project.name}” is on no machine, so a session cannot start in it.
+          “{project.name}” is on no machine, so a session cannot start in it. The panel “Projects” can put it on one.
         </p>
       )}
-      {project?.machine && project.setup?.state !== "done" && (
+      {incomplete && (
         <p className="machine-problem" role="status">
-          {project.setup?.state === "failed"
-            ? `The setup of “${project.name}” has failed, so something can be missing there.`
-            : `“${project.name}” is not set up yet, so something can be missing there.`}
+          {incomplete}
         </p>
       )}
       {project && machine && !reachable && (
