@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -368,6 +369,7 @@ func (s *setup) runNext() bool {
 	if isNew {
 		s.unfetched = nil
 		s.forgetOthers()
+		s.makeFolders()
 	}
 	j, due := s.next(time.Now(), s.r.agentsWork)
 	p.mu.Lock()
@@ -676,8 +678,55 @@ func (s *setup) command(ctx context.Context, path, step string, minutes int, fol
 	if minutes == 0 {
 		minutes = setupMinutes
 	}
-	out := filepath.Join(s.r.StateDir, "setups", filepath.FromSlash(path)+"."+step+".out")
-	return s.r.runInLimit(ctx, projectsScope, time.Duration(minutes)*minute, out, folder, env, what, command...)
+	return s.r.runInLimit(ctx, projectsScope, time.Duration(minutes)*minute, s.r.setupOutput(path, step), folder, env, what, command...)
+}
+
+// setupOutput is the file with the output of a step's last run for a folder in the person's repo.
+func (r *Runner) setupOutput(path, step string) string {
+	return filepath.Join(r.StateDir, "setups", filepath.FromSlash(path)+"."+step+".out")
+}
+
+// sendOutput sends the end of the output that the server has asked for with this ID: that of the step that has begun last
+// for a project, or for personal/ if there is no name of one.
+func (r *Runner) sendOutput(ctx context.Context, s savedServer, id, project string) {
+	path := personal
+	if project != "" {
+		path = projectPath(project)
+	}
+	last, began := "", time.Time{}
+	if r.projects.has(project) {
+		for _, step := range []string{wire.StepClone, wire.StepSetup, wire.StepUpdate, wire.StepTeardown} {
+			if info, err := os.Stat(r.setupOutput(path, step)); err == nil && !info.ModTime().Before(began) {
+				last, began = step, info.ModTime()
+			}
+		}
+	}
+	var text []byte
+	if last != "" {
+		text = fileEnd(r.setupOutput(path, last), wire.MaxLogBytes)
+	}
+	putText(ctx, s, "/api/runner/logs/"+url.PathEscape(id)+"?step="+last, text)
+}
+
+// has says whether the project is on this machine. An empty name stands for personal/.
+func (p *projects) has(project string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return project == "" || slices.ContainsFunc(p.list.Projects, func(l wire.MachineProject) bool { return l.Name == project })
+}
+
+// makeFolders makes the folder of each project, so that a session can start there although a step before the clones has failed.
+func (s *setup) makeFolders() {
+	for _, p := range s.list.Projects {
+		if p.Leaving != nil {
+			continue
+		}
+		dir, err := projectDir(p.Name)
+		if err == nil {
+			err = os.MkdirAll(dir, 0o755)
+		}
+		logError(err)
+	}
 }
 
 // projectDir is the folder that holds the clones of a project's repos.

@@ -1,7 +1,8 @@
-import { spawn } from "node:child_process";
+import { type ChildProcessByStdio, spawn } from "node:child_process";
 import { once } from "node:events";
+import type { Readable, Writable } from "node:stream";
 
-type Options = { env?: NodeJS.ProcessEnv; stderr?: "inherit" | "ignore" };
+type Options = { env?: NodeJS.ProcessEnv; stderr?: "inherit" | "ignore" | "pipe" };
 
 /**
  * Runs a shell script whose input closes with `stop`, and also if something kills this process. So the script can wait
@@ -13,18 +14,19 @@ export function startShell(script: string, args: string[], { env = process.env, 
     env,
     detached: true,
     stdio: ["pipe", "pipe", stderr],
-  });
+  }) as ChildProcessByStdio<Writable, Readable, Readable | null>;
   shell.stdout.resume(); // a program whose output nobody reads would stop at some point
   const exited = once(shell, "exit").then(([code]) => code as number | null);
   const stop = () => {
     shell.stdin.end();
     return exited;
   };
-  return { stdout: shell.stdout, exited, stop };
+  return { stdout: shell.stdout, stderr: shell.stderr, exited, stop };
 }
 
-const UNTIL_INPUT_CLOSES = `"$@" </dev/null & cat >/dev/null
+const UNTIL_INPUT_CLOSES = `"$@" </dev/null &
 exec 2>/dev/null # the shell would tell there that the program has ended
+cat >/dev/null
 kill $!
 wait $!`;
 
