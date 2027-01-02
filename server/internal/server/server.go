@@ -207,6 +207,7 @@ func (s *server) routes() []route {
 		{pattern: "POST /api/runner/machines/{id}/stop", runner: s.stopForAgent},
 		{pattern: "POST /api/runner/machines/{id}/deletion", runner: s.deletionForAgent},
 		{pattern: "PUT /api/runner/sessions", runner: s.saveSessions},
+		{pattern: "GET /api/runner/sessions", runner: s.runnerSessions},
 		{pattern: "GET /api/runner/plugins", runner: s.runnerPlugins},
 		{pattern: "GET /api/runner/all-plugins", runner: s.pluginsForAgents},
 		{pattern: "POST /api/runner/link-requests", runner: s.askForLink},
@@ -235,6 +236,9 @@ func (s *server) routes() []route {
 		{pattern: "GET /api/plugin-host/calls/{id}", host: s.giveCall},
 		{pattern: "PUT /api/plugin-host/calls/{id}", host: s.takeAnswer},
 		{pattern: "POST /api/plugin-host/plugins/{id}/machines/{machine}/call", host: s.callFromPluginHost},
+		{pattern: "GET /api/plugin-host/machines", host: s.pluginHostMachines},
+		{pattern: "GET /api/plugin-host/machines/{id}/connect", host: s.connectPluginHost},
+		{pattern: "GET /api/plugin-host/sessions", host: s.pluginHostSessions},
 		{pattern: "GET /api/plugin-host/plugins/{id}/store", host: s.storedKeys},
 		{pattern: "GET /api/plugin-host/plugins/{id}/store/value", host: s.storedValue},
 		{pattern: "PUT /api/plugin-host/plugins/{id}/store/value", host: s.setStored},
@@ -426,6 +430,7 @@ var (
 	refusedNoMachinePart  = &refusal{http.StatusConflict, "no_machine_part", "No machine part of this plugin runs: it has none, you have not said yes to it yet, or the plugin is turned off."}
 	refusedNoParts        = &refusal{http.StatusServiceUnavailable, "old_runner", "The runner of this machine is too old to run a part of a plugin."}
 	refusedNoTool         = &refusal{http.StatusNotFound, "no_tool", "There is no such tool any more. The plugin has changed, is turned off, or waits for the person's yes. Once the agent starts again, it has the tools that there are."}
+	refusedNoPlugins      = &refusal{http.StatusServiceUnavailable, "old_runner", "The runner of this machine is too old to let a plugin manage its sessions."}
 	refusedTooLong        = &refusal{http.StatusRequestEntityTooLarge, "too_long", "The arguments of a call can have at most 1 MiB."}
 	refusedStoreFull      = &refusal{http.StatusConflict, "store_full", "The store of a plugin can have at most 1 MiB, with its keys."}
 

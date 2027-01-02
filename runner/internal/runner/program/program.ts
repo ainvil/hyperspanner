@@ -126,3 +126,153 @@ export async function identity(audience: string): Promise<string> {
   }
   return (await ask("identity", audience)) as string;
 }
+
+/** One of the person's machines. */
+export type Machine = {
+  id: string;
+  name: string;
+  /** Its runner has a connection to the server. */
+  connected: boolean;
+  /** The server has stopped it, and starts it again once something needs it. */
+  asleep: boolean;
+  /** This machine part runs on it. */
+  self: boolean;
+};
+
+/** A session that is not archived, as its machine last told the server. */
+export type Session = {
+  /** It names the machine too, and is the same in the app part. */
+  id: string;
+  machine: string;
+  folder: string;
+  /** The name of the folder in `~/projects` that `folder` is or lies in. */
+  project?: string;
+  title: string | null;
+  /** Nobody has closed it. */
+  open: boolean;
+  /** Its chat host runs. */
+  running: boolean;
+  /** What its agent does, such as "idle" or "working". It is null without a chat host. */
+  phase: string | null;
+  /** It asks the person something. */
+  asks: boolean;
+  /** As in "2027-01-31T12:00:00Z". */
+  created: string;
+  /** The ID of the session whose agent started it. */
+  startedBy: string | null;
+  /** The ID of the plugin that started it. Both are null if the person did. */
+  startedByPlugin: string | null;
+};
+
+export type ConversationItem = {
+  id: string;
+  kind: "user" | "assistant" | "tool" | "notice";
+  created: string;
+  /** For a tool, the title of the call. Its output and the agent's thinking are not here. */
+  text: string;
+  /** Of a tool: "pending", "running", "done" or "error". */
+  status?: string;
+  error?: string;
+  /** Who has sent a message of the kind "user", if not the person: the title of a session, or the ID of a plugin. */
+  from?: string;
+  fromSessionId?: string;
+  fromPlugin?: string;
+};
+
+export type Conversation = {
+  title: string | null;
+  phase: string | null;
+  /** What the session asks the person now. Only the person can answer. */
+  question: string | null;
+  /** The oldest first. */
+  items: ConversationItem[];
+  /** There are older ones, which `before` gets. */
+  hasOlder: boolean;
+};
+
+function textOf(value: unknown, what: string): string {
+  if (typeof value !== "string" || !value.trim()) throw new TypeError(`${what} is missing.`);
+  return value;
+}
+
+/** Has the plugin host do something with sessions or machines. */
+async function manage<T>(op: string, value: object = {}): Promise<T> {
+  return (await ask(op, undefined, jsonOf(value, MAX_VALUE, "The request"))) as T;
+}
+
+const sessionValue = (session: string) => ({ session: textOf(session, "The ID of the session") });
+
+/** Lists the person's machines. It wakes none. */
+export async function listMachines(): Promise<Machine[]> {
+  return manage("machines");
+}
+
+/**
+ * Lists the sessions of all machines, or of one. It wakes none: the server answers with what each machine last told
+ * it. That is at most a few seconds old for a machine with a connection, and can be days old for any other.
+ * A machine part gets those of other machines only if the person lets its machine reach them, which holds for all
+ * functions below too.
+ */
+export async function listSessions(of: { machine?: string } = {}): Promise<Session[]> {
+  return manage("sessions", { machine: of.machine });
+}
+
+/**
+ * Starts a session in a folder of a machine, sends its first message, and returns its ID. A machine that sleeps wakes up.
+ * The model is as in "anthropic/claude-opus-4-5". Without one, pi takes its default. The app shows that this plugin has started it.
+ * On each machine, a plugin can have 8 sessions of its own open. Within an hour, it can start sessions and send messages 100 times.
+ */
+export async function startSession(session: {
+  machine: string;
+  folder: string;
+  message: string;
+  title?: string;
+  model?: string;
+}): Promise<string> {
+  const { title, model } = session;
+  return manage("start_session", {
+    machine: textOf(session.machine, "The ID of the machine"),
+    folder: textOf(session.folder, "The folder"),
+    message: textOf(session.message, "The message"),
+    title,
+    model,
+  });
+}
+
+/**
+ * Returns the end of a session's conversation, or what comes before an item. The session must be open.
+ * A machine that sleeps refuses this, unless `wake` is true: the call then waits until the machine has started.
+ */
+export async function readSession(
+  session: string,
+  options: { before?: string; wake?: boolean } = {},
+): Promise<Conversation> {
+  return manage("read_session", { ...sessionValue(session), before: options.before, wake: options.wake === true });
+}
+
+/**
+ * Sends a message to the agent of an open session, which sees that it is from a plugin and not from the person.
+ * If the agent works, the message goes into its run, or waits for the end of the run with `afterRun`.
+ * After 100 runs without a message of the person, a session takes no more. A machine that sleeps wakes up.
+ */
+export async function sendMessage(
+  session: string,
+  message: string,
+  options: { afterRun?: boolean } = {},
+): Promise<void> {
+  await manage("send_message", {
+    ...sessionValue(session),
+    message: textOf(message, "The message"),
+    afterRun: options.afterRun === true,
+  });
+}
+
+/** Stops what the agent of a session does now. A machine that sleeps wakes up, as for the next function. */
+export async function stopRun(session: string): Promise<void> {
+  await manage("stop_run", sessionValue(session));
+}
+
+/** Archives a session, and returns what the person should know about its worktrees, if anything. */
+export async function archiveSession(session: string): Promise<string[]> {
+  return (await manage<string[] | null>("archive_session", sessionValue(session))) ?? [];
+}

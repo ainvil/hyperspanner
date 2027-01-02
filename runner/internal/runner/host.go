@@ -29,6 +29,8 @@ type hostFile struct {
 	// How many runs there were in a row without a message of the person.
 	// A host without it is too old for messages of other sessions.
 	RunsWithoutPerson *int `json:"runsWithoutPerson"`
+	// The host can tell a message of a plugin from one of the person.
+	TakesPlugins bool `json:"takesPlugins"`
 	// The open questions of a run, which the session's next host asks again.
 	Questions []json.RawMessage `json:"questions"`
 	// What an end of the host would cut off. A host without Works is too old to say so.

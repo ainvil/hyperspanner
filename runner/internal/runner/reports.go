@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -161,7 +162,7 @@ func (r *Runner) saveOrLog() {
 	}
 }
 
-// sendMessage gives a session the message of another one, and has the sender get reports about it.
+// sendMessage gives a session the message of another one or of a plugin. Another session gets reports about its message.
 // The sender can repeat it with the same message ID, and the other session gets it once.
 func (r *Runner) sendMessage(q request) (any, error) {
 	if q.Message == "" {
@@ -169,7 +170,11 @@ func (r *Runner) sendMessage(q request) (any, error) {
 	}
 	by, from := "", ""
 	wanted := q.Report == nil || *q.Report
-	if q.By != nil && q.By.Machine != "" {
+	about := map[string]any{"fromSession": q.By}
+	if q.By != nil && q.By.Plugin != "" {
+		from, wanted = q.By.Plugin, false
+		about = map[string]any{"fromPlugin": q.By.Plugin}
+	} else if q.By != nil && q.By.Machine != "" {
 		// The sender's own runner keeps the wait.
 		by, from, wanted = q.By.Session, q.From, false
 		if strings.TrimSpace(from) == "" {
@@ -184,7 +189,7 @@ func (r *Runner) sendMessage(q request) (any, error) {
 	}
 	w := wait{Session: q.Session, Message: q.Message}
 	forget := func() {
-		if q.By.Machine == "" {
+		if by != "" && q.By.Machine == "" {
 			r.forgetWait(by, w)
 		}
 	}
@@ -204,14 +209,13 @@ func (r *Runner) sendMessage(q request) (any, error) {
 			forget()
 			return nil, err
 		}
-		if h.RunsWithoutPerson == nil {
-			return nil, errors.New("the chat host of this session is too old for messages of other sessions. Close the session and open it again")
+		if h.RunsWithoutPerson == nil || q.By.Plugin != "" && !h.TakesPlugins {
+			return nil, errors.New("the chat host of this session is too old for messages of other sessions and plugins. Close the session and open it again")
 		}
 		var unwritten error
-		data, err := askHost(h, map[string]any{
-			"op": "send", "text": q.Text, "mode": q.Mode, "message": q.Message,
-			"from": from, "fromSession": q.By,
-		}, func() error {
+		send := map[string]any{"op": "send", "text": q.Text, "mode": q.Mode, "message": q.Message, "from": from}
+		maps.Copy(send, about)
+		data, err := askHost(h, send, func() error {
 			if !wanted {
 				return nil
 			}
@@ -368,6 +372,9 @@ func (r *Runner) forgetWait(by string, w wait) {
 func (r *Runner) stoppedBy(by *ref, machine, id string, became func(wait) (message, error), stop func() error) error {
 	if by != nil && by.Machine != "" {
 		return stop() // the runner of that machine has the waits
+	}
+	if by != nil && by.Plugin != "" {
+		return stop() // it gets no reports
 	}
 	from, err := r.caller(by)
 	if err != nil {
@@ -526,7 +533,7 @@ func (r *Runner) sendReports(from string, o *outbox) {
 		}
 		_, err = askHost(h, map[string]any{
 			"op": "send", "text": sending.Text, "mode": "auto", "message": sending.ID,
-			"from": sending.From, "fromSession": ref{sending.Machine, sending.Session},
+			"from": sending.From, "fromSession": ref{Machine: sending.Machine, Session: sending.Session},
 		}, nil)
 		done()
 		if why, refused := errors.AsType[refusal](err); refused {
@@ -665,7 +672,7 @@ func (r *Runner) news(waits []wait) (rep *report, unneeded []wait) {
 		} else if title == "" {
 			title = w.Session
 		}
-		titles[ref{w.Machine, w.Session}] = title
+		titles[ref{Machine: w.Machine, Session: w.Session}] = title
 		lines = append(lines, describe(fmt.Sprintf("the session %q (%s)", title, name), w, m, state)...)
 		rep.About = append(rep.About, news{w.Machine, w.Session, w.Message, len(m.Questions), m.End != ""})
 	}
@@ -673,7 +680,7 @@ func (r *Runner) news(waits []wait) (rep *report, unneeded []wait) {
 		return rep, unneeded
 	}
 	rep.Machine, rep.Session = rep.About[0].Machine, rep.About[0].Session
-	rep.From = titles[ref{rep.Machine, rep.Session}]
+	rep.From = titles[ref{Machine: rep.Machine, Session: rep.Session}]
 	if n := len(titles); n > 1 {
 		rep.From = fmt.Sprintf("%d sessions", n) // the app knows such a report by this (User.tsx)
 	}
@@ -690,7 +697,7 @@ func (r *Runner) waitsOf(id string) (on []ref) {
 	defer r.reporting.Unlock()
 	if o := r.outboxes[id]; o != nil {
 		for _, w := range o.Waits {
-			if at := (ref{w.Machine, w.Session}); w.Machine != "" && !w.ended() && !slices.Contains(on, at) {
+			if at := (ref{Machine: w.Machine, Session: w.Session}); w.Machine != "" && !w.ended() && !slices.Contains(on, at) {
 				on = append(on, at)
 			}
 		}

@@ -15,10 +15,11 @@ import (
 // hostProtocol is the version of the chat host's protocol that the runner speaks (host/docs/protocol.md).
 const hostProtocol = 2
 
-// ref names a session. The machine is empty for the runner's own.
+// ref names a session, or a plugin by its ID. The machine is empty for the runner's own, and for a plugin, which has no session either.
 type ref struct {
 	Machine string `json:"machine"`
 	Session string `json:"session"`
+	Plugin  string `json:"plugin,omitempty"`
 }
 
 // message is what became of a message (host/docs/protocol.md, "What became of a message").

@@ -640,7 +640,7 @@ export function management(
           ...changedByBranch(changes, linked),
           [
             server &&
-              "Your yes counts for the parts on your server too. They run beside it all the time, and can use the network.",
+              "Your yes counts for the parts on your server too. They run beside it all the time, can use the network, and can start, read and message sessions on all your machines.",
             onMachines > 0 &&
               `Your yes counts for the part on your machines too, which ${onMachines} of these plugins ${onMachines === 1 ? "has" : "have"}. It runs as your user on each machine on which the plugin calls it, and can read and change all your files there.`,
             forAgent > 0 &&
@@ -697,7 +697,7 @@ export function management(
         plugin,
         "server",
         `Run the server part of the plugin “${plugin.name}”?`,
-        "It runs beside your server all the time, also while your apps are closed and your machines are off. It can use the network, can read what the other server parts hold, and can call the machine parts of your plugins on all your machines.",
+        "It runs beside your server all the time, also while your apps are closed and your machines are off. It can use the network, can read what the other server parts hold, and can call the machine parts of your plugins on all your machines. It can also start sessions on all your machines, and read, message, stop and archive those that are there.",
         "what runs on your server",
       );
     },
@@ -738,7 +738,7 @@ export function management(
           changedFiles(changes),
           error && "The files in the folder cannot be built as they are now. This publishes the last ones that could.",
           changes.parts.includes("server") &&
-            "The plugin has a part for your server. Your yes counts for that part too: once the link ends, it runs beside your server all the time and can use the network.",
+            "The plugin has a part for your server. Your yes counts for that part too: once the link ends, it runs beside your server all the time, can use the network, and can start, read and message sessions on all your machines.",
           changes.parts.includes("machine") &&
             "The plugin has a part for your machines. Your yes counts for that part too: once the link ends, it runs as your user on each machine on which the plugin calls it, and can read and change all your files there.",
           changes.parts.includes("agent") &&
@@ -765,7 +765,7 @@ export function management(
           folder && `The link of the folder “${folder}” ends. The folder itself stays as it is.`,
           changedFiles(changes),
           changes.parts.includes("server") &&
-            "This state has a part for your server. Your yes counts for that part too: it runs beside your server all the time and can use the network.",
+            "This state has a part for your server. Your yes counts for that part too: it runs beside your server all the time, can use the network, and can start, read and message sessions on all your machines.",
           changes.parts.includes("machine") &&
             "This state has a part for your machines. Your yes counts for that part too: it runs as your user on each machine on which the plugin calls it, and can read and change all your files there.",
           changes.parts.includes("agent") &&

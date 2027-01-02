@@ -92,6 +92,7 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `PUT /api/runner/calls/<id>`                            | a runner's key          | Takes the answer to this call. It answers 204                                                                                               |
 | `GET /api/runner/machines/<id>/connect`                 | a runner's key          | Opens a [connection to another machine](#connection-from-a-machine-to-another-one) of the person                                            |
 | `PUT /api/runner/sessions`                              | a runner's key          | Takes the [list of the machine's sessions](#lists-of-sessions). It answers 204                                                              |
+| `GET /api/runner/sessions`                              | a runner's key          | Lists [sessions for a machine part](#sessions-for-the-programs-of-plugins)                                                                  |
 | `GET /api/runner/plugins`                               | a runner's key          | Lists the folders that are [linked](#linked-folders) on the machine                                                                         |
 | `GET /api/runner/all-plugins`                           | a runner's key          | Lists the plugins, what waits for the person and their last answers, for an [agent](#requests-for-plugins)                                  |
 | `POST /api/runner/link-requests`                        | a runner's key          | Asks the person for an [agent](#requests-for-plugins) to link a folder                                                                      |
@@ -107,6 +108,9 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `PUT /api/plugin-host/calls/<id>`                       | the plugin host's key   | Takes the answer to this call. It answers 204                                                                                               |
 | `… /api/plugin-host/plugins/<id>/store…`                | the plugin host's key   | Four addresses for the [store](#the-store) of a plugin                                                                                      |
 | `POST /api/plugin-host/plugins/<id>/machines/<id>/call` | the plugin host's key   | [Calls a function](#calls-of-machine-parts) of the machine part on this machine                                                             |
+| `GET /api/plugin-host/machines`                         | the plugin host's key   | Lists the person's machines, for a [server part](#sessions-for-the-programs-of-plugins)                                                     |
+| `GET /api/plugin-host/sessions`                         | the plugin host's key   | Lists the sessions of all machines, [in the same way](#sessions-for-the-programs-of-plugins)                                                |
+| `GET /api/plugin-host/machines/<id>/connect`            | the plugin host's key   | Opens a [connection to a machine](#sessions-for-the-programs-of-plugins)                                                                    |
 | `POST /api/plugin-host/identity`                        | the plugin host's key   | Signs a token with the [identity](#identities) of the person's server parts                                                                 |
 
 An app sends its token in a header, as in `Authorization: Bearer <token>`, and a runner and the plugin host their keys in the same way.
@@ -160,7 +164,7 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 404    | `no_call`            | Nobody waits for a connection with this ID to this machine, for a log with this ID, or for the answer to this call    |
 | 403    | `no_permission`      | The person does not allow this machine to reach their others, or to use this tool                                     |
 | 400    | `own_machine`        | A machine asked for a connection to itself                                                                            |
-| 503    | `old_runner`         | The machine's runner is too old for a connection from another machine, for machine parts, or for web addresses        |
+| 503    | `old_runner`         | The machine's runner is too old for another machine, machine parts, web addresses, or plugins that manage sessions    |
 | 502    | `no_port`            | Nothing listens on this port of the machine. Only a page of a [web address](#web-addresses) says so                   |
 | 502    | `no_connection`      | The machine could not connect to the port for another reason, which the text has. Only such a page says so            |
 | 502    | `port_no_http`       | The web server there ended the connection, or does not speak HTTP. Only such a page says so                           |
@@ -601,7 +605,7 @@ In both, an empty `machine` in `startedBy` is the machine that the list is of.
 
 - **For the app:** `GET /api/machines/<id>/sessions` answers with the list as the runner sent it.
   The [control connection](#control-connection-of-an-app) tells the app when to fetch it.
-  A machine cannot read the list of another one, also if it reaches the others.
+- **For the programs of plugins:** they get the lists [in a way of their own](#sessions-for-the-programs-of-plugins).
 - **It can be out of date:** the list stays when the machine is not connected, and says how the sessions stood when the runner sent it.
   After a power cut, a session in it can still be `running`.
   While the machine is connected, the app gets its sessions from the runner.
@@ -1048,6 +1052,33 @@ The file `plugin.json` can list tools for the agents, which a function of the se
 - **The session** is what the runner says. The server checks only the machine.
 - **A change of the tools** changes the hash of their part, so the program starts anew.
 
+### Sessions for the programs of plugins
+
+The server part and the machine part of a plugin can list, start, read, message, stop and archive sessions.
+
+**The lists** come from the server alone, so they wake no machine and work while a machine is not connected.
+The plugin host reads `GET /api/plugin-host/sessions`, and a runner `GET /api/runner/sessions`:
+
+```jsonc
+{ "machines": [{ "id": "…", "sessions": [Session, …] }] } // the last list of each machine, without what is archived
+```
+
+- With `?machine=<id>`, the answer has that machine only.
+- A runner gets the sessions of its own machine, and those of the others only if the person lets it [reach them](#connection-from-a-machine-to-another-one).
+  Without that, it is refused with `no_permission` if it names another machine.
+- The address `GET /api/plugin-host/machines` answers as `GET /api/runner/machines` does, without `self` and `allowed`.
+
+**All else** is for the runner of the session's machine, whose protocol says [what it does for a plugin](../../runner/docs/protocol.md#sessions-and-plugins):
+
+- The plugin host opens `GET /api/plugin-host/machines/<id>/connect`, which goes on as for an [app](#connection-from-an-app-to-a-runner).
+  The record `connect` says `"plugins": true`, and the runner then does only what a plugin may do.
+- A runner takes the [connection to another machine](#connection-from-a-machine-to-another-one), with the permission that this needs.
+- With `?wake=true`, a machine that sleeps starts. The plugin host asks for that for everything but reading, for which the plugin decides.
+
+The plugin host and the runner take the plugin's ID from the program that asks.
+The server cannot check this ID, as with the [store](#the-store).
+So each server part can manage the sessions on all machines of the person, and the question for the yes to a server part says so.
+
 ### The store
 
 The server keeps a JSON value for each key of a plugin that has a server part.
@@ -1090,8 +1121,8 @@ While the plugin host cannot reach the server, its programs go on.
 - A program that has ended by itself starts again, after one second at first, and after twice the pause each time, up to five minutes. After a minute without an end, the pauses begin anew.
 - The plugin host adds up the memory of a program and of those that it has started, four times a second, and ends them all at more than 256 MiB.
   It knows them by their process group. One that leaves this group, such as with `detached` in Node, counts only for the limit of the container, and ends only with that.
-- A program cannot be kept from reading what the container holds, such as the key of the plugin host. This key only opens the addresses for the plugin host, which give out the server parts, their [stores](#the-store) and their [identity](#identities), and the calls that wait for an answer.
-- A program asks the plugin host for its store or for an identity over a file of its own, and gets the answer over another one. The module `hyperspanner/program` does that.
+- A program cannot be kept from reading what the container holds, such as the key of the plugin host. This key only opens the addresses for the plugin host, which give out the server parts, their [stores](#the-store) and their [identity](#identities), and the calls that wait for an answer, and which let a plugin [manage sessions](#sessions-for-the-programs-of-plugins).
+- A program asks the plugin host for its store, for an identity or for sessions over a file of its own, and gets the answer over another one. The module `hyperspanner/program` does that.
 
 ### Mods
 
@@ -1442,11 +1473,12 @@ An app does not send any records yet.
 The runner sends the first record, its hello, and the server answers with its `welcome`:
 
 ```jsonc
-{ "t": "hello", "v": 4, "version": "…" }   // from the runner: its version of these records, and its build
+{ "t": "hello", "v": 5, "version": "…" }   // from the runner: its version of these records, and its build
 { "t": "welcome", "v": 1, "version": "…", "sha256": "…", "machine": { "id": "…", "name": "devbox" }, "asleep": false } // from the server: its build, the archive with its runner, which machine this is, and whether it is about to be stopped
 { "t": "connect", "id": "…", "app": "Ada's Mac" } // from the server: this app wants to reach the runner
 { "t": "connect", "id": "…", "machine": { "id": "…", "name": "laptop" } } // the same for another machine of the person
 { "t": "connect", "id": "…", "server": true } // the same for the server itself, which deletes the machine
+{ "t": "connect", "id": "…", "plugins": true } // the same for the plugin host, since a server part manages sessions
 { "t": "connect", "id": "…", "for": "port", "port": 5173 } // from the server: open a connection to this port of the machine
 { "t": "connect", "id": "…" } // the runner's answer if nothing listens there, or with an "error" if it could not connect for another reason
 { "t": "plugins" } // from the server, after the welcome and after each change: read the list of linked folders
@@ -1472,6 +1504,7 @@ So the server does not ask it, and refuses the other machine with `old_runner`.
 One whose `v` is below 3 does not know the last four records. The server sends it none of them, and refuses a call with `old_runner`.
 One whose `v` is below 4 does not look at the `for` of a `connect`, and would take the connection for one of an app.
 So the server does not ask it for a port, and the page of a web address says that the runner is too old.
+One whose `v` is below 5 does not know the `plugins` of a `connect`, so the server refuses the plugin host with `old_runner`.
 
 The `for` of a `connect` says what the connection is for. Without it, the connection is one to the runner itself.
 A runner does not answer a `for` that it does not know.
@@ -1487,7 +1520,7 @@ Otherwise the new one takes its place, as after a network cut.
 The records are like those of a runner:
 
 ```jsonc
-{ "t": "hello", "v": 4, "version": "…" }   // from the plugin host
+{ "t": "hello", "v": 5, "version": "…" }   // from the plugin host
 { "t": "welcome", "v": 1, "version": "…" } // from the server, with the same fields as for an app
 { "t": "plugins" } // from the server, after the welcome and after each change: read the list of the server parts
 { "t": "program", "plugin": "…", "hash": "…", "state": "failed", "error": "…" } // from the plugin host, for each program after the welcome, and after each change

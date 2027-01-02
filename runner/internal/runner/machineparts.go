@@ -374,6 +374,16 @@ func (m *machineParts) ask(ctx context.Context, plugin string, q programRecord) 
 		}
 		return json.Marshal(token)
 	}
+	if isAboutSessions(q.Op) {
+		at := m.r.place()
+		if at == nil {
+			return nil, errNotOnServer
+		}
+		m.r.mu.Lock()
+		self := m.r.server.Machine
+		m.r.mu.Unlock()
+		return sessionsFrom{server: at.server, below: "/api/runner", self: self, runner: m.r}.ask(ctx, plugin, q)
+	}
 	if strings.HasPrefix(q.Op, "store_") {
 		return nil, errors.New("Only the server part of a plugin has a store. A machine part has its working directory.")
 	}

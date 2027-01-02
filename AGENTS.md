@@ -19,6 +19,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It gets the skills and extensions of plugins for each start of pi (`agentparts.go`), and passes on the calls of their tools (`plugintools.go`).
   Its command `credential` gives git the runner's key for the person's Git repo on the server (`credential.go`).
   Its command `plugins` is the plugin host, which runs the server parts of plugins in a container beside the server (`pluginhost.go`, `program.go`), and passes on their calls, updates and stores (`programcalls.go`).
+  What plugins do with sessions and machines is in `pluginsessions.go`.
   The folder `program/` has what runs in the Node process of a server part or a machine part, and its module `hyperspanner/program`.
   Its command `mcp` is the MCP server that gives an agent the tools to manage other sessions and to get a worktree (`mcp.go`), to manage the person's machines (`manage.go`), and to ask for changes of their plugins (`pluginrequests.go`).
 - [`host/`](host/) holds the chat host, in TypeScript, which Node runs without a build.
