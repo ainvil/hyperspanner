@@ -102,7 +102,10 @@ func (c *container) boot() {
 func (c *container) serve() {
 	c.t.Helper()
 	c.must("systemd-run --user --quiet --unit hyperspanner-runner .local/bin/hyperspanner-runner serve")
-	c.until("the runner answers", func() bool { _, err := c.try("test -S .local/state/hyperspanner/sockets/runner.sock"); return err == nil })
+	c.until("the runner answers", func() bool {
+		_, err := c.try("test -S .local/state/hyperspanner/sockets/runner.sock")
+		return err == nil
+	})
 }
 
 func (c *container) until(what string, ok func() bool) {
