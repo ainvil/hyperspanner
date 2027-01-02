@@ -153,7 +153,7 @@ Leave `node_modules` out: the server ignores it, and fetches the packages itself
 
 ## What a plugin can use
 
-- **The module `hyperspanner`:** the hooks `useSession`, `useSessionState` and `useTimeline`, the functions `sendMessage` and `request`, and the app's components, such as `Card`, `Code`, `Diff`, `Markdown`, `Output` and `TerminalView`.
+- **The module `hyperspanner`:** the hooks `useSession`, `useSessions`, `useSessionState` and `useTimeline`, the functions `sendMessage` and `request`, and the app's components, such as `Card`, `Code`, `Diff`, `Markdown`, `Output` and `TerminalView`.
   [Its functions](#read-and-change-the-app) are below.
 - **React:** the app's own, as `react`.
 - **Packages:** those that you install in the plugin's folder with `npm install`, if they are ES modules.
@@ -284,6 +284,7 @@ The hooks work in components only, and the other functions anywhere.
 | Function                         | What it does                                                                         |
 | -------------------------------- | ------------------------------------------------------------------------------------ |
 | `useSession()`                   | The session on screen, or null                                                       |
+| `useSessions()`                  | The sessions of all machines that are not archived, or null at first                 |
 | `useSessionState()`              | What the chat host says about it, such as its phase and its model                    |
 | `useTimeline()`                  | The items of its timeline, oldest first, as far as the app has loaded them           |
 | `timelineOf(session)`            | The same items, outside of a component                                               |
@@ -306,9 +307,10 @@ It is missing if the session's folder is somewhere else.
 
 Some fields name another session by its `id`:
 
-- The field `startedBy` of a session is the one whose agent started it, or null if the person did.
+- The field `startedBy` of a session is the one whose agent started it, or null if none did.
 - The field `fromSession` of a user message in the timeline is the one that sent it.
   It is missing from the person's own messages.
+- If a plugin did one of the two, its ID is in `startedByPlugin` of the session, or in `fromPlugin` of the message.
 - The field `detail.session` of a tool call is the one that the call is about, if the call is one of Hyperspanner's own tools for sessions.
 
 The person can have removed such a session.
@@ -625,9 +627,74 @@ Until you end the link, every program that runs as your user on the plugin's mac
   It is `~/.local/state/hyperspanner/plugins/<the plugin's ID>/`.
 - **It has no `store`,** and cannot call the other parts. It can send updates: the `listener` of `onUpdate` gets the machine's ID as its second argument.
   The app does not notice if a machine was cut off and missed sending some.
+  It can also [manage sessions](#manage-sessions).
 - **The function `identity`** returns a token with the identity of the machine.
 - **Its log** is in the panel “Plugins” under “Show the log of a machine”. It goes once the machine's runner starts again.
 - **Only a call keeps the machine awake,** for as long as it takes but at most a minute.
+
+## Manage sessions
+
+Each part of a plugin can list the sessions, and start, read, message, stop and archive them.
+This `server.ts` has an agent look at the failed builds each morning, and keeps what it says:
+
+```ts
+import { addFunction, listMachines, type Program, readSession, startSession, store } from "hyperspanner/program";
+
+async function triage(): Promise<void> {
+  const machine = (await listMachines()).find(({ name }) => name === "devbox");
+  if (!machine) throw new Error("There is no machine devbox");
+  const session = await startSession({
+    machine: machine.id,
+    folder: "~/projects/shop",
+    title: "Failed builds",
+    message: "Look at the builds that failed last night, and say why in three sentences.",
+  });
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, 10_000));
+    const { items, phase, question } = await readSession(session, { wake: true });
+    const last = items.at(-1);
+    if (question) return store.set("result", `It asks you: ${question}`);
+    if (phase === "idle" && last?.kind === "assistant") return store.set("result", last.text);
+  }
+}
+
+export default (() => {
+  addFunction("result", () => store.get<string>("result"));
+  setInterval(() => {
+    const now = new Date();
+    if (now.getHours() === 7 && now.getMinutes() === 0) triage().catch(console.error);
+  }, 60_000);
+}) satisfies Program;
+```
+
+**Where the functions are:** in the part for the app, the hook `useSessions()` lists the sessions, and the other functions are in the object of the entry function.
+In the two other parts, all of them come from the module `hyperspanner/program`.
+
+| Function                                                   | What it does                                                                               |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `listMachines()`                                           | The machines, and whether each is connected or asleep. In the app, it is in `hyperspanner` |
+| `listSessions({ machine }?)`                               | The sessions that are not archived. In the app, take `useSessions()`                       |
+| `startSession({ machine, folder, message, title, model })` | Starts a session with a first message, and returns its ID. It can do without the last two  |
+| `readSession(session, { before, wake }?)`                  | The end of the conversation, or what comes before an item, and what the session asks       |
+| `sendMessage(session, text, { afterRun }?)`                | Sends a message, which goes into a run that is going on, or after it with `afterRun`       |
+| `stopRun(session)`                                         | Stops what the agent does now                                                              |
+| `archiveSession(session)`                                  | Archives the session, and returns warnings. It fails if work would be lost                 |
+
+**What to know about them:**
+
+- **The app shows the plugin:** a session says which plugin has started it, and so does each message of a plugin.
+  The agent sees too that the message is not from you.
+- **For what you do yourself in a plugin,** such as a message that you write in its panel, the part for the app takes `startSession` and `sendMessage` from the module `hyperspanner`.
+  Those count as yours.
+- **A list wakes no machine.** Your server answers with what each machine last told it.
+  For a machine without a connection, that can be days old.
+  Reading wakes a machine only with `wake: true`, and everything else always does.
+- **The limits** hold for each plugin on each machine.
+  It can have eight sessions of its own open, and can start sessions and send messages 100 times within an hour.
+  A session takes no more messages of plugins after 100 runs without a message from you.
+- **The part for your machines** reaches the sessions of its own machine.
+  It reaches those of the others only if you let that machine reach them, in the panel “Machines and apps”.
+- **Only you answer a question** of a session. A plugin can read it.
 
 ## What happens on each save
 

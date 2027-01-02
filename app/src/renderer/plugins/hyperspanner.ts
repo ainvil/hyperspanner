@@ -67,6 +67,7 @@ export {
   useProjects,
   useSession,
   useSessionState,
+  useSessions,
   useTimeline,
 } from "./session.ts";
 export { closeTerminal, openTerminal, useTerminals } from "./terminals.ts";

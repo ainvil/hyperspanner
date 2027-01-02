@@ -4,6 +4,8 @@ import type { ComponentType } from "react";
 import type {
   BranchChanges,
   ClientState,
+  Conversation,
+  ConversationItem,
   Deletion,
   FileChange,
   Item,
@@ -14,6 +16,7 @@ import type {
   MachineSize,
   MachineStatus,
   Need,
+  NewSession,
   Plugin,
   PluginChanges,
   PluginRequest,
@@ -29,6 +32,8 @@ import type {
 
 export type {
   BranchChanges,
+  Conversation,
+  ConversationItem,
   Deletion,
   FileChange,
   Item,
@@ -38,6 +43,7 @@ export type {
   MachineSize,
   MachineStatus,
   Need,
+  NewSession,
   Plugin,
   PluginChanges,
   PluginRequest,
@@ -88,6 +94,29 @@ export type Hyperspanner = {
    * it does so once it reaches the server again. It does not hear that a machine was cut off in between.
    */
   onUpdate(listener: (value: unknown, machine: string | null) => void, missed?: () => void): () => void;
+  /**
+   * These five are for what the plugin does by itself, and the hook `useSessions` lists the sessions. The app shows which plugin
+   * started a session or sent a message, and its agent sees that a plugin wrote to it. For what the person does with the plugin, such as
+   * a message that they have written in it, take the functions of the module instead.
+   * This one starts a session with a first message, and returns its ID. The app does not show it on screen.
+   * On each machine, a plugin can have 8 sessions of its own open. Within an hour, it can start sessions and send messages 100 times.
+   * A machine that sleeps wakes up, as for the others except `readSession`. All wait while the machine is not connected.
+   */
+  startSession(session: NewSession): Promise<string>;
+  /**
+   * Returns the end of an open session's conversation, or what comes before an item. If its machine sleeps, this fails,
+   * unless `wake` is true: it then waits until the machine has started.
+   */
+  readSession(session: string, options?: { before?: string; wake?: boolean }): Promise<Conversation>;
+  /**
+   * Sends a message to the agent of an open session. If the agent works, the message goes into its run, or waits for the end of the run
+   * with `afterRun`. After 100 runs without a message of the person, a session takes no more.
+   */
+  sendMessage(session: string, text: string, options?: { afterRun?: boolean }): Promise<void>;
+  /** Stops what the agent does now. */
+  stopRun(session: string): Promise<void>;
+  /** Returns what the person should know about the session's worktrees, if anything. It fails if work would be lost. */
+  archiveSession(session: string): Promise<string[]>;
 };
 
 /**
