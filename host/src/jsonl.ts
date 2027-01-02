@@ -10,48 +10,57 @@ let chunk: Buffer | null = null; // one for every read (eachLine is synchronous)
 /**
  * A JSONL file's lines without decoding all of it: `want` sees each line's first
  * bytes (up to 512) and says whether `take` gets the whole line. A session's tool
- * output and images (most of a Pi session's bytes) are skipped, not decoded.
+ * output and images (most of a Pi session's bytes) are skipped, not decoded. It begins at the
+ * byte `from`, and `take` also gets the byte at which the line begins.
  */
-export function eachLine(path: string, want: (head: string) => boolean, take: (line: string) => void): void {
+export function eachLine(
+  path: string,
+  want: (head: string) => boolean,
+  take: (line: string, at: number) => void,
+  from = 0,
+): void {
   const fd = openSync(path, "r");
   const buf = (chunk ??= Buffer.allocUnsafe(CHUNK));
   let parts: Buffer[] = [];
   let size = 0;
+  let read = from;
+  let lineAt = from;
   let keep: boolean | null = null; // null: not decided yet
   const decide = () => {
     if (keep === null) keep = want(Buffer.concat(parts).subarray(0, HEAD).toString("utf8"));
     if (!keep) parts = [];
   };
   try {
-    for (let n: number; (n = readSync(fd, buf, 0, CHUNK, null)) > 0; ) {
+    for (let n: number; (n = readSync(fd, buf, 0, CHUNK, read)) > 0; read += n) {
       for (let i = 0; i < n; ) {
         const nl = buf.indexOf(10, i);
         const end = nl === -1 || nl >= n ? n : nl;
-        let from = i;
-        if (keep === null && end > from) {
+        let start = i;
+        if (keep === null && end > start) {
           // the head first: most lines stop there
-          const to = Math.min(end, from + HEAD - size);
-          parts.push(Buffer.from(buf.subarray(from, to)));
-          size += to - from;
-          from = to;
+          const to = Math.min(end, start + HEAD - size);
+          parts.push(Buffer.from(buf.subarray(start, to)));
+          size += to - start;
+          start = to;
           if (size >= HEAD) decide();
         }
-        if (keep === true && end > from) {
-          parts.push(Buffer.from(buf.subarray(from, end)));
-          size += end - from;
+        if (keep === true && end > start) {
+          parts.push(Buffer.from(buf.subarray(start, end)));
+          size += end - start;
         }
         if (end === n) break;
         decide();
-        if (keep) take(Buffer.concat(parts).toString("utf8"));
+        if (keep) take(Buffer.concat(parts).toString("utf8"), lineAt);
         parts = [];
         size = 0;
         keep = null;
         i = end + 1;
+        lineAt = read + i;
       }
     }
     if (size) {
       decide();
-      if (keep) take(Buffer.concat(parts).toString("utf8"));
+      if (keep) take(Buffer.concat(parts).toString("utf8"), lineAt);
     }
   } finally {
     closeSync(fd);

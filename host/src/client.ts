@@ -109,7 +109,7 @@ export class ChatClient {
         break;
       case "snapshot":
         this.checkSeq(rec.seq);
-        this.state = rec.state;
+        this.state = { ...rec.state }; // the patches must not change what `records` has
         this.items = rec.items;
         this.hasOlder = rec.hasOlder;
         break;

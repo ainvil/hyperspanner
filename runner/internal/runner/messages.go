@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -28,6 +31,7 @@ type message struct {
 	End       string   `json:"end,omitempty"` // done, failed, stopped or lost
 	known     bool     // the host has written it down
 	taken     bool     // pi has it
+	kept      bool     // the chat's next host sends it, if this one ends before pi has it
 }
 
 // finish ends a message as the chat's next host would, for a host that does not run any more.
@@ -76,6 +80,7 @@ func (r *Runner) readMessages(id string) (map[string]message, error) {
 		var l struct {
 			ID       string  `json:"id"`
 			Open     bool    `json:"open"`
+			Kept     bool    `json:"kept"`
 			Taken    bool    `json:"taken"`
 			Question *string `json:"question"`
 			End      string  `json:"end"`
@@ -86,6 +91,7 @@ func (r *Runner) readMessages(id string) (map[string]message, error) {
 		m := messages[l.ID]
 		m.known = m.known || l.Open
 		m.taken = m.taken || l.Taken
+		m.kept = m.kept || l.Kept
 		if l.Question != nil {
 			m.Questions = append(m.Questions, *l.Question)
 		}
@@ -111,13 +117,53 @@ const stateArchived = "archived"
 
 // cutOff says whether a message that has no end yet has ended with its host.
 // If the host has left a question open, the run goes on with the person's answer.
-func (m message) cutOff(runs, asks bool) bool {
-	return !runs && !(m.taken && asks)
+// A message that the host kept goes on with the next host, unless the session is closed.
+func (m message) cutOff(runs, asks, open bool) bool {
+	return !runs && !(m.taken && asks) && !(m.waits() && open)
+}
+
+// waits says whether the message still waits in the queue of its chat, also if no host runs.
+func (m message) waits() bool { return m.kept && !m.taken && m.End == "" }
+
+// startHostsOfQueues starts a host for each open session that has none, but has messages of other sessions or plugins in
+// its queue. Nobody may look at such a session, and its next host sends them.
+func (r *Runner) startHostsOfQueues() {
+	type attempt struct {
+		pause     time.Duration
+		notBefore time.Time
+	}
+	attempts := map[string]attempt{}
+	for range time.Tick(watchInterval) {
+		r.mu.Lock()
+		sessions := slices.Collect(maps.Values(r.sessions))
+		r.mu.Unlock()
+		for _, s := range sessions {
+			if _, running := r.readHost(s.ID); running {
+				continue
+			}
+			messages, err := r.readMessages(s.ID)
+			if err != nil || !s.Open || !slices.ContainsFunc(slices.Collect(maps.Values(messages)), message.waits) {
+				delete(attempts, s.ID)
+				continue
+			}
+			last := attempts[s.ID]
+			if time.Now().Before(last.notBefore) {
+				continue
+			}
+			if err := r.startMissingHost(s.ID); err != nil && !errors.Is(err, errClosed) && !errors.Is(err, errAsleep) && !errors.Is(err, errDeleting) {
+				log.Printf("could not start the chat host of %q for the messages in its queue: %v", s.ID, err)
+			}
+			// Also after a start that worked, since the host can end again before it has sent them.
+			pause := min(max(2*last.pause, minReportPause), maxReportPause)
+			attempts[s.ID] = attempt{pause, time.Now().Add(pause)}
+		}
+		maps.DeleteFunc(attempts, func(id string, _ attempt) bool { _, ok := r.get(id); return !ok })
+	}
 }
 
 // whatBecame returns what became of a message so far, and the state of its session.
 // A message has also ended if its host is gone: the host that was killed could not write that down, and the next one
-// may start much later or never.
+// may start much later or never. A message in the queue that the next host sends has not ended.
 // But if the run left a question open, the message ends only with the run that the person's answer starts.
 func (r *Runner) whatBecame(session, id string) (message, string, error) {
 	// A host that runs at neither time cannot have added anything to the file in between.
@@ -136,7 +182,7 @@ func (r *Runner) whatBecame(session, id string) (message, string, error) {
 		return message{}, "", err
 	}
 	m := messages[id]
-	if m.cutOff(before || after, len(h.Questions) > 0) && (m.known || !s.Open) {
+	if m.cutOff(before || after, len(h.Questions) > 0, s.Open) && (m.known || !s.Open) {
 		m = m.finish()
 	}
 	if leaving != "" {

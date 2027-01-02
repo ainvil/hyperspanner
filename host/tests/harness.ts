@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
 import { execFileSync, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -51,6 +51,7 @@ export type HostOptions = {
   cwd?: string;
   chat?: string;
   runner?: string; // the runner's program
+  reopened?: boolean;
 };
 
 /**
@@ -189,6 +190,7 @@ export class Host {
     ];
     if (this.opts.session) args.push("--session", this.opts.session);
     if (this.opts.runner) args.push("--runner", this.opts.runner);
+    if (this.opts.reopened) args.push("--reopened");
     const piArgs = this.opts.piArgs ?? ["--session-dir", join(this.dir, "sessions")];
     if (piArgs.length) args.push("--", ...piArgs);
     this.proc = spawn(process.execPath, args, { cwd: this.cwd, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -288,6 +290,30 @@ export class Host {
     );
     for (const c of this.clients) assert.deepEqual(c.seqErrors, [], `${test}: seq continuity`);
     return path;
+  }
+
+  /** Waits until the queue's file has `n` messages. */
+  async waitKept(n: number): Promise<void> {
+    const path = join(this.stateDir, "queue", `${this.chat}.json`);
+    const count = () => (existsSync(path) ? JSON.parse(readFileSync(path, "utf8")).messages.length : 0);
+    for (const until = Date.now() + 10_000; count() !== n; await sleep(10))
+      assert.ok(Date.now() < until, `the queue's file has ${count()} messages`);
+  }
+
+  /** Kills the host, and waits until its Pis have ended too: the runner ends them before it starts the chat's next host. */
+  async kill(): Promise<void> {
+    this.proc.kill("SIGKILL");
+    await this.exited;
+    const runs = (pid: number) => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    };
+    const pis = this.piCommands().flatMap((x) => (x.type === "_start" ? [x.pid as number] : []));
+    for (const until = Date.now() + 10_000; pis.some(runs); await sleep(10))
+      assert.ok(Date.now() < until, "a Pi goes on without its host");
   }
 
   async stop(): Promise<void> {

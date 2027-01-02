@@ -706,7 +706,7 @@ func (r *Runner) waitsOf(id string) (on []ref) {
 }
 
 // countReports counts what the messages that a session got have led to, and what its sender gets a report on.
-func (r *Runner) countReports(id string, running, asks bool) (n int) {
+func (r *Runner) countReports(id string, running, asks, open bool) (n int) {
 	messages, err := r.readMessages(id)
 	if err != nil {
 		return 0 // the next list says it
@@ -716,7 +716,7 @@ func (r *Runner) countReports(id string, running, asks bool) (n int) {
 			continue
 		}
 		n += len(m.Questions)
-		if m.End != "" || m.cutOff(running, asks) {
+		if m.End != "" || m.cutOff(running, asks, open) {
 			n++
 		}
 	}

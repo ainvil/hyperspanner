@@ -3,13 +3,15 @@
 // The tests start pi as real-pi.ts describes.
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { PiProcess, type PiRecord } from "../src/providers/pi/rpc.ts";
+import { sessionSource } from "../src/providers/pi/sessions.ts";
 import { piSkillBlock } from "../src/providers/pi/skill.ts";
-import { FIXTURES, type Host, idle, messageLines, ROOT } from "./harness.ts";
+import { became, FIXTURES, type Host, idle, messageLines, ROOT } from "./harness.ts";
 import { agentDir, extension, PI, PI_ARGS, piEnv, piMissing, start } from "./real-pi.ts";
 
 // A machine where pi doesn't run skips these tests. In CI, they fail then.
@@ -664,6 +666,64 @@ test("real pi: a question stays when the host ends, and the model gets it with t
     }
   }
 });
+
+test(
+  "real pi: after a kill of the host, pi's session says which messages pi had, and the others are kept",
+  real,
+  async () => {
+    const busy = step("bash", { command: "until [ -e go ]; do sleep 0.05; done; rm go" });
+    const skill = "---\nname: diagnose\ndescription: Finds a bug\n---\nFind it.\n";
+    const h = await start("kept", { "skills/diagnose/SKILL.md": skill });
+    const c = h.client;
+    await ask(h, "/skill:diagnose now"); // pi writes it down with the skill's text
+    const handed = { text: "/skill:diagnose now", rest: "now", session: c.state.sessionFile, at: 0 };
+    assert.deepEqual(sessionSource(h.cwd, []).took([handed]), ["yes"]);
+    await c.req("send", { text: busy, message: "m1" });
+    await c.waitFor(() => h.items("tool")[0]?.status === "running", 10_000, "the command");
+    const theirs = { from: "Other", fromSession: { machine: "m", session: "s" } };
+    await c.req("send", { text: "theirs", mode: "steer", message: "s1", ...theirs });
+    await c.req("send", { text: "mine", mode: "steer", message: "m2" });
+    await c.req("send", { text: "later", mode: "followUp", message: "m3" });
+    const pis = execFileSync("pgrep", ["-P", String(h.proc.pid)], { encoding: "utf8" })
+      .split("\n")
+      .filter(Boolean);
+    await h.kill();
+    for (const pid of pis)
+      try {
+        process.kill(Number(pid), "SIGKILL"); // as the runner does before the next host
+      } catch {}
+    // As if the kill had come just before the host noted that pi has the first message.
+    const file = join(h.stateDir, "queue", `${h.chat}.json`);
+    const queue = JSON.parse(readFileSync(file, "utf8"));
+    assert.deepEqual(
+      queue.messages.map((m: { text: string; taken?: true }) => [m.text, m.taken]),
+      [
+        [busy, true],
+        ["theirs", undefined],
+        ["mine", undefined],
+        ["later", undefined],
+      ],
+    );
+    for (const m of queue.messages) delete m.taken;
+    writeFileSync(file, JSON.stringify(queue));
+    const next = await start("kept-next", {}, { dir: h.dir });
+    try {
+      await next.client.waitFor(
+        (x) => idle(x) && next.items("user").length === 3,
+        20_000,
+        "the other session's message",
+      );
+      assert.equal(next.client.state.editorText, "mine\n\nlater");
+      assert.equal(next.items("user")[2].from, "Other");
+      assert.deepEqual(
+        ["m1", "m2", "m3", "s1"].map((id) => became(next, id).at(-1)),
+        ["failed", "lost", "lost", "done"],
+      );
+    } finally {
+      await next.stop();
+    }
+  },
+);
 
 test("real pi: an extension's dialogs open in the chat, and the extension gets the answers", real, async () => {
   const h = await start("dialogs");

@@ -16,6 +16,7 @@ import { FileIndex } from "./files.ts";
 import type { GitState } from "./git.ts";
 import { GitWatch } from "./git.ts";
 import { PIECE_BYTES } from "./imagelimits.ts";
+import type { Kept, KeptMessage } from "./kept.ts";
 import { type End, type Messages, UNKNOWN } from "./messages.ts";
 import type { PiAdapter } from "./providers/pi/adapter.ts";
 import type {
@@ -25,6 +26,7 @@ import type {
   Ask,
   AskAnswer,
   EventOf,
+  Handed,
   ModelInfo,
   NormalizedEvent,
 } from "./providers/types.ts";
@@ -171,6 +173,10 @@ export type ChatOptions = {
   /** The composer's pasted and dropped images (<stateDir>/attachments/<chat>). The folder outlives this host, so the chat's next host still has them. */
   attachments: Attachments;
   messages: Messages;
+  /** What the chat's last host left, and what this one keeps for the next (kept.ts). */
+  kept: Kept;
+  /** The session was closed since the chat's last host. The messages of other sessions and plugins ended with that. */
+  reopened?: boolean;
   log: (msg: string) => void;
   onSessionFile?: (file: string | null) => void;
   onVersion?: (v: string | null) => void;
@@ -199,10 +205,11 @@ export type ChatOptions = {
 /**
  * Where a message came from. It stays with the message until the agent echoes it, also if the message waits, moves to
  * the other lane or goes back. `own`: it is the person's. `view`: the chat view that sent it, which gets the text back.
- * `message`: the ID that its client gave it. `answers`: it has the answers to the questions in `asked`.
+ * `message`: the ID that its client gave it. `answers`: it has the answers to the questions in `asked`. `kept`: its ID in
+ * `opts.kept`, once the host has it there.
  */
-type Origin = Sender & { own?: boolean; view?: string; message?: string; answers?: boolean };
-const originOf = ({ own, from, fromSession, fromPlugin, view, message, answers }: Origin): Origin => ({
+type Origin = Sender & { own?: boolean; view?: string; message?: string; answers?: boolean; kept?: string };
+const originOf = ({ own, from, fromSession, fromPlugin, view, message, answers, kept }: Origin): Origin => ({
   ...(own ? { own } : {}),
   ...(answers ? { answers } : {}),
   ...(from ? { from } : {}),
@@ -210,6 +217,7 @@ const originOf = ({ own, from, fromSession, fromPlugin, view, message, answers }
   ...(fromPlugin ? { fromPlugin } : {}),
   view,
   message,
+  ...(kept ? { kept } : {}),
 });
 /**
  * A message the host sent that its echo hasn't confirmed yet. `item`: its user
@@ -226,9 +234,10 @@ type Unsent = Sender & {
   view?: string | null;
   message?: string;
   answers?: boolean;
+  kept?: string;
 };
 type SendArgs = Origin & { text?: string; images?: string[]; mode?: string; source?: UserSource };
-type SendOptions = { onRejected?: (unheard: boolean) => void };
+type SendOptions = { onRejected?: () => void };
 const NO_QUEUE: EventOf<"queue_changed"> = {
   type: "queue_changed",
   steering: [],
@@ -266,7 +275,9 @@ export class Chat {
   timeline: Timeline;
   sinks: Sink[] = [];
 
-  private editorTexts = new EditorTexts();
+  private editorTexts: EditorTexts;
+  /** The messages of other sessions and plugins that the chat's last host still had. They wait for the first agent. */
+  private fromLastHost: Held[] = [];
   private editorTextsChanged = false;
   private dirtyState = new Set<keyof ChatState>();
   private flushTimer: NodeJS.Timeout | null = null;
@@ -304,6 +315,8 @@ export class Chat {
   private running = { subagents: 0, processes: 0 };
   /** The requests that the host has not answered yet, but for `needs`. */
   private requests = 0;
+  /** The host is about to end: what Pi hasn't taken stays for the chat's next host. */
+  private ending = false;
   private retryNotice: string | null = null;
   private compactionNotice: string | null = null;
   /**
@@ -338,6 +351,7 @@ export class Chat {
     this.runsWithoutPerson = opts.runsWithoutPerson ?? 0;
     this.runs = opts.runs ?? { finished: 0, failed: 0, questions: 0, active: false };
     this.asked = (opts.questions ?? []).map(withoutTimeout);
+    this.editorTexts = new EditorTexts(opts.kept.returned);
     this.timeline = this.newTimeline();
     this.files = new FileIndex(opts.cwd);
     this.catalog = new SessionCatalog(opts.adapter.sessions, opts.cwd, () => this.state.sessionFile);
@@ -368,6 +382,7 @@ export class Chat {
     this.state.commands = this.menu();
     this.reopen(); // the last host may have ended before Pi took the answers
     this.syncDialogs();
+    this.takeOver();
     this.git = new GitWatch(
       opts.cwd,
       (git) => {
@@ -430,9 +445,10 @@ export class Chat {
     this.schedule();
   }
 
-  /** Changes what goes back to the composers. Each client gets its own (`forComposer`) with the next patch. */
-  private changeEditorTexts(change: (t: EditorTexts) => void): void {
+  /** Changes what goes back to the composers, with the texts of the messages `from`. Each client gets its own (`forComposer`) with the next patch. */
+  private changeEditorTexts(change: (t: EditorTexts) => void, from: Unsent[] = []): void {
     change(this.editorTexts);
+    this.opts.kept.change({ returned: this.editorTexts.own, drop: from.map((m) => m.kept) });
     this.editorTextsChanged = true;
     this.urgent();
   }
@@ -581,6 +597,8 @@ export class Chat {
       this.refuse(sessionFile!, refusal);
       return;
     }
+    this.held.push(...this.fromLastHost.splice(0)); // after stopAgent(), which drops what other sessions sent
+    this.publishQueue();
     this.set({ phase: "starting", error: null, sessionFile, conflict: null, historyPending: sessionFile !== null });
     const { signal } = (this.beforeStart = new AbortController());
     this.before = stopped.then(() => Promise.all([this.runStartScript(gen, signal), this.getAgentParts(gen, signal)]));
@@ -806,7 +824,9 @@ export class Chat {
     this.set({ phase: wasStarting || ev.spawnError ? "error" : "exited", error: msg, historyPending: false });
     const left = this.dropSent();
     this.endRun("failed", cutOff);
-    for (const m of left.values()) this.opts.messages.end(m.message, "lost");
+    this.giveUp([...left.sent.values(), ...left.others]);
+    this.returnHeld();
+    this.opts.kept.forgetTaken();
     // The notice gives only the reason: Pi's lines can be many, and a new chat shows its notices in a block
     // that doesn't scroll. The banner shows them from `error`, and the log keeps them.
     this.notice("error", `${why}\nSend a message or use /reload to restart Pi on this session.`);
@@ -820,20 +840,34 @@ export class Chat {
   async stopAgent(ending = false): Promise<boolean> {
     const gen = ++this.generation;
     this.beforeStart?.abort();
-    if (ending) this.keepQuestions();
+    if (ending) {
+      this.ending = true;
+      this.keepQuestions();
+    }
     this.runActive = false;
     this.expectRun = 0;
     this.clearDialogs(false);
     this.clearExtensionUi();
     this.timeline.closeOpen("aborted");
     const left = this.dropSent();
+    const held = ending ? [] : this.takeHeld(); // the next host gets them from `opts.kept`
+    this.publishQueue();
     this.endRun("stopped");
     const taken = await this.adapter.dispose();
-    for (const [id, { message, own }] of left) {
-      if (own && taken.includes(id)) this.dropAsked();
-      if (taken.includes(id)) this.opts.messages.take(message);
-      this.opts.messages.end(message, taken.includes(id) ? "stopped" : "lost");
+    for (const id of taken) {
+      const m = left.sent.get(id);
+      if (!m) continue;
+      left.sent.delete(id);
+      if (m.own) this.dropAsked();
+      this.opts.kept.take(m.kept);
+      this.opts.messages.take(m.message);
+      this.opts.messages.end(m.message, "stopped");
     }
+    if (!this.ending) {
+      this.giveUp([...left.sent.values(), ...left.others]);
+      this.returnToComposer(held);
+    }
+    this.opts.kept.forgetTaken();
     if (gen !== this.generation) return false;
     this.releaseLock();
     return true;
@@ -885,7 +919,11 @@ export class Chat {
         this.setCause(ev.text);
         return;
       case "messages_dropped":
-        for (const id of ev.ids) this.opts.messages.end(this.forgetSent(id)?.message, "lost");
+        for (const id of ev.ids) {
+          const m = this.forgetSent(id);
+          this.opts.messages.end(m?.message, "lost");
+          this.opts.kept.change({ drop: [m?.kept] });
+        }
         return;
       case "turn_end":
         this.refreshStats();
@@ -1052,25 +1090,29 @@ export class Chat {
   }
 
   /**
-   * The agent's queue is gone (it exited, or another writer has the session). Its texts go back to
+   * The agent's queue is gone: another writer has the session. Its texts go back to
    * the composer, then the held follow-ups, in the order `abort()` restores them.
    */
   private dropQueue(): void {
     const q = this.agentQueue;
     const ids = [...q.steeringIds, ...q.followUpIds];
     const gone = [...q.steering, ...q.followUp].map((text, i) => ({ text, id: ids[i] ?? null }));
-    this.returnToComposer(this.forgetQueue(q, gone));
+    this.giveUp(this.forgetQueue(q, gone));
     this.returnHeld();
     this.publishQueue();
   }
 
-  /** The agent is gone: drops its queue, and returns all of its messages that it hasn't echoed. */
-  private dropSent(): Map<string, Sent> {
+  /** The agent is gone: returns all of its messages that it hasn't echoed, and apart those in its queue that the host didn't send. */
+  private dropSent(): { sent: Map<string, Sent>; others: Unsent[] } {
     const sent = new Map(this.unconfirmed);
-    this.dropQueue();
     this.unconfirmed.clear();
+    const { steering, steeringIds, followUp, followUpIds } = this.agentQueue;
+    const ids = [...steeringIds, ...followUpIds];
+    const others = [...steering, ...followUp].filter((_, i) => !sent.has(ids[i] ?? "")).map((t) => parseHcEnvelope(t));
+    this.agentQueue = NO_QUEUE;
+    this.publishQueue();
     this.reopen();
-    return sent;
+    return { sent, others };
   }
 
   /**
@@ -1107,6 +1149,7 @@ export class Chat {
     const sent = this.unconfirmed.get(id);
     if (!sent) return undefined;
     this.unconfirmed.delete(id);
+    this.opts.kept.take(sent.kept);
     if (sent.own) {
       this.countRuns(0);
       // Their answers, or what the person wrote instead. The messages that waited for them end with this run.
@@ -1145,19 +1188,73 @@ export class Chat {
     const held = this.held.filter((h) => !this.waitsForAnswer(h));
     this.held = this.held.filter((h) => this.waitsForAnswer(h));
     for (const h of held) this.opts.messages.end(h.message, "lost");
+    this.opts.kept.change({ drop: held.filter(hasEnvelope).map((h) => h.kept) });
     if (held.some((h) => h.answers)) this.reopen();
     return held;
   }
 
   /**
    * Unsent messages go back to the composer that they came from (`forComposer`), after any not yet acknowledged. Those of
-   * other sessions and plugins don't: there they would look like the person's own text.
+   * other sessions and plugins don't: there they would look like the person's own text. Nothing goes back twice.
    */
   private returnToComposer(messages: Unsent[]): void {
-    const texts = messages
+    const { kept } = this.opts;
+    const mine = messages.filter((m) => !m.kept || kept.has(m.kept));
+    const texts = mine
       .filter((m) => !hasEnvelope(m) && !m.answers)
       .map(({ text, images, view }) => ({ text, images, view: view ?? null }));
-    if (texts.length) this.changeEditorTexts((t) => t.add(texts));
+    if (texts.length) this.changeEditorTexts((t) => t.add(texts), mine);
+    else kept.change({ drop: mine.map((m) => m.kept) });
+  }
+
+  /** Pi is gone, and did not take these. A client that got no answer for its message still has it, and the others get theirs back. */
+  private giveUp(messages: (Unsent & { item?: string })[]): void {
+    for (const m of messages) {
+      this.opts.messages.end(m.message, "lost");
+      if (m.item && this.timeline.remove(m.item)) this.schedule();
+    }
+    const clients = messages.filter((m) => m.message && !this.opts.messages.hasAccepted(m.message));
+    this.opts.kept.change({ drop: clients.map((m) => m.kept) });
+    this.returnToComposer(messages.filter((m) => !clients.includes(m)));
+  }
+
+  /** From now on, the message outlives the host. Throws if it can't be written down. */
+  private keep(id: string, { text, images, ...m }: Origin & { text: string; images: string[] }, handed?: Handed): void {
+    // First, since nobody may end a message that the next host sends.
+    if (hasEnvelope(m)) this.opts.messages.keep(m.message);
+    const { kept: _, ...origin } = originOf(m);
+    this.opts.kept.put({ id, text, images, ...origin, ...(handed ? { handed } : {}) });
+  }
+
+  /**
+   * What the chat's last host still had. The person's messages go to the composer, unless Pi has taken them or a client
+   * still has them. Those of other sessions and plugins wait for the first agent.
+   */
+  private takeOver(): void {
+    const { kept, messages, adapter, reopened } = this.opts;
+    const handed = kept.all.filter((m) => m.handed);
+    const took = adapter.sessions.took(handed.map((m) => m.handed!));
+    const back: KeptMessage[] = [];
+    const over: string[] = [];
+    for (const [i, m] of handed.entries()) {
+      // With an "unknown", another session's message could run twice. The person sees theirs, and decides.
+      if (!m.taken && (took[i] === "no" || (took[i] === "unknown" && !hasEnvelope(m)))) {
+        back.push(m);
+        continue;
+      }
+      over.push(m.id);
+      messages.take(m.message);
+      if (!this.asked.length) messages.end(m.message, "failed"); // else its run goes on with the answer
+    }
+    back.push(...kept.all.filter((m) => !m.handed));
+    const waits = (m: KeptMessage) => hasEnvelope(m) && !reopened && (!m.message || messages.isOpen(m.message));
+    for (const m of back.filter(waits)) {
+      const { handed: _, ...rest } = m;
+      kept.put(rest);
+      this.fromLastHost.push({ ...rest, id: randomUUID(), kept: m.id });
+    }
+    kept.change({ drop: over });
+    this.giveUp(back.filter((m) => !waits(m)).map((m) => ({ ...m, kept: m.id })));
   }
 
   /** Idle with follow-ups held: send the next one as a prompt. One per run; the next waits for this one's run to settle. */
@@ -1171,7 +1268,7 @@ export class Chat {
     this.publishQueue();
     let returned = false;
     const giveBack = () => {
-      if (returned) return;
+      if (returned || this.ending) return;
       returned = true;
       this.returnToComposer([h]);
     };
@@ -1335,6 +1432,7 @@ export class Chat {
     this.schedule();
     // Stopped (from elsewhere: our own abort took them already) or failed: the follow-ups wait in the composer.
     if (stopped || this.lastRunError) this.returnHeld();
+    this.opts.kept.forgetTaken();
     this.drainHeld();
   }
 
@@ -1538,17 +1636,20 @@ export class Chat {
 
   /**
    * `onRejected`: the agent refused the message after it was sent, or exited before it replied (the
-   * timeline item is gone again). `unheard`: `send` has answered without an error (`pending`), so its
-   * caller won't learn of it: the caller gives the text back if it is anyone's to keep.
+   * timeline item is gone again). `send` may have answered without an error by then (`pending`).
    */
   async send(args: SendArgs, opts: SendOptions = {}): Promise<{ disposition: string }> {
     try {
       const answer = await this.handOver(args, opts);
       // A command, which starts no run with the message.
-      if (answer.disposition === "handled") this.opts.messages.end(args.message, "done");
+      if (answer.disposition === "handled") {
+        this.opts.kept.change({ drop: [args.kept] });
+        this.opts.messages.end(args.message, "done");
+      }
       return answer;
     } catch (e) {
-      this.opts.messages.end(args.message, "lost");
+      // At the host's end, a message of the queue is the next host's.
+      if (!this.ending || !args.kept) this.opts.messages.end(args.message, "lost");
       if (args.answers) {
         this.sendingAnswers = false;
         this.reopen();
@@ -1564,7 +1665,7 @@ export class Chat {
 
   /** Whether the end of this host would cut something off. A question of a run stays for the next host, so it doesn't count. */
   private get works(): boolean {
-    // The host has these only in its memory.
+    // The host is about to send them, or sends them once the person has answered.
     if (this.held.length || this.heldSending || this.sendingAnswers) return true;
     // Pi asks the questions of its start again.
     if (this.state.phase === "starting") return !this.dialogs.length;
@@ -1599,7 +1700,10 @@ export class Chat {
     const waits = this.waitsForAnswer(args) && this.state.phase !== "conflict"; // which refuses the message below
     // A follow-up while working: the host holds it (a command too: it runs after the run) and sends it when the run settles.
     if (waits || (args.mode === "followUp" && this.busy && this.adapter.alive)) {
-      this.held.push({ id: randomUUID(), text, images: imagePaths, ...originOf(args) });
+      const id = randomUUID();
+      const held = { text, images: imagePaths, ...originOf(args), kept: args.kept ?? id };
+      this.keep(held.kept, held);
+      this.held.push({ id, ...held });
       this.publishQueue();
       return { disposition: "queued" };
     }
@@ -1627,7 +1731,7 @@ export class Chat {
     const source: UserSource = working ? "queued" : (args.source ?? "composer");
     // The message is on the timeline at once (the agent may echo it seconds later, when its turn starts); the echo confirms it.
     const id = randomUUID();
-    const sent: Sent = { ...originOf(args), source, text, images: imagePaths };
+    const sent: Sent = { ...originOf(args), kept: args.kept ?? id, source, text, images: imagePaths };
     // One split: the pills shown and the skills the agent gets.
     let lead = this.skillLead(message);
     if (hasEnvelope(args)) {
@@ -1635,6 +1739,14 @@ export class Chat {
       if (lead) lead = { ...lead, rest: envelope };
       message = typedText(envelope, lead?.skills);
     }
+    // Before Pi can have it: the next host then looks for it in Pi's session, and doesn't send it again.
+    const session = this.state.sessionFile;
+    this.keep(sent.kept!, sent, {
+      text: message,
+      ...(lead ? { rest: lead.rest } : {}),
+      session,
+      at: session ? agent.sessions.size(session) : 0,
+    });
     if (!working) {
       const item = this.timeline.addUser(
         lead ? lead.rest : message,
@@ -1683,9 +1795,13 @@ export class Chat {
         }
       }
     };
+    const handled = () => {
+      undo();
+      this.opts.kept.change({ drop: [sent.kept] });
+    };
     // The chat stops expecting a run as soon as Pi says it handled the command, before a run that the command starts.
     const reply = agent
-      .prompt({ id, text: message, ...(lead ? { lead } : {}), images, mode, busy: working, onHandled: undo })
+      .prompt({ id, text: message, ...(lead ? { lead } : {}), images, mode, busy: working, onHandled: handled })
       .then(async (d) => {
         if (isCommand) this.clearCommandHint();
         if (d.disposition === "handled") {
@@ -1716,8 +1832,12 @@ export class Chat {
     });
     reply.catch((e) => {
       if (isCommand) this.clearCommandHint();
+      if (this.ending && exited(e)) return;
       undo();
-      opts.onRejected?.(answeredPending || exited(e));
+      opts.onRejected?.();
+      // Its client got "pending", and no ID of its own to ask for it: it doesn't have the person's draft any more.
+      if (args.own && !args.message && (answeredPending || exited(e))) this.returnToComposer([sent]);
+      this.opts.kept.change({ drop: [sent.kept] }); // its client still has it, unless it has just gone back
       if (!exited(e)) {
         this.toast("error", errText(e));
         this.notice("error", `Pi rejected the message: ${errText(e)}`);
@@ -1775,7 +1895,10 @@ export class Chat {
     }
     // Its ids before `clear_queue`: the agent may report the emptied queue before it answers.
     const queue = this.agentQueue;
-    const gone = this.forgetQueue(queue, await this.adapter.clearQueue());
+    const gen = this.generation;
+    const cleared = await this.adapter.clearQueue();
+    // If Pi was stopped meanwhile, stopAgent() has the messages that were in the queue.
+    const gone = gen === this.generation ? this.forgetQueue(queue, cleared) : [];
     for (const m of gone) this.opts.messages.end(m.message, "lost");
     this.returnToComposer([...gone, ...held]);
     this.publishQueue();
@@ -1816,6 +1939,7 @@ export class Chat {
   /** queue_remove: the row's ×. */
   async queueRemove(id: string): Promise<Record<string, never>> {
     const m = await this.takeQueued(id);
+    this.opts.kept.change({ drop: [m.kept] });
     this.opts.messages.end(m.message, "lost");
     if (m.answers) this.reopen();
     return {};
@@ -1846,9 +1970,14 @@ export class Chat {
     const m = await this.takeQueued(id);
     const args = { ...originOf(m), text: m.text, images: m.images };
     // It has left its lane: rejected, it goes back to the composer, as a held follow-up does (drainHeld).
-    const onRejected = () => this.returnToComposer([m]);
-    if (to === "steer") await this.send({ ...args, mode: "steer" }, { onRejected });
-    else await this.send({ ...args, mode: "followUp" }, { onRejected }); // held while working; sent now if the run just ended
+    const onRejected = () => {
+      if (!this.ending) this.returnToComposer([m]);
+    };
+    // As a follow-up, it is held while working, and sent now if the run just ended.
+    await this.send({ ...args, mode: to }, { onRejected }).catch((e) => {
+      onRejected(); // also if it did not get as far as Pi
+      throw e;
+    });
     return {};
   }
 
@@ -1936,7 +2065,7 @@ export class Chat {
     t.load(this.historyWithSkills(events));
     this.replaceTimeline(t);
     if (!this.adapter.alive) return; // onExit(), or the request that stopped the agent, sets the phase
-    this.changeEditorTexts((t) => t.clear());
+    this.changeEditorTexts((t) => t.clearExtensions());
     this.set({ usage: null, phase: "idle" });
     this.refreshCommands();
     this.refreshStats();
@@ -2046,13 +2175,6 @@ export class Chat {
         const text = String(a.text ?? "");
         const images = Array.isArray(a.images) ? a.images.map(String) : [];
         const message = typeof a.message === "string" && a.message ? a.message : undefined;
-        // A draft the client won't hear was rejected (the failed `send` gives it back otherwise) goes back to the composer.
-        const onRejected =
-          own && !message // a client that gave an ID still has it
-            ? (unheard: boolean) => {
-                if (unheard) this.returnToComposer([{ text, images, view: view ?? null }]);
-              }
-            : undefined;
         // Not under the message's ID, so that its sender can send it again once the person has written.
         if ((fromSession || fromPlugin) && this.state.refusesSessions && !(message && this.opts.messages.has(message)))
           throw new Error(
@@ -2063,21 +2185,18 @@ export class Chat {
             this.opts.onOwnMessage?.();
             this.countRuns(0);
           }
-          return this.send(
-            {
-              text: a.text,
-              images,
-              mode: a.mode,
-              source: own ? "composer" : "external",
-              own,
-              from,
-              fromSession,
-              fromPlugin,
-              view: own ? view : undefined,
-              message,
-            },
-            { onRejected },
-          );
+          return this.send({
+            text: a.text,
+            images,
+            mode: a.mode,
+            source: own ? "composer" : "external",
+            own,
+            from,
+            fromSession,
+            fromPlugin,
+            view: own ? view : undefined,
+            message,
+          });
         };
         return message ? this.opts.messages.once(message, send) : send();
       }

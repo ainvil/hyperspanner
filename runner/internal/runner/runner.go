@@ -190,6 +190,7 @@ func Serve(c Config) error {
 		log.Printf("does not connect to the server: %v", err) // the Unix socket still works, also for a new join
 	}
 	go r.watch()
+	go r.startHostsOfQueues()
 	go r.keepSetUp()
 	for {
 		conn, err := l.Accept()
@@ -299,7 +300,7 @@ func (r *Runner) refresh() {
 		if s.Open {
 			entries[i].WaitsFor = r.waitsOf(s.ID)
 		}
-		entries[i].Reports = r.countReports(s.ID, running, len(h.Questions) > 0)
+		entries[i].Reports = r.countReports(s.ID, running, len(h.Questions) > 0, s.Open)
 		entries[i].Runs = r.countRuns(s.ID, h, running)
 	}
 	list := record(map[string]any{"t": "sessions", "sessions": entries})

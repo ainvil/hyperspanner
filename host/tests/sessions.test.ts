@@ -13,7 +13,7 @@ import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import type { ChatClient } from "../src/client.ts";
-import { describeSession } from "../src/providers/pi/sessions.ts";
+import { describeSession, sessionSource } from "../src/providers/pi/sessions.ts";
 import { SessionCatalog } from "../src/sessions.ts";
 import { type Host, idle, piSession, startHost, tempDir, text } from "./harness.ts";
 
@@ -287,6 +287,7 @@ test("the host forgets what it read once nobody has asked for the list for 5 min
   let reads = 0;
   const catalog = new SessionCatalog(
     {
+      ...sessionSource("/work", []),
       files: () => [file],
       describe: (path) => {
         reads++;
@@ -313,7 +314,7 @@ test("a view's next request ends its search that still runs, and no other view's
   const files = ["a", "b"].map((name) => join(dir, `${name}.jsonl`));
   for (const file of files)
     piSession(file, "/work", "2025-01-01T00:00:00.000Z", [text("user", "one"), text("assistant", "two three")]);
-  const catalog = new SessionCatalog({ files: () => files, describe: describeSession }, "/work", () => null);
+  const catalog = new SessionCatalog({ ...sessionSource("/work", []), files: () => files }, "/work", () => null);
   await catalog.list("all");
   let now = Date.now();
   t.mock.method(Date, "now", () => (now += 100)); // each session takes long: the search lets others in

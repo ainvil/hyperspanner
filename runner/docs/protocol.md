@@ -525,9 +525,11 @@ A report is a message of its own, which the agent gets at its next step, or whic
 - **Limit of runs:** if the sender's host refuses a report since [100 runs went by without the person](../../host/docs/protocol.md#messages-of-other-sessions-and-plugins), the report waits until the person writes.
 - If pi does not take a report, the runner sends it again with a new ID.
   It waits a second before the first repeat and twice as long before each further one, up to five minutes.
-- **Exactly once:** this holds also if the runner, a host or pi ends meanwhile, with one exception.
-  If a host is killed just after pi took a message and before the host wrote that down, the message counts as `lost`.
-  So a report then comes twice, and the report about another message says wrongly that it did not reach the agent.
+- **Exactly once:** this holds also if the runner, a host or pi ends meanwhile.
+- **Messages in a queue:** if a host ends before pi has taken a message of another session or a plugin, the chat's [next host](../../host/docs/protocol.md#the-queue-after-a-restart) sends it.
+  The runner starts that host by itself if the session is open.
+  It tries again after a pause, which grows from a second up to five minutes.
+  If the session is closed, removed or archived first, the message is `lost`.
 
 ### Waiting for a message
 

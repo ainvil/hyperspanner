@@ -10,10 +10,11 @@ export const UNKNOWN = { disposition: "unknown" };
 /** How the run with a message ended. "lost": Pi never took the message. */
 export type End = "done" | "failed" | "stopped" | "lost";
 
-/** A line has one of the fields next to its `id`. An older host's lines have no `open`, `taken`, `question` or `end`. */
+/** A line has one of the fields next to its `id`. An older host's lines have no `open`, `kept`, `taken`, `question` or `end`. */
 type Line = {
   id: string;
   open?: true;
+  kept?: true;
   data?: unknown;
   error?: string;
   taken?: true;
@@ -36,8 +37,14 @@ export class Messages {
   private unwritten: Line[] = [];
   private log: (message: string) => void;
 
-  /** `asked`: a run of the last host left a question open, so the messages that Pi has taken don't end yet. */
-  constructor(path: string, log: (message: string) => void, asked = false) {
+  /** The messages that the host has answered for: their clients don't have them any more. */
+  private accepted = new Set<string>();
+
+  /**
+   * `asked`: a run of the last host left a question open, so the messages that Pi has taken don't end yet. `kept`: the
+   * messages that the last host still had, which don't end yet either.
+   */
+  constructor(path: string, log: (message: string) => void, asked = false, kept = new Set<string | undefined>()) {
     this.path = path;
     this.log = log;
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -57,19 +64,35 @@ export class Messages {
       if (line.open) this.open.set(line.id, { taken: false });
       if (line.taken) this.open.set(line.id, { taken: true });
       if (line.end) this.open.delete(line.id);
-      if (line.taken || line.question !== undefined || line.end) continue;
+      if (line.kept || line.taken || line.question !== undefined || line.end) continue;
       const failed = line.error !== undefined;
+      this.noteAnswer(line);
       const answer = failed ? Promise.reject(new Error(line.error)) : Promise.resolve(line.data ?? UNKNOWN);
       answer.catch(() => {}); // most are never asked for
       this.answers.set(line.id, answer);
     }
     // The last host left these open, and its Pi has ended with it.
-    for (const [id, { taken }] of [...this.open]) if (!taken || !asked) this.end(id, taken ? "failed" : "lost");
+    for (const [id, { taken }] of [...this.open])
+      if (taken ? !asked : !kept.has(id)) this.end(id, taken ? "failed" : "lost");
   }
 
   /** The message came before, so `once` gives its first answer. */
   has(id: string): boolean {
     return this.answers.has(id);
+  }
+
+  /** The client has an answer that says that the message is the host's now. After any other, or none, it keeps the message itself. */
+  hasAccepted(id: string): boolean {
+    return this.accepted.has(id);
+  }
+
+  isOpen(id: string): boolean {
+    return this.open.has(id);
+  }
+
+  private noteAnswer({ id, data }: Line): void {
+    const { disposition } = (data ?? UNKNOWN) as typeof UNKNOWN;
+    if (disposition !== UNKNOWN.disposition) this.accepted.add(id);
   }
 
   /** Fails without a call of `send` if the ID can't be written down: a repeat could then reach Pi twice. */
@@ -89,7 +112,13 @@ export class Messages {
     try {
       this.write([line], true);
     } catch {} // the next host then answers "unknown"
+    this.noteAnswer(line);
     return answer;
+  }
+
+  /** The chat's next host gets the message too, if this one ends first. So nobody may end it meanwhile. */
+  keep(id: string | undefined): void {
+    if (id !== undefined && this.open.has(id)) this.note({ id, kept: true });
   }
 
   /** Pi has taken the message into a run. This and the next two ignore a message that has ended or has no ID. */
