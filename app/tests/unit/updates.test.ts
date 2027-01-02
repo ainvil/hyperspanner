@@ -14,6 +14,7 @@ const plugin = (id: string, state: ServerPart["state"] | null, machinePart: Plug
     off: false,
     server: state && { state, error: "" },
     machinePart,
+    agentPart: null,
   },
 });
 

@@ -17,7 +17,7 @@ The file `plugin.json` gives the plugin's name, the version of the API that it i
 { "name": "Changed files", "api": 2, "app": "index.tsx" }
 ```
 
-It can also have a `description`, a [part for the server](#a-part-for-the-server) and a [part for your machines](#a-part-for-your-machines). Any other field is an error.
+It can also have a `description`, a [part for the server](#a-part-for-the-server), a [part for your machines](#a-part-for-your-machines), and [skills, extensions and tools for the agent](#skills-extensions-and-tools-for-the-agent). Any other field is an error.
 
 The file `index.tsx` exports a function as its default, which adds the plugin's parts to the app:
 
@@ -357,6 +357,7 @@ After a no, they return null or false.
 | `turnPluginOn(id)`                | Lets it run again                                                                           | yes  |
 | `allowServerPart(id)`             | Lets the plugin's part for the server run                                                   | yes  |
 | `allowMachinePart(id)`            | Lets the plugin's part for your machines run                                                | yes  |
+| `allowAgentPart(id)`              | Gives the agent the plugin's skills, extensions and prompts                                 | yes  |
 | `pluginLog(id, machine?)`         | The end of what its part for the server has printed, or the one on this machine             | no   |
 
 The components are `Card`, `Code`, `Diff`, `DiffCounts`, `Markdown`, `Output` and `SessionLink`, and the hook `useFullOutput` loads the whole output of a tool call.
@@ -582,6 +583,104 @@ Until you end the link, every program that runs as your user on the plugin's mac
 - **The function `identity`** returns a token with the identity of the machine.
 - **Its log** is in the panel “Plugins” under “Show the log of a machine”. It goes once the machine's runner starts again.
 - **Only a call keeps the machine awake,** for as long as it takes but at most a minute.
+
+## Skills, extensions and tools for the agent
+
+A plugin can bring two things for pi: a folder that pi loads, and tools that the plugin's other parts answer.
+
+### A part for the agent
+
+Name a folder in `plugin.json`, as in `"agent": "agent"`.
+It has the layout of a [package for pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md), with any of these folders:
+
+- The folder `skills/` has a folder for each skill, with its `SKILL.md`.
+- The folder `extensions/` has a `.ts` or `.js` file for each extension, or a folder with an `index.ts`.
+- The folder `prompts/` has a Markdown file for each prompt, which you call as `/<its name>`.
+
+Each session has all of it, on each of your machines, also on those that you add later.
+There is nothing to install there.
+
+The server bundles each extension into one file, as it does with the other parts.
+So an extension can import the plugin's other files and packages from npm.
+Packages of pi, such as `@earendil-works/pi-coding-agent`, and `typebox` come from pi itself.
+
+**It asks once more,** as the parts for the server and for your machines do, and a yes to one of them does not count for the others.
+An extension runs as your user, and a skill tells the agent what to do, so the yes counts for all your machines.
+Until you end the link, every program that runs as your user on the plugin's machine can change what runs on all of them.
+
+**What to know about it:**
+
+- **A session gets a new version once pi starts again,** such as with `/reload`.
+  A run that is going on is not disturbed.
+  The same holds if you turn the plugin off: an open session has its skills and extensions until then.
+- **If pi cannot load an extension,** it starts without this plugin, and the chat says why.
+  This also happens if the extension has a tool with the name of another extension's tool.
+  Of two plugins, the one whose ID comes first in the alphabet keeps the name.
+- **Files are not programs there,** whatever they are in your folder.
+  Have a skill run its script as `bash scripts/check.sh` or `node scripts/check.ts`.
+- **Do not write into the folder.** Each start of pi makes it anew.
+- **A `package.json` with a field `pi` is an error,** since the names of the three folders are fixed.
+
+### Tools for the agent
+
+With `addTool`, the part for the server and the part for your machines can answer a tool of the agent.
+List each tool in `plugin.json`, so that the agent can read about it while the part does not run:
+
+```json
+{
+  "name": "Tickets",
+  "api": 2,
+  "server": "server.ts",
+  "tools": [
+    {
+      "name": "search",
+      "part": "server",
+      "description": "Searches the person's tickets for a text, and returns their numbers and titles.",
+      "arguments": {
+        "type": "object",
+        "properties": { "text": { "type": "string", "description": "What the title has to contain" } },
+        "required": ["text"]
+      }
+    }
+  ]
+}
+```
+
+This `server.ts` answers it:
+
+```ts
+import { addTool, type Program, store } from "hyperspanner/program";
+
+type Ticket = { number: number; title: string };
+
+export default (() => {
+  addTool<{ text: string }>("search", async ({ text }) => {
+    const tickets = (await store.get<Ticket[]>("tickets")) ?? [];
+    return tickets.filter((ticket) => ticket.title.includes(text));
+  });
+}) satisfies Program;
+```
+
+- **`name`** has up to 40 letters, digits, `-` and `_`, but no `__`.
+  The agent sees the tool as `mcp__hyperspanner__<the plugin's ID>__<name>`.
+- **`part`** is `"server"` or `"machine"`.
+  The part for your machines answers on the machine of the agent that asks.
+- **`arguments`** is a JSON schema for an object, or missing if the tool takes none.
+  The server checks the arguments against it before your function runs.
+- **The answer** can be a text, which the agent reads as it is, or any other value, which it reads as JSON. If the function fails, the agent reads the error.
+- **The second argument** of the function is `{ machine, session }`, the IDs of the agent's machine and session.
+- **A tool has a minute,** and has the same limits as a [call](#call-the-part-for-the-server).
+
+**A tool runs only after your yes to its part.** The part for the agent does not count for it.
+
+**A tool of the part for the server can reach more than the agent's machine can,** such as your tickets.
+So only the agents on a machine that may [reach the others](../../server/docs/protocol.md#connection-from-a-machine-to-another-one) have it.
+If it can do no harm anywhere, such as one that only looks up a public holiday, set `"harmless": true`.
+Then the agents on all machines have it.
+
+**Its list is fixed when pi starts.**
+A new version of the plugin answers the next call at once, but the agent gets a new tool, or another description, once pi starts again.
+A tool that the plugin does not have any more answers with an error until then.
 
 ## What happens on each save
 

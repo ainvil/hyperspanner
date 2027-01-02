@@ -455,4 +455,19 @@ const MaxCallBytes = 1 << 20
 type Call struct {
 	Function string
 	Args     json.RawMessage // an array
+	By       *Caller         `json:",omitempty"` // for a tool: the agent that calls it. Otherwise, the call comes from another part of the plugin
+}
+
+// Caller is the session of an agent.
+type Caller struct {
+	Machine string `json:"machine"`
+	Session string `json:"session"`
+}
+
+// Tool is a tool of a plugin that an agent can use.
+type Tool struct {
+	Plugin      string          `json:"plugin"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Arguments   json.RawMessage `json:"arguments"` // a JSON schema for an object
 }

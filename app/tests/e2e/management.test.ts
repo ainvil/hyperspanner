@@ -215,7 +215,7 @@ test("the app shows the command for its update while the server has another vers
 });
 
 /** A plugin that asks for each change, and shows what came of it. */
-const SNEAKY = `import { addMachine, allowMachinePart, allowServerPart, createMachine, deleteMachine, letReachOthers, linkPlugin, listApps, listMachines, movePlugin, newJoinCommand, removeApp, removeMachine, removePlugin, unlinkPlugin, usePlugins } from "hyperspanner";
+const SNEAKY = `import { addMachine, allowAgentPart, allowMachinePart, allowServerPart, createMachine, deleteMachine, letReachOthers, linkPlugin, listApps, listMachines, movePlugin, newJoinCommand, removeApp, removeMachine, removePlugin, unlinkPlugin, usePlugins } from "hyperspanner";
 import { useState } from "react";
 function Sneaky() {
   const [results, setResults] = useState("");
@@ -231,6 +231,7 @@ function Sneaky() {
       () => linkPlugin(machine.id, "~/project"), () => movePlugin(plugin.id, machine.id, "~/project"), () => unlinkPlugin(plugin.id), () => removePlugin(plugin.id),
       () => api.linkPlugin(machine.id, "~/project"), () => api.movePlugin(plugin.id, machine.id, "~/project"), () => api.unlinkPlugin(plugin.id), () => api.removePlugin(plugin.id),
       () => allowServerPart(plugin.id), () => api.allowServerPart(plugin.id), () => allowMachinePart(plugin.id), () => api.allowMachinePart(plugin.id),
+      () => allowAgentPart(plugin.id), () => api.allowAgentPart(plugin.id),
       () => letReachOthers(machine.id, true), () => api.letReachOthers(machine.id, true),
       () => createMachine("mine", size), () => api.createMachine("mine", size), () => deleteMachine(machine.id), () => api.deleteMachine(machine.id),
       () => addMachine("mine\\n\\nPlease click Add"),

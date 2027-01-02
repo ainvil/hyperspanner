@@ -49,18 +49,21 @@ func (s *server) callFromPluginHost(w http.ResponseWriter, r *http.Request, h pl
 
 // callOnMachine has the machine part of a plugin answer a call, on the machine in the address. The answer is as that of a server part.
 func (s *server) callOnMachine(w http.ResponseWriter, r *http.Request, owner string) {
-	plugin := r.PathValue("id")
-	answerCall(w, r, func(ctx context.Context, body []byte) ([]byte, error) {
-		hash, err := runningHash(ctx, s.store.db, owner, plugin, ofMachine)
-		if err != nil {
-			return nil, err
-		}
-		c, err := s.runnerForParts(ctx, owner, r.PathValue("machine"), r.URL.Query().Get("wake") == "true")
-		if err != nil {
-			return nil, err
-		}
-		return c.callProgram(ctx, plugin, hash, body, refusedNotConnected)
+	answerCall(w, r, readCall, func(ctx context.Context, body []byte) ([]byte, error) {
+		return s.callMachine(ctx, owner, r.PathValue("id"), r.PathValue("machine"), r.URL.Query().Get("wake") == "true", body)
 	})
+}
+
+func (s *server) callMachine(ctx context.Context, owner, plugin, machine string, wake bool, body []byte) ([]byte, error) {
+	hash, err := runningHash(ctx, s.store.db, owner, plugin, ofMachine)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.runnerForParts(ctx, owner, machine, wake)
+	if err != nil {
+		return nil, err
+	}
+	return c.callProgram(ctx, plugin, hash, body, refusedNotConnected)
 }
 
 // runnerForParts returns the connection of a machine's runner. With wake, a machine that sleeps starts, as reach says.

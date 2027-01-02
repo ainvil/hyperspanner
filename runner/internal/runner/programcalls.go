@@ -42,6 +42,8 @@ type toProgram struct {
 	ID       string `json:"id"`
 	Function string `json:"function,omitempty"`
 	Error    string `json:"error,omitempty"`
+	// By is the agent that calls a tool. Without it, the call is one of another part of the plugin.
+	By *wire.Caller `json:"by,omitempty"`
 }
 
 // programRun is one run of a program.
@@ -161,7 +163,7 @@ func (r *programRun) call(ctx context.Context, id string, q wire.Call) *programR
 		defer r.mu.Unlock()
 		delete(r.waiting, id)
 	}()
-	r.send(ctx, toProgram{T: "call", ID: id, Function: q.Function}, "args", q.Args)
+	r.send(ctx, toProgram{T: "call", ID: id, Function: q.Function, By: q.By}, "args", q.Args)
 	select {
 	case a := <-answer:
 		return &a

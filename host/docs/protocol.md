@@ -446,6 +446,17 @@ The variable `HYPERSPANNER_START_VARIABLES` has their names, separated by commas
   Then Pi starts without the variables, and a `notice` says so.
 - The host ends a running script on a `/reload`, and when the host itself ends.
 
+### Parts of plugins
+
+With `--runner`, the host also asks the runner for the [parts of plugins for the agent](../../runner/docs/protocol.md#parts-for-the-agent) each time before it starts Pi, beside the script `start`.
+It gives each folder to Pi with `-e`, after its own extensions.
+
+- If the runner could not get the current parts, Pi starts with those that the session had before, and a `notice` says why.
+- Pi does not start if an extension fails to load, or has a tool or a flag of another extension.
+  The host then starts it again without the plugin that Pi names, and a `notice` has Pi's reason.
+  If Pi names no extension, the host leaves out all plugins. If Pi names one that no plugin brings, the start fails.
+  The notice comes only once Pi has started without the plugin.
+
 ### Memory
 
 With `--runner`, the chat host and all that it starts share a [memory limit](../../README.md#add-a-machine) with the other sessions.

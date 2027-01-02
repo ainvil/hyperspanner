@@ -79,6 +79,8 @@ export type Plugin = {
   server: ServerPart | null;
   /** Whether its machine part can run, or waits for the person's yes. Null if it has none, or if the plugin is off. */
   machinePart: "asks" | "allowed" | null;
+  /** The same for its part for the agent: skills, extensions and prompts that pi has in each session. */
+  agentPart: "asks" | "allowed" | null;
 };
 
 /**
@@ -104,7 +106,7 @@ export type PluginChanges = {
   files: FileChange[];
   packages: PackageChange[];
   /** What the plugin has after the change. */
-  parts: ("app" | "server" | "machine")[];
+  parts: ("app" | "server" | "machine" | "agent")[];
   /** Why this cannot be done, or empty. */
   problem: string;
 };
@@ -422,6 +424,8 @@ export type Api = {
   allowServerPart(plugin: string): Promise<boolean>;
   /** The same for its machine part, on all machines of the person. */
   allowMachinePart(plugin: string): Promise<boolean>;
+  /** The same for its part for the agent, in the sessions on all machines of the person. */
+  allowAgentPart(plugin: string): Promise<boolean>;
   /** The earlier states of the plugin on `main`, the newest one first. */
   pluginHistory(plugin: string): Promise<PluginState[]>;
   /** What publishing the linked folder would change, or going back to the state with this commit. */
