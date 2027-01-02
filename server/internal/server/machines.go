@@ -89,6 +89,8 @@ func (s *server) renewToken(w http.ResponseWriter, r *http.Request, app App) {
 		err = refusedCreating
 	} else if err == nil && m.is(stateGone) {
 		err = refusedGone
+	} else if err == nil && m.Deletion.runs() {
+		err = refusedDeleting
 	}
 	if err == nil {
 		m, err = s.store.renewToken(r.Context(), app.owner, m.ID, token)
@@ -158,25 +160,6 @@ func (s *server) changeMachine(w http.ResponseWriter, r *http.Request, app App) 
 
 // toOthers is the key in conns of the connections that a machine has opened to others.
 func toOthers(machine string) string { return machine + " to others" }
-
-func (s *server) removeMachine(w http.ResponseWriter, r *http.Request, app App) {
-	// If the caller goes away meanwhile, the removed machine still loses its connections.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
-	defer cancel()
-	m, err := s.store.removeMachine(ctx, app.owner, r.PathValue("id"))
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	if s.backend != nil && m.Backend != nil {
-		s.backend.keep(m.ID)
-	}
-	s.conns.end(m.ID, closeRemoved)
-	s.conns.end(toOthers(m.ID), closeRemoved)
-	s.changes.tell(app.owner) // also of its mods, which stay, and whose links have ended
-	slog.Info("machine removed", "machine", m.ID, "name", m.Name, "by", app.ID)
-	w.WriteHeader(http.StatusNoContent)
-}
 
 // joinRunner exchanges a token for a key. It ends the connections that a runner has opened with the machine's last key.
 func (s *server) joinRunner(w http.ResponseWriter, r *http.Request) {
@@ -582,7 +565,7 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, from asker, m M
 		err = s.backend.admit(r.Context(), m, wake)
 	}
 	if err == nil {
-		runner, err = s.callRunner(r, l, m, from)
+		runner, err = s.callRunner(r.Context(), l, m, from)
 		if wake && s.backend.has(m) && errors.Is(err, refusedNotConnected) && s.backend.starts(r.Context(), m.ID) {
 			err = refusedWaking
 		}
@@ -631,7 +614,7 @@ func (s *server) endBoth(from, runner *link, m Machine) {
 }
 
 // callRunner has the machine's runner open a connection for the asker, which waits with l.
-func (s *server) callRunner(r *http.Request, l *link, m Machine, from asker) (*link, error) {
+func (s *server) callRunner(ctx context.Context, l *link, m Machine, from asker) (*link, error) {
 	c := s.runners.get(m.ID)
 	if c == nil {
 		return nil, s.notConnected(m)
@@ -650,7 +633,7 @@ func (s *server) callRunner(r *http.Request, l *link, m Machine, from asker) (*l
 		return nil, refusedNoAnswer
 	case <-c.ctx.Done():
 		return nil, s.notConnected(m)
-	case <-r.Context().Done():
+	case <-ctx.Done():
 		return nil, refusedRequest // nobody is there to read it
 	case <-l.ctx.Done():
 		if err := from.check(); err != nil {

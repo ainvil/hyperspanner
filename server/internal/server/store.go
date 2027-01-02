@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -48,6 +49,8 @@ type Machine struct {
 	Update    *Update `json:"update"` // nil if the runner has the server's version, or does not update itself
 
 	backendFields
+	// Deletion is nil unless somebody has asked for it. Only a machine that the server has made has one.
+	Deletion *Deletion `json:"deletion"`
 
 	owner string
 }
@@ -71,7 +74,7 @@ type signin struct {
 //go:embed schema/*.sql
 var schema embed.FS
 
-const schemaVersion = 8
+const schemaVersion = 9
 
 func openStore(ctx context.Context, url, issuer string) (*store, error) {
 	db, err := pgxpool.New(ctx, url)
@@ -241,12 +244,12 @@ func (s *store) removeApp(ctx context.Context, owner, id string) (App, error) {
 }
 
 const machineColumns = `machines.id, machines.name, machines.created, coalesce(machines.token_expires > now(), false), machines.reaches_others, machines.owner,
-	machines.backend, machines.size, machines.wanted, machines.state, machines.error, machines.sleep_after`
+	machines.backend, machines.size, machines.wanted, machines.state, machines.error, machines.sleep_after, machines.deletion`
 
 // columns is where machineColumns go.
 func (m *Machine) columns() []any {
 	return []any{&m.ID, &m.Name, &m.Created, &m.UnusedToken, &m.ReachesOthers, &m.owner,
-		&m.Backend, &m.Size, &m.Wanted, &m.State, &m.Error, &m.SleepAfter}
+		&m.Backend, &m.Size, &m.Wanted, &m.State, &m.Error, &m.SleepAfter, &m.Deletion}
 }
 
 func scanMachine(row pgx.CollectableRow) (Machine, error) {
@@ -329,7 +332,7 @@ func (s *store) sleepTimes(ctx context.Context, backend string) ([]awakeMachine,
 	rows, _ := s.db.Query(ctx, `
 		SELECT machines.id, owner, coalesce(machines.sleep_after, people.sleep_after)
 		FROM machines JOIN people ON people.id = owner
-		WHERE backend = $1 AND state = 'running' AND wanted = 'running' AND removed IS NULL`, backend)
+		WHERE backend = $1 AND state = 'running' AND wanted = 'running' AND removed IS NULL AND NOT `+deletionRuns, backend)
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[awakeMachine])
 }
 
@@ -350,11 +353,11 @@ func (s *store) setSleepAfterOf(ctx context.Context, owner, id string, after *sl
 		WHERE owner = $1 AND id::text = $2 AND removed IS NULL RETURNING `+machineColumns, owner, id, after)
 }
 
-// tokenForCreate gives a machine the token for its next create, unless it has joined.
+// tokenForCreate gives a machine the token for its next create, unless it has joined or is being deleted.
 func (s *store) tokenForCreate(ctx context.Context, id, token string, works time.Duration) error {
 	_, err := s.oneMachine(ctx, `
 		UPDATE machines SET token_hash = $2, token_expires = now() + $3::interval
-		WHERE id = $1 AND state = 'creating' AND removed IS NULL RETURNING `+machineColumns, id, hash(token), works)
+		WHERE id = $1 AND state = 'creating' AND removed IS NULL AND NOT `+deletionRuns+` RETURNING `+machineColumns, id, hash(token), works)
 	return err
 }
 
@@ -389,7 +392,7 @@ func (s *store) noteListed(ctx context.Context, id, state string) (Machine, erro
 				ELSE 'creating' END,
 			wanted = CASE WHEN key_hash IS NOT NULL AND $2::text = 'running' AND state IN ('stopped', 'gone') AND NOT starting THEN 'running' ELSE wanted END,
 			starting = false,
-			error = CASE WHEN key_hash IS NOT NULL AND $2::text = wanted THEN NULL ELSE error END
+			error = CASE WHEN key_hash IS NOT NULL AND $2::text = wanted AND NOT `+deletionRuns+` THEN NULL ELSE error END
 		WHERE id = $1 AND removed IS NULL RETURNING `+machineColumns, id, state)
 }
 
@@ -419,23 +422,118 @@ func (s *store) changeMachine(ctx context.Context, owner, id string, name *strin
 }
 
 // removeMachine also finds a machine that is removed already, as removeApp does.
-// It refuses one that the server has made and that may still exist, since nobody would find that again without its entry.
+// It refuses one that the server has made and that may still exist, unless the backend has deleted it or the person gives it up.
+// Of such a machine, the list of archived sessions stays.
 // The mods that were linked there stay, as after unlinkMod.
-func (s *store) removeMachine(ctx context.Context, owner, id string) (Machine, error) {
-	m, err := s.oneMachine(ctx, `
-		WITH ended AS (
-			UPDATE machines SET removed = coalesce(removed, now()), token_hash = NULL, token_expires = NULL, sessions = NULL
-			WHERE owner = $1 AND id::text = $2 AND (backend IS NULL OR state = 'gone' OR removed IS NOT NULL) RETURNING *
-		), unlinked AS (
-			UPDATE mods SET linked = false, error = NULL FROM ended WHERE mods.machine = ended.id)
-		SELECT `+machineColumns+` FROM ended AS machines`, owner, id)
-	if errors.Is(err, refusedNoMachine) {
+func (s *store) removeMachine(ctx context.Context, owner, id string, deleted bool) (m Machine, err error) {
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var list []byte
+		err := tx.QueryRow(ctx, `SELECT sessions FROM machines WHERE owner = $1 AND id::text = $2 AND backend IS NOT NULL FOR UPDATE`, owner, id).Scan(&list)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if list, err = onlyArchived(list); err != nil {
+			return err
+		}
+		rows, _ := tx.Query(ctx, `
+			WITH ended AS (
+				UPDATE machines SET removed = coalesce(removed, now()), token_hash = NULL, token_expires = NULL, deletion = NULL, sessions = $4::json
+				WHERE owner = $1 AND id::text = $2 AND (backend IS NULL OR state = 'gone' OR removed IS NOT NULL OR $3) RETURNING *
+			), unlinked AS (
+				UPDATE mods SET linked = false, error = NULL FROM ended WHERE mods.machine = ended.id)
+			SELECT `+machineColumns+` FROM ended AS machines`, owner, id, deleted, list)
+		m, err = pgx.CollectExactlyOneRow(rows, scanMachine)
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
 		if _, err := s.machine(ctx, owner, id); err != nil {
 			return Machine{}, err
 		}
 		err = refusedExists
 	}
 	return m, err
+}
+
+// onlyArchived takes all but the archived sessions out of a machine's list, and returns nil if there are none.
+// PostgreSQL itself cannot do that: its functions refuse a text with the character U+0000, which a title can have.
+func onlyArchived(list []byte) ([]byte, error) {
+	if list == nil {
+		return nil, nil
+	}
+	var all struct {
+		Archived []json.RawMessage `json:"archived"`
+	}
+	if err := json.Unmarshal(list, &all); err != nil || len(all.Archived) == 0 {
+		return nil, err
+	}
+	return json.Marshal(all)
+}
+
+var errNotAny = errors.New("the machine has no such deletion any more")
+
+// startDeletion begins a deletion. If it is to look at the machine, that has to run, and nobody else may join as it.
+// A machine that has never joined has no session, so there is nothing to look at.
+func (s *store) startDeletion(ctx context.Context, m Machine, d Deletion) (Machine, error) {
+	return s.oneMachine(ctx, `
+		UPDATE machines SET
+			deletion = CASE WHEN $3 AND state IN ('creating', 'joining') THEN jsonb_set($2::jsonb, '{step}', '"deleting"') ELSE $2::jsonb END,
+			wanted = CASE WHEN $3 THEN 'running' ELSE wanted END,
+			error = CASE WHEN $3 THEN NULL ELSE error END,
+			token_hash = CASE WHEN $3 THEN NULL ELSE token_hash END,
+			token_expires = CASE WHEN $3 THEN NULL ELSE token_expires END
+		WHERE id = $1 AND removed IS NULL RETURNING `+machineColumns, m.ID, d, d.Step == stepLooking)
+}
+
+// stepDeletion takes the machine's deletion to another step, unless somebody has given it up. A list that is not nil replaces that of the sessions.
+func (s *store) stepDeletion(ctx context.Context, m Machine, step string, loss *Loss, list []byte) error {
+	d := *m.Deletion
+	d.Step, d.Loss = step, loss
+	changed, err := s.db.Exec(ctx, `
+		UPDATE machines SET deletion = $3, sessions = coalesce($4::json, sessions), error = NULL
+		WHERE id = $1 AND deletion->>'id' = $2 AND deletion->>'step' IN ('looking', 'archiving') AND removed IS NULL`, m.ID, d.ID, d, list)
+	if err == nil && changed.RowsAffected() == 0 {
+		err = errNotAny
+	}
+	return err
+}
+
+// cancelDeletion also takes a machine that has no deletion, as for a repeated request.
+func (s *store) cancelDeletion(ctx context.Context, owner, id string) (Machine, error) {
+	m, err := s.oneMachine(ctx, `
+		UPDATE machines SET deletion = NULL
+		WHERE owner = $1 AND id::text = $2 AND removed IS NULL AND coalesce(deletion->>'step' <> 'deleting', true) RETURNING `+machineColumns, owner, id)
+	if errors.Is(err, refusedNoMachine) {
+		if _, err := s.machine(ctx, owner, id); err != nil {
+			return Machine{}, err
+		}
+		err = refusedDeleting
+	}
+	return m, err
+}
+
+// deletedMachine is one that the server had made, with its archived sessions as its runner had sent them.
+type deletedMachine struct {
+	ID       string            `json:"id"`
+	Name     string            `json:"name"`
+	Removed  time.Time         `json:"removed"`
+	Sessions []json.RawMessage `json:"sessions"`
+}
+
+// archivedSessions returns those of the machines that are removed, the last one first.
+func (s *store) archivedSessions(ctx context.Context, owner string) ([]deletedMachine, error) {
+	rows, _ := s.db.Query(ctx, `
+		SELECT id, name, removed, sessions FROM machines
+		WHERE owner = $1 AND removed IS NOT NULL AND sessions IS NOT NULL ORDER BY machines.removed DESC, id`, owner)
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (m deletedMachine, err error) {
+		var list []byte
+		if err := row.Scan(&m.ID, &m.Name, &m.Removed, &list); err != nil {
+			return m, err
+		}
+		var kept struct{ Archived []json.RawMessage }
+		err = json.Unmarshal(list, &kept)
+		m.Sessions = kept.Archived
+		return m, err
+	})
 }
 
 // takeToken uses up the token, and replaces the key of its machine.
@@ -486,12 +584,17 @@ func (s *store) saveSessions(ctx context.Context, machine, key string, list []by
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var before []byte
 		var owner string
+		var deleting bool // the server has the last list already
 		err := tx.QueryRow(ctx, `
-			SELECT sessions, owner FROM machines WHERE id = $1 AND key_hash = $2 AND removed IS NULL FOR UPDATE`, machine, hash(key)).Scan(&before, &owner)
+			SELECT sessions, owner, coalesce(deletion->>'step' = 'deleting', false) FROM machines
+			WHERE id = $1 AND key_hash = $2 AND removed IS NULL FOR UPDATE`, machine, hash(key)).Scan(&before, &owner, &deleting)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return refusedUnknownKey
 		} else if err != nil {
 			return err
+		}
+		if deleting {
+			return refusedDeleting
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE machines SET sessions = $2, sessions_version = sessions_version + 1 WHERE id = $1`, machine, list); err != nil {

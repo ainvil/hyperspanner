@@ -380,6 +380,7 @@ func TestListOfABackend(t *testing.T) {
 	for _, what := range []string{"start", "stop", "token"} {
 		equal(t, app.order(id, what).refusedWith(), "gone")
 	}
+	equal(t, app.deletion(id, "").refusedWith(), "gone")
 	equal(t, app.machine(other).is(stateRunning), true)
 	equal(t, f.count("clones", id), 1)
 
@@ -470,35 +471,103 @@ func TestMachinesWithoutABackend(t *testing.T) {
 	s.start()
 	refuse(joined, made)
 	equal(t, app.call("POST", "/api/machines", `{"name":"x","size":{}}`).refusedWith(), "no_backend")
+	equal(t, app.deletion(joined, "").refusedWith(), "no_backend")
+	lost := app.deletes(made, "")
+	equal(t, lost.Step == stepAsking && lost.Loss.Forgets && strings.Contains(lost.Loss.Unchecked, `"fake-backend"`), true)
+	equal(t, app.deletion(made, "nonsense").refusedWith(), "other_loss")
+	equal(t, app.has(made), true)
+
+	// What the person has confirmed for a server without the backend does not delete the machine on one that has it.
+	s.stop()
+	s.env["HYPERSPANNER_BACKEND"] = fakeBackend
+	s.start()
+	equal(t, app.deletion(made, lost.ID).refusedWith(), "other_loss")
+	s.stop()
+	delete(s.env, "HYPERSPANNER_BACKEND")
+	s.start()
+	equal(t, app.deletion(made, lost.ID).StatusCode, http.StatusNoContent)
+	equal(t, f.power(made), stateRunning)
 	equal(t, app.call("DELETE", "/api/machines/"+joined).StatusCode, http.StatusNoContent)
 }
 
-// Requests, faults, restarts and people who use the infrastructure directly, in any order.
+// Requests, deletions, faults, restarts and people who use the infrastructure directly, in any order.
+// No runner connects, so a deletion asks the person, unless the machine has never joined.
 func TestRandomOrdersForMachines(t *testing.T) {
 	seed := rand.Uint64()
 	t.Logf("the seed is %d", seed)
 	random := rand.New(rand.NewPCG(seed, 0))
 	pick := func(from ...string) string { return from[random.IntN(len(from))] }
 	s, app, f := newBackendServer(t)
-	ids := []string{app.create("a"), app.create("b"), app.create("c")}
 	joined := map[string]bool{}
 	wanted := map[string]string{}
-	for _, id := range ids {
+	var ids, deleted []string
+	create := func() string {
+		id := app.create("box")
 		wanted[id] = stateRunning
+		return id
 	}
-	for range 120 {
-		id := pick(ids...)
-		switch random.IntN(8) {
+	for range 3 {
+		ids = append(ids, create())
+	}
+	// A machine that is being deleted can be removed at any moment.
+	find := func(id string) *Machine {
+		for _, m := range app.machines() {
+			if m.ID == id {
+				return &m
+			}
+		}
+		return nil
+	}
+	order := func(id, what, state string) {
+		t.Helper()
+		if res := app.order(id, what); res.StatusCode == http.StatusOK {
+			wanted[id] = state
+		} else if code := res.refusedWith(); code != "deleting" && code != "no_machine" {
+			t.Fatalf("%s: %d %s", what, res.StatusCode, res.body)
+		}
+	}
+	remove := func(id, confirm string) {
+		t.Helper()
+		res := app.deletion(id, confirm)
+		if code := res.refusedWith(); res.StatusCode == http.StatusOK {
+			wanted[id] = stateRunning // the server has to look at it
+		} else if code != "other_loss" && code != "no_machine" && code != "gone" {
+			t.Fatalf("the deletion is answered with %d %s", res.StatusCode, res.body)
+		}
+	}
+	// cancel returns false if it is too late.
+	cancel := func(id string) bool {
+		t.Helper()
+		res := app.call("DELETE", "/api/machines/"+id+"/deletion")
+		if code := res.refusedWith(); res.StatusCode != http.StatusOK && code != "deleting" && code != "no_machine" {
+			t.Fatalf("the end of the deletion is answered with %d %s", res.StatusCode, res.body)
+		}
+		return res.StatusCode == http.StatusOK
+	}
+	join := func(id string) {
+		if m := find(id); !joined[id] && m != nil && m.is(stateJoining) {
+			_, token, _ := strings.Cut(f.read(id+".token"), "\n")
+			joined[id] = s.exchangeToken(token).StatusCode == http.StatusOK
+		}
+	}
+	for range 200 {
+		at := random.IntN(len(ids))
+		id := ids[at]
+		m := find(id)
+		if m == nil {
+			deleted = append(deleted, id)
+			ids[at] = create()
+			continue
+		}
+		switch random.IntN(12) {
 		case 0, 1:
-			app.must(id, "start")
-			wanted[id] = stateRunning
+			order(id, "start", stateRunning)
 		case 2, 3:
-			app.must(id, "stop")
-			wanted[id] = stateStopped
+			order(id, "stop", stateStopped)
 		case 4:
-			f.write("fault", pick("create", "start", "stop", "list")+" "+pick("begun", "made", "started", "done")+" "+pick("fail", "exit"))
+			f.write("fault", pick("create", "start", "stop", "list", "delete")+" "+pick("begun", "made", "started", "done")+" "+pick("fail", "exit"))
 		case 5:
-			if f.power(id) != "" {
+			if f.power(id) != "" && !m.Deletion.runs() {
 				f.setPower(id, pick(stateRunning, stateStopped))
 				wanted[id] = "" // a machine that somebody has started goes on, so it depends on what the server saw
 			}
@@ -508,15 +577,35 @@ func TestRandomOrdersForMachines(t *testing.T) {
 				s.start()
 			}
 		case 7:
-			if !joined[id] && app.machine(id).is(stateJoining) {
-				_, token, _ := strings.Cut(f.read(id+".token"), "\n")
-				joined[id] = s.exchangeToken(token).StatusCode == http.StatusOK
+			join(id)
+		case 8, 9:
+			remove(id, "")
+		case 10:
+			if m.Deletion != nil && m.Deletion.Step == stepAsking {
+				remove(id, m.Deletion.ID)
+			}
+		case 11:
+			if m.Deletion != nil && random.IntN(3) == 0 {
+				cancel(id)
 			}
 		}
-		time.Sleep(time.Duration(random.IntN(60)) * time.Millisecond)
+		time.Sleep(time.Duration(random.IntN(150)) * time.Millisecond)
 	}
 	os.Remove(filepath.Join(f.dir, "fault"))
 	for _, id := range ids {
+		if random.IntN(2) == 0 || !cancel(id) {
+			eventually(t, 60*time.Second, "the machine is deleted", func() bool {
+				m := find(id)
+				if m != nil && m.Deletion == nil {
+					remove(id, "")
+				} else if m != nil && m.Deletion.Step == stepAsking {
+					remove(id, m.Deletion.ID)
+				}
+				return m == nil
+			})
+			deleted = append(deleted, id)
+			continue
+		}
 		if wanted[id] == "" {
 			f.rounds(3) // it takes over what somebody has done before the last order
 			wanted[id] = pick(stateRunning, stateStopped)
@@ -524,8 +613,7 @@ func TestRandomOrdersForMachines(t *testing.T) {
 		}
 		for !joined[id] {
 			app.reaches(id, stateJoining)
-			_, token, _ := strings.Cut(f.read(id+".token"), "\n")
-			joined[id] = s.exchangeToken(token).StatusCode == http.StatusOK
+			join(id)
 		}
 		eventually(t, 15*time.Second, "the machine is as wanted", func() bool {
 			m := app.machine(id)
@@ -533,5 +621,13 @@ func TestRandomOrdersForMachines(t *testing.T) {
 		})
 		equal(t, f.count("clones", id), 1)
 	}
+	// A deleted machine stays deleted. Without any other, the server would not call list.
+	app.create("last")
+	f.rounds(3)
+	for _, id := range deleted {
+		equal(t, f.power(id), "")
+		equal(t, f.count("clones", id) <= 1, true)
+	}
+	t.Logf("deleted machines: %d, and left: %d", len(deleted), len(app.machines()))
 	equal(t, f.read("overlaps"), "")
 }
