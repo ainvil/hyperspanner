@@ -128,6 +128,20 @@ func (b *openBao) reads(own, secret string) string {
 	return got.Data.Data.Token
 }
 
+// installOn puts the programs of the docs' scripts where these look for them: the runner, and bao.
+func (b *openBao) installOn(r *realRunner) {
+	b.t.Helper()
+	home := filepath.Dir(r.state)
+	for path, text := range map[string]string{
+		".local/bin/hyperspanner-runner": fmt.Sprintf(`exec %s "$@" --state-dir %s`, runnerProgram, r.state),
+		"bin/bao":                        fmt.Sprintf(`exec docker exec --interactive --env BAO_TOKEN --env BAO_ADDR=%s %s bao "$@"`, b.url, b.container),
+	} {
+		path = filepath.Join(home, path)
+		check(b.t, os.MkdirAll(filepath.Dir(path), 0o700))
+		check(b.t, os.WriteFile(path, []byte("#!/bin/sh\n"+text+"\n"), 0o700))
+	}
+}
+
 // docBlocks returns the blocks of code in server/docs/identity.md that have this text.
 func docBlocks(t *testing.T, language, text string) (blocks []string) {
 	t.Helper()
@@ -142,7 +156,8 @@ func docBlocks(t *testing.T, language, text string) (blocks []string) {
 }
 
 const (
-	receiver  = "https://openbao.example.com" // in the docs
+	receiver  = "https://openbao.example.com"  // in the docs
+	setsUp    = "bao write auth/hyperspanner/" // in the docs' blocks for the administrator of OpenBao
 	asMachine = "/api/runner/identity"
 	asPlugins = "/api/plugin-host/identity"
 )
@@ -197,8 +212,8 @@ func TestIdentity(t *testing.T) {
 		}
 		return match[1]
 	}
-	setup := docBlocks(t, "sh", "bao ")
-	equal(t, len(setup), 3)
+	setup := docBlocks(t, "sh", setsUp)
+	equal(t, len(setup), 4) // the last one is for TestIdentityOfProjects
 	ofMachine := func(name, id string) string {
 		return strings.NewReplacer("machine:<ID>", shown("/machines/"+id), "devbox", name).Replace(setup[1])
 	}
@@ -210,13 +225,7 @@ func TestIdentity(t *testing.T) {
 
 	// A program on the machine logs in, which is the example of a script start.
 	home := filepath.Dir(runner.state)
-	program := func(path, text string) {
-		t.Helper()
-		check(t, os.MkdirAll(filepath.Dir(path), 0o700))
-		check(t, os.WriteFile(path, []byte("#!/bin/sh\n"+text+"\n"), 0o700))
-	}
-	program(filepath.Join(home, ".local", "bin", "hyperspanner-runner"), fmt.Sprintf(`exec %s "$@" --state-dir %s`, runnerProgram, runner.state))
-	program(filepath.Join(home, "bin", "bao"), fmt.Sprintf(`exec docker exec --interactive --env BAO_ADDR=%s %s bao "$@"`, bao.url, bao.container))
+	bao.installOn(runner)
 	variables := filepath.Join(home, "variables")
 	start := exec.Command("../../../runner/docs/examples/openbao/start")
 	start.Env = append(runner.env, "HYPERSPANNER_ENV_FILE="+variables)
@@ -344,6 +353,83 @@ func TestIdentity(t *testing.T) {
 			t.Error("a log has a token or the key")
 		}
 	}
+}
+
+func TestIdentityOfProjects(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "identity.pem")
+	writeKey(t, file, 2048)
+	s := newServerWith(t, "ada,alan", map[string]string{"HYPERSPANNER_IDENTITY_KEY_FILE": file})
+	bao := newOpenBao(t)
+	ada, alan := s.signIn("ada", "Mac"), s.signIn("alan", "Mac")
+	first, second, ofAlan := ada.addMachine("first").join(), ada.addMachine("second"), alan.addMachine("box").join()
+	project := `{"repos": ["https://example.com/repo"]}`
+	g := first.git().clone()
+	g.commit(map[string]string{"projects/blog/project.json": project, "projects/shop/project.json": project, "projects/shop-api/project.json": project})
+	g.accepts(ada)
+	g = ofAlan.git().clone()
+	g.commit(map[string]string{"projects/shop/project.json": project})
+	g.accepts(alan)
+	place := func(app testApp, project, machine string) {
+		t.Helper()
+		equal(t, app.place(project, machine).StatusCode, http.StatusNoContent)
+	}
+	place(ada, "shop-api", first.id)
+	place(ada, "blog", second.id)
+	place(alan, "shop", ofAlan.id)
+
+	// The rule in the docs, for two projects, with the owner's ID that the page of any machine shows.
+	setup := docBlocks(t, "sh", setsUp)
+	owner := regexp.MustCompile(`Its owner has the ID <code>([^<]+)</code>`).FindStringSubmatch(s.openPages("ada").open("/machines/" + first.id).body)
+	if owner == nil {
+		t.Fatal("the page of a machine does not show the ID of its owner")
+	}
+	bao.sh(strings.ReplaceAll(setup[0], "https://hyperspanner.example.com", s.url))
+	for _, name := range []string{"shop", "blog"} {
+		bao.sh(strings.NewReplacer("<ID>", owner[1], "shop", name).Replace(setup[3]))
+		bao.sh("bao kv put secret/" + name + " token=the-one-of-" + name)
+	}
+
+	// The refusals are JSON, so their quotes have a backslash.
+	const noProject = `claim \"projects\" does not match`
+	bao.refuses("shop", s.identity(asMachine, first.key, receiver), noProject) // it has only shop-api
+	place(ada, "shop", first.id)
+	token := s.identity(asMachine, first.key, receiver) // names two projects
+	own, refusal := bao.login("shop", token)
+	equal(t, refusal, "")
+	equal(t, bao.reads(own, "shop"), "the-one-of-shop")
+	equal(t, bao.reads(own, "blog"), "")
+	bao.refuses("blog", token, noProject)
+
+	// The project of another person has the same name.
+	bao.refuses("shop", s.identity(asMachine, ofAlan.key, receiver), `claim \"owner\" does not match`)
+
+	// The project moves. Nobody changes a rule in OpenBao, and the script in the docs gets the secret on the new machine.
+	equal(t, ada.takeOff("shop").StatusCode, http.StatusNoContent)
+	place(ada, "shop", second.id)
+	bao.refuses("shop", s.identity(asMachine, first.key, receiver), noProject)
+	runner := newRunner(t)
+	runner.mustJoin(second)
+	bao.installOn(runner)
+	scripts := docBlocks(t, "sh", "role=shop jwt=-")
+	equal(t, len(scripts), 1)
+	script := filepath.Join(t.TempDir(), "setup")
+	check(t, os.WriteFile(script, []byte(scripts[0]), 0o700))
+	run := exec.Command(script)
+	run.Env = runner.env
+	if out, err := run.CombinedOutput(); err != nil || len(out) > 0 {
+		t.Fatalf("the script: %v\n%s", err, out)
+	}
+	saved := filepath.Join(filepath.Dir(runner.state), ".config", "shop", "token")
+	b, err := os.ReadFile(saved)
+	check(t, err)
+	equal(t, strings.TrimSpace(string(b)), "the-one-of-shop")
+	info, err := os.Stat(saved)
+	check(t, err)
+	equal(t, info.Mode().Perm(), 0o600)
+
+	// A machine without a project has no such claim.
+	equal(t, ada.takeOff("shop-api").StatusCode, http.StatusNoContent)
+	bao.refuses("shop", s.identity(asMachine, first.key, receiver), `claim \"projects\" is missing`)
 }
 
 func TestNoIdentity(t *testing.T) {
