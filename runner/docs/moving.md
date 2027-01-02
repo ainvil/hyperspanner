@@ -42,7 +42,7 @@ Do not put a secret into this repo, since it is on all your machines.
 
 ## 3. Set up the new machine
 
-1. Put the project on a [machine](../../server/docs/protocol.md#projects), at best on a new one.
+1. Put the project on a machine in the app's panel “Projects”, at best on a new one.
    The old machine has things that your script may have forgotten, and a new one shows that.
 2. If the setup fails, read the end of its output, change the script and say yes to the change.
    The setup then runs again.

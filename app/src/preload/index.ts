@@ -86,6 +86,7 @@ const api = {
   removePlugin: call("removePlugin"),
   addProject: call("addProject"),
   placeProject: call("placeProject"),
+  answerProjectRequest: call("answerProjectRequest"),
   takeProjectOff: call("takeProjectOff"),
   keepProject: call("keepProject"),
   updateProject: call("updateProject"),

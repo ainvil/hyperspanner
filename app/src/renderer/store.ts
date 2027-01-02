@@ -11,6 +11,7 @@ import type {
   Plugin,
   PluginRequest,
   Project,
+  ProjectRequest,
   Session,
   Terminal,
 } from "../shared/api.ts";
@@ -141,6 +142,8 @@ const LAST_MACHINE = "last machine";
 export const installed = createState<Plugin[] | null>(null);
 /** What the agents ask the person for, the oldest request first. */
 export const pluginRequests = createState<PluginRequest[]>([]);
+/** The same for the projects that they ask to put on a machine. */
+export const projectRequests = createState<ProjectRequest[]>([]);
 const plugins = new PluginLoader((url) => import(/* @vite-ignore */ url));
 
 export function listen(): void {
@@ -176,6 +179,9 @@ function receive(event: AppEvent): void {
       break;
     case "plugin-update":
       deliverUpdate(event.plugin, event.value, event.machine);
+      break;
+    case "project-requests":
+      projectRequests.set(event.requests);
       break;
     case "projects":
       set({ projects: event.projects });

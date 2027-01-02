@@ -82,7 +82,7 @@ type signin struct {
 //go:embed schema/*.sql
 var schema embed.FS
 
-const schemaVersion = 26
+const schemaVersion = 27
 
 func openStore(ctx context.Context, url, issuer string) (*store, error) {
 	db, err := pgxpool.New(ctx, url)

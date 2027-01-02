@@ -58,6 +58,7 @@ type eventSession struct {
 	Asks      bool            `json:"asks"`
 	Created   json.RawMessage `json:"created,omitempty"`
 	StartedBy json.RawMessage `json:"startedBy,omitempty"`
+	Worktrees json.RawMessage `json:"worktrees,omitempty"`
 	// Runs is nil if the session's chat host or its runner is too old.
 	Runs *struct {
 		Finished  int `json:"finished"`

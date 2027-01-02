@@ -5,7 +5,7 @@ import { expect, type Page } from "@playwright/test";
 import { GitHost } from "./git-host.ts";
 import { guideExample } from "./guide.ts";
 import { type Machine, signedIn, test } from "./machine.ts";
-import { startProgram } from "./program.ts";
+import { startPluginHost } from "./plugin-host.ts";
 import { signInOnPage, type TestServer } from "./server.ts";
 import { screenshot } from "./window.ts";
 
@@ -517,17 +517,6 @@ function guideServerPart(address: string): string {
   const text = readFileSync(join(import.meta.dirname, "../../docs/plugins.md"), "utf8");
   const code = /```ts\n(import type \{ Program \}.*?)```/s.exec(text)?.[1] ?? "";
   return code.replace("https://status.example.com", address);
-}
-
-/** Starts a plugin host for the person, as its container does, and returns what stops it. */
-function startPluginHost(m: Machine, s: TestServer): () => Promise<unknown> {
-  const token = "the-token-of-a-plugin-host";
-  s.sql(`INSERT INTO plugin_hosts (owner, token_hash, token_expires)
-    SELECT id, sha256('${token}'), now() + interval '1 hour' FROM people`);
-  const program = join(process.env.PROGRAMS ?? "", "hyperspanner-runner");
-  const args = ["plugins", "--state-dir", join(m.home, "plugin-host"), "--node", process.execPath];
-  const env = { HYPERSPANNER_PUBLIC_URL: s.runnerAddress, HYPERSPANNER_PLUGIN_HOST_TOKEN: token };
-  return startProgram(program, args, { env, stderr: "ignore" }).stop;
 }
 
 test("a server part runs only after a yes of its own, and the panel shows how it is, its error and its log", async ({

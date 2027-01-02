@@ -103,6 +103,7 @@ type Management = Pick<
   | "undoSSH"
   | "addProject"
   | "placeProject"
+  | "answerProjectRequest"
   | "takeProjectOff"
   | "keepProject"
   | "updateProject"
@@ -243,7 +244,15 @@ function changedByBranch(changes: BranchChanges, linked: (plugin: string) => boo
     ),
     ...list(
       "These projects change:",
-      projects.map((p) => `${changed(p.name, p.change)}${p.repos?.length ? `, with ${p.repos.join(", ")}` : ""}`),
+      projects.map((p) => {
+        const scripts = p.scripts.map(({ name, change }) => changed(name, change));
+        // The scripts come first, since a line can be cut.
+        const more = [
+          ...(scripts.length ? [`scripts: ${scripts.join(", ")}`] : []),
+          ...(p.repos?.length ? [`repos: ${p.repos.join(", ")}`] : []),
+        ];
+        return [changed(p.name, p.change), ...more].join("; ");
+      }),
     ),
     ...list(
       "These other files of your repo change:",
@@ -336,7 +345,7 @@ const PLACED =
 
 /** `confirm`: asks the person. */
 export function management(
-  server: Pick<ServerLink, "server" | "request" | "plugins" | "pluginRequests" | "projects"> | null,
+  server: Pick<ServerLink, "server" | "request" | "plugins" | "pluginRequests" | "projects" | "projectRequests"> | null,
   confirm: (question: Question) => Promise<boolean>,
   sessions: Pick<
     Machines,
@@ -576,9 +585,14 @@ export function management(
   const pathOfProject = (project: string) => `/api/projects/${encodeURIComponent(project)}`;
   /**
    * Where a project goes: on this machine, or with null on a new one, for which the server chooses a size if there is none.
-   * The function `put` puts it there, after the yes.
+   * The function `put` puts it there, after the yes, with `putOn`.
    */
-  const placeFor = async (name: string, id: string | null, size: MachineSize | null) => {
+  const placeFor = async (
+    name: string,
+    id: string | null,
+    size: MachineSize | null,
+    putOn = (id: string) => need().request("PUT", `${pathOfProject(name)}/machine`, { machine: id }),
+  ) => {
     const machine = id === null ? null : one(await listMachines(), id, "machine");
     return {
       on: machine ? `on “${machine.name}”` : "on a new machine",
@@ -586,7 +600,6 @@ export function management(
         ? `You added the machine “${machine.name}” on ${day(machine.created)}. ${PLACED}`
         : `Your server makes a new machine “${name}” ${size ? `with ${sizeText(size)}` : "of its usual size"}. ${PLACED}`,
       put: async () => {
-        const putOn = (id: string) => need().request("PUT", `${pathOfProject(name)}/machine`, { machine: id });
         if (machine) return void (await putOn(machine.id));
         const made = (await need().request("POST", "/api/machines", { name, size: size ?? {} })) as {
           machine: Machine;
@@ -679,18 +692,34 @@ export function management(
     return yes;
   };
 
+  /** Asks whether to put a project that `main` has on a machine. `asks`: who wants this, if it is an agent. */
+  const place = async (name: string, machine: string | null, asks = "", putOn?: (id: string) => Promise<unknown>) => {
+    const project = projectWith(name);
+    const at = await placeFor(name, machine, project.size, putOn);
+    const pages = inPages([...(asks ? [asks] : []), at.text, allOf("The machine clones these repos:", project.repos)]);
+    const button = machine === null ? "Create and put it there" : "Put it there";
+    const yes = await ask(...questionsFor(pages, button, `Put the project “${name}” ${at.on}?`));
+    if (yes) await at.put();
+    return yes;
+  };
+
   const outputOf = async (path: string) => (await need().request("GET", `${path}/output`)) as ScriptOutput;
 
   return {
     addProject,
-    placeProject: async (name, machine) => {
-      const project = projectWith(name);
-      const place = await placeFor(name, machine, project.size);
-      const pages = inPages([place.text, allOf("The machine clones these repos:", project.repos)]);
-      const button = machine === null ? "Create and put it there" : "Put it there";
-      const yes = await ask(...questionsFor(pages, button, `Put the project “${name}” ${place.on}?`));
-      if (yes) await place.put();
-      return yes;
+    placeProject: (name, machine) => place(name, machine),
+    answerProjectRequest: async (project, machine, yes) => {
+      const answer = () =>
+        need().request("POST", "/api/project-requests/answer", { project, machine, yes: Boolean(yes) });
+      if (!yes) {
+        await answer();
+        return true;
+      }
+      const request = need().projectRequests.find((q) => q.project === project && q.machine === machine);
+      if (!request) throw new Error("This request does not wait for your answer any more.");
+      const { title, machineName } = request.by;
+      const session = `The session “${oneLine(title || "New session")}” on “${oneLine(machineName)}” asks you for this.`;
+      return place(project, machine, session, answer);
     },
     takeProjectOff: async (name, skip) => {
       const project = projectWith(name);

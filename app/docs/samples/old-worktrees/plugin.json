@@ -1,0 +1,7 @@
+{
+  "name": "Old worktrees",
+  "description": "Finds Git worktrees that nobody uses any more, and removes those that you choose",
+  "api": 2,
+  "app": "index.tsx",
+  "machine": "machine.ts"
+}

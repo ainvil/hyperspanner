@@ -463,7 +463,7 @@ func (s *setup) state(j job) wire.Setup {
 	case k.Folder != "" || j.Folder == "":
 		now.State = wire.SetupDone
 	}
-	now.Folder, now.Shared = k.Folder, k.Shared
+	now.Folder, now.Shared, now.Asked = k.Folder, k.Shared, &k.Asked
 	if !k.Ran.IsZero() {
 		now.Ran = &k.Ran
 	}

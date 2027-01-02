@@ -22,11 +22,13 @@ import {
   updateProject,
   updateTimes,
   useMachineSetup,
+  useProjectRequests,
   useProjects,
 } from "hyperspanner";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { time, useAgain } from "./again.ts";
 import { SizeFields, stateOf, toSize, USUAL_SIZE } from "./created.tsx";
+import { PlaceRequest, projectRequestKey } from "./requests.tsx";
 import type { Run } from "./run.ts";
 import { openInProject } from "./terminals.tsx";
 import { TimeSelect } from "./times.tsx";
@@ -63,6 +65,7 @@ const readLists = async () => {
 
 function Projects() {
   const projects = useProjects();
+  const requests = useProjectRequests();
   const { value: lists, problem: unread } = useAgain(readLists);
   const [failed, setFailed] = useState<string | null>(null);
   const [shown, setShownHere] = useState(lastShown);
@@ -119,6 +122,10 @@ function Projects() {
           />
         ) : (
           <>
+            {requests.length > 0 && <h2>Requests that wait for you</h2>}
+            {requests.map((q) => (
+              <PlaceRequest key={projectRequestKey(q)} request={q} />
+            ))}
             <h2>Projects</h2>
             {projects.length === 0 && (
               <p className="machines-quiet">

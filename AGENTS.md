@@ -22,7 +22,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   Its command `plugins` is the plugin host, which runs the server parts of plugins in a container beside the server (`pluginhost.go`, `program.go`), and passes on their calls, updates and stores (`programcalls.go`).
   What plugins do with sessions and machines is in `pluginsessions.go`.
   The folder `program/` has what runs in the Node process of a server part or a machine part, and its module `hyperspanner/program`.
-  Its command `mcp` is the MCP server that gives an agent the tools to manage other sessions and to get a worktree (`mcp.go`), to manage the person's machines (`manage.go`), and to ask for changes of their plugins (`pluginrequests.go`).
+  Its command `mcp` is the MCP server that gives an agent the tools to manage other sessions and to get a worktree (`mcp.go`), to manage the person's machines (`manage.go`), to ask for changes of their plugins (`pluginrequests.go`), and to work with their projects (`projecttools.go`).
 - [`host/`](host/) holds the chat host, in TypeScript, which Node runs without a build.
   A chat host runs one agent (`pi --mode rpc`) for one chat, and its clients talk to it over a Unix socket, as [`host/docs/protocol.md`](host/docs/protocol.md) says.
   It loads extensions of our own into Pi, from `host/extension/`. One of them keeps the agent from editing files in a main checkout (`hyperspanner-worktrees.ts`).
@@ -54,6 +54,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   The person publishes a linked folder there, or takes a plugin back to an earlier state (`publish.go`).
   The server builds the plugins on `main`, and those in linked folders, which run in place of them (`plugins.go`).
   It reads the projects on `main`, adds a new one there, and knows on which machine each one is and how far its setup is (`projects.go`).
+  An agent can list the projects, run their scripts and read the output, and ask the person to put one on a machine (`projectrequests.go`).
   A project leaves its machine only after the person has learned what would be lost (`leaving.go`).
   It holds the last list of each machine's sessions (`sessions.go`).
   It creates, starts and stops machines through a [backend](server/docs/backend.md), a program of its own (`backend.go`).

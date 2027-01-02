@@ -380,7 +380,7 @@ func TestAgentAsksForALink(t *testing.T) {
 	equal(t, app.call("DELETE", "/api/machines/"+other.id).StatusCode, http.StatusNoContent)
 	eventually(t, 2*time.Second, "its request has gone", func() bool { return len(requests()) == 0 })
 
-	for n := range maxLinkRequests {
+	for n := range maxRequests {
 		me.must("link_plugin", args{"folder": write(fmt.Sprintf("many%d", n))})
 	}
 	me.refused("has not answered", "link_plugin", args{"folder": write("toomany")})

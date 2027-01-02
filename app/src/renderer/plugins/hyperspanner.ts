@@ -69,6 +69,7 @@ export {
 } from "./plugins.ts";
 export {
   addProject,
+  answerProjectRequest,
   keepProject,
   personalOutput,
   placeProject,
@@ -80,6 +81,7 @@ export {
   updateProject,
   updateTimes,
   useMachineSetup,
+  useProjectRequests,
   useProjects,
 } from "./projects.ts";
 export {

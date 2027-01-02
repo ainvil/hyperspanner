@@ -1,0 +1,7 @@
+{
+  "name": "GitHub issues",
+  "description": "Lists the open issues of a repo, and starts a session for one",
+  "api": 2,
+  "app": "index.tsx",
+  "server": "server.ts"
+}

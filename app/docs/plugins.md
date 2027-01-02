@@ -200,7 +200,7 @@ The app also refuses all else for which a browser asks the person, such as the l
 The entry function gets an object with one function for each place, and with two for the plugin's [part for the server](#call-the-part-for-the-server).
 The [types of the API](../src/renderer/plugins/api.ts) describe each field.
 The [app's own cards](../src/renderer/cards/), its [own commands](../src/renderer/commands/), its [sections on the page of a machine](../src/renderer/machines/page.tsx) and its [panels for apps, projects, plugins and terminals](../src/renderer/machines/) are built with the same API.
-The four samples below are whole plugins in [`samples/`](samples/): to try one, copy its folder to a machine and link it.
+The four samples below are small plugins in [`samples/`](samples/), beside four [larger ones](#larger-samples): to try one, copy its folder to a machine and link it.
 
 | Function            | What it adds                                        | If several want one place                                                         |
 | ------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------- |
@@ -373,68 +373,70 @@ These are for the person's machines, signed-in apps, projects and plugins on the
 Before most of them change something, the app asks the person in a dialog of the system.
 After a no, they return null or false.
 
-| Function                          | What it does                                                                                 | Asks |
-| --------------------------------- | -------------------------------------------------------------------------------------------- | ---- |
-| `useMachines()`                   | The machines in a component, each with this app's connection to it. Null at first            | no   |
-| `showMachine(id)`                 | Shows the page of a machine in place of the chat, to which the person can go back            | no   |
-| `machineProblem(machine)`         | Why the app is not connected to one of them, in a sentence, or the empty text                | no   |
-| `listMachines()`                  | The machines, and how each is: connected, asleep, or what keeps it awake                     | no   |
-| `addMachine(name)`                | Adds a machine, and returns the command that installs its runner and joins it                | yes  |
-| `renameMachine(id, name)`         | Renames a machine                                                                            | no   |
-| `letReachOthers(id, allowed)`     | Lets the agents of a machine manage the others. Asks only if `allowed` is true               | yes  |
-| `newJoinCommand(id)`              | Returns a new command for a machine, such as one that was set up anew                        | yes  |
-| `updateMachine(id)`               | Has the runner try an update again that has failed                                           | no   |
-| `removeMachine(id)`               | Removes a machine, which loses its connection                                                | yes  |
-| `createMachine(name, size)`       | Has the server create a machine, which joins by itself                                       | yes  |
-| `startMachine(id)`                | Starts a machine that the server has created, or has the server try again what has failed    | no   |
-| `stopMachine(id)`                 | Shuts it down, whatever runs there                                                           | no   |
-| `deleteMachine(id)`               | Deletes it with its disk. If something would be lost, the next call asks again and names it  | yes  |
-| `keepMachine(id)`                 | Gives up the deletion of a machine                                                           | no   |
-| `sleepAfter()`                    | After how many minutes without use machines go to sleep, or `"never"`                        | no   |
-| `setSleepAfter(after)`            | Changes that time                                                                            | no   |
-| `setMachineSleepAfter(id, after)` | Gives a machine a time of its own, or the one for all machines with null                     | no   |
-| `sshSetup()`                      | Whether programs on this computer reach the machines over SSH, and by which names            | no   |
-| `setUpSSH()`                      | Gives the machines these names, with a line in `~/.ssh/config`                               | yes  |
-| `undoSSH()`                       | Takes that line out again                                                                    | yes  |
-| `listApps()`                      | The signed-in apps. The field `self` marks this one                                          | no   |
-| `removeApp(id)`                   | Removes an app, which loses its connection and has to sign in again                          | yes  |
-| `usePlugins()`                    | The installed plugins, in a component. Null until the server has sent the list               | no   |
-| `linkPlugin(machine, folder)`     | Installs the plugin in this folder, whose name is the plugin's ID                            | yes  |
-| `movePlugin(id, machine, folder)` | Links a plugin to another folder                                                             | yes  |
-| `unlinkPlugin(id)`                | Ends the link. The plugin stops if its field `stays` is false                                | yes  |
-| `removePlugin(id)`                | Removes a plugin from all apps and from your repo                                            | yes  |
-| `pluginHistory(id)`               | The states that a plugin has had in your repo, the newest one first                          | no   |
-| `pluginChanges(id, commit)`       | What publishing the folder would change, or with a `commit`, going back to that state        | no   |
-| `publishPlugin(id, changes)`      | Commits the linked folder to your repo, if the changes are still the same                    | yes  |
-| `goBackWithPlugin(id, changes)`   | Takes a plugin back to an earlier state, and ends its link                                   | yes  |
-| `usePluginRequests()`             | What waits for your answer, in a component: a branch or the link of a folder                 | no   |
-| `branchChanges(branch)`           | What your yes to a branch would change                                                       | no   |
-| `acceptBranch(branch, changes)`   | Brings a branch to `main`, if the changes are still the same                                 | yes  |
-| `refuseBranch(branch, commit)`    | Says no to this commit of a branch                                                           | no   |
-| `answerLinkRequest(id, dir, yes)` | Answers the request to link a folder of this machine. Asks only if `yes` is true             | yes  |
-| `repoRemote()`                    | The remote of your repo, or null                                                             | no   |
-| `setRepoRemote(address)`          | Has the server push your repo to this address after each change                              | yes  |
-| `removeRepoRemote()`              | Ends that. The remote keeps what it has                                                      | yes  |
-| `syncRepoRemote()`                | Has the server fetch and push now, and returns the remote                                    | no   |
-| `turnPluginOff(id)`               | Stops a plugin in all apps, on the server and on all machines                                | no   |
-| `turnPluginOn(id)`                | Lets it run again                                                                            | yes  |
-| `allowServerPart(id)`             | Lets the plugin's part for the server run                                                    | yes  |
-| `allowMachinePart(id)`            | Lets the plugin's part for your machines run                                                 | yes  |
-| `allowAgentPart(id)`              | Gives the agent the plugin's skills, extensions and prompts                                  | yes  |
-| `pluginLog(id, machine?)`         | The end of what its part for the server has printed, or the one on this machine              | no   |
-| `useProjects()`                   | The projects in your repo, in a component, with the machine of each and how far its setup is | no   |
-| `useMachineSetup(id)`             | How far a machine is with the scripts in `personal/`, in a component                         | no   |
-| `addProject(project, machine)`    | Commits a new project to your repo, and puts it on a machine, or with null on a new one      | yes  |
-| `placeProject(name, machine)`     | Puts a project that is on no machine on this one, or with null on a new one                  | yes  |
-| `takeProjectOff(name, skip?)`     | Takes it off. If something would be lost, the next call asks again and names it              | yes  |
-| `keepProject(name)`               | Has a project that leaves its machine stay there                                             | no   |
-| `updateProject(name)`             | Runs the project's scripts now                                                               | no   |
-| `updatePersonal(id)`              | Runs the scripts in `personal/` on a machine now                                             | no   |
-| `updateTimes()`                   | After how many days `projects` and `personal` update themselves, or `"never"`                | no   |
-| `setUpdateTimes(times)`           | Changes one or both of them                                                                  | no   |
-| `setProjectUpdates(name, days)`   | Gives a project a time of its own, or the one for all projects with null                     | no   |
-| `projectOutput(name)`             | The end of what the project's last script has printed, also while it runs                    | no   |
-| `personalOutput(id)`              | The same for the scripts in `personal/` on a machine                                         | no   |
+| Function                                   | What it does                                                                                 | Asks |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------- | ---- |
+| `useMachines()`                            | The machines in a component, each with this app's connection to it. Null at first            | no   |
+| `showMachine(id)`                          | Shows the page of a machine in place of the chat, to which the person can go back            | no   |
+| `machineProblem(machine)`                  | Why the app is not connected to one of them, in a sentence, or the empty text                | no   |
+| `listMachines()`                           | The machines, and how each is: connected, asleep, or what keeps it awake                     | no   |
+| `addMachine(name)`                         | Adds a machine, and returns the command that installs its runner and joins it                | yes  |
+| `renameMachine(id, name)`                  | Renames a machine                                                                            | no   |
+| `letReachOthers(id, allowed)`              | Lets the agents of a machine manage the others. Asks only if `allowed` is true               | yes  |
+| `newJoinCommand(id)`                       | Returns a new command for a machine, such as one that was set up anew                        | yes  |
+| `updateMachine(id)`                        | Has the runner try an update again that has failed                                           | no   |
+| `removeMachine(id)`                        | Removes a machine, which loses its connection                                                | yes  |
+| `createMachine(name, size)`                | Has the server create a machine, which joins by itself                                       | yes  |
+| `startMachine(id)`                         | Starts a machine that the server has created, or has the server try again what has failed    | no   |
+| `stopMachine(id)`                          | Shuts it down, whatever runs there                                                           | no   |
+| `deleteMachine(id)`                        | Deletes it with its disk. If something would be lost, the next call asks again and names it  | yes  |
+| `keepMachine(id)`                          | Gives up the deletion of a machine                                                           | no   |
+| `sleepAfter()`                             | After how many minutes without use machines go to sleep, or `"never"`                        | no   |
+| `setSleepAfter(after)`                     | Changes that time                                                                            | no   |
+| `setMachineSleepAfter(id, after)`          | Gives a machine a time of its own, or the one for all machines with null                     | no   |
+| `sshSetup()`                               | Whether programs on this computer reach the machines over SSH, and by which names            | no   |
+| `setUpSSH()`                               | Gives the machines these names, with a line in `~/.ssh/config`                               | yes  |
+| `undoSSH()`                                | Takes that line out again                                                                    | yes  |
+| `listApps()`                               | The signed-in apps. The field `self` marks this one                                          | no   |
+| `removeApp(id)`                            | Removes an app, which loses its connection and has to sign in again                          | yes  |
+| `usePlugins()`                             | The installed plugins, in a component. Null until the server has sent the list               | no   |
+| `linkPlugin(machine, folder)`              | Installs the plugin in this folder, whose name is the plugin's ID                            | yes  |
+| `movePlugin(id, machine, folder)`          | Links a plugin to another folder                                                             | yes  |
+| `unlinkPlugin(id)`                         | Ends the link. The plugin stops if its field `stays` is false                                | yes  |
+| `removePlugin(id)`                         | Removes a plugin from all apps and from your repo                                            | yes  |
+| `pluginHistory(id)`                        | The states that a plugin has had in your repo, the newest one first                          | no   |
+| `pluginChanges(id, commit)`                | What publishing the folder would change, or with a `commit`, going back to that state        | no   |
+| `publishPlugin(id, changes)`               | Commits the linked folder to your repo, if the changes are still the same                    | yes  |
+| `goBackWithPlugin(id, changes)`            | Takes a plugin back to an earlier state, and ends its link                                   | yes  |
+| `usePluginRequests()`                      | What waits for your answer, in a component: a branch or the link of a folder                 | no   |
+| `branchChanges(branch)`                    | What your yes to a branch would change                                                       | no   |
+| `acceptBranch(branch, changes)`            | Brings a branch to `main`, if the changes are still the same                                 | yes  |
+| `refuseBranch(branch, commit)`             | Says no to this commit of a branch                                                           | no   |
+| `answerLinkRequest(id, dir, yes)`          | Answers the request to link a folder of this machine. Asks only if `yes` is true             | yes  |
+| `repoRemote()`                             | The remote of your repo, or null                                                             | no   |
+| `setRepoRemote(address)`                   | Has the server push your repo to this address after each change                              | yes  |
+| `removeRepoRemote()`                       | Ends that. The remote keeps what it has                                                      | yes  |
+| `syncRepoRemote()`                         | Has the server fetch and push now, and returns the remote                                    | no   |
+| `turnPluginOff(id)`                        | Stops a plugin in all apps, on the server and on all machines                                | no   |
+| `turnPluginOn(id)`                         | Lets it run again                                                                            | yes  |
+| `allowServerPart(id)`                      | Lets the plugin's part for the server run                                                    | yes  |
+| `allowMachinePart(id)`                     | Lets the plugin's part for your machines run                                                 | yes  |
+| `allowAgentPart(id)`                       | Gives the agent the plugin's skills, extensions and prompts                                  | yes  |
+| `pluginLog(id, machine?)`                  | The end of what its part for the server has printed, or the one on this machine              | no   |
+| `useProjects()`                            | The projects in your repo, in a component, with the machine of each and how far its setup is | no   |
+| `useMachineSetup(id)`                      | How far a machine is with the scripts in `personal/`, in a component                         | no   |
+| `addProject(project, machine)`             | Commits a new project to your repo, and puts it on a machine, or with null on a new one      | yes  |
+| `placeProject(name, machine)`              | Puts a project that is on no machine on this one, or with null on a new one                  | yes  |
+| `useProjectRequests()`                     | The projects that agents ask you to put on a machine, in a component                         | no   |
+| `answerProjectRequest(name, machine, yes)` | Answers such a request. Only a yes opens the dialog                                          | yes  |
+| `takeProjectOff(name, skip?)`              | Takes it off. If something would be lost, the next call asks again and names it              | yes  |
+| `keepProject(name)`                        | Has a project that leaves its machine stay there                                             | no   |
+| `updateProject(name)`                      | Runs the project's scripts now                                                               | no   |
+| `updatePersonal(id)`                       | Runs the scripts in `personal/` on a machine now                                             | no   |
+| `updateTimes()`                            | After how many days `projects` and `personal` update themselves, or `"never"`                | no   |
+| `setUpdateTimes(times)`                    | Changes one or both of them                                                                  | no   |
+| `setProjectUpdates(name, days)`            | Gives a project a time of its own, or the one for all projects with null                     | no   |
+| `projectOutput(name)`                      | The end of what the project's last script has printed, also while it runs                    | no   |
+| `personalOutput(id)`                       | The same for the scripts in `personal/` on a machine                                         | no   |
 
 The components are `Card`, `Code`, `Diff`, `DiffCounts`, `Markdown`, `Output`, `SessionLink` and [`TerminalView`](#show-a-terminal), and the hook `useFullOutput` loads the whole output of a tool call.
 
@@ -917,6 +919,86 @@ The `session` is as in `listSessions()`, and the `machine` as in `listMachines()
 - **The events can take a few seconds,** and those of a machine without a connection come once it is back.
 - **A slow plugin holds nobody up.** If 1000 events wait for it, it misses the next ones, and then gets `events_missed`.
 - **Sessions that started before an update** of their machine's runner bring `session_finished`, `session_failed` and `session_asks` only once their chat host has started again.
+
+### Find out what was missed
+
+Since nobody repeats an event, a plugin that must not miss one looks at the counts of the sessions too.
+The field `runs` of a session has how many runs have `finished` and `failed`, and how many `questions` they have asked since the session was started.
+It is null if the session's chat host is from before these counts.
+
+1. Keep the counts that the plugin has dealt with in the `store`.
+2. List the sessions at each start, after each event of a session, and after `events_missed`.
+3. Deal with each session whose counts have grown, and then keep the new ones.
+
+The sample [`phone`](samples/phone/) does this.
+
+The field `worktrees` of a session has the Git worktrees that were made for it, each with its `checkout`, `path` and `branch`.
+In the part for the app, a session has its `worktrees` too, but no `runs`.
+
+## Larger samples
+
+These four are plugins for daily use, and a start for your own.
+Copy the folder of one to a machine, link it, and say yes to its other part.
+
+| Sample                                    | What it does                                                               | Parts         |
+| ----------------------------------------- | -------------------------------------------------------------------------- | ------------- |
+| [`github-issues`](samples/github-issues/) | Lists the open issues of a repo, and starts a session for one              | App, server   |
+| [`old-worktrees`](samples/old-worktrees/) | Finds old Git worktrees on each machine, and removes those that you choose | App, machines |
+| [`phone`](samples/phone/)                 | Sends a message to your phone when an agent asks something or is done      | Server        |
+| [`openbao`](samples/openbao/)             | Shows whether your plugins can read a secret from OpenBao                  | App, server   |
+
+Three of them read variables of the plugin host, and [Deploy the server](../../server/docs/deploy/README.md#the-plugin-host) says how to set one.
+All server parts can read these variables.
+
+### Issues of a repo on GitHub
+
+The panel asks for the repo, and for the machine and the folder in which the sessions start.
+A session gets the title of the issue, and its first message has the number and the address.
+
+A public repo needs no login, but GitHub then answers only a few requests in an hour. For a private one, choose one of these:
+
+- **A variable:** set `GITHUB_TOKEN` to a token that can only read the issues of the repo.
+- **OpenBao or Vault:** the comment at `login` in the sample's `server.ts` says what to change. The plugin then reads the token each time it asks GitHub.
+
+For GitHub Enterprise Server, set `GITHUB_API_URL`, such as to `https://github.example.com/api/v3`.
+
+### Old worktrees
+
+The panel lists the worktrees of the repos in `~/projects/` and in the folders in it, if nobody has used them for 14 days.
+It looks on each machine that is connected. One that sleeps has a button that wakes it up.
+
+A worktree stays if something in it could be lost, and the panel says why:
+
+- It has changes or new files, or commits that no remote has now. Each remote of the repo has to answer for that.
+- Commits were made there on no branch and left behind, so that only the worktree still knows them.
+- A merge, a rebase or a bisect is not finished there, a stash can be from there, or another repo is in it.
+- Git was told not to look at some of its files, or the worktree is locked.
+- A session that is not archived uses it, or a program runs in it.
+
+The machine part checks all of this again right before it removes a worktree.
+The branch stays. Files that Git ignores go with the worktree, so the panel names them.
+
+### Messages to the phone
+
+1. Install the app of [ntfy](https://docs.ntfy.sh/) on your phone, and subscribe to a topic with a long random name.
+2. Set the variable `NTFY_URL` to its address, such as `https://ntfy.sh/<the name>`. If the topic needs a token, set `NTFY_TOKEN` too.
+
+A message has the title of the session, and the text of the question.
+Whoever knows the name of a topic on `ntfy.sh` can read these, so choose a name that nobody can guess, or run an ntfy of your own.
+
+Each question brings one message, also if the plugin starts again in between.
+If several runs of a session end before the plugin looks, they bring one message together.
+A question that somebody has answered by then brings none.
+
+### A secret from OpenBao
+
+1. Set up the [identity](../../server/docs/identity.md) on the server and the role `plugins` in OpenBao.
+   Take the address of OpenBao for `bound_audiences`, without a slash at its end.
+2. Set the variable `BAO_ADDR` to the same address.
+
+The panel says whether the server part can read `secret/data/plugins`, or what goes wrong.
+The secret itself stays in the server part.
+To use one in a plugin of yours, copy the file [`openbao.ts`](samples/openbao/openbao.ts) into its folder.
 
 ## What happens on each save
 

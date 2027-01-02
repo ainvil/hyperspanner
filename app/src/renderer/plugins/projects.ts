@@ -1,8 +1,16 @@
 // What a plugin can do with the person's projects. The functions that return a boolean ask the person in a dialog of the system, and
 // return false after a no. Without a server in the settings, all of them fail.
 
-import type { NewProject, Project, ScriptOutput, Setup, UpdateEvery, UpdateTimes } from "../../shared/api.ts";
-import { useApp } from "../store.ts";
+import type {
+  NewProject,
+  Project,
+  ProjectRequest,
+  ScriptOutput,
+  Setup,
+  UpdateEvery,
+  UpdateTimes,
+} from "../../shared/api.ts";
+import { projectRequests, useApp } from "../store.ts";
 import { fromHere } from "./problems.ts";
 
 /** The projects on the branch `main` of the person's repo, in the order of their names. */
@@ -26,6 +34,16 @@ export function addProject(project: NewProject, machine: string | null): Promise
 /** Puts a project that is on no machine on this one, or with null on a new one. */
 export function placeProject(project: string, machine: string | null): Promise<boolean> {
   return fromHere(() => window.hyperspanner.placeProject(project, machine));
+}
+
+/** The projects that agents ask the person to put on a machine, the oldest request first. */
+export function useProjectRequests(): ProjectRequest[] {
+  return projectRequests.use((requests) => requests);
+}
+
+/** Answers such a request. Only a yes asks the person in a dialog. */
+export function answerProjectRequest(project: string, machine: string, yes: boolean): Promise<boolean> {
+  return fromHere(() => window.hyperspanner.answerProjectRequest(project, machine, yes));
 }
 
 /**

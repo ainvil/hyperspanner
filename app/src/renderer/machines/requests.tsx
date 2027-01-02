@@ -1,14 +1,16 @@
-// What the agents ask the person for: the changes of a branch, or the link of a folder. The notices above the chat and the panel
-// with the plugins show the same.
+// What the agents ask the person for: the changes of a branch, the link of a folder, or a machine for a project. The notices above
+// the chat show the same as the panels with the plugins and with the projects.
 
 import {
   acceptBranch,
   answerLinkRequest,
+  answerProjectRequest,
   type BranchChanges,
   branchChanges,
   Diff,
   type FileChange,
   type PluginRequest,
+  type ProjectRequest,
   refuseBranch,
   SessionLink,
   usePlugins,
@@ -75,6 +77,54 @@ export function Request({ request, onLater }: { request: PluginRequest; onLater?
         </div>
       </div>
       {looks && branch !== undefined && <Branch branch={branch} newest={request.commit} onSeen={setSeen} />}
+    </div>
+  );
+}
+
+export const projectRequestKey = (q: ProjectRequest) => `${q.project} ${q.machine}`;
+
+/** The request to put a project on a machine. */
+export function PlaceRequest({
+  request: { project, machine, machineName, by },
+  onLater,
+}: {
+  request: ProjectRequest;
+  onLater?: () => void;
+}) {
+  const [problem, setProblem] = useState("");
+  const [works, setWorks] = useState(false);
+  const answer = async (yes: boolean) => {
+    setProblem("");
+    setWorks(true);
+    try {
+      await answerProjectRequest(project, machine, yes);
+    } catch (e) {
+      setProblem((e as Error).message);
+    }
+    setWorks(false);
+  };
+  return (
+    <div className="request">
+      <div className="request-head">
+        <p role="status">
+          <SessionLink session={by.session} name={by.title || "New session"} /> on “{by.machineName}” asks to put the
+          project <b>{project}</b> on “{machineName}”. Its scripts then run there, and the machine can read the secrets
+          of the project. {problem}
+        </p>
+        <div className="machines-buttons">
+          <button type="button" disabled={works} onClick={() => answer(true)}>
+            Put it there…
+          </button>
+          <button type="button" disabled={works} onClick={() => answer(false)}>
+            Say no
+          </button>
+          {onLater && (
+            <button type="button" onClick={onLater}>
+              Later
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -187,10 +237,11 @@ function Summary({ changes: { plugins, projects } }: { changes: BranchChanges })
           {packages.length > 0 && ` Packages from npm: ${packages.map(packageText).join(", ")}.`}
         </li>
       ))}
-      {projects.map(({ name, change, repos }) => (
+      {projects.map(({ name, change, repos, scripts }) => (
         <li key={`project ${name}`}>
           The project <b>{name}</b> is {change}
           {repos && repos.length > 0 && `, with the repos ${repos.join(", ")}`}.
+          {scripts.length > 0 && ` Scripts: ${scripts.map((s) => `${s.name} (${s.change})`).join(", ")}.`}
         </li>
       ))}
     </ul>

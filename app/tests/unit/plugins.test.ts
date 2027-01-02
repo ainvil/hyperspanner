@@ -136,13 +136,16 @@ test("a key is found whatever character it types", () => {
   expect(() => parseKey("Shift+K")).toThrow("needs Mod, Ctrl or Alt");
 });
 
-test("the guide shows the samples as they are", () => {
+test("the guide shows the small samples as they are, and links the larger ones", () => {
   const docs = join(import.meta.dirname, "../../docs");
   const guide = readFileSync(join(docs, "plugins.md"), "utf8");
+  const small = ["answer-length", "commit", "dusk", "plan-first"];
   const samples = readdirSync(join(docs, "samples"));
-  expect(samples).toHaveLength(4);
+  expect(samples).toHaveLength(8);
   for (const sample of samples)
-    expect(guide).toContain(`\`\`\`tsx\n${readFileSync(join(docs, "samples", sample, "index.tsx"), "utf8")}\`\`\``);
+    if (small.includes(sample))
+      expect(guide).toContain(`\`\`\`tsx\n${readFileSync(join(docs, "samples", sample, "index.tsx"), "utf8")}\`\`\``);
+    else expect(guide).toContain(`](samples/${sample}/)`);
 });
 
 test("the plugin that was installed last wins, also after another one has loaded again", () => {

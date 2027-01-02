@@ -58,6 +58,8 @@ type personsAnswer struct {
 	Branch   string    `json:"branch,omitempty"`
 	Commit   string    `json:"commit,omitempty"`
 	Folder   string    `json:"folder,omitempty"`
+	Project  string    `json:"project,omitempty"`
+	Place    string    `json:"machine,omitempty"` // where the project was to go
 	Yes      bool      `json:"yes"`
 	Answered time.Time `json:"answered"`
 }
@@ -68,8 +70,9 @@ const keptAnswers = 50
 // queueAnswer keeps an answer, and forgets the oldest ones.
 // It takes a lock on the machine, which comes before the one on the person's row (schema/16.sql).
 func queueAnswer(batch *pgx.Batch, owner string, a personsAnswer) {
-	batch.Queue(`INSERT INTO answers (owner, machine, branch, commit, folder, yes) VALUES ($1, nullif($2, '')::uuid, nullif($3, ''), nullif($4, ''), nullif($5, ''), $6)`,
-		owner, a.Machine, a.Branch, a.Commit, a.Folder, a.Yes)
+	batch.Queue(`INSERT INTO answers (owner, machine, branch, commit, folder, project, place, yes)
+		VALUES ($1, nullif($2, '')::uuid, nullif($3, ''), nullif($4, ''), nullif($5, ''), nullif($6, ''), nullif($7, '')::uuid, $8)`,
+		owner, a.Machine, a.Branch, a.Commit, a.Folder, a.Project, a.Place, a.Yes)
 	batch.Queue(`DELETE FROM answers WHERE owner = $1 AND id <= (SELECT id FROM answers WHERE owner = $1 ORDER BY id DESC OFFSET $2 LIMIT 1)`, owner, keptAnswers)
 }
 
@@ -82,7 +85,7 @@ func saveAnswer(ctx context.Context, tx pgx.Tx, owner string, a personsAnswer) e
 // answers returns the last ones, the newest one first. Of the folders, it has only those on this machine.
 func (s *store) answers(ctx context.Context, owner, machine string) ([]personsAnswer, error) {
 	rows, _ := s.db.Query(ctx, `
-		SELECT coalesce(machine::text, ''), coalesce(branch, ''), coalesce(commit, ''), coalesce(folder, ''), yes, answered
+		SELECT coalesce(machine::text, ''), coalesce(branch, ''), coalesce(commit, ''), coalesce(folder, ''), coalesce(project, ''), coalesce(place::text, ''), yes, answered
 		FROM answers WHERE owner = $1 AND (folder IS NULL OR machine = $2) ORDER BY id DESC`, owner, machine)
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[personsAnswer])
 }
@@ -113,6 +116,13 @@ type branchProject struct {
 	Name   string   `json:"name"`
 	Change string   `json:"change"`
 	Repos  []string `json:"repos"` // after the change, or nil if they stay or the project goes
+
+	Scripts []scriptChange `json:"scripts"` // those that differ
+}
+
+type scriptChange struct {
+	Name   string `json:"name"`
+	Change string `json:"change"`
 }
 
 // showBranch compares main with the branch that the query names.
@@ -157,6 +167,9 @@ func (s *server) changesOfBranch(ctx context.Context, owner, branch string) (*br
 	var projects map[string]mainProject
 	if c.Plugins, err = pluginsOfBranch(objects, saved.main, commit); err == nil {
 		c.Projects, projects, err = projectsOfBranch(objects, saved.main, commit)
+		for i, p := range c.Projects {
+			c.Projects[i].Scripts = changedScripts(c.Files, p.Name)
+		}
 	}
 	if err != nil {
 		c.Plugins, c.Projects = []branchPlugin{}, []branchProject{}
@@ -176,6 +189,19 @@ func (s *server) changesOfBranch(ctx context.Context, owner, branch string) (*br
 		}
 	}
 	return c, err
+}
+
+// changedScripts returns the scripts of a project among the files that differ.
+func changedScripts(files []fileChange, project string) []scriptChange {
+	found := []scriptChange{}
+	for _, script := range []string{wire.StepSetup, wire.StepUpdate, wire.StepTeardown} {
+		for _, f := range files {
+			if f.Path == "projects/"+project+"/"+script {
+				found = append(found, scriptChange{script, f.Change})
+			}
+		}
+	}
+	return found
 }
 
 // viewChange also shows a change of what kind of file it is. Such a change can be all that there is.
@@ -382,8 +408,8 @@ func (s *server) askForLink(w http.ResponseWriter, r *http.Request, m Machine) {
 	answer(w, http.StatusOK, map[string]any{"linked": linked})
 }
 
-// maxLinkRequests is how many folders of one machine can wait for the person at the same time.
-const maxLinkRequests = 20
+// maxRequests is how many folders of one machine can wait for the person at the same time, and how many requests of its agents to put a project on a machine.
+const maxRequests = 20
 
 // askForLink says whether the folder is linked already. Then there is nothing to ask for, and neither is there while the same request waits.
 func (s *store) askForLink(ctx context.Context, m Machine, folder string, by *Agent) (linked bool, err error) {
@@ -400,7 +426,7 @@ func (s *store) askForLink(ctx context.Context, m Machine, folder string, by *Ag
 		if other {
 			return refusedLinked
 		}
-		if waiting >= maxLinkRequests {
+		if waiting >= maxRequests {
 			return refusedManyRequests
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO link_requests (machine, folder, owner, session, title) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
@@ -483,13 +509,36 @@ func (s *server) pluginsForAgents(w http.ResponseWriter, r *http.Request, m Mach
 	plugins, requests, err := s.forAgents(r.Context(), m)
 	var answers []personsAnswer
 	if err == nil {
-		answers, err = s.store.answers(r.Context(), m.owner, m.ID)
+		answers, err = s.answersFor(r.Context(), m, func(a personsAnswer) bool { return a.Project == "" })
 	}
 	if err != nil {
 		fail(w, err)
 		return
 	}
 	answer(w, http.StatusOK, map[string]any{"plugins": plugins, "requests": requests, "answers": answers})
+}
+
+// answersFor returns the last answers that an agent can read and that are for one of its tools, the newest one first.
+func (s *server) answersFor(ctx context.Context, m Machine, which func(personsAnswer) bool) ([]personsAnswer, error) {
+	all, err := s.store.answers(ctx, m.owner, m.ID)
+	return slices.DeleteFunc(all, func(a personsAnswer) bool { return !which(a) }), err
+}
+
+// branchesForAgents returns the branches that wait for the person.
+func (s *server) branchesForAgents(ctx context.Context, m Machine) ([]requestForAgent, error) {
+	waiting, err := s.store.requests(ctx, m.owner)
+	waiting = slices.DeleteFunc(waiting, func(q pluginRequest) bool { return q.Branch == "" })
+	if err != nil || len(waiting) == 0 {
+		return nil, err
+	}
+	// As for git, since a large repo needs much memory.
+	s.repos.sending.Lock()
+	defer s.repos.sending.Unlock()
+	saved, objects, err := s.openRepo(ctx, m.owner)
+	if err != nil {
+		return nil, err
+	}
+	return requestsFor(m, waiting, saved, objects)
 }
 
 func (s *server) forAgents(ctx context.Context, m Machine) (plugins []pluginForAgent, requests []requestForAgent, err error) {
@@ -512,7 +561,7 @@ func (s *server) forAgents(ctx context.Context, m Machine) (plugins []pluginForA
 	if err != nil {
 		return nil, nil, err
 	}
-	plugins, requests = []pluginForAgent{}, []requestForAgent{}
+	plugins = []pluginForAgent{}
 	for _, p := range all {
 		_, main := onMain[p.ID]
 		view := pluginForAgent{ID: p.ID, Name: p.Name, Main: main, Linked: p.Folder != nil, Off: p.Off}
@@ -524,6 +573,12 @@ func (s *server) forAgents(ctx context.Context, m Machine) (plugins []pluginForA
 		}
 		plugins = append(plugins, view)
 	}
+	requests, err = requestsFor(m, waiting, saved, objects)
+	return plugins, requests, err
+}
+
+func requestsFor(m Machine, waiting []pluginRequest, saved *savedRepo, objects *repo.Repo) (requests []requestForAgent, err error) {
+	requests = []requestForAgent{}
 	for _, q := range waiting {
 		view := requestForAgent{q.Branch, q.Commit, q.Folder, q.Asked, ""}
 		if q.Folder != "" {
@@ -533,11 +588,11 @@ func (s *server) forAgents(ctx context.Context, m Machine) (plugins []pluginForA
 		} else if commit := plumbing.NewHash(q.Commit); saved.branches[q.Branch] != commit {
 			continue // it has changed since the list was read
 		} else if view.State, err = branchState(objects, saved.main, commit); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		requests = append(requests, view)
 	}
-	return plugins, requests, nil
+	return requests, nil
 }
 
 // askedOfPerson is what git prints after a push.
@@ -547,5 +602,5 @@ func askedOfPerson(branches []string) string {
 		what = "the branches “" + strings.Join(branches, "”, “") + "”"
 	}
 	return "Nothing of this runs yet. The person has to agree: their app now shows them " + what + ".\n" +
-		"The tool list_plugins says later what they have answered."
+		"The tools list_plugins and list_projects say later what they have answered."
 }

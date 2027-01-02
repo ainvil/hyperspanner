@@ -36,6 +36,16 @@
       }
     },
     {
+      "includes": ["app/docs/samples/**"],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noComponentHookFactories": "off"
+          }
+        }
+      }
+    },
+    {
       "includes": ["host/**"],
       "linter": {
         "rules": {

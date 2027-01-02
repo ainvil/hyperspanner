@@ -234,15 +234,15 @@ test("the keyboard and the mouse reach the panels, and the app keeps how they ar
   await page.keyboard.press("ArrowLeft");
   const column = page.getByRole("complementary", { name: "Panel" });
   const width = async () => (await column.boundingBox())?.width;
-  expect(await width()).toBe(340);
+  await expect.poll(width).toBe(340);
   const box = await edge.boundingBox();
   if (!box) throw new Error("The edge is not on screen");
   await page.mouse.move(box.x + 3, 300);
   await page.mouse.down();
   await page.mouse.move(box.x - 57, 300, { steps: 4 });
   await page.mouse.up();
-  expect(await width()).toBeGreaterThan(390);
-  const wide = await width();
+  const wide = 340 + 60;
+  await expect.poll(width).toBe(wide); // the app can draw the steps of the drag later
 
   // A saved change does not move the tab or choose another one.
   m.writePlugin("a", { "index.tsx": add("Tres") });
