@@ -12,6 +12,8 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `GET /install.sh`                          | nothing                 | Gives out the app's installer                                                                                                               |
 | `GET /install-runner.sh`                   | nothing                 | Gives out the runner's installer                                                                                                            |
 | `GET /release/<archive>`                   | nothing                 | Gives out an [archive of the release](#the-release)                                                                                         |
+| `GET /.well-known/openid-configuration`    | nothing                 | Says where the public key for [identities](#identities) is                                                                                  |
+| `GET /.well-known/jwks.json`               | nothing                 | Gives out this public key                                                                                                                   |
 | `GET /login`                               | nothing                 | Starts the [sign-in](#sign-in) in the browser                                                                                               |
 | `GET /login/browser`                       | nothing                 | Starts the sign-in to the server's own [pages](#pages)                                                                                      |
 | `GET /login/callback`                      | the browser's cookie    | Takes the person back from the login provider                                                                                               |
@@ -63,11 +65,13 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `GET /api/runner/plugins`                  | a runner's key          | Lists the folders that are [linked](#linked-folders) on the machine                                                                         |
 | `PUT /api/runner/plugins/<id>/source`      | a runner's key          | Takes the [source of a plugin](#linked-folders), and builds it. It answers 204                                                              |
 | `PUT /api/runner/plugins/<id>/error`       | a runner's key          | Takes the reason for which a plugin could not be built. It answers 204                                                                      |
+| `POST /api/runner/identity`                | a runner's key          | Signs a token with the [identity](#identities) of this machine                                                                              |
 | `POST /api/plugin-host/join`               | a token for it          | Gives the [plugin host](#the-plugin-host) its key, as `POST /api/runner/join` does for a runner                                             |
 | `GET /api/plugin-host/control`             | the plugin host's key   | Its [control connection](#control-connection-of-the-plugin-host)                                                                            |
 | `GET /api/plugin-host/plugins`             | the plugin host's key   | Lists the server parts to run, as `{"plugins":[{"id":"…","hash":"…"}]}`                                                                     |
 | `GET /api/plugin-host/plugins/<id>/<hash>` | the plugin host's key   | Gives out the code of such a build                                                                                                          |
 | `PUT /api/plugin-host/logs/<id>`           | the plugin host's key   | Takes the log that the server has asked for with this ID. It answers 204                                                                    |
+| `POST /api/plugin-host/identity`           | the plugin host's key   | Signs a token with the [identity](#identities) of the person's server parts                                                                 |
 
 An app sends its token in a header, as in `Authorization: Bearer <token>`, and a runner and the plugin host their keys in the same way.
 Each of the three works only at its own addresses.
@@ -139,6 +143,8 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 409    | `folder_taken`   | The folder is the one of another plugin                                                                               |
 | 409    | `plugin_changed` | The person has said yes to another link of this plugin than it has now, or it has no server part any more             |
 | 400    | `bad_source`     | The server cannot build a plugin from this source. The text says why                                                  |
+| 404    | `no_identity`    | The server has no key for [identities](#identities)                                                                   |
+| 400    | `bad_audience`   | The receiver of a token is empty, longer than 1000 characters, or has invisible ones                                  |
 | 404    | `no_branch`      | The person's repo has no branch with this name                                                                        |
 | 409    | `other_commit`   | The branch has another commit than the one in the request                                                             |
 | 409    | `behind_main`    | The branch `main` has commits that this branch lacks                                                                  |
@@ -693,7 +699,8 @@ While the plugin host cannot reach the server, its programs go on.
 - A program that has ended by itself starts again, after one second at first, and after twice the pause each time, up to five minutes. After a minute without an end, the pauses begin anew.
 - The plugin host adds up the memory of a program and of those that it has started, four times a second, and ends them all at more than 256 MiB.
   It knows them by their process group. One that leaves this group, such as with `detached` in Node, counts only for the limit of the container, and ends only with that.
-- A program cannot be kept from reading what the container holds, such as the key of the plugin host. This key only opens the addresses for the plugin host, which give out nothing but the server parts.
+- A program cannot be kept from reading what the container holds, such as the key of the plugin host. This key only opens the addresses for the plugin host, which give out nothing but the server parts and their [identity](#identities).
+- A program asks the plugin host for an identity over its output, and gets the answer on its input. The function `identity` of `hyperspanner/program` does that.
 
 ### Mods
 
@@ -735,7 +742,7 @@ What the `size` leaves out is as in `POST /api/machines`.
   For `https://` and `http://`, this also holds for a name without a password, since a token can stand there.
 - **The folder of a repo** has the last part of the address as its name, without `.git`.
   Two repos of a project cannot have the same one.
-- **A repo with an invalid project** is refused, at the push and at [the yes](#the-yes). It can have at most 500 projects.
+- **A branch with an invalid project** is refused, at the push and at [the yes](#the-yes). It can have at most 500 projects.
 
 The apps get the list with their [control connection](#control-connection-of-an-app), in the order of the names:
 
@@ -757,6 +764,20 @@ type Project = {
 - **If the machine is deleted** or removed from the list, its projects are on no machine.
 - **If `main` no longer has the project,** the server forgets its machine.
   A later project with the same name is on no machine.
+
+## Identities
+
+The server signs tokens with which a machine or a server part logs in to another service, such as OpenBao.
+[identity.md](identity.md) has the setup, the claims, and what such a token is worth.
+
+- A runner or the plugin host sends `{"audience":"<receiver>"}`, and the answer is `{"token":"<JWT>"}`.
+  The token is valid for five minutes.
+- The request does not name a machine or a person: the key that comes with it decides the subject.
+  So a runner can only get a token for its own machine, and a removed one gets none.
+- The private key is in the file that `HYPERSPANNER_IDENTITY_KEY_FILE` names, and never in the database.
+  The server reads it when it starts, and does not start if it cannot use it.
+- The log has the subject and the audience of each token, and never the token.
+- Without the variable, all four addresses answer with `no_identity`.
 
 ## The release
 

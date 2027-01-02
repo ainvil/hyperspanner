@@ -17,6 +17,8 @@ services:
       HYPERSPANNER_OIDC_CLIENT_SECRET: ${HYPERSPANNER_OIDC_CLIENT_SECRET:?}
       HYPERSPANNER_OIDC_SCOPES: ${HYPERSPANNER_OIDC_SCOPES:?}
       HYPERSPANNER_ALLOWED_SUBS: ${HYPERSPANNER_ALLOWED_SUBS?}
+      # For signed identities, which server/docs/identity.md explains. Without it, the server signs none.
+      HYPERSPANNER_IDENTITY_KEY_FILE: ${HYPERSPANNER_IDENTITY_KEY_FILE:-}
       HYPERSPANNER_NPM_REGISTRY: ${HYPERSPANNER_NPM_REGISTRY:-}
       # For machines on Proxmox, which proxmox.md explains. Without the first one, the server creates no machines.
       HYPERSPANNER_BACKEND: ${HYPERSPANNER_BACKEND:-}
@@ -29,6 +31,7 @@ services:
       HYPERSPANNER_PROXMOX_STORAGE: ${HYPERSPANNER_PROXMOX_STORAGE:-}
       HYPERSPANNER_PROXMOX_TEMPLATE: ${HYPERSPANNER_PROXMOX_TEMPLATE:-}
     # volumes:
+    #   - ./identity.pem:/identity.pem:ro # the key for HYPERSPANNER_IDENTITY_KEY_FILE
     #   - ./pve-root-ca.pem:/pve-root-ca.pem:ro # the certificate for HYPERSPANNER_PROXMOX_CA_FILE
 
   database:

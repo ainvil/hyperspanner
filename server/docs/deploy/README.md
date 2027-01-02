@@ -69,6 +69,17 @@ With another ingress than Traefik, replace the `Middleware` and the annotations.
 Some ingresses refuse a request of 64 MiB unless a setting allows it, such as `nginx.ingress.kubernetes.io/proxy-body-size: 65m` for ingress-nginx.
 Some also end a WebSocket that is quiet for a while, but the server sends a ping every five seconds.
 
+## A signed identity
+
+With a private key of its own, the server can sign tokens with which your machines and plugins log in to OpenBao or Vault, as [identity.md](../identity.md) says.
+Make the key as the first step there says, into the file `identity.pem`.
+
+- **With Docker Compose,** put the file beside `compose.yaml`, and let only the server's user read it: `sudo chown 65532 identity.pem && sudo chmod 400 identity.pem`.
+  In `.env`, take away the `#` before `HYPERSPANNER_IDENTITY_KEY_FILE`, and in `compose.yaml` the ones before `volumes` and the line with `identity.pem`.
+  Then run `docker compose up --detach`.
+- **On Kubernetes,** run `kubectl create secret generic hyperspanner-identity --namespace hyperspanner --from-file identity.pem`.
+  In `kubernetes.yaml`, take away the `#` before the three places that name the identity, and apply the file again.
+
 ## The plugin host
 
 The plugin host runs the server parts of your plugins, which are programs that you or your agents have written.
@@ -87,7 +98,7 @@ It belongs to the person who got the token. A server with several people needs o
 
 **What the server parts can reach:**
 
-- **Each variable of the container,** apart from the token. Set one there to give a server part a secret, but know that all server parts can read it. They can also read the key of the plugin host, which opens nothing but the server parts themselves.
+- **Each variable of the container,** apart from the token. Set one there to give a server part a secret, but know that all server parts can read it. They can also read the key of the plugin host, which opens nothing but the server parts themselves and their [identity](../identity.md#what-an-identity-is-worth).
 - **The internet,** and in Docker Compose also your own network, as every container can. Use the firewall of the computer if they should not.
 - **In Kubernetes, no private address,** apart from the ingress and the cluster's DNS, as the `NetworkPolicy` in the example says.
   Change these parts of it if your cluster differs:

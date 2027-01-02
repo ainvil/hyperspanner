@@ -110,6 +110,8 @@ func (s *server) routes() []route {
 		{pattern: "GET /install-runner.sh", open: s.installer("install-runner.sh")},
 		{pattern: "GET /release/" + linuxArchive, open: s.archive(linuxArchive)},
 		{pattern: "GET /release/" + macArchive, open: s.archive(macArchive)},
+		{pattern: "GET /.well-known/openid-configuration", open: s.identityDiscovery},
+		{pattern: "GET " + keysPath, open: s.identityKeys},
 		{pattern: "GET /login", open: s.login},
 		{pattern: "GET /login/browser", open: s.loginBrowser},
 		{pattern: "GET /login/callback", open: s.callback},
@@ -180,6 +182,7 @@ func (s *server) routes() []route {
 		{pattern: "GET /api/runner/plugins", runner: s.runnerPlugins},
 		{pattern: "PUT /api/runner/plugins/{id}/source", runner: s.saveSource},
 		{pattern: "PUT /api/runner/plugins/{id}/error", runner: s.saveError},
+		{pattern: "POST /api/runner/identity", runner: s.machineIdentity},
 		{pattern: "GET /repo.git/info/refs", git: s.listBranches},
 		{pattern: "POST /repo.git/git-upload-pack", git: s.sendCommits},
 		{pattern: "POST /repo.git/git-receive-pack", git: s.takeBranches},
@@ -188,6 +191,7 @@ func (s *server) routes() []route {
 		{pattern: "GET /api/plugin-host/plugins", host: s.serverParts},
 		{pattern: "GET /api/plugin-host/plugins/{id}/{hash}", host: s.serverCode},
 		{pattern: "PUT /api/plugin-host/logs/{id}", host: s.takeLog},
+		{pattern: "POST /api/plugin-host/identity", host: s.pluginsIdentity},
 	}
 }
 
@@ -344,6 +348,9 @@ var (
 	refusedHostToken      = &refusal{http.StatusForbidden, "bad_token", "This token does not work. A token works once, and only for an hour. Get a new one on the server's page for the plugin host."}
 	refusedNoPluginHost   = &refusal{http.StatusServiceUnavailable, "no_plugin_host", "The plugin host is not connected to the server."}
 	refusedHostSilent     = &refusal{http.StatusGatewayTimeout, "no_answer", "The plugin host did not answer."}
+
+	refusedNoIdentity = &refusal{http.StatusNotFound, "no_identity", "This server has no identity set up, so it signs no tokens. Whoever runs it has to set HYPERSPANNER_IDENTITY_KEY_FILE."}
+	refusedAudience   = &refusal{http.StatusBadRequest, "bad_audience", "The receiver of the token has to have 1 to 1000 characters, and no invisible ones."}
 
 	refusedNoRelease = &refusal{http.StatusNotFound, "no_release", "This server does not have a release, as one from the source."}
 
