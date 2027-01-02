@@ -183,8 +183,8 @@ func TestPluginsAreSentAfterASave(t *testing.T) {
 	s.until(t, 0, "an installed package mends the build", func(m wire.LinkedPlugin, _ string) bool { return m.Source != "" && m.Error == "" })
 }
 
-// TestLogAloneIsNotSent looks at the folder itself, with a write before each look. The runner would look by the clock,
-// and on a busy machine two of its looks can have no write between them: the log then rests, and the runner sends it.
+// TestLogAloneIsNotSent looks at the folder itself, with a write before each look.
+// The runner looks by the clock, so on a busy machine two of its looks can have no write between them: the log then rests, and the runner sends it.
 func TestLogAloneIsNotSent(t *testing.T) {
 	t.Parallel()
 	folder := t.TempDir()
