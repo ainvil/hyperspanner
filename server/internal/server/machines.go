@@ -108,12 +108,12 @@ func (s *server) addJoining(ctx context.Context, app App, name string) (m Machin
 }
 
 func (s *server) renewToken(w http.ResponseWriter, r *http.Request, app App) {
-	m, token, err := s.newToken(r.Context(), app, r.PathValue("id"))
+	m, token, err := s.renewMachineToken(r.Context(), app, r.PathValue("id"))
 	answerToken(w, m, token, err)
 }
 
-// newToken is for a machine that was set up anew, or whose last token ended.
-func (s *server) newToken(ctx context.Context, app App, id string) (m Machine, token string, err error) {
+// renewMachineToken is for a machine that was set up anew, or whose last token ended.
+func (s *server) renewMachineToken(ctx context.Context, app App, id string) (m Machine, token string, err error) {
 	token = newSecret()
 	m, err = s.store.machine(ctx, app.owner, id)
 	// The backend gives a new machine its token, which another one would end.
@@ -148,11 +148,11 @@ func (s *server) changeMachine(w http.ResponseWriter, r *http.Request, app App) 
 		fail(w, refusedRequest)
 		return
 	}
-	m, err := s.change(r.Context(), app, r.PathValue("id"), q)
+	m, err := s.applyMachineChange(r.Context(), app, r.PathValue("id"), q)
 	answerMachine(w, m, err)
 }
 
-func (s *server) change(ctx context.Context, app App, id string, q machineChange) (Machine, error) {
+func (s *server) applyMachineChange(ctx context.Context, app App, id string, q machineChange) (Machine, error) {
 	if q.Name == nil && q.ReachesOthers == nil && q.SleepAfter == nil || q.Name != nil && !wire.ValidName(*q.Name) {
 		return Machine{}, refusedName
 	}

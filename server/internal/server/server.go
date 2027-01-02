@@ -87,16 +87,16 @@ func Serve(ctx context.Context, c Config) error {
 }
 
 // route is one address of the server.
-// It has one of open, which anybody can call, page, which needs the cookie of a browser, app, which needs the token of an app, and runner, which needs the key of a runner.
+// It has only one of the four handlers.
 type route struct {
 	pattern string
-	open    http.HandlerFunc
-	page    func(http.ResponseWriter, *http.Request, App)
-	app     func(http.ResponseWriter, *http.Request, App)
-	runner  func(http.ResponseWriter, *http.Request, Machine)
+	open    http.HandlerFunc                                  // anybody can call it
+	page    func(http.ResponseWriter, *http.Request, App)     // needs the cookie of a browser
+	app     func(http.ResponseWriter, *http.Request, App)     // needs the token of an app
+	runner  func(http.ResponseWriter, *http.Request, Machine) // needs the key of a runner
 }
 
-// A test calls each of these without a token, and each page without a cookie and from another site.
+// A test calls each of these without a token, each page without a cookie, and each page that takes a change from another site.
 func (s *server) routes() []route {
 	return []route{
 		{pattern: "GET /health", open: s.health},
@@ -357,11 +357,11 @@ func (s *server) listApps(w http.ResponseWriter, r *http.Request, app App) {
 }
 
 func (s *server) removeApp(w http.ResponseWriter, r *http.Request, app App) {
-	answerDone(w, s.signOut(r.Context(), app, r.PathValue("id")))
+	answerDone(w, s.removeAppByID(r.Context(), app, r.PathValue("id")))
 }
 
-// signOut removes one of the person's apps or browsers.
-func (s *server) signOut(ctx context.Context, app App, id string) error {
+// removeAppByID removes one of the person's apps or browsers.
+func (s *server) removeAppByID(ctx context.Context, app App, id string) error {
 	// If the caller goes away meanwhile, the removed app still loses its connections.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()

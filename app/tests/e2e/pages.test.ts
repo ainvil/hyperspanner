@@ -104,7 +104,9 @@ test("a person creates, stops, starts and deletes a machine", async ({ page, mac
   await press(page, "Start");
   await expect(page.getByRole("status")).toHaveText("Running");
   await open(page, "Back");
-  await expect(page.getByRole("list", { name: "Machines" })).toContainText("devbox");
+  await expect(page.getByRole("list", { name: "Machines" }).getByRole("listitem")).toHaveText(/devbox\s*Running/);
+  await open(page, "Change when machines sleep");
+  await open(page, "Back");
 
   // Its work would be lost, so the server shows that first.
   const long = `${"a-long-name-".repeat(15)}.txt`;
@@ -148,6 +150,8 @@ test("a person adds a machine with a command, and removes an app", async ({ page
   await expect(page.getByRole("status")).toHaveText("Not connected");
   await join(machine({}), /TOKEN=(\S+)/.exec(command)?.[1] ?? "", server);
   await expect(page.getByRole("status")).toHaveText("Connected");
+  await open(page, "New command…");
+  await open(page, "Back");
   await open(page, "Remove…");
   await press(page, "Remove");
   await expect(page.getByText("You have not added a machine yet.")).toBeVisible();
@@ -181,7 +185,7 @@ test("nobody else sees or changes anything", async ({ page, browser, backend }) 
   await expect(stranger.getByText("You are not on the list")).toBeVisible();
   expect((await stranger.goto(address))?.status()).toBe(401);
 
-  // Two pages of others: one on another site, and one of a program on the same computer, with which the browser sends the cookie.
+  // Two pages of others: one on another site, and one of a program on the same computer. The browser sends the cookie with a request from the second one.
   await signIn(page, server);
   await page.goto(address);
   await expect(page.getByRole("heading", { name: "devbox" })).toBeVisible();

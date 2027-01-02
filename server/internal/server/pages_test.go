@@ -244,7 +244,7 @@ func TestPagesChangeMachines(t *testing.T) {
 		t.Errorf("the name is part of the page:\n%s", body)
 	}
 
-	// Nothing takes away what the person types, or a command.
+	// A page does not refresh if that would take away what the person types, or a command.
 	app.reaches(id, stateJoining)
 	equal(t, pages.open("/", "has yet to join").Header.Get("Refresh"), "3")
 	equal(t, pages.open(page, "has yet to join").Header.Get("Refresh"), "3")
@@ -255,10 +255,11 @@ func TestPagesChangeMachines(t *testing.T) {
 	r := app.boots(f, id).connect()
 	eventually(t, 10*time.Second, "the page stays as it is", func() bool { return pages.open(page).Header.Get("Refresh") == "" })
 	pages.open(page, "Running", "2 processors, 4096 MiB of memory, 20 GiB of disk")
-	r.says(`{"t":"needs","needs":[{"kind":"ssh","text":"1"},{"kind":"a new one"}]}`)
+	r.says(`{"t":"needs","needs":[{"kind":"ssh","text":"1"},{"kind":"a new one"},{"kind":"agent","session":"one"},{"kind":"agent","session":"two"},{"kind":"report","session":"one","text":"an-id"}]}`)
 	eventually(t, 5*time.Second, "the page says what needs the machine", func() bool {
 		body := pages.open(page).body
-		return strings.Contains(body, "Somebody is logged in over SSH (1)") && strings.Contains(body, "a new one")
+		return strings.Contains(body, "Somebody is logged in over SSH (1)") && strings.Contains(body, "a new one") &&
+			strings.Contains(body, "<li>An agent works ×2</li><li>A report is on its way</li>")
 	})
 
 	pages.goes(page, page+"/stop")
@@ -280,7 +281,9 @@ func TestPagesChangeMachines(t *testing.T) {
 	pages.goes(page, page+"/settings", "sleep", "never", "minutes", "30")
 	pages.open(page, "Never.")
 	equal(t, int(*app.machine(id).SleepAfter), 0)
-	pages.refuses(refusedSleepTime, page+"/settings", "sleep", "minutes", "minutes", "")
+	for _, minutes := range []string{"", "null", `"never"`} {
+		pages.refuses(refusedSleepTime, page+"/settings", "sleep", "minutes", "minutes", minutes)
+	}
 	pages.goes(page, page+"/settings", "sleep", "default", "minutes", "30")
 	equal(t, app.machine(id).SleepAfter == nil, true)
 
@@ -326,7 +329,11 @@ func TestPagesAddAMachineWithACommand(t *testing.T) {
 
 	r.says(`{"t":"update","version":"new","error":"no <i>space</i>"}`)
 	eventually(t, 5*time.Second, "the page has the runner's error", func() bool { return strings.Contains(pages.open(page).body, "no &lt;i&gt;space") })
-	pages.goes(page, page+"/update")
+	pages.goes(page+"?retries", page+"/update")
+	res := pages.open(page+"?retries", "told the runner to update itself again")
+	equal(t, res.Header.Get("Refresh"), "3; url="+page)
+	r.says(`{"t":"update","version":"new"}`)
+	eventually(t, 5*time.Second, "the page follows the update", func() bool { return strings.Contains(pages.open(page).body, "Updates its runner") })
 
 	pages.open(page+"/command", "Get a new command")
 	shown(pages.press(page + "/command")).join()
@@ -334,7 +341,7 @@ func TestPagesAddAMachineWithACommand(t *testing.T) {
 	pages.open(page+"/remove", "Its sessions go on there")
 	pages.goes("/", page+"/remove")
 	equal(t, len(app.machines()), 0)
-	res := get(t, pages.browser, s.url+page)
+	res = get(t, pages.browser, s.url+page)
 	equal(t, res.StatusCode, http.StatusNotFound)
 	pages.has(res, "This machine is not in your list")
 }

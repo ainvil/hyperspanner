@@ -52,7 +52,7 @@ export class TestServer {
     };
   }
 
-  /** `more`: variables for the server, beside those that it needs. */
+  /** The variables in `more` are for the server, beside those that it needs. */
   static async create(more: Record<string, string> = {}): Promise<TestServer> {
     const free = createServer().listen(0, "127.0.0.1");
     await once(free, "listening");

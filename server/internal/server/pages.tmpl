@@ -91,8 +91,9 @@
 <p role="status">{{.Standing}}</p>
 {{with .Error}}<p class="warning">The last action failed. The server tries again by itself.</p><pre>{{.}}</pre>{{end}}
 {{if .SameKey}}<p class="warning">The server refused a second computer with the key of this machine. It may be a clone. To use both, add the clone as a machine of its own.</p>{{end}}
-{{with .Update}}{{if .Error}}<p class="warning">The runner could not update itself to version {{.Version}} of the server, and goes on in its old version.</p><pre>{{.Error}}</pre>
-<form method="post" action="/machines/{{$.ID}}/update"><button>Update again</button></form>{{end}}{{end}}
+{{if .Retries}}<p>The server has told the runner to update itself again.</p>
+{{else}}{{with .Update}}{{if .Error}}<p class="warning">The runner could not update itself to version {{.Version}} of the server, and goes on in its old version.</p><pre>{{.Error}}</pre>
+<form method="post" action="/machines/{{$.ID}}/update"><button>Update again</button></form>{{end}}{{end}}{{end}}
 {{with .NeedTexts}}<h2>What keeps it awake</h2>
 <ul aria-label="What keeps it awake">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
 {{if or .CanStart .CanRetry .CanStop}}<div class="buttons">

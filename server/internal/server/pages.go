@@ -18,7 +18,7 @@ import (
 )
 
 // On these pages, the person manages their machines and signed-in apps in a browser.
-// They need no script. A page with a form to fill in or with a command does not refresh itself, which would take both away.
+// They need no script. A page with a form to fill in or with a command does not refresh itself, since a refresh would take away what the person has typed or has yet to copy.
 
 //go:embed pages.tmpl
 var pagesText string
@@ -168,13 +168,14 @@ type machineView struct {
 	Machine
 	Standing string
 	Moves    bool // something goes on, so the page loads again
-	// Sleeps: the server can put it to sleep, After the time that holds for it.
+	// Sleeps says that the server can put the machine to sleep. After is the time that holds for it.
 	Sleeps bool
 	After  sleepTime
 
 	NeedTexts                             []string
 	CanStart, CanRetry, CanStop, CanRenew bool
 	Unlisted                              bool // deleting it only takes it from the list
+	Retries                               bool // the person has just had the runner try its update again
 }
 
 func (s *server) view(ctx context.Context, m Machine, all sleepTime) machineView {
@@ -182,9 +183,7 @@ func (s *server) view(ctx context.Context, m Machine, all sleepTime) machineView
 	if m.SleepAfter != nil {
 		v.After = *m.SleepAfter
 	}
-	for _, n := range m.Needs {
-		v.NeedTexts = append(v.NeedTexts, n.words())
-	}
+	v.NeedTexts = needTexts(m.Needs)
 	gone, deleted, fresh := m.is(stateGone), m.Deletion.runs(), m.is(stateCreating, stateJoining)
 	v.Unlisted = m.Backend == nil || gone
 	v.CanRenew = !gone && !deleted && !fresh
@@ -234,6 +233,23 @@ func standing(m Machine, starts, updates bool) string {
 	return "Not connected"
 }
 
+// needTexts says what the machine is needed for. Several sessions can have the same need, which is then one line.
+func needTexts(needs []need) (texts []string) {
+	times := map[string]int{}
+	for _, n := range needs {
+		text := n.words()
+		if times[text]++; times[text] == 1 {
+			texts = append(texts, text)
+		}
+	}
+	for i, text := range texts {
+		if times[text] > 1 {
+			texts[i] = fmt.Sprintf("%s ×%d", text, times[text])
+		}
+	}
+	return texts
+}
+
 // words says what a need is. A newer runner can have kinds that are not here.
 func (n need) words() string {
 	words := map[string]string{
@@ -244,7 +260,7 @@ func (n need) words() string {
 	if words == "" {
 		words = n.Kind
 	}
-	if n.Text != "" {
+	if n.Text != "" && n.Kind != "report" { // a report's text is the ID of a machine
 		words += " (" + n.Text + ")"
 	}
 	return words
@@ -287,7 +303,8 @@ func sleepValue(r *http.Request) json.RawMessage {
 	case "never":
 		return json.RawMessage(`"never"`)
 	}
-	return json.RawMessage(r.PostFormValue("minutes"))
+	minutes, _ := strconv.Atoi(r.PostFormValue("minutes")) // 0 if it is not a number, which the server refuses
+	return json.RawMessage(strconv.Itoa(minutes))
 }
 
 func (s *server) settingsPage(w http.ResponseWriter, r *http.Request, app App) {
@@ -327,7 +344,7 @@ func (s *server) appRemovalPage(w http.ResponseWriter, r *http.Request, app App)
 
 func (s *server) removeAppOnPage(w http.ResponseWriter, r *http.Request, app App) {
 	id := r.PathValue("id")
-	err := s.signOut(r.Context(), app, id)
+	err := s.removeAppByID(r.Context(), app, id)
 	if err == nil && id == app.ID {
 		w.Header().Del("Set-Cookie") // the one that inBrowser has renewed
 		s.setCookie(w, browserCookie, "", -1)
@@ -405,6 +422,10 @@ func (s *server) machinePage(w http.ResponseWriter, r *http.Request, app App) {
 	}
 	if m.Moves {
 		w.Header().Set("Refresh", refreshAfter)
+	} else if r.URL.Query().Has("retries") {
+		// The runner may not have answered yet, so the server still has the last error.
+		m.Retries = true
+		w.Header().Set("Refresh", refreshAfter+"; url="+pathOf(m.ID))
 	}
 	show(w, http.StatusOK, m.Name, "/", "machine", m)
 }
@@ -419,7 +440,7 @@ func (s *server) wantOnPage(state string) func(http.ResponseWriter, *http.Reques
 
 func (s *server) updateMachineOnPage(w http.ResponseWriter, r *http.Request, app App) {
 	back := pathOf(r.PathValue("id"))
-	done(w, r, s.updateAgain(r.Context(), app, r.PathValue("id")), back, back)
+	done(w, r, s.updateAgain(r.Context(), app, r.PathValue("id")), back+"?retries", back)
 }
 
 func (s *server) machineSettingsPage(w http.ResponseWriter, r *http.Request, app App) {
@@ -450,7 +471,7 @@ func (s *server) changeMachineOnPage(w http.ResponseWriter, r *http.Request, app
 		q.SleepAfter = sleepValue(r)
 	}
 	path := pathOf(r.PathValue("id"))
-	_, err := s.change(r.Context(), app, r.PathValue("id"), q)
+	_, err := s.applyMachineChange(r.Context(), app, r.PathValue("id"), q)
 	done(w, r, err, path, path+"/settings")
 }
 
@@ -461,7 +482,7 @@ func (s *server) commandPage(w http.ResponseWriter, r *http.Request, app App) {
 }
 
 func (s *server) renewTokenOnPage(w http.ResponseWriter, r *http.Request, app App) {
-	m, token, err := s.newToken(r.Context(), app, r.PathValue("id"))
+	m, token, err := s.renewMachineToken(r.Context(), app, r.PathValue("id"))
 	s.showCommand(w, m, token, err, pathOf(r.PathValue("id")))
 }
 
@@ -478,7 +499,7 @@ func (s *server) removeMachineOnPage(w http.ResponseWriter, r *http.Request, app
 	done(w, r, s.unlist(r.Context(), app, r.PathValue("id")), "/", pathOf(r.PathValue("id")))
 }
 
-// deletionPage shows what the deletion of a machine waits for, or begins one.
+// deletionPage shows how far the deletion of a machine is and what it waits for, or else the form that begins one.
 func (s *server) deletionPage(w http.ResponseWriter, r *http.Request, app App) {
 	m, ok := s.onMachine(w, r, app)
 	if !ok {
@@ -498,7 +519,7 @@ func (s *server) deletionPage(w http.ResponseWriter, r *http.Request, app App) {
 	show(w, http.StatusOK, "Delete "+m.Name, pathOf(m.ID), name, m)
 }
 
-// deleteMachineOnPage begins a deletion, or confirms the loss that the page has shown, whose ID the form has.
+// deleteMachineOnPage begins a deletion, or confirms the loss that the page has shown. For that, the form has the ID of the deletion.
 // Both need the machine's name, since a deletion that would lose nothing does not ask again.
 func (s *server) deleteMachineOnPage(w http.ResponseWriter, r *http.Request, app App) {
 	id := r.PathValue("id")
