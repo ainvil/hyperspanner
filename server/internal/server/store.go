@@ -78,7 +78,7 @@ type signin struct {
 //go:embed schema/*.sql
 var schema embed.FS
 
-const schemaVersion = 19
+const schemaVersion = 21
 
 func openStore(ctx context.Context, url, issuer string) (*store, error) {
 	db, err := pgxpool.New(ctx, url)
@@ -453,7 +453,7 @@ func (s *store) changeMachine(ctx context.Context, owner, id string, name *strin
 // removeMachine also finds a machine that is removed already, as removeApp does.
 // It refuses one that the server has made and that may still exist, unless the backend has deleted it or the person gives it up.
 // Of such a machine, the list of archived sessions stays.
-// The links of its folders end, as after unlinkPlugin, and its projects are on no machine.
+// The links of its folders and the requests for them end, as after unlinkPlugin, and its projects are on no machine.
 func (s *store) removeMachine(ctx context.Context, owner, id string, deleted bool) (m Machine, err error) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var list []byte
@@ -471,6 +471,8 @@ func (s *store) removeMachine(ctx context.Context, owner, id string, deleted boo
 				WHERE owner = $1 AND id::text = $2 AND (backend IS NULL OR state = 'gone' OR removed IS NOT NULL OR $3) RETURNING *
 			), unlinked AS (
 				DELETE FROM linked_folders USING ended WHERE linked_folders.machine = ended.id
+			), unasked AS (
+				DELETE FROM link_requests USING ended WHERE link_requests.machine = ended.id
 			), emptied AS (
 				DELETE FROM project_machines USING ended WHERE project_machines.machine = ended.id)
 			SELECT `+machineColumns+` FROM ended AS machines`, owner, id, deleted, list)
@@ -779,15 +781,22 @@ func (s *store) linkedPlugins(ctx context.Context, machine string) ([]wire.Linke
 // linkPlugin links a folder to the plugin with this ID, which can be a new one. It refuses to end another link of it.
 func (s *store) linkPlugin(ctx context.Context, owner, id, machine, folder string) error {
 	return s.onMachine(ctx, owner, machine, func(tx pgx.Tx) error {
-		done, err := tx.Exec(ctx, `
-			INSERT INTO linked_folders (owner, plugin, machine, folder, name) VALUES ($1, $2, $3, $4, $2)
-			ON CONFLICT (owner, plugin) DO UPDATE SET plugin = excluded.plugin
-				WHERE linked_folders.machine = excluded.machine AND linked_folders.folder = excluded.folder`, owner, id, machine, folder)
-		if err == nil && done.RowsAffected() == 0 {
-			err = refusedLinked
+		if _, err := endLinkRequest(ctx, tx, owner, machine, folder, true); err != nil {
+			return err
 		}
-		return err
+		return linkFolder(ctx, tx, owner, id, machine, folder)
 	})
+}
+
+func linkFolder(ctx context.Context, tx pgx.Tx, owner, id, machine, folder string) error {
+	done, err := tx.Exec(ctx, `
+		INSERT INTO linked_folders (owner, plugin, machine, folder, name) VALUES ($1, $2, $3, $4, $2)
+		ON CONFLICT (owner, plugin) DO UPDATE SET plugin = excluded.plugin
+			WHERE linked_folders.machine = excluded.machine AND linked_folders.folder = excluded.folder`, owner, id, machine, folder)
+	if err == nil && done.RowsAffected() == 0 {
+		err = refusedLinked
+	}
+	return err
 }
 
 // movePlugin links an installed plugin to a folder, and returns the machine of the link before, or an empty text.
@@ -813,6 +822,9 @@ func (s *store) movePlugin(ctx context.Context, owner, id, machine, folder strin
 				archive = CASE WHEN (linked_folders.machine, linked_folders.folder) = (excluded.machine, excluded.folder) THEN linked_folders.archive END,
 				server_yes = CASE WHEN linked_folders.server_yes IS NOT NULL AND linked_folders.server_hash IS NOT NULL THEN 'build' END,
 				machine_yes = CASE WHEN linked_folders.machine_yes IS NOT NULL AND linked_folders.machine_hash IS NOT NULL THEN 'build' END`, owner, id, machine, folder)
+		if err == nil {
+			_, err = endLinkRequest(ctx, tx, owner, machine, folder, true)
+		}
 		return err
 	})
 	return before, err

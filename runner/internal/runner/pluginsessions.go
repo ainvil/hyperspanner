@@ -42,6 +42,7 @@ type pluginSession struct {
 	ID              string    `json:"id"`
 	Machine         string    `json:"machine"`
 	Folder          string    `json:"folder"`
+	Project         string    `json:"project,omitempty"`
 	Open            bool      `json:"open"`
 	Running         bool      `json:"running"`
 	Title           *string   `json:"title"`
@@ -53,7 +54,7 @@ type pluginSession struct {
 }
 
 func (e entry) forPlugin(machine string) pluginSession {
-	s := pluginSession{ID: sessionID(machine, e.ID), Machine: machine, Folder: e.Folder, Open: e.Open, Running: e.Running, Title: e.Title, Phase: e.Phase, Asks: e.Asks, Created: e.Created}
+	s := pluginSession{ID: sessionID(machine, e.ID), Machine: machine, Folder: e.Folder, Project: e.Project, Open: e.Open, Running: e.Running, Title: e.Title, Phase: e.Phase, Asks: e.Asks, Created: e.Created}
 	if by := e.StartedBy; by != nil && by.Plugin != "" {
 		s.StartedByPlugin = &by.Plugin
 	} else if by != nil {

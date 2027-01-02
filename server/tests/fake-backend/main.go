@@ -1,6 +1,8 @@
 // Command fake-backend is a backend for tests (server/docs/backend.md), whose machines are files in the folder FAKE_BACKEND_DIR:
 //
 //   - <id>.json is a machine, which a delete removes, and <id>.token the last token that it got.
+//   - <id>.on is there while a test runs a real runner for the machine.
+//     A start of a stopped machine waits until the test has ended the runner and removed the file, so that the machine never skips a stop.
 //   - calls has a line for each action, such as `create <id>`.
 //   - clones has a line for each machine that was made.
 //   - overlaps has a line for each action that began while another one ran for the same machine.
@@ -80,6 +82,9 @@ func main() {
 		if err != nil {
 			end("there is no such machine")
 		}
+		for q.Action == "start" && m.State == "stopped" && isOn(q.ID) {
+			time.Sleep(10 * time.Millisecond)
+		}
 		m.State = map[string]string{"start": "running", "stop": "stopped"}[q.Action]
 		write(m)
 	case "delete":
@@ -155,6 +160,11 @@ func list() []machine {
 		}
 	}
 	return machines
+}
+
+func isOn(id string) bool {
+	_, err := os.Stat(filepath.Join(dir, id+".on"))
+	return err == nil
 }
 
 func read(id string) (m machine, err error) {

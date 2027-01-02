@@ -4,8 +4,15 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
 
-export async function startSession(page: Page, folder = "~/project", machine?: string): Promise<void> {
-  await page.getByRole("button", { name: "New session" }).click();
+/** `project`: what the person picks there, which the dialog only asks if they have projects. */
+export async function startSession(
+  page: Page,
+  folder = "~/project",
+  machine?: string,
+  project?: string,
+): Promise<void> {
+  await page.getByRole("button", { name: "New session", exact: true }).click();
+  if (project) await page.getByRole("dialog").getByLabel("Project", { exact: true }).selectOption({ label: project });
   if (machine) await page.getByRole("dialog").getByLabel("Machine", { exact: true }).selectOption({ label: machine });
   await page.getByLabel("Folder on the machine").fill(folder);
   await page.getByRole("button", { name: "Start", exact: true }).click();

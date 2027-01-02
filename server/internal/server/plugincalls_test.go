@@ -566,8 +566,9 @@ func TestMachineAndMainAtTheSameTime(t *testing.T) {
 		g.run("push", "--quiet", "origin", "HEAD:change")
 
 		// Both wait for the person's row, so that each holds all that it locks before.
+		main := app.mainNow() // not in the request, since the database connection of the tests is in use then
 		requests := []func() reply{
-			func() reply { return app.says("change", commit) },
+			func() reply { return app.accepts("change", commit, main) },
 			func() reply { return app.call("DELETE", "/api/machines/"+box.id) },
 		}
 		if !mainFirst {

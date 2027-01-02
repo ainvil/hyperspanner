@@ -228,7 +228,7 @@ func (c *client) answer(q request, data any, err error) {
 		if lost, ok := errors.AsType[lostWorkError](err); ok {
 			res["data"] = lost
 		}
-	} else if slices.Contains([]string{"start", "open", "close", "remove", "archive", "restore", "create_worktree", "set_guard", "start_session", "send_message", "stop_run", "create_machine", "start_machine", "stop_machine", "delete_machine"}, q.Op) {
+	} else if slices.Contains([]string{"start", "open", "close", "remove", "archive", "restore", "create_worktree", "set_guard", "start_session", "send_message", "stop_run", "create_machine", "start_machine", "stop_machine", "delete_machine", "link_plugin"}, q.Op) {
 		log.Printf("%s %q%s", q.Op, q.Session, c.by())
 	}
 	// As with a host, the client has an operation's effects before its answer.
@@ -302,6 +302,16 @@ func (c *client) do(q request) (any, error) {
 			return nil, errOnlyHere
 		}
 		return c.r.manageMachine(q)
+	case "list_plugins":
+		if !c.local {
+			return nil, errOnlyHere
+		}
+		return c.r.listPlugins()
+	case "link_plugin":
+		if !c.local {
+			return nil, errOnlyHere
+		}
+		return c.r.linkPlugin(q)
 	case "saved_sessions":
 		return c.savedSessions(q)
 	case "close_saved_sessions":

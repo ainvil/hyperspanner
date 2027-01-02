@@ -116,6 +116,8 @@ export type Session = {
   id: string;
   machine: string;
   folder: string;
+  /** The name of the folder in `~/projects` that `folder` is or lies in. */
+  project?: string;
   title: string | null;
   /** Nobody has closed it. */
   open: boolean;

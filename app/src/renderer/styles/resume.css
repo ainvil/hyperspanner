@@ -114,7 +114,8 @@
   color: var(--petrol);
 }
 
-.machine-sleeps {
+.machine-sleeps,
+.machine-problem {
   margin-top: 8px;
   color: var(--quiet);
 }

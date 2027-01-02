@@ -49,7 +49,11 @@ type pluginChanges struct {
 type fileChange struct {
 	Path   string `json:"path"`
 	Change string `json:"change"` // "added", "removed" or "changed"
-	Diff   string `json:"diff"`   // unified, or empty for a file that is no text or too long
+	Diff   string `json:"diff"`   // unified, or empty
+	Hidden bool   `json:"hidden"` // the content differs without a diff here, since it is no text or too long
+	// Kind is empty for a plain file. Otherwise it is "program", "link" or "module", or says what it was and is, as in "file → program".
+	// Only the changes of a branch have it.
+	Kind string `json:"kind"`
 }
 
 // packageChange is a package from npm in the lock file. A version is empty on the side that lacks it.
@@ -63,7 +67,13 @@ const (
 	maxHistory  = 100
 	maxDiffFile = 512 << 10 // of one side
 	maxDiffs    = 4 << 20   // of all files together
+	maxCompared = 64 << 20  // bytes of all files together, since a small repo can name the same long file many times
 )
+
+// diffRoom is what is left of the two limits for all files together.
+type diffRoom struct{ diffs, compared int }
+
+func newDiffRoom() *diffRoom { return &diffRoom{maxDiffs, maxCompared} }
 
 // linkedSource is the source of a linked folder's last build, which is what runs.
 func (s *store) linkedSource(ctx context.Context, owner, id string) (*bundle.Source, error) {
@@ -203,44 +213,57 @@ func (s *server) changesOf(ctx context.Context, owner, id, commit string) (*plug
 		}
 	}
 	if source != nil {
-		m := source.Manifest()
-		for _, part := range []struct{ name, path string }{{"app", m.App}, {"server", m.Server}, {"machine", m.Machine}} {
-			if part.path != "" {
-				c.Parts = append(c.Parts, part.name)
-			}
-		}
+		c.Parts = partsIn(source)
 	}
 	c.Files, c.Packages = compareFiles(before, after), comparePackages(before, after)
 	return c, nil
+}
+
+// partsIn names the parts that a plugin has.
+func partsIn(source *bundle.Source) []string {
+	m, parts := source.Manifest(), []string{}
+	for _, part := range []struct{ name, path string }{{"app", m.App}, {"server", m.Server}, {"machine", m.Machine}} {
+		if part.path != "" {
+			parts = append(parts, part.name)
+		}
+	}
+	return parts
 }
 
 // compareFiles lists the files that differ, by their paths.
 func compareFiles(before, after map[string][]byte) []fileChange {
 	both := maps.Clone(before)
 	maps.Copy(both, after)
-	found, room := []fileChange{}, maxDiffs
+	found, room := []fileChange{}, newDiffRoom()
 	for _, name := range slices.Sorted(maps.Keys(both)) {
 		old, was := before[name]
 		now, is := after[name]
-		f := fileChange{Path: name, Change: "changed"}
-		switch {
-		case !was:
-			f.Change = "added"
-		case !is:
-			f.Change = "removed"
-		case bytes.Equal(old, now):
+		if was && is && bytes.Equal(old, now) {
 			continue
 		}
-		if isText(old) && isText(now) {
-			// The names would add lines to the difference if they had a line break.
-			if diff := udiff.Unified("a", "b", string(old), string(now)); len(diff) <= room {
-				f.Diff = diff
-				room -= len(diff)
-			}
-		}
-		found = append(found, f)
+		found = append(found, compareFile(name, old, now, was, is, room))
 	}
 	return found
+}
+
+// compareFile shows the difference of a file that was there before, is there after, or both, if the room is enough for it.
+func compareFile(name string, old, now []byte, was, is bool, room *diffRoom) fileChange {
+	f := fileChange{Path: name, Change: "changed"}
+	if !was {
+		f.Change = "added"
+	} else if !is {
+		f.Change = "removed"
+	}
+	room.compared -= len(old) + len(now)
+	if room.compared >= 0 && isText(old) && isText(now) {
+		// The names would add lines to the difference if they had a line break.
+		if diff := udiff.Unified("a", "b", string(old), string(now)); len(diff) <= room.diffs {
+			f.Diff = diff
+			room.diffs -= len(diff)
+		}
+	}
+	f.Hidden = f.Diff == "" && !bytes.Equal(old, now)
+	return f
 }
 
 func isText(b []byte) bool {

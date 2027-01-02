@@ -29,8 +29,11 @@ export {
   updateMachine,
 } from "./machines.ts";
 export {
+  acceptBranch,
   allowMachinePart,
   allowServerPart,
+  answerLinkRequest,
+  branchChanges,
   goBackWithPlugin,
   linkPlugin,
   // The names of version 1. The builds of old mods import them, and would not load without them.
@@ -41,12 +44,14 @@ export {
   pluginHistory,
   pluginLog,
   publishPlugin,
+  refuseBranch,
   removePlugin,
   removePlugin as removeMod,
   turnPluginOff,
   turnPluginOn,
   unlinkPlugin,
   unlinkPlugin as unlinkMod,
+  usePluginRequests,
   usePlugins,
   usePlugins as useMods,
 } from "./plugins.ts";

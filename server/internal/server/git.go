@@ -234,6 +234,7 @@ func (s *server) takeBranches(w http.ResponseWriter, r *http.Request, m Machine)
 	}
 	if err == nil {
 		slog.Info("branches pushed", "machine", m.ID, "branches", len(pushed))
+		s.changes.tell(m.owner)
 	}
 	w.Write(pushReport(pushed, err, slices.Contains(can, "side-band-64k")))
 }
@@ -254,13 +255,14 @@ func branchOf(ref string) (string, error) {
 
 func refusedBranch(why string) error { return &refusal{http.StatusConflict, "bad_branch", why} }
 
-// pushReport says for each branch whether the server took it. With a side band, git also prints a text with more than one line.
+// pushReport says for each branch whether the server took it. With a side band, git also prints that the person has to agree, or an error with more than one line.
 func pushReport(pushed []pushedBranch, err error, sideBand bool) []byte {
 	var report, out bytes.Buffer
 	lines := pktline.NewEncoder(&report)
 	lines.EncodeString("unpack ok\n")
 	var why, rest string
 	var more bool
+	var asks []string
 	var of *refusedRef
 	errors.As(err, &of)
 	if err != nil {
@@ -276,6 +278,9 @@ func pushReport(pushed []pushedBranch, err error, sideBand bool) []byte {
 		switch {
 		case err == nil:
 			lines.EncodeString("ok " + p.ref + "\n")
+			if !p.new.IsZero() {
+				asks = append(asks, strings.TrimPrefix(p.ref, "refs/heads/"))
+			}
 		case of == nil || of.ref == p.ref:
 			lines.EncodeString(fmt.Sprintf("ng %s %s\n", p.ref, why))
 		default:
@@ -289,6 +294,9 @@ func pushReport(pushed []pushedBranch, err error, sideBand bool) []byte {
 	e := pktline.NewEncoder(&out)
 	if more {
 		e.EncodeString("\x02" + why + "\n" + rest + "\n")
+	}
+	if asks != nil {
+		e.EncodeString("\x02" + askedOfPerson(asks) + "\n")
 	}
 	for piece := range slices.Chunk(report.Bytes(), 32<<10) {
 		e.Encode(append([]byte{1}, piece...))

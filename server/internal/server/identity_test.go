@@ -24,6 +24,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 
+	"github.com/ainvil/hyperspanner/internal/dockertest"
 	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
@@ -52,15 +53,12 @@ func newOpenBao(t *testing.T) *openBao {
 	check(t, err)
 	listen := free.Addr().String()
 	free.Close()
-	b := &openBao{t: t, url: "http://" + listen, root: rand.Text()}
-	run := exec.Command("docker", "run", "--detach", "--rm", "--network", "host", "--env", "BAO_DEV_ROOT_TOKEN_ID", "--env", "BAO_DEV_LISTEN_ADDRESS="+listen,
-		"openbao/openbao:2.7.4")
-	run.Env = append(os.Environ(), "BAO_DEV_ROOT_TOKEN_ID="+b.root)
-	run.Stderr = os.Stderr // Docker tells there that it downloads the image
-	id, err := run.Output()
+	root := rand.Text()
+	container, stop, err := dockertest.Start([]string{"BAO_DEV_ROOT_TOKEN_ID=" + root},
+		[]string{"--network", "host", "--env", "BAO_DEV_ROOT_TOKEN_ID", "--env", "BAO_DEV_LISTEN_ADDRESS=" + listen}, "openbao/openbao:2.7.4", "server", "-dev", "-dev-no-store-token")
 	check(t, err)
-	b.container = strings.TrimSpace(string(id))
-	t.Cleanup(func() { exec.Command("docker", "rm", "--force", "--volumes", b.container).Run() })
+	t.Cleanup(stop)
+	b := &openBao{t: t, url: "http://" + listen, root: root, container: container}
 	eventually(t, 30*time.Second, "OpenBao is ready", func() bool {
 		res, err := http.Get(b.url + "/v1/sys/health")
 		if err != nil {

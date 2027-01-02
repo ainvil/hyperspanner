@@ -141,6 +141,7 @@ class Machine {
     const app = {
       server: this.server.address,
       plugins: null,
+      pluginRequests: [],
       request: (method: string, path: string, body?: object) => this.server.ask(this.token, method, path, body),
     };
     const added = await management(app, async () => true, null).addMachine("box");
@@ -235,6 +236,8 @@ const NO_EVENTS = {
   machines: () => {},
   sessionsChanged: () => {},
   plugins: () => {},
+  pluginRequests: () => {},
+  projects: () => {},
   pluginUpdate: () => {},
 };
 
