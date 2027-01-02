@@ -82,8 +82,7 @@ test("an answer without a message still gives a sentence", () => {
     '429 {"type":"error","error":{"type":"rate_limit_error","message":"Error"}}':
       "The limit of the provider is reached.",
     "429 status code (no body)": "The limit of the provider is reached.",
-    '{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}':
-      "The provider is overloaded.",
+    '{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}': "The provider is overloaded.",
     "502 <html><body>Bad gateway</body></html>": "The provider has a problem.",
     "{}": "The provider answered with an error.",
   };

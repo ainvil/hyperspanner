@@ -46,8 +46,7 @@ export function explainError(error: string): Explained {
   const say = (what: string) => ({ text: message ? sentence(`${what}: ${message}`) : `${what}.`, raw: all });
   if (is([429], /\b(?:rate_limit\w*|RESOURCE_EXHAUSTED|insufficient_quota|usage_limit\w*)\b/))
     return say("The limit of the provider is reached");
-  if (is([503, 529], /\b(?:overloaded\w*|UNAVAILABLE)\b/))
-    return say("The provider is overloaded");
+  if (is([503, 529], /\b(?:overloaded\w*|UNAVAILABLE)\b/)) return say("The provider is overloaded");
   if (status >= 500) return say("The provider has a problem");
   if (status) return say("The provider refused the request");
   return { text: message ? sentence(message) : "The provider answered with an error.", raw: all };
