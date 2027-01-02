@@ -28,14 +28,17 @@ import (
 // who show it (docs/protocol.md, "Terminals"). It goes on without the runner, and nothing of its output is on a disk.
 
 const (
-	// keptOutput is how much of the output a client gets at first. Up to twice as much is in memory.
+	// keptOutput is how much of the end of the output a client gets at first, if there was so much. It can be up to twice as much.
 	keptOutput = 256 << 10
-	// outputWindow is how much output a client can have that it has not acknowledged. The chats on the same connection wait for no more than that.
+	// outputWindow is how much output of a terminal a client can have that it has not acknowledged.
+	// The chats on the same connection wait for no more than that of each terminal that the client shows.
 	outputWindow = 128 << 10
 	outputPiece  = 32 << 10 // in a record
 	// A program that prints without an end gets this far in each pause. So neither takes a processor of its own.
 	outputBurst = 256 << 10
 	outputPause = 10 * time.Millisecond
+	// longSequence is more than a control sequence that changes modes has.
+	longSequence = 64
 	// maxWaitingInput is how much can wait for a program that does not read.
 	maxWaitingInput = 1 << 20
 	// The clients have this long to read the end of the output.
@@ -106,7 +109,8 @@ func ServeTerminal(stateDir, id, session string, cols, rows uint16) error {
 	}
 	stop := make(chan os.Signal, 1)
 	ossignal.Notify(stop, syscall.SIGTERM)
-	ossignal.Ignore(syscall.SIGPIPE) // the runner reads the error output, and can end first
+	// The runner reads the error output, and can end first. To ignore the signal would have the shell and its programs ignore it too.
+	ossignal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 
 	t := &terminal{stateDir: stateDir, input: make(chan struct{}, 1), size: terminalSize{cmp.Or(cols, 80), cmp.Or(rows, 24)}, viewers: map[*viewer]bool{}, modes: terminalModes{}}
 	t.changed = sync.NewCond(&t.mu)
@@ -158,7 +162,14 @@ func ServeTerminal(stateDir, id, session string, cols, rows uint16) error {
 		t.awaitViewers()
 	case <-stop:
 		t.end()
-		t.pty.Close() // which has the shell and its programs get a SIGHUP
+		// What Linux does at the end of a terminal.
+		group, front := foreground(t.file.Shell)
+		for _, g := range []int{group, front} {
+			if g > 0 {
+				syscall.Kill(-g, syscall.SIGHUP)
+				syscall.Kill(-g, syscall.SIGCONT)
+			}
+		}
 		select {
 		case <-exited:
 		case <-time.After(hangupTimeout):
@@ -245,9 +256,9 @@ func (t *terminal) keep(b []byte) {
 		return
 	}
 	cut := len(t.output) - keptOutput
-	// Not in the middle of a character or a control sequence, which a client would show as text.
-	if i := bytes.IndexAny(t.output[cut:], "\x1b\n"); i >= 0 {
-		cut += i
+	// Before a control sequence or the end of a line if there is one near, since a client would show the rest of a sequence as text.
+	if i := bytes.IndexAny(t.output[cut-longSequence:cut+4096], "\x1b\n"); i >= 0 {
+		cut += i - longSequence
 	}
 	t.modes.follow(t.output[:cut])
 	t.start += int64(cut)
@@ -395,7 +406,7 @@ func (t *terminal) next(v *viewer) any {
 				terminalSize
 			}{"size", t.size}
 		case room > 0 && v.at < t.start:
-			rec := outputRecord{"output", true, t.modes.sequences()}
+			rec := outputRecord{"output", true, append([]byte{}, t.modes.sequences()...)} // never null
 			v.at = t.start
 			rec.Data = append(rec.Data, t.take(v, room)...)
 			v.unacked += len(rec.Data)

@@ -39,7 +39,7 @@ type client struct {
 	attaching sync.Mutex // held by attach and detach
 
 	mu    sync.Mutex
-	hosts map[target]*hostConn
+	conns map[target]*targetConn
 
 	saved *sessionsProcess // nil unless the person has the list of saved sessions open; whose turn it is may use it
 }
@@ -58,8 +58,8 @@ type target struct {
 	id   string
 }
 
-// hostConn is a client's own connection to a session's host or to a terminal.
-type hostConn struct {
+// targetConn is a client's own connection to a session's host or to a terminal.
+type targetConn struct {
 	conn  net.Conn
 	ended chan struct{} // closed once nothing more of it goes to the client
 }
@@ -124,7 +124,7 @@ func record(rec any) []byte {
 
 // serveClient talks to a program until its connection ends.
 func (r *Runner) serveClient(conn io.ReadWriteCloser, from origin) {
-	c := &client{r: r, origin: from, conn: conn, changed: make(chan struct{}, 1), gone: make(chan struct{}), hosts: map[target]*hostConn{}}
+	c := &client{r: r, origin: from, conn: conn, changed: make(chan struct{}, 1), gone: make(chan struct{}), conns: map[target]*targetConn{}}
 	welcome := map[string]any{"t": "welcome", "v": ProtocolVersion, "version": r.Version}
 	if c.local {
 		r.mu.Lock()
@@ -168,11 +168,11 @@ func (r *Runner) serveClient(conn io.ReadWriteCloser, from origin) {
 			continue
 		}
 		if env.Session != nil {
-			c.toHost(target{"session", *env.Session}, env.Rec)
+			c.toTarget(target{"session", *env.Session}, env.Rec)
 			continue
 		}
 		if env.Terminal != nil {
-			c.toHost(target{"terminal", *env.Terminal}, env.Rec)
+			c.toTarget(target{"terminal", *env.Terminal}, env.Rec)
 			continue
 		}
 		var q request
@@ -207,7 +207,7 @@ func (r *Runner) serveClient(conn io.ReadWriteCloser, from origin) {
 	conn.Close()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, h := range c.hosts {
+	for _, h := range c.conns {
 		h.conn.Close()
 	}
 }
@@ -467,11 +467,11 @@ func (c *client) connect(to target, socket string) error {
 	if err != nil {
 		return err
 	}
-	h := &hostConn{conn: conn, ended: make(chan struct{})}
+	h := &targetConn{conn: conn, ended: make(chan struct{})}
 	c.mu.Lock()
-	c.hosts[to] = h
+	c.conns[to] = h
 	c.mu.Unlock()
-	go c.fromHost(to, h)
+	go c.fromTarget(to, h)
 	return nil
 }
 
@@ -479,8 +479,8 @@ func (c *client) connect(to target, socket string) error {
 // After it, nothing more of that connection reaches the client.
 func (c *client) detach(from target) {
 	c.mu.Lock()
-	h := c.hosts[from]
-	delete(c.hosts, from)
+	h := c.conns[from]
+	delete(c.conns, from)
 	c.mu.Unlock()
 	if h != nil {
 		h.conn.Close()
@@ -488,7 +488,7 @@ func (c *client) detach(from target) {
 	}
 }
 
-func (c *client) fromHost(from target, h *hostConn) {
+func (c *client) fromTarget(from target, h *targetConn) {
 	defer close(h.ended)
 	in := bufio.NewReader(h.conn)
 	for {
@@ -504,9 +504,9 @@ func (c *client) fromHost(from target, h *hostConn) {
 	}
 	h.conn.Close()
 	c.mu.Lock()
-	lost := c.hosts[from] == h // else the client detached
+	lost := c.conns[from] == h // else the client detached
 	if lost {
-		delete(c.hosts, from)
+		delete(c.conns, from)
 	}
 	c.mu.Unlock()
 	if lost {
@@ -518,7 +518,7 @@ func (c *client) fromHost(from target, h *hostConn) {
 	}
 }
 
-func (c *client) toHost(to target, rec []byte) {
+func (c *client) toTarget(to target, rec []byte) {
 	a := &c.r.awake
 	a.gate.RLock()
 	defer a.gate.RUnlock()
@@ -534,7 +534,7 @@ func (c *client) toHost(to target, rec []byte) {
 		a.mu.Unlock()
 	}
 	c.mu.Lock()
-	h := c.hosts[to]
+	h := c.conns[to]
 	c.mu.Unlock()
 	if h == nil {
 		c.sendDetached(to)
@@ -542,7 +542,7 @@ func (c *client) toHost(to target, rec []byte) {
 	}
 	h.conn.SetWriteDeadline(time.Now().Add(hostWriteTimeout))
 	if _, err := h.conn.Write(append(bytes.Clone(rec), '\n')); err != nil {
-		h.conn.Close() // fromHost then tells the client
+		h.conn.Close() // fromTarget then tells the client
 	}
 }
 

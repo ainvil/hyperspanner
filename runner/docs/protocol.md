@@ -262,11 +262,11 @@ A program sends `attach_terminal` with the ID of the `terminal`, and then gets a
 {"terminal":"<id>","rec":{"t":"size","cols":100,"rows":30}}           // to the terminal: its new size
 ```
 
-- **Output:** the first `output` has `reset`, and begins the last part of the output, which is 256 KiB or more if there was so much.
+- **Output:** the first `output` has `reset`, and begins the last part of the output, which is about 256 KiB, or up to twice as much, if there was so much.
   For a `reset`, the program clears its terminal, also its modes, and then shows the `data`.
   The `data` is bytes, and can end in the middle of a character.
 - **Acknowledgements:** a program that has 128 KiB of `data` without an `ack` gets no more until it sends one.
-  So the records of chats on the same connection never wait behind more than that.
+  So the records of chats on the same connection never wait behind more than that of each terminal.
 - **A slow program:** the terminal waits for nobody.
   If a program falls so far behind that the terminal has dropped what comes next, it gets an `output` with `reset` again, with the last part.
 - **Several programs** can be attached to one terminal.
@@ -277,9 +277,10 @@ A program sends `attach_terminal` with the ID of the `terminal`, and then gets a
   All that still runs in it then ends too, also in the background.
   The program gets the list without the terminal, and then `detached`.
   After a `detached` for a terminal that is still in the list, attach again.
-  Archiving a session ends the terminals that were opened from it or that began in its worktrees, and so does deleting the machine.
+  Archiving a session ends those that began in its worktrees, and deleting the machine ends all.
 - **Input that nobody reads:** the terminal keeps 1 MiB of it, and drops an `input` that does not fit any more.
-- **Secrets:** what is typed or shown is only in the memory of the terminal's process. Nothing writes it to a log or to the disk.
+- **Secrets:** the runner and the terminal's process keep what is typed or shown in memory, and write it neither to a log nor to the disk.
+  The shell can have a file with its history.
 - **Who can use them:** every program that can start a session, so also [another machine](#sessions-on-other-machines) that the person lets reach this one.
 
 A terminal's process is `hyperspanner-runner terminal`, in a systemd scope of its own in the slice of the sessions.
@@ -292,7 +293,7 @@ The request `{"op":"archive","session":"<id>"}` does this:
 1. The runner looks for work that would be lost: changes that are not committed, and commits that no remote has.
    It fetches first, and asks each remote which commits it has now.
    If it finds any, it refuses, and the session goes on.
-2. It ends the chat host and all that it started, and the session's [terminals](#terminals), and looks again, since the agent could still work until now.
+2. It ends the chat host and all that it started, and the [terminals](#terminals) in its worktrees, and looks again, since the agent could still work until now.
    From here on, the session is closed.
 3. It copies the session's files into the folder `archive/<id>/` in the state folder, and runs the person's script [`archive`](scripts.md#what-the-scripts-archive-and-restore-get).
 4. It runs the script `teardown` for each worktree, and looks for work a last time.
@@ -507,6 +508,7 @@ type Need = {
   It counts for 90 seconds.
 - **Terminals:** one that only shows its shell's prompt does not count, and neither does what the shell's start files have started, such as an agent for SSH keys.
   The runner takes that to be all that runs when the person first presses Enter.
+  A daemon that a command has started does not count either, since it has left the shell's session.
   A key counts for five seconds, and after that the server's time begins.
 - **Before the machine sleeps,** the runner asks each host and each machine that it waits for, and does not rely on what they said last.
   While it asks, nothing new begins.

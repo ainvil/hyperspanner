@@ -751,6 +751,10 @@ func TestTerminalsAndSleep(t *testing.T) {
 	runs("sleep")
 	l.typed("one", "kill %%; echo kil''led\r", "killed")
 	m.needed()
+	// A daemon has left the shell's jobs.
+	l.typed("one", "setsid -f sleep 500; echo dae''mon\r", "daemon")
+	m.needed("terminal")
+	m.needed()
 
 	// The person types for longer than the machine's time, which is a second here.
 	app.sleepsAfter(m.id, "1")

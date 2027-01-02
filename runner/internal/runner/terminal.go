@@ -146,46 +146,34 @@ func (r *Runner) openTerminal(q request) error {
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = folder
 	cmd.Env = append(env, "PWD="+folder)
-	var problem bytes.Buffer // it only says why the process could not start
+	var problem bytes.Buffer // it has no output of the terminal
 	cmd.Stderr = &problem
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	exited := make(chan struct{})
-	go func() {
-		cmd.Wait()
-		close(exited)
-	}()
-	timeout := time.After(hostStartTimeout)
-	for {
-		if t, running := r.readTerminal(q.Terminal); running && t.Pid == cmd.Process.Pid {
-			return nil
-		}
-		select {
-		case <-time.After(20 * time.Millisecond):
-			continue
-		case <-exited:
-			if cmd.ProcessState.Success() {
-				return nil // its shell has ended already
-			}
-			err = fmt.Errorf("the terminal ended as it started: %s", tail(problem.Bytes()))
-		case <-timeout:
-			err = fmt.Errorf("the terminal did not start within %s", hostStartTimeout)
-			cmd.Process.Kill() // also if it is still systemd-run, outside the scope
+	exited, err := awaitStart(cmd, "the terminal", func() bool {
+		t, running := r.readTerminal(q.Terminal)
+		return running && t.Pid == cmd.Process.Pid
+	})
+	if err != nil {
+		<-exited
+		if text := tail(problem.Bytes()); text != "" {
+			err = fmt.Errorf("%w: %s", err, text)
 		}
 		return errors.Join(err, r.endTerminal(q.Terminal))
 	}
+	go func() {
+		<-exited
+		if !cmd.ProcessState.Success() {
+			log.Printf("the terminal %q has failed: %s: %s", q.Terminal, cmd.ProcessState, tail(problem.Bytes()))
+		}
+	}()
+	return nil
 }
 
 // closeTerminal ends a terminal and all that runs in it. A repeat does nothing.
 func (r *Runner) closeTerminal(id string) error {
 	defer r.lock(terminalScope(id))()
 	if t, running := r.readTerminal(id); running {
-		syscall.Kill(t.Pid, syscall.SIGTERM) // the process then ends the shell as the end of a connection does
-		for end := time.Now().Add(hostStopTimeout); r.inScope(t.Pid, terminalScope(id)) && time.Now().Before(end); {
-			time.Sleep(20 * time.Millisecond)
-		}
+		r.askToEnd(t.Pid, terminalScope(id)) // the process then ends the shell as the end of a connection does
 	}
 	return r.endTerminal(id)
 }
@@ -209,10 +197,10 @@ func (r *Runner) closeTerminals(which func(terminalFile) bool) error {
 	return errors.Join(errs...)
 }
 
-// closeTerminalsOf ends those that began in a session, or in its worktrees, which are about to be deleted.
-func (r *Runner) closeTerminalsOf(s session) error {
+// closeTerminalsIn ends those that began in a session's own folder with its worktrees, which is about to be deleted.
+func (r *Runner) closeTerminalsIn(s session) error {
 	return r.closeTerminals(func(t terminalFile) bool {
-		return t.Session == s.ID || s.Dir != "" && strings.HasPrefix(t.Folder+"/", s.Dir+"/")
+		return s.Dir != "" && strings.HasPrefix(t.Folder+"/", s.Dir+"/")
 	})
 }
 
@@ -250,7 +238,8 @@ func (t terminalFile) command(all []process) string {
 		return "" // the person has not started anything yet
 	}
 	for _, p := range all {
-		if !slices.Contains(t.Started, p.pid) {
+		// A daemon that a command has started, such as an agent for keys, has left the shell's session, and can stay forever.
+		if _, rest := processStat(p.pid); len(rest) > 3 && rest[3] == strconv.Itoa(t.Shell) && !slices.Contains(t.Started, p.pid) {
 			return p.name
 		}
 	}

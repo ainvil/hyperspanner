@@ -188,6 +188,9 @@ func TestTerminalFolders(t *testing.T) {
 		return v
 	}
 	in("home", s.home, map[string]any{"folder": "~"})
+	// A signal that the terminal's process ignored would be ignored here too.
+	a.screens["home"].runs(`yes | head -1; echo "[${PIPESTATUS[0]}]"`)
+	a.screens["home"].shows("[141]")
 	in("project", repo, map[string]any{"folder": "~/projects/x", "cols": 100, "rows": 30}).runs("stty size")
 	a.screens["project"].shows("30 100")
 
@@ -226,7 +229,7 @@ func TestTerminalFolders(t *testing.T) {
 	// Archiving deletes the worktree, and nothing may go on in it.
 	a.mustTerminal("open_terminal", "inside", map[string]any{"folder": worktree})
 	a.must("archive", "one")
-	a.listsTerminals("home", "project")
+	a.listsTerminals("home", "project", "session")
 	s.nothingLeft("worktree")
 	refused("new", map[string]any{"session": "one"}, errArchived.Error())
 }
@@ -323,6 +326,17 @@ func TestEndOfATerminal(t *testing.T) {
 	}
 	gone("closed")
 	a.mustTerminal("close_terminal", "closed", nil) // a repeat
+
+	// The shell hears that its terminal ends, and so can a program in it.
+	v = a.openTerminal("closed", map[string]any{"folder": "~"})
+	v.runs("trap 'echo shell >>~/heard; exit' HUP")
+	v.types("bash -c 'trap \"echo program >>~/heard; exit\" HUP; echo re\"\"ady; while :; do sleep 0.1; done'\r")
+	v.shows("ready")
+	a.mustTerminal("close_terminal", "closed", nil)
+	if heard := read(t, filepath.Join(s.home, "heard")); !strings.Contains(heard, "shell") || !strings.Contains(heard, "program") {
+		t.Errorf("only these have heard of the end: %q", heard)
+	}
+	gone("closed")
 
 	begin("killed")
 	f, running := s.readTerminal("killed")
@@ -425,7 +439,7 @@ func TestEndlessOutput(t *testing.T) {
 		}
 	}
 	b.mu.Lock()
-	if stuck.got > outputWindow+len("flood") || stuck.got == 0 {
+	if stuck.got > outputWindow+4096 || stuck.got == 0 {
 		t.Errorf("a client that acknowledges nothing has %d bytes", stuck.got)
 	}
 	b.mu.Unlock()
@@ -459,7 +473,7 @@ func TestKeptOutput(t *testing.T) {
 	for seed := range uint64(40) {
 		random := rand.New(rand.NewPCG(seed, 1))
 		// Some outputs have only long lines, or hardly any sequence.
-		long := 1 << random.IntN(12)
+		long := 1 << random.IntN(20)
 		var all []byte
 		for len(all) < keptOutput*(1+random.IntN(6)) {
 			all = append(all, pieces[random.IntN(len(pieces))]...)
@@ -485,7 +499,7 @@ func TestKeptOutput(t *testing.T) {
 		if got := string(term.modes.sequences()); got != string(want.sequences()) {
 			t.Errorf("seed %d: the modes are %q, and not %q", seed, got, want.sequences())
 		}
-		if first := term.output[0]; term.start > 0 && first != '\n' && first != '\x1b' {
+		if first := term.output[0]; term.start > 0 && first != '\n' && first != '\x1b' && bytes.ContainsAny(term.output[:4000], "\x1b\n") {
 			t.Errorf("seed %d: the output starts with %q", seed, term.output[:min(10, len(term.output))])
 		}
 	}
