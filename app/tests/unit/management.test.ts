@@ -569,7 +569,7 @@ test("the yes to a branch names both commits that the person has seen, and the d
       "cannot show what changes in 1 of the files, such as “plugins/c1/index.ts”",
       // The part for the server is in the first lines, however many plugins there are.
       "These plugins change:\n  c1, runs in your apps and on your server, but its linked folder runs in its place\n  p0 (added), runs in your apps\n",
-      "  and 5 more",
+      "  and 6 more",
       "These packages from npm change:\n  left 1.0.0 → 2.0.0, in c1",
       "These projects change:\n  shop, with https://example.com/shop.git\n  blog (removed)",
       "These other files of your repo change:\n  personal/a b.md (added)\n  README.md",

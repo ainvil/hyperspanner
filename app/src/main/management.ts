@@ -155,7 +155,7 @@ function changedFiles({ files, packages }: PluginChanges): string {
 }
 
 /** How many lines of each list a dialog about a branch has, of which there can be four. */
-const MAX_IN_BRANCH = 5;
+const MAX_IN_BRANCH = 4;
 
 /** All that the yes to a branch changes, for the same reason. What runs on the server comes first, since a list can be cut. */
 function changedByBranch(changes: BranchChanges, linked: (plugin: string) => boolean): string[] {
@@ -170,10 +170,11 @@ function changedByBranch(changes: BranchChanges, linked: (plugin: string) => boo
     .filter(({ path }) => !named.some((folder) => path.startsWith(folder)))
     .toSorted((a, b) => ofAll(b.path) - ofAll(a.path)); // its script runs on every machine
   const hidden = files.filter((file) => file.hidden);
+  const [first] = hidden;
   return [
-    ...(hidden.length
+    ...(first
       ? [
-          `The app cannot show what changes in ${hidden.length} of the files, such as “${oneLine(hidden[0].path)}”, since they are no text or too long.`,
+          `The app cannot show what changes in ${hidden.length} of the files, such as “${oneLine(first.path)}”, since they are no text or too long.`,
         ]
       : []),
     ...list(
