@@ -42,6 +42,8 @@ const (
 var (
 	//go:embed program/run.ts
 	runFile []byte
+	//go:embed program/host.ts
+	channelFile []byte
 	//go:embed program/program.ts
 	moduleFile []byte
 	//go:embed program/package.json
@@ -53,11 +55,13 @@ type pluginProgram struct {
 	dir    string               // its own, and its working directory
 	env    []string             // of the process
 	report func(*pluginProgram) // is called after each change of state
-	log    logTail              // of all its builds
-	end    func()               // ends the build that runs
-	ended  <-chan struct{}      // closed once that one has ended
-	mu     sync.Mutex           // for the next
-	state  wire.Program         // its Plugin never changes
+	// identity gets a token for the program from the server.
+	identity func(ctx context.Context, audience string) (string, error)
+	log      logTail         // of all its builds
+	end      func()          // ends the build that runs
+	ended    <-chan struct{} // closed once that one has ended
+	mu       sync.Mutex      // for the next
+	state    wire.Program    // its Plugin never changes
 }
 
 func (p *pluginProgram) now() wire.Program {
@@ -135,6 +139,12 @@ func (p *pluginProgram) run(ctx context.Context, hash string, code []byte) (prob
 	if err := p.lay(code); err != nil {
 		return err.Error()
 	}
+	cmd := exec.Command(p.node, "run.ts")
+	input, err := cmd.StdinPipe() // ends with the plugin host
+	if err != nil {
+		return err.Error()
+	}
+	defer input.Close()
 	out := &records{log: &p.log, take: func(r programRecord) {
 		switch r.T {
 		case "running":
@@ -142,18 +152,23 @@ func (p *pluginProgram) run(ctx context.Context, hash string, code []byte) (prob
 			p.set(hash, wire.ProgramRuns, "")
 		case "error":
 			problem = r.Error
+		case "identity":
+			go func() {
+				answer := programAnswer{ID: r.ID}
+				token, err := p.identity(ctx, r.Audience)
+				if answer.Value = token; err != nil {
+					answer.Error = err.Error()
+				}
+				if b, err := json.Marshal(answer); err == nil {
+					input.Write(append(b, '\n')) // fails only if the program has ended
+				}
+			}()
 		}
 	}}
-	cmd := exec.Command(p.node, "run.ts")
 	cmd.Dir, cmd.Env = p.dir, p.env
 	cmd.Stdout, cmd.Stderr = out, &p.log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // so that what the program starts ends with it, unless that leaves the group
 	cmd.WaitDelay = time.Second                           // for those that keep its output open
-	input, err := cmd.StdinPipe()                         // ends with the plugin host
-	if err != nil {
-		return err.Error()
-	}
-	defer input.Close()
 	if err := cmd.Start(); err != nil {
 		return err.Error()
 	}
@@ -186,7 +201,7 @@ func (p *pluginProgram) lay(code []byte) error {
 	if err := os.MkdirAll(p.dir, 0o700); err != nil {
 		return err
 	}
-	for name, text := range map[string][]byte{"plugin.mjs": code, "run.ts": runFile, "program.ts": moduleFile, "package.json": packageFile} {
+	for name, text := range map[string][]byte{"plugin.mjs": code, "run.ts": runFile, "host.ts": channelFile, "program.ts": moduleFile, "package.json": packageFile} {
 		if err := os.WriteFile(filepath.Join(p.dir, name), text, 0o600); err != nil {
 			return err
 		}
@@ -253,7 +268,18 @@ func endGroup(group int) {
 }
 
 // programRecord is a line of program/run.ts.
-type programRecord struct{ T, Error string }
+type programRecord struct {
+	T, Error string
+	ID       int    // of a request
+	Audience string // for identity
+}
+
+// programAnswer goes back to the program.
+type programAnswer struct {
+	ID    int    `json:"id"`
+	Value string `json:"value,omitempty"`
+	Error string `json:"error,omitempty"`
+}
 
 // records takes the output of a program apart into its records. All else goes to the log, such as the output of another program that it has started.
 type records struct {

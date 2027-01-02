@@ -163,9 +163,8 @@ token=$(openssl rand -hex 32)
 sql <<END
 INSERT INTO people (issuer, sub) VALUES ('https://login.example.com', 'ada');
 INSERT INTO plugin_hosts (owner, token_hash, token_expires) SELECT id, sha256('$token'), now() + interval '1 hour' FROM people;
-INSERT INTO machines (owner, name) SELECT id, 'box' FROM people;
-INSERT INTO plugins (owner, name, machine, folder, linked, server_hash, server_code, server_yes)
-  SELECT owner, 'Test', id, '/test', false, '0123456789abcdef', convert_to(\$code\$$code\$code\$, 'UTF8'), 'build' FROM machines;
+INSERT INTO plugins (owner, id, name, api, changed, server_hash, server_code, server_yes)
+  SELECT id, 'test', 'Test', 2, now(), '0123456789abcdef', convert_to(\$code\$$code\$code\$, 'UTF8'), 'build' FROM people;
 END
 echo "HYPERSPANNER_PLUGIN_HOST_TOKEN=$token" >>"$dir/env"
 compose up --detach plugins

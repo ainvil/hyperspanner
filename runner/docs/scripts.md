@@ -39,6 +39,7 @@ These examples run in our tests. Copy one and change it:
 - [R](examples/r/setup): a library with links to the packages of your own one
 - [Python](examples/python/setup): a virtual environment with the packages of `requirements.txt`
 - [Node](examples/node/setup): the packages of `package.json`
+- OpenBao: [`start`](examples/openbao/start) gets a token without a stored secret
 - S3: [`archive`](examples/s3/archive) moves the files of an archived session to a bucket, and [`restore`](examples/s3/restore) brings them back
 
 ## What the scripts setup and teardown get
@@ -90,14 +91,8 @@ It runs in the folder in which the session was started, with the environment of 
 | `HYPERSPANNER_SESSION_DIR` | The folder `.sessions/<session>/`. It is missing before the first worktree  |
 | `HYPERSPANNER_ENV_FILE`    | An empty file, in which the script writes variables for pi and its commands |
 
-This one gets a token from Vault, if you are logged in there:
-
-```sh
-#!/bin/sh
-set -eu
-token=$(vault token create -ttl=12h -field=token)
-echo "VAULT_TOKEN=$token" >"$HYPERSPANNER_ENV_FILE"
-```
+The example [`start`](examples/openbao/start) logs in to OpenBao with the [identity of the machine](../../server/docs/identity.md), and sets `BAO_TOKEN`.
+The machine does not have to store a secret for that.
 
 The file has the same form as [the one of `setup`](#variables-for-the-session).
 A variable of `start` replaces one of `setup` with the same name.
