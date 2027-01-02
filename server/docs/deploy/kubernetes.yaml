@@ -68,6 +68,13 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
+          volumeMounts:
+            - name: temporary
+              mountPath: /tmp # the server builds plugins there, and cannot write anywhere else
+      volumes:
+        - name: temporary
+          emptyDir:
+            sizeLimit: 256Mi
 ---
 apiVersion: v1
 kind: Service

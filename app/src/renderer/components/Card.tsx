@@ -1,5 +1,5 @@
 import { type ReactNode, useId } from "react";
-import type { ToolItem } from "../mods/api.ts";
+import type { ToolItem } from "../plugins/api.ts";
 import { useKept } from "./kept.ts";
 
 const STATUS = { pending: "Waiting", running: "Running", error: "Failed" };

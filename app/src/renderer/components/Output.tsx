@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { sgrTail, toSpans } from "../../../../host/src/ansi.ts";
-import type { ToolItem } from "../mods/api.ts";
-import { request, useSession } from "../mods/session.ts";
+import type { ToolItem } from "../plugins/api.ts";
+import { request, useSession } from "../plugins/session.ts";
 import { useKept } from "./kept.ts";
 
 const LAST_LINES = 8;

@@ -1,6 +1,6 @@
 import { readFileSync, rmSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
-import type { AppUpdate, Connection, Mod } from "../shared/api.ts";
+import type { AppUpdate, Connection, Plugin } from "../shared/api.ts";
 import { writePrivate } from "./files.ts";
 import { type Link, type LinkEvents, RETRY_MS, recordFramer, WAKING_MS } from "./link.ts";
 import { appInstallCommand } from "./settings.ts";
@@ -49,13 +49,13 @@ type Events = {
   machines(machines: NamedMachine[]): void;
   /** The server has a new list of this machine's sessions. */
   sessionsChanged(machine: string): void;
-  /** The same for the mods. */
-  mods(mods: Mod[]): void;
+  /** The same for the plugins. */
+  plugins(plugins: Plugin[]): void;
 };
 
 /**
  * The app's sign-in and its connections to the server. The control connection shows that the server speaks the app's
- * version, and brings the lists of machines and mods. Each machine has one more (`linkTo`), which the server joins to
+ * version, and brings the lists of machines and plugins. Each machine has one more (`linkTo`), which the server joins to
  * the machine's runner.
  *
  * The app's token opens all of the person's machines. It stays in here, in the file and in the headers of the requests:
@@ -75,8 +75,8 @@ export class ServerLink {
   private links = new Set<(token: string, signal: AbortSignal) => void>();
   private reached = false;
   private signingIn: SignIn | null = null;
-  /** The newest list of mods, or null until the server has sent one. */
-  mods: Mod[] | null = null;
+  /** The newest list of plugins, or null until the server has sent one. */
+  plugins: Plugin[] | null = null;
   /** Ends with the control connection, and the requests that would otherwise wait for a lost network end too. */
   private control: AbortSignal = AbortSignal.abort();
 
@@ -113,18 +113,19 @@ export class ServerLink {
   }
 
   /**
-   * The code of a mod's build. It tries again after each failure, since the page asks only once for each build, and
+   * The code of a plugin's build. It tries again after each failure, since the page asks only once for each build, and
    * gives up once the list has another build.
    */
-  async modCode(mod: string, hash: string): Promise<Buffer> {
+  async pluginCode(plugin: string, hash: string): Promise<Buffer> {
     for (let failures = 0; ; failures++) {
-      if (!this.mods?.some((m) => m.id === mod && m.hash === hash)) throw new Error("the mod has changed or is gone");
+      if (!this.plugins?.some((m) => m.id === plugin && m.hash === hash))
+        throw new Error("the plugin has changed or is gone");
       try {
         if (!this.token) throw new Error("The app is not signed in.");
-        const address = this.address("http", `/api/mods/${encodeURIComponent(mod)}/${hash}`);
+        const address = this.address("http", `/api/plugins/${encodeURIComponent(plugin)}/${hash}`);
         return await fetchBytes(address, { headers: bearer(this.token), signal: this.control });
       } catch (e) {
-        console.error(`The code of the mod ${mod} did not come:`, explain(e as Error));
+        console.error(`The code of the plugin ${plugin} did not come:`, explain(e as Error));
       }
       await wait(RETRY_MS[Math.min(failures, RETRY_MS.length - 1)]);
     }
@@ -150,7 +151,7 @@ export class ServerLink {
   /**
    * The browser has opened the app with this address. Any page can do that, and the code can belong to a sign-in that
    * somebody else has started. So the app goes on waiting after a code that does not work. An app that does not wait
-   * sends the code too, with a verifier that cannot fit: the code is then used up, and no mod can talk the person into
+   * sends the code too, with a verifier that cannot fit: the code is then used up, and no plugin can talk the person into
    * handing it over.
    */
   async opened(address: string): Promise<void> {
@@ -207,9 +208,9 @@ export class ServerLink {
       return holdOpen(this.address("ws", "/api/app/control"), token, signal, {
         message: (data) => {
           const rec = parse(data.toString());
-          if (rec?.t === "mods") {
-            this.mods = rec.mods as Mod[];
-            this.events.mods(this.mods);
+          if (rec?.t === "plugins") {
+            this.plugins = rec.plugins as Plugin[];
+            this.events.plugins(this.plugins);
           }
           if (rec?.t === "sessions_changed") this.events.sessionsChanged(String(rec.machine));
           if (rec?.t === "machines") this.events.machines(rec.machines as NamedMachine[]);
@@ -343,7 +344,7 @@ export class ServerLink {
 
 function parse(
   text: string,
-): { t?: unknown; v?: unknown; version?: unknown; machine?: unknown; machines?: unknown; mods?: unknown } | null {
+): { t?: unknown; v?: unknown; version?: unknown; machine?: unknown; machines?: unknown; plugins?: unknown } | null {
   try {
     return JSON.parse(text);
   } catch {

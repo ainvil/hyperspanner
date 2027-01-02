@@ -240,7 +240,7 @@ func dial(ctx context.Context, limit time.Duration, s savedServer, path string) 
 	return wire.Dial(ctx, s.Address+path, s.Key)
 }
 
-// control opens the control connection, serves the apps and builds the mods that the server names there, and sends the list of sessions, until it ends.
+// control opens the control connection, serves the apps and sends the sources of the plugins that the server names there, and sends the list of sessions, until it ends.
 // The error says why it ended.
 func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, err error) {
 	conn, err := dial(ctx, dialTimeout, s, "/api/runner/control")
@@ -251,7 +251,7 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 	defer end()
 	defer keep(ctx, conn)()
 	changed := make(chan struct{}, 1)
-	go buildMods(whileOpen, s, changed)
+	go sendPlugins(whileOpen, s, changed)
 	if err := conn.WriteRecord(map[string]any{"t": "hello", "v": controlVersion, "version": r.Version}); err != nil {
 		return false, err
 	}
@@ -294,10 +294,10 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 			r.updateAgain()
 		case "connect":
 			go r.serveOther(ctx, s, q.ID, origin{app: q.App, machine: q.Machine, server: q.Server})
-		case "mods":
+		case "plugins":
 			select {
 			case changed <- struct{}{}:
-			default: // buildMods has yet to take the last one, and then reads the newest list
+			default: // sendPlugins has yet to take the last one, and then reads the newest list
 			}
 		case "folder":
 			go answerFolder(conn, q.ID, q.Folder)

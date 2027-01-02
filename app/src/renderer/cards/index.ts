@@ -1,4 +1,4 @@
-// The app's own tool cards. They are a mod like any other, so they import from `hyperspanner` only (biome.json checks it).
+// The app's own tool cards. They are a plugin like any other, so they import from `hyperspanner` only (biome.json checks it).
 
 import type { Hyperspanner } from "hyperspanner";
 import { Edit } from "./Edit.tsx";

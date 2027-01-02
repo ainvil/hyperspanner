@@ -9,8 +9,8 @@
   margin: 0 auto;
 }
 
-/* What a mod adds below an item belongs to that item. */
-.mod-item {
+/* What a plugin adds below an item belongs to that item. */
+.plugin-item {
   max-width: 78ch;
   padding: 0 20px 8px;
   margin: 0 auto;

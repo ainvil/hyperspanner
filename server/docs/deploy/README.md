@@ -48,8 +48,12 @@ It does not contain a database, so you need a PostgreSQL, version 13 or newer, t
 5. Put the certificate in the secret `hyperspanner-tls`, or let [cert-manager](https://cert-manager.io) do it.
 6. Run `kubectl apply --filename kubernetes.yaml`.
 
+The server builds plugins in the folder `/tmp`, which has to be writable.
+The example mounts an `emptyDir` there, since the rest of the container's files are read-only.
+Add it if you have copied an older version of the example.
+
 Traefik gives a request 60 seconds to arrive.
-A machine with a slow connection can need longer to send a large mod, so raise the limit in the configuration of Traefik itself: `--entrypoints.websecure.transport.respondingtimeouts.readtimeout=5m`.
+A machine with a slow connection can need longer to send a large plugin, so raise the limit in the configuration of Traefik itself: `--entrypoints.websecure.transport.respondingtimeouts.readtimeout=5m`.
 
 With another ingress than Traefik, replace the `Middleware` and the annotations.
 Some ingresses refuse a request of 16 MiB unless a setting allows it, such as `nginx.ingress.kubernetes.io/proxy-body-size: 16m` for ingress-nginx.

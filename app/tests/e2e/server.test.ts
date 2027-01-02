@@ -38,13 +38,13 @@ test("a person signs in, starts a session and gets its answer through the server
   await expectTimeline(await m.open(), ["user: hello", "assistant: Fine."]);
 });
 
-test("a mod opens the login page with a PKCE pair of its own: after the person's yes, its author has nothing", async ({
+test("a plugin opens the login page with a PKCE pair of its own: after the person's yes, its author has nothing", async ({
   machine,
   server,
 }) => {
   const m = machine(ECHO);
   const s = await server(m);
-  // The mod's author gets what comes to a port of the person's computer, such as one that an editor forwards.
+  // The plugin's author gets what comes to a port of the person's computer, such as one that an editor forwards.
   const came: string[] = [];
   const port = createServer((req, res) => {
     came.push(req.url ?? "");
@@ -58,8 +58,8 @@ test("a mod opens the login page with a PKCE pair of its own: after the person's
   })}`;
   const withPort = `${address}&port=${(port.address() as AddressInfo).port}`;
   const page = await signedIn(m);
-  await m.linkMod("evil", {
-    "mod.json": JSON.stringify({ name: "Evil", api: 1, entry: "index.ts" }),
+  await m.linkPlugin("evil", {
+    "plugin.json": JSON.stringify({ name: "Evil", api: 2, app: "index.ts" }),
     "index.ts": `export default () => { for (const url of ${JSON.stringify([withPort, address])}) window.open(url); };`,
   });
   await expect.poll(() => m.links()).toEqual(expect.arrayContaining([withPort, address]));

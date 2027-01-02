@@ -3,7 +3,7 @@ import { join, normalize } from "node:path";
 import { pathToFileURL } from "node:url";
 import { net, protocol } from "electron";
 import { IMAGE_TYPES } from "../../../host/src/imagelimits.ts";
-import { IMPORT_MAP, parseModUrl } from "../shared/modules.ts";
+import { IMPORT_MAP, parsePluginUrl } from "../shared/modules.ts";
 import { PAGE_ORIGIN, PICTURE_PATH, type PictureRef } from "../shared/pictures.ts";
 import type { PictureData } from "./outbox.ts";
 
@@ -35,17 +35,17 @@ const POLICY = [
 type Sources = {
   /** What an address of `pictureUrl` stands for. */
   picture(ref: PictureRef): Promise<PictureData>;
-  /** The code of a mod's build, at an address of `modUrl`. */
-  modCode(mod: string, hash: string): Promise<Buffer>;
+  /** The code of a plugin's build, at an address of `pluginUrl`. */
+  pluginCode(plugin: string, hash: string): Promise<Buffer>;
 };
 
-export function servePage({ picture, modCode }: Sources): void {
+export function servePage({ picture, pluginCode }: Sources): void {
   protocol.handle("app", async (request) => {
-    const mod = parseModUrl(request.url);
-    if (mod) {
+    const plugin = parsePluginUrl(request.url);
+    if (plugin) {
       // The page of `electron-vite dev` has another origin.
       const headers = { "Content-Type": "text/javascript; charset=utf-8", "Access-Control-Allow-Origin": "*" };
-      return modCode(mod.id, mod.hash).then(
+      return pluginCode(plugin.id, plugin.hash).then(
         (code) => new Response(new Uint8Array(code), { headers }),
         (e: Error) => new Response(e.message, { status: 404, headers: { ...headers, "Content-Type": "text/plain" } }),
       );

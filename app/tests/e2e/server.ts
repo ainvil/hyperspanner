@@ -12,6 +12,7 @@ import { Network } from "./proxy.ts";
 export class TestServer {
   private process: ChildProcess | null = null;
   private env: Record<string, string>;
+  private readonly database = `test_${randomUUID().replaceAll("-", "")}`;
   readonly toApp: Network;
   readonly toRunner: Network;
   /** Those of `newNetwork`. */
@@ -36,7 +37,7 @@ export class TestServer {
     this.address = address;
     this.runnerAddress = runnerAddress;
     this.port = port;
-    const database = `test_${randomUUID().replaceAll("-", "")}`;
+    const { database } = this;
     const container = process.env.POSTGRES_CONTAINER ?? "";
     execFileSync("docker", ["exec", container, "createdb", "--username", "postgres", database]);
     this.env = {
@@ -86,6 +87,12 @@ export class TestServer {
       if (tries === 100) throw new Error("The server does not start");
       await wait(100);
     }
+  }
+
+  /** Changes the server's database. */
+  sql(text: string): void {
+    const psql = ["psql", "--username", "postgres", "--dbname", this.database, "--set", "ON_ERROR_STOP=1"];
+    execFileSync("docker", ["exec", "--interactive", process.env.POSTGRES_CONTAINER ?? "", ...psql], { input: text });
   }
 
   async stop(): Promise<void> {

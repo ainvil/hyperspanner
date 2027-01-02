@@ -257,14 +257,15 @@ A runner connects out to the server, so its machine does not need an open port.
 
 The [protocol of the server](server/docs/protocol.md) has its addresses and the steps of the sign-in.
 
-## Change the app with a mod
+## Change the app with a plugin
 
-A mod is a folder on one of your machines.
+A plugin is a folder on one of your machines.
 It can add a panel to the right of the chat, and draw the calls of a tool in its own way.
-In the app's panel “Mods”, you link the folder once.
-The machine then builds the mod after each saved change, and your server gives the build to all your apps.
-Before, the app took the mods from `~/.config/hyperspanner/mods/` by itself: link each folder there once.
-[Write a mod](app/docs/mods.md) has an example.
+In the app's panel “Plugins”, you link the folder once.
+The machine then sends the plugin's source to your server after each saved change.
+The server builds it, and gives the build to all your apps.
+Plugins used to be called mods: [the guide](app/docs/plugins.md#from-a-mod-to-a-plugin) says how to make one of an old mod.
+[Write a plugin](app/docs/plugins.md) has an example.
 
 ## Run a chat without the runner
 

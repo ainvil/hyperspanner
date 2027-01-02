@@ -2,11 +2,11 @@ import type { Connection } from "../shared/api.ts";
 import { AppUpdate } from "./AppUpdate.tsx";
 import { ConnectionBar } from "./ConnectionBar.tsx";
 import { MachinesThatAsk } from "./MachinesThatAsk.tsx";
-import { ModProblems } from "./ModProblems.tsx";
-import { useThemeColors } from "./mods/theme.ts";
-import { NoMods } from "./NoMods.tsx";
+import { NoPlugins } from "./NoPlugins.tsx";
+import { PluginProblems } from "./PluginProblems.tsx";
 import { PanelButton } from "./panel/PanelButton.tsx";
 import { Panels } from "./panel/Panels.tsx";
+import { useThemeColors } from "./plugins/theme.ts";
 import { SessionView } from "./session/SessionView.tsx";
 import { Sidebar } from "./sessions/Sidebar.tsx";
 import { onScreen, useApp } from "./store.ts";
@@ -48,8 +48,8 @@ export function App() {
         <ConnectionBar connection={connection} session={session} />
         <AppUpdate />
         <MachinesThatAsk />
-        <ModProblems />
-        <NoMods />
+        <PluginProblems />
+        <NoPlugins />
         {session ? <SessionView key={session.id} session={session} /> : <Nothing />}
       </main>
       <Panels />

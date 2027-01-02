@@ -5,8 +5,8 @@ import { Placeholder, UndoRedo } from "@tiptap/extensions";
 import { type Editor, EditorContent, useEditor } from "@tiptap/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Session } from "../../shared/api.ts";
-import { activeCommands, useCommands } from "../mods/registry.ts";
-import { runCommand } from "../mods/run.ts";
+import { activeCommands, useCommands } from "../plugins/registry.ts";
+import { runCommand } from "../plugins/run.ts";
 import { report, useChat } from "../store.ts";
 import { CommandMenu, MENU_ID, optionId } from "./CommandMenu.tsx";
 import { ComposerButtons } from "./ComposerButtons.tsx";
@@ -25,7 +25,7 @@ const toDoc = (text: string) => ({
     .map((line) => ({ type: "paragraph", ...(line ? { content: [{ type: "text", text: line }] } : {}) })),
 });
 
-/** Runs the draft if it is a command of the app or of a mod, and else sends it. `followUp`: pi gets it after the run. */
+/** Runs the draft if it is a command of the app or of a plugin, and else sends it. `followUp`: pi gets it after the run. */
 async function sendDraft(session: Session, followUp: boolean): Promise<void> {
   await picturesAdded(session.id);
   const { text, pictures } = draftOf(session.id);
