@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/ainvil/hyperspanner/internal/programtest"
 )
 
 // pi returns the process of the session's pi and its variables, or 0 if none runs.
@@ -208,6 +210,7 @@ func TestStartTakesTooLong(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()
 	r := &Runner{Config: Config{StateDir: filepath.Join(home, "state")}, startTimeout: time.Second}
+	programtest.BindUnits(r.scope("*"), r.slice())
 	t.Cleanup(func() { exec.Command("systemctl", "--user", "stop", r.slice()).Run() })
 	s := &service{t: t, Runner: Runner{Config: r.Config}, home: home}
 	s.scriptNamed(home, "start", `echo TOKEN=x >"$HYPERSPANNER_ENV_FILE"; echo the end of the output; sleep 1000`)

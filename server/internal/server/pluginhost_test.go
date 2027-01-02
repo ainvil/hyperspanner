@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/ainvil/hyperspanner/internal/bundle"
+	"github.com/ainvil/hyperspanner/internal/programtest"
 	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
@@ -64,8 +65,8 @@ func newPluginHost(s *testServer, token string, env ...string) *realPluginHost {
 
 func (h *realPluginHost) start() {
 	h.t.Helper()
-	h.proc = exec.Command("systemd-run", "--user", "--scope", "--collect", "--quiet", "--property=MemoryMax=1G", "--property=MemorySwapMax=0", "--",
-		runnerProgram, "plugins", "--state-dir", h.state)
+	h.proc = programtest.Bind(exec.Command("systemd-run", "--user", "--scope", "--collect", "--quiet", "--property=MemoryMax=1G", "--property=MemorySwapMax=0", "--",
+		runnerProgram, "plugins", "--state-dir", h.state))
 	h.proc.Env, h.proc.Stderr = h.env, h.log
 	check(h.t, h.proc.Start())
 }
