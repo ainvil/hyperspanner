@@ -201,6 +201,12 @@ func (r *Runner) needs(now bool) []need {
 	needs = append(needs, r.logins(now)...)
 	needs = append(needs, r.reportsDue(now)...)
 
+	r.projects.mu.Lock()
+	if r.projects.due {
+		needs = append(needs, setupNeed)
+	}
+	r.projects.mu.Unlock()
+
 	a := &r.awake
 	a.mu.Lock()
 	for n := range a.doing {

@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -19,7 +20,8 @@ import (
 )
 
 // The server says which projects are on this machine. The runner fetches the person's repo, which has their scripts,
-// runs personal/setup, and then clones the repos of each project and runs its setup (runner/docs/projects.md).
+// runs personal/setup, and then clones the repos of each project and runs its setup.
+// Later it updates them, and takes off a project that is to leave, as leaving.go shows (runner/docs/projects.md).
 
 // setupMinute is the unit of the time limits of these scripts. The tests build the runner with a shorter one.
 var setupMinute = "1m"
@@ -34,12 +36,15 @@ const projectsScope = "projects.setup"
 // setupNeed keeps the machine awake.
 var setupNeed = need{Kind: "script"}
 
-// personal is the folder of the person's repo whose setup runs on every machine.
+// personal is the folder of the person's repo whose scripts run on every machine.
 const personal = "personal"
 
 func projectPath(name string) string { return "projects/" + name }
 
-// projects is what the connection to the server and the setup tell each other.
+// day is the pause before the next automatic run after one that has failed, and the unit of the time between updates.
+const day = 24 * time.Hour
+
+// projects is what the connection to the server and the scripts tell each other.
 type projects struct {
 	changed chan struct{} // has a value after a new list
 
@@ -47,37 +52,49 @@ type projects struct {
 	server  savedServer
 	list    wire.MachineProjects    // the last one of that server
 	lists   int                     // counts the lists
-	stop    context.CancelCauseFunc // ends the setup that runs, or nil
-	running string                  // the project whose setup runs, or empty
-	state   wire.Setups             // how far the setup is
+	stop    context.CancelCauseFunc // ends what runs, or nil
+	running string                  // the project that it is for, or empty
+	leaving string                  // the step of its leaving that runs, as leavingKey names it
+	due     bool                    // something is to run, so the machine stays awake
+	state   wire.Setups             // how far the machine is
 	of      savedServer             // the server whose list the state is for
 	version int                     // counts the changes of state and the lists
 }
 
 var errNotHere = errors.New("the project is not on this machine any more")
 
-// want takes up the list of a server. It ends the setup of a project that is not in it.
+// leavingKey differs for each step that a project takes on its way off the machine, and is empty if it does not leave now.
+func leavingKey(l *wire.Leaving) string {
+	if !l.Active() {
+		return ""
+	}
+	return l.ID + " " + l.Step
+}
+
+// want takes up the list of a server. It ends what runs for a project that leaves, or that stays after all.
 func (p *projects) want(s savedServer, list wire.MachineProjects) {
 	p.mu.Lock()
 	p.server, p.list = s, list
 	p.lists++
 	p.version++
-	stays := slices.ContainsFunc(list.Projects, func(l wire.MachineProject) bool { return l.Name == p.running })
-	if p.stop != nil && p.running != "" && !stays {
+	goesOn := slices.ContainsFunc(list.Projects, func(l wire.MachineProject) bool {
+		return l.Name == p.running && leavingKey(l.Leaving) == p.leaving
+	})
+	if p.stop != nil && p.running != "" && !goesOn {
 		p.stop(errNotHere)
 	}
 	p.mu.Unlock()
 	signal(p.changed)
 }
 
-// begins says whether the setup of a project can begin. It cannot after a newer list than this one, which comes first.
-func (p *projects) begins(project string, list int) bool {
+// begins says whether something can begin for a project. It cannot after a newer list than this one, which comes first.
+func (p *projects) begins(project string, leaving *wire.Leaving, list int) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.lists != list {
 		return false
 	}
-	p.running = project
+	p.running, p.leaving = project, leavingKey(leaving)
 	return true
 }
 
@@ -94,7 +111,7 @@ func (p *projects) report() wire.Setups {
 	return setups
 }
 
-// end ends the setup that runs. It begins anew once it can.
+// end ends what runs. It begins anew once it can.
 func (p *projects) end(why error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -103,37 +120,20 @@ func (p *projects) end(why error) {
 	}
 }
 
-// keepSetUp sets up this machine after each new list of the server.
-// A setup goes on without the connection to the server, and tries again what could not begin.
+// keepSetUp runs the scripts of the machine and its projects once they are due.
+// It goes on without the connection to the server.
 func (r *Runner) keepSetUp() {
-	p := &r.projects
 	logError(r.stopScope(projectsScope)) // an earlier runner can have left it behind
-	s := &setup{r: r}
+	s := &setup{r: r, left: map[string]*wire.Left{}}
 	s.load()
-	wait := retryFirst
-	var again <-chan time.Time
+	look := time.NewTicker(time.Second) // not a timer for the next run, which would stand still while the machine is suspended
 	for {
 		select {
-		case <-p.changed:
-			s.unfetched = false
-		case <-again:
+		case <-r.projects.changed:
+		case <-look.C:
 		}
-		again = nil
-		ctx, stop := context.WithCancelCause(context.Background())
-		p.mu.Lock()
-		s.server, s.list, s.lists, p.stop, p.running = p.server, p.list, p.lists, stop, ""
-		p.mu.Unlock()
-		if s.list.Main == "" {
-			continue // the person has no repo yet
+		for s.runNext() {
 		}
-		err := s.run(ctx)
-		stop(nil)
-		if err == nil {
-			wait = retryFirst
-			continue
-		}
-		again = time.After(wait)
-		wait = min(2*wait, time.Minute)
 	}
 }
 
@@ -143,190 +143,360 @@ type setup struct {
 	server savedServer
 	list   wire.MachineProjects
 	lists  int // the number of this list
-	state  wire.Setups
-	// The fetch of this list has failed. Further tries do not keep the machine awake, since they can go on for good.
-	unfetched bool
-	ended
+
+	path string     // the folder in the person's repo for which something runs, or empty
+	now  wire.Setup // what runs there
+
+	// The last fetch has failed with this error. Further tries do not keep the machine awake, since they can go on for good.
+	unfetched error
+	wait      time.Duration // the pause after the next failure
+	again     time.Time     // when it tries again
+
+	// Both are by the paths of the folders in the person's repo.
+	kept map[string]*keptSetup // a folder for which nothing has run yet has none
+	left map[string]*wire.Left // how the last step on a project's way off the machine has ended
 }
 
-// ended is what the runner keeps about the setups that have ended, by the paths of their folders in the person's repo.
-// A setup is missing from its start until its end, since one that was cut off can have changed anything.
-type ended struct {
-	Done map[string]string `json:"done"` // the folder's hash in Git when its setup worked last
-	// A setup that has failed is tried again only once something has changed.
-	Failed map[string]failedSetup `json:"failed"`
+// keptSetup is what the runner remembers about the scripts of a folder.
+type keptSetup struct {
+	// Folder and Shared are the hashes in Git with which setup has worked last.
+	// They are empty from its start until its end, since one that was cut off can have changed anything, and after teardown.
+	Folder string `json:"folder,omitempty"`
+	Shared string `json:"shared,omitempty"`
+
+	Ran      time.Time  `json:"ran,omitzero"`       // the end of the last setup or update that worked
+	Failed   *failedRun `json:"failed,omitempty"`   // the last run, if it has failed
+	Asked    string     `json:"asked,omitempty"`    // the last request of the person's that is done
+	Waits    time.Time  `json:"waits,omitzero"`     // since when an automatic run waits for the agents
+	TornDown bool       `json:"tornDown,omitempty"` // teardown has worked, and setup has not run since
 }
 
-type failedSetup struct {
+type failedRun struct {
 	Attempt string     `json:"attempt"` // what it depended on
+	At      time.Time  `json:"at"`
 	Setup   wire.Setup `json:"setup"`
 }
 
-func (s *setup) endedPath() string { return filepath.Join(s.r.StateDir, "setups", "ended.json") }
+func (s *setup) keptPath() string { return filepath.Join(s.r.StateDir, "setups", "kept.json") }
 
 func (s *setup) load() {
-	b, err := os.ReadFile(s.endedPath())
+	b, err := os.ReadFile(s.keptPath())
 	if err == nil {
-		err = json.Unmarshal(b, &s.ended)
+		err = json.Unmarshal(b, &s.kept)
 	}
-	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			log.Printf("could not read what is set up, and does it again: %v", err)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Printf("could not read what is set up, and does it again: %v", err)
+		s.kept = nil
+	}
+	maps.DeleteFunc(s.kept, func(_ string, k *keptSetup) bool { return k == nil })
+	if s.kept == nil {
+		s.kept = map[string]*keptSetup{}
+	}
+	for _, k := range s.kept {
+		// A clone can have failed without a fault in the person's repo, as without the internet, so that no change would follow.
+		if k.Failed != nil && k.Failed.Setup.Step == wire.StepClone {
+			k.Failed = nil
 		}
-		s.ended = ended{}
 	}
-	if s.Done == nil {
-		s.Done = map[string]string{}
-	}
-	if s.Failed == nil {
-		s.Failed = map[string]failedSetup{}
-	}
-	// A clone can have failed without a fault in the person's repo, as without the internet, so that no change would follow.
-	maps.DeleteFunc(s.Failed, func(_ string, f failedSetup) bool { return f.Setup.Step == wire.StepClone })
 }
 
 func (s *setup) save() error {
-	b, err := json.Marshal(s.ended)
+	b, err := json.MarshalIndent(s.kept, "", "  ")
 	if err != nil {
 		return err
 	}
-	return writeFile(s.endedPath(), append(b, '\n'))
+	return writeFile(s.keptPath(), append(b, '\n'))
 }
 
-// run sets up what is not set up yet. It returns an error only if it has to run again without a change.
-func (s *setup) run(ctx context.Context) error {
+// of returns what the runner remembers about a folder. Without anything, all of it is empty.
+func (s *setup) of(path string) keptSetup {
+	if k := s.kept[path]; k != nil {
+		return *k
+	}
+	return keptSetup{}
+}
+
+// change changes that, and writes it down.
+func (s *setup) change(path string, f func(*keptSetup)) error {
+	if s.kept[path] == nil {
+		s.kept[path] = &keptSetup{}
+	}
+	f(s.kept[path])
+	return s.save()
+}
+
+// job is something that the runner can do for a folder in the person's repo.
+type job struct {
+	path string
+	wire.ScriptFolder
+	project *wire.MachineProject // nil for personal/
+	attempt string               // what a run depends on. After a change of it, one that has failed is tried again
+}
+
+func (s *setup) jobOf(p *wire.MachineProject) job {
+	if p == nil {
+		return job{personal, s.list.Personal, nil, s.list.Personal.Folder}
+	}
+	// A change in personal/ can have brought what the project lacked, once it has reached the machine.
+	return job{projectPath(p.Name), p.ScriptFolder, p, p.Folder + " " + s.of(personal).Folder}
+}
+
+// leaves says whether the job is a step on the project's way off the machine.
+func (j job) leaves() bool { return j.project != nil && j.project.Leaving.Active() }
+
+// tearsDown says whether the script teardown still has to run. It has nothing to take back if no script has run for the project.
+func (s *setup) tearsDown(j job) bool {
+	l := j.project.Leaving
+	k := s.kept[j.path]
+	return l.Step == wire.LeavingTeardown && !l.Skip && k != nil && !k.TornDown
+}
+
+// When a run is due.
+const (
+	notDue    = iota
+	dueByPlan // once no agent on the machine works
+	dueNow
+)
+
+// dueAt says whether setup or update has to run for a folder.
+func (k keptSetup) dueAt(now time.Time, j job) int {
+	switch {
+	case j.Folder == "": // the person has no personal/
+		return notDue
+	case k.Folder == "" && k.Failed == nil: // the first one on this machine, or one that was cut off
+		return dueNow
+	case j.Asked != "" && j.Asked != k.Asked:
+		return dueNow
+	case j.Every == 0:
+		return notDue
+	case k.Failed != nil:
+		if k.Failed.Attempt != j.attempt || !now.Before(k.Failed.At.Add(day)) {
+			return dueByPlan
+		}
+	case k.Folder != j.Folder || !now.Before(k.Ran.Add(time.Duration(j.Every)*day)):
+		return dueByPlan
+	}
+	return notDue
+}
+
+// next returns what the runner can do now, or nil. It is due also if there is something that waits for the agents or for the server.
+func (s *setup) next(now time.Time, agentsWork func() bool) (next *job, due bool) {
+	agentsWork = sync.OnceValue(agentsWork) // it reads files
+	canFetch := s.unfetched == nil || !now.Before(s.again)
+	fetches, changed := false, false
+	offer := func(j job, needsRepo bool) {
+		fetches = fetches || needsRepo
+		if needsRepo && !canFetch {
+			return
+		}
+		if !needsRepo || s.unfetched == nil {
+			due = true
+		}
+		if next == nil {
+			next = &j
+		}
+	}
+	for i := range s.list.Projects {
+		if j := s.jobOf(&s.list.Projects[i]); j.leaves() {
+			if left := s.left[j.path]; left != nil && left.ID == j.project.Leaving.ID && left.Step == j.project.Leaving.Step {
+				due = true // the server has yet to say how it goes on
+				continue
+			}
+			offer(j, s.tearsDown(j))
+		}
+	}
+	scripts := func(j job, can bool) {
+		k, when := s.of(j.path), notDue
+		if can {
+			when = k.dueAt(now, j)
+		}
+		waits := when == dueByPlan && agentsWork()
+		if waits {
+			due = true
+		} else if when != notDue {
+			offer(j, true)
+		}
+		if waits == k.Waits.IsZero() {
+			since := time.Time{}
+			if waits {
+				since = now
+			}
+			s.kept[j.path].Waits, changed = since, true // nothing is due by plan before the first run
+		}
+	}
+	scripts(s.jobOf(nil), true)
+	ready := s.list.Personal.Folder == "" || s.of(personal).Folder != ""
+	for i := range s.list.Projects {
+		j := s.jobOf(&s.list.Projects[i])
+		l := j.project.Leaving
+		// While the server asks the person, the project goes on. After teardown, it is set up again only if it stays.
+		scripts(j, ready && (l == nil || l.Step == wire.LeavingAsks && s.of(j.path).Folder != ""))
+	}
+	if !fetches {
+		s.unfetched = nil
+	}
+	if changed {
+		logError(s.save())
+	}
+	return next, due
+}
+
+// agentsWork says whether an agent on this machine works, by what the hosts have written down.
+func (r *Runner) agentsWork() bool {
+	return slices.ContainsFunc(r.allSessions(), func(s session) bool {
+		if s.archived() {
+			return false
+		}
+		h, running := r.readHost(s.ID)
+		// The host of an old runner does not say it.
+		return running && (h.Works == nil || *h.Works || h.Subagents > 0)
+	})
+}
+
+// runNext does what is next. It returns false if there is nothing to do for now.
+func (s *setup) runNext() bool {
+	p := &s.r.projects
+	p.mu.Lock()
+	isNew := s.lists != p.lists
+	s.server, s.list, s.lists = p.server, p.list, p.lists
+	if s.list.Main == "" { // the server has not said anything yet, or the person has no repo
+		p.due = false
+		p.mu.Unlock()
+		return false
+	}
+	p.mu.Unlock()
+	if isNew {
+		s.unfetched = nil
+		s.forgetOthers()
+	}
+	j, due := s.next(time.Now(), s.r.agentsWork)
+	p.mu.Lock()
+	p.due = due
+	p.mu.Unlock()
+	s.publish()
+	if j == nil {
+		return false
+	}
+	ctx, stop := context.WithCancelCause(context.Background())
+	defer stop(nil)
+	p.mu.Lock()
+	p.stop, p.running, p.leaving = stop, "", ""
+	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		p.stop = nil
+		p.mu.Unlock()
+		s.path = ""
+	}()
+
 	var done func()
 	var err error
-	if !s.unfetched {
+	if s.unfetched == nil {
 		if done, err = s.r.begin(setupNeed); err != nil {
-			return err
+			return false
 		}
 		defer done()
 	}
-	s.forgetOthers()
-	folders, err := s.fetch(ctx)
-	if ctx.Err() != nil {
-		s.note(personal, s.before(personal))
-		return context.Cause(ctx)
-	}
-	if err != nil {
-		if text := wire.ErrorText(err); s.state.Machine.Error != text {
-			log.Printf("could not fetch the person's repo, and tries again: %v", err)
+	if !j.leaves() || s.tearsDown(*j) {
+		if err = s.fetch(ctx); ctx.Err() != nil {
+			return true
 		}
-		s.note(personal, failedStep(wire.StepFetch, err))
-		s.unfetched = true
-		return err
-	}
-	if s.unfetched {
-		if done, err = s.r.begin(setupNeed); err != nil {
-			return err
+		if err != nil && j.leaves() {
+			s.leftWith(*j, nil, fmt.Errorf("could not fetch your repo, which has the script teardown: %w", err))
+			return true
 		}
-		defer done()
-		s.unfetched = false
-	}
-
-	// A project whose setup has failed is also tried again after a change in personal/, which can have brought what it lacked.
-	attempts := map[string]string{personal: folders[personal]}
-	s.note(personal, s.known(personal, folders[personal], folders[personal]))
-	for _, p := range s.list.Projects {
-		path := projectPath(p.Name)
-		attempts[path] = folders[path] + " " + folders[personal]
-		s.note(path, s.known(path, folders[path], attempts[path]))
-	}
-	if s.state.Machine.State == wire.SetupWaits {
-		s.setUp(ctx, personal, folders[personal], attempts[personal], []step{{wire.StepSetup, func() error {
-			return s.script(ctx, personal, 0)
-		}}})
-	}
-	if s.state.Machine.State != wire.SetupDone {
-		return context.Cause(ctx)
-	}
-	for _, p := range s.list.Projects {
-		path := projectPath(p.Name)
-		if s.state.Projects[p.Name].State != wire.SetupWaits {
-			continue
+		if err != nil {
+			if s.unfetched == nil {
+				s.wait = retryFirst
+				log.Printf("could not fetch the person's repo, and tries again: %v", err)
+			}
+			s.unfetched, s.again = err, time.Now().Add(s.wait)
+			s.wait = min(2*s.wait, time.Minute)
+			return true
 		}
-		if ctx.Err() != nil || !s.r.projects.begins(p.Name, s.lists) {
-			break
+		if s.unfetched != nil {
+			if done, err = s.r.begin(setupNeed); err != nil {
+				return false
+			}
+			defer done()
+			s.unfetched = nil
 		}
-		s.setUp(ctx, path, folders[path], attempts[path], []step{
-			{wire.StepClone, func() error { return s.clone(ctx, p) }},
-			{wire.StepSetup, func() error {
-				dir, err := projectDir(p.Name)
-				if err != nil {
-					return err
-				}
-				return s.script(ctx, path, p.Timeout, "HYPERSPANNER_PROJECT="+p.Name, "HYPERSPANNER_PROJECT_DIR="+dir)
-			}},
-		})
 	}
-	return context.Cause(ctx)
+	if j.project != nil && !p.begins(j.project.Name, j.project.Leaving, s.lists) {
+		return true
+	}
+	if j.leaves() {
+		s.leave(ctx, *j)
+	} else {
+		s.runScripts(ctx, *j)
+	}
+	return true
 }
 
 // forgetOthers forgets the projects that are not on this machine any more, so that one that comes back is set up again.
 func (s *setup) forgetOthers() {
-	stay := map[string]bool{personal: true}
-	before := s.state.Projects
-	s.state.Projects = map[string]wire.Setup{}
+	stay := map[string]bool{personal: s.list.Personal.Folder != ""}
 	for _, p := range s.list.Projects {
-		path := projectPath(p.Name)
-		stay[path] = true
-		s.state.Projects[p.Name] = s.before(path)
-		if known, ok := before[p.Name]; ok {
-			s.state.Projects[p.Name] = known
-		}
+		stay[projectPath(p.Name)] = true
 	}
-	if s.state.Machine.State == "" {
-		s.state.Machine = s.before(personal)
-	}
-	count := len(s.Done) + len(s.Failed)
-	maps.DeleteFunc(s.Done, func(path, _ string) bool { return !stay[path] })
-	maps.DeleteFunc(s.Failed, func(path string, _ failedSetup) bool { return !stay[path] })
-	if len(s.Done)+len(s.Failed) != count {
+	maps.DeleteFunc(s.left, func(path string, _ *wire.Left) bool { return !stay[path] })
+	count := len(s.kept)
+	maps.DeleteFunc(s.kept, func(path string, _ *keptSetup) bool { return !stay[path] })
+	if len(s.kept) != count {
 		logError(s.save())
 	}
-	s.publish()
 }
 
-// before is how a setup stands as long as nobody has looked for changes.
-func (s *setup) before(path string) wire.Setup {
-	if s.Done[path] != "" {
-		return wire.Setup{State: wire.SetupDone}
+// state is how a folder stands.
+func (s *setup) state(j job) wire.Setup {
+	k := s.of(j.path)
+	now := wire.Setup{State: wire.SetupWaits}
+	switch {
+	case s.path == j.path:
+		now = s.now
+	case j.project == nil && s.unfetched != nil:
+		now = failedStep(wire.StepFetch, s.unfetched)
+	case k.Failed != nil:
+		now = k.Failed.Setup
+	case k.Folder != "" || j.Folder == "":
+		now.State = wire.SetupDone
 	}
-	return wire.Setup{State: wire.SetupWaits}
-}
-
-// known is how the setup of a folder with this hash stands. The hash is empty if there is no such folder.
-func (s *setup) known(path, hash, attempt string) wire.Setup {
-	if hash == "" || s.Done[path] == hash {
-		return wire.Setup{State: wire.SetupDone}
+	now.Folder, now.Shared = k.Folder, k.Shared
+	if !k.Ran.IsZero() {
+		now.Ran = &k.Ran
 	}
-	if f, ok := s.Failed[path]; ok && f.Attempt == attempt {
-		return f.Setup
+	if !k.Waits.IsZero() {
+		now.WaitsSince = &k.Waits
 	}
-	return wire.Setup{State: wire.SetupWaits}
+	if j.leaves() {
+		now.Left = s.left[j.path]
+	}
+	return now
 }
 
 func failedStep(step string, err error) wire.Setup {
 	return wire.Setup{State: wire.SetupFailed, Step: step, Error: wire.ErrorText(err)}
 }
 
-// note tells the server how the setup of a folder stands.
-func (s *setup) note(path string, now wire.Setup) {
-	if path == personal {
-		s.state.Machine = now
-	} else {
-		s.state.Projects[strings.TrimPrefix(path, projectPath(""))] = now
-	}
-	s.publish()
-}
-
+// publish has the server told how everything stands, if that has changed.
 func (s *setup) publish() {
+	now := wire.Setups{Machine: s.state(s.jobOf(nil)), Projects: map[string]wire.Setup{}}
+	for i, project := range s.list.Projects {
+		now.Projects[project.Name] = s.state(s.jobOf(&s.list.Projects[i]))
+	}
 	p := &s.r.projects
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.state, p.of = wire.Setups{Machine: s.state.Machine, Projects: maps.Clone(s.state.Projects)}, s.server
-	p.version++
+	if p.of != s.server || !reflect.DeepEqual(p.state, now) {
+		p.state, p.of = now, s.server
+		p.version++
+	}
+}
+
+// runs tells the server which step runs for a folder.
+func (s *setup) runs(path, step string) {
+	s.path, s.now = path, wire.Setup{State: wire.SetupRuns, Step: step}
+	s.publish()
 }
 
 type step struct {
@@ -334,52 +504,67 @@ type step struct {
 	do   func() error
 }
 
-// setUp takes the steps, and ends with the first one that fails.
-func (s *setup) setUp(ctx context.Context, path, hash, attempt string, steps []step) {
-	delete(s.Done, path)
-	delete(s.Failed, path)
+// runScripts runs setup for a folder, or update if nothing has changed since setup has worked last.
+func (s *setup) runScripts(ctx context.Context, j job) {
+	script := func(name string) step {
+		return step{name, func() error { return s.script(ctx, j, name) }}
+	}
+	k := s.of(j.path)
+	steps := []step{script(wire.StepUpdate)}
+	updates := k.Folder == j.Folder && k.Shared == s.list.Shared && s.hasScript(j.path, wire.StepUpdate)
+	if !updates {
+		steps = []step{script(wire.StepSetup)}
+		if j.project != nil {
+			steps = []step{{wire.StepClone, func() error { return s.clone(ctx, *j.project) }}, steps[0]}
+		}
+	}
+	// A request that was cut off is not done.
+	err := s.change(j.path, func(k *keptSetup) {
+		k.Waits = time.Time{}
+		if !updates {
+			*k = keptSetup{Ran: k.Ran, Asked: k.Asked}
+		}
+	})
+	at := steps[0].name
 	for _, step := range steps {
-		s.note(path, wire.Setup{State: wire.SetupRuns, Step: step.name})
-		err := s.save()
-		if err == nil {
-			err = step.do()
-		}
-		if ctx.Err() != nil {
-			s.note(path, s.before(path))
-			return
-		}
 		if err != nil {
-			s.fails(path, attempt, step.name, err)
+			break
+		}
+		at = step.name
+		s.runs(j.path, at)
+		err = step.do()
+		if ctx.Err() != nil {
 			return
 		}
 	}
-	s.Done[path] = hash
-	if err := s.save(); err != nil {
-		delete(s.Done, path)
-		s.fails(path, attempt, wire.StepSetup, err)
+	if err == nil {
+		err = s.change(j.path, func(k *keptSetup) {
+			*k = keptSetup{Folder: j.Folder, Shared: s.list.Shared, Ran: time.Now().UTC(), Asked: j.Asked}
+		})
+	}
+	if err != nil {
+		log.Printf("%s: its %s has failed", j.path, at) // without the output, which can have a secret
+		logError(s.change(j.path, func(k *keptSetup) {
+			if !updates {
+				k.Folder, k.Shared = "", ""
+			}
+			k.Asked, k.Failed = j.Asked, &failedRun{j.attempt, time.Now().UTC(), failedStep(at, err)}
+		}))
 		return
 	}
-	log.Printf("%s is set up", path)
-	s.note(path, wire.Setup{State: wire.SetupDone})
-}
-
-func (s *setup) fails(path, attempt, step string, err error) {
-	log.Printf("%s is not set up: its %s has failed", path, step) // without the output, which can have a secret
-	s.Failed[path] = failedSetup{attempt, failedStep(step, err)}
-	logError(s.save())
-	s.note(path, s.Failed[path].Setup)
+	log.Printf("%s: its %s has worked", j.path, at)
 }
 
 // repoDir is the runner's own clone of the person's repo. It is at the commit of main that the setup is for.
 func (r *Runner) repoDir() string { return filepath.Join(r.StateDir, "repo") }
 
-// fetch brings the clone to main, and returns the hashes of personal/ and of the folders of the projects by their paths.
-func (s *setup) fetch(ctx context.Context) (map[string]string, error) {
+// fetch brings the clone to main.
+func (s *setup) fetch(ctx context.Context) error {
 	ctx, cancel := context.WithTimeoutCause(ctx, gitTimeout, errGitTimeout)
 	defer cancel()
 	env, err := loginEnv()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	dir := s.r.repoDir()
 	// With these, git never takes a repo above the folder for it, such as one of the home folder.
@@ -393,18 +578,7 @@ func (s *setup) fetch(ctx context.Context) (map[string]string, error) {
 			log.Print("made the clone of the person's repo again")
 		}
 	}
-	if err != nil {
-		return nil, err
-	}
-	list, err := g.run("ls-tree", "-d", "-z", s.list.Main, personal, projectPath(""))
-	folders := map[string]string{}
-	for line := range strings.SplitSeq(list, "\x00") {
-		about, path, _ := strings.Cut(line, "\t")
-		if fields := strings.Fields(about); len(fields) == 3 {
-			folders[path] = fields[2]
-		}
-	}
-	return folders, err
+	return err
 }
 
 // newClone is at the end of the name of a clone that is to replace the other one.
@@ -429,8 +603,8 @@ func (s *setup) toMain(g gitIn) error {
 		return err
 	}
 	if head, err := g.run("rev-parse", "HEAD"); err != nil || strings.TrimSpace(head) != s.list.Main {
-		if s.state.Machine.Step != wire.StepFetch { // else it tries again, and the person can read why it has failed
-			s.note(personal, wire.Setup{State: wire.SetupRuns, Step: wire.StepFetch})
+		if s.unfetched == nil { // else it tries again, and the person can read why it has failed
+			s.runs(personal, wire.StepFetch)
 		}
 		self, err := os.Executable()
 		if err != nil {
@@ -453,29 +627,44 @@ func (s *setup) toMain(g gitIn) error {
 
 func shellQuote(text string) string { return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'" }
 
-// script runs the script setup of a folder in the person's repo, if it has one.
-func (s *setup) script(ctx context.Context, path string, minutes int, variables ...string) error {
-	folder := filepath.Join(s.r.repoDir(), filepath.FromSlash(path))
-	script := filepath.Join(folder, "setup")
+// hasScript says whether a folder in the person's repo has a script with this name, also if that cannot run.
+func (s *setup) hasScript(path, name string) bool {
+	_, err := os.Lstat(filepath.Join(s.r.repoDir(), filepath.FromSlash(path), name))
+	return err == nil
+}
+
+// script runs a script of a folder in the person's repo, if it has one.
+func (s *setup) script(ctx context.Context, j job, name string) error {
+	if !s.hasScript(j.path, name) {
+		return nil
+	}
+	in := j.path + "/" + name
+	folder := filepath.Join(s.r.repoDir(), filepath.FromSlash(j.path))
+	script := filepath.Join(folder, name)
 	info, err := os.Stat(script)
 	if errors.Is(err, fs.ErrNotExist) {
-		if _, err := os.Lstat(script); err == nil {
-			return fmt.Errorf("%s/setup in your repo is a link to a file that does not exist", path)
-		}
-		return nil
+		return fmt.Errorf("%s in your repo is a link to a file that does not exist", in)
 	}
 	if err != nil {
 		return err
 	}
 	if !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
-		return fmt.Errorf("%s/setup in your repo is not a program: make it executable with git update-index --chmod=+x %s/setup", path, path)
+		return fmt.Errorf("%s in your repo is not a program: make it executable with git update-index --chmod=+x %s", in, in)
 	}
 	// Anew for each script, since personal/setup can have changed it.
 	env, err := loginEnv()
 	if err != nil {
 		return err
 	}
-	return s.command(ctx, path, "setup", minutes, folder, append(env, variables...), "the script "+path+"/setup", script)
+	minutes := 0
+	if p := j.project; p != nil {
+		dir, err := projectDir(p.Name)
+		if err != nil {
+			return err
+		}
+		minutes, env = p.Timeout, append(env, "HYPERSPANNER_PROJECT="+p.Name, "HYPERSPANNER_PROJECT_DIR="+dir)
+	}
+	return s.command(ctx, j.path, name, minutes, folder, env, "the script "+in, script)
 }
 
 // command runs a script or a clone. Its output goes to a file for this step.

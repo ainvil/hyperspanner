@@ -634,7 +634,7 @@ export function management(
         detail: [
           `Its last commit is “${oneLine(text)}”. The branch main of your repo on the server gets all that this branch has: ${files.length} ${files.length === 1 ? "file changes" : "files change"}. All your apps then run its plugins, which can do there what you can do in the app, such as send messages to pi.`,
           files.some(({ path }) => !path.startsWith("plugins/")) &&
-            "Your machines also run the scripts “setup” that the branch has in “personal” and in the folders of your projects. They can do there what you can do.",
+            "Your machines also run the scripts “setup” and “update” that the branch has in “personal” and in the folders of your projects, and the script “teardown” of a project that leaves its machine. They can do there what you can do.",
           ...changedByBranch(changes, linked),
           [
             server &&

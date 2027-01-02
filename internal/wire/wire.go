@@ -348,8 +348,17 @@ type LinkedPlugin struct {
 
 // MachineProjects are the projects on a machine, as the server tells the machine's runner.
 type MachineProjects struct {
-	Main     string           `json:"main"` // the commit of the branch main that the projects are of, or empty if there is none yet
+	Main     string           `json:"main"`     // the commit of the branch main that the projects are of, or empty if there is none yet
+	Shared   string           `json:"shared"`   // changes with the folders of the repo that projects can share
+	Personal ScriptFolder     `json:"personal"` // the folder with the scripts for every machine
 	Projects []MachineProject `json:"projects"`
+}
+
+// ScriptFolder says when the scripts of a folder in the person's repo run.
+type ScriptFolder struct {
+	Folder string `json:"folder"` // its hash in Git, or empty if there is no such folder
+	Every  int    `json:"every"`  // the days between two automatic updates, or 0 if nothing runs by itself
+	Asked  string `json:"asked"`  // another one each time the person asks for an update, or empty before that
 }
 
 // MachineProject is what the runner needs to know of a project.
@@ -357,6 +366,37 @@ type MachineProject struct {
 	Name    string   `json:"name"`
 	Repos   []string `json:"repos"`
 	Timeout int      `json:"timeout"` // in minutes, for each script, or 0 if project.json has none
+	ScriptFolder
+	Leaving *Leaving `json:"leaving,omitempty"` // nil unless the project is to leave the machine
+}
+
+// Leaving is how far a project is on its way off a machine.
+type Leaving struct {
+	ID   string `json:"id"` // a new one for each request of the person's
+	Step string `json:"step"`
+	Skip bool   `json:"skip,omitempty"` // the person wants the project gone without its teardown
+}
+
+// The steps of a Leaving. In the last two, the server waits for the person.
+const (
+	LeavingLooks    = "looking"  // the runner looks for what would be lost
+	LeavingTeardown = "teardown" // it ends the project's sessions, runs the script, and looks again
+	LeavingDeletes  = "deleting" // it deletes the project's folder
+	LeavingAsks     = "asking"   // something would be lost
+	LeavingFailed   = "failed"   // the script or the deletion
+)
+
+// Active says whether the runner has something to do for it.
+func (l *Leaving) Active() bool {
+	return l != nil && l.Step != LeavingAsks && l.Step != LeavingFailed
+}
+
+// Left is what the runner says at the end of an active step.
+type Left struct {
+	ID    string          `json:"id"`
+	Step  string          `json:"step"`
+	Loss  json.RawMessage `json:"loss,omitempty"`  // what would be lost, after the first two steps
+	Error string          `json:"error,omitempty"` // why the step has failed
 }
 
 // Setups say how far a runner is with setting up its machine and the projects on it.
@@ -370,6 +410,14 @@ type Setup struct {
 	State string `json:"state"`
 	Step  string `json:"step,omitempty"`  // the one that runs or has failed
 	Error string `json:"error,omitempty"` // why it has failed, with the end of its output
+
+	Ran        *time.Time `json:"ran,omitempty"`        // the end of the last setup or update that worked
+	WaitsSince *time.Time `json:"waitsSince,omitempty"` // since when an automatic run waits for the agents on the machine
+
+	// For the server, which compares them with main. They are the hashes with which the last setup has worked.
+	Folder string `json:"folder,omitempty"`
+	Shared string `json:"shared,omitempty"`
+	Left   *Left  `json:"left,omitempty"`
 }
 
 // The states of a Setup.
@@ -380,11 +428,13 @@ const (
 	SetupDone   = "done"
 )
 
-// The steps of a Setup, in their order. The first one is of the machine only, and the second one of a project only.
+// The steps of a Setup. The first one is of the machine only, and StepClone and StepTeardown are of a project only.
 const (
-	StepFetch = "fetch" // of the person's repo
-	StepClone = "clone" // of the project's repos
-	StepSetup = "setup" // the script
+	StepFetch    = "fetch"    // of the person's repo
+	StepClone    = "clone"    // of the project's repos
+	StepSetup    = "setup"    // these three are scripts
+	StepUpdate   = "update"   // in place of the two before it
+	StepTeardown = "teardown" // before the project leaves
 )
 
 // Part is the server part of a plugin, as the server tells the plugin host, or the machine part, as it tells the runners.
