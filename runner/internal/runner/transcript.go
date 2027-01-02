@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 )
 
 // maxTranscript is how many bytes an answer of read_session or list_sessions has at most. Pi cuts a longer one in the middle.
@@ -124,11 +123,8 @@ func transcript(items []item, before *place, limit int) (text string, earlier *p
 		switch {
 		case block == "":
 		case text == "" && len(block) > limit:
-			cut := len(block) - limit + len("…")
-			for !utf8.RuneStart(block[cut]) {
-				cut++
-			}
-			return "…" + block[cut:], &place{offset: cut, item: items[n].ID}, true
+			end := lastBytes(block, limit)
+			return end, &place{offset: len(block) - len(end) + len("…"), item: items[n].ID}, true
 		case text == "":
 			text = block
 		case len(block)+len("\n\n")+len(text) > limit:

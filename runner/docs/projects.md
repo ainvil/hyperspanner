@@ -17,6 +17,9 @@ projects/
 
 The app's panel “Projects” adds a project for you, with its repos and a `setup`. For the rest, push a branch to your repo.
 
+An agent can do this for you. It has tools to list your projects, run their scripts and read the output.
+What it changes runs only after your yes, and so does a project that it asks to put on a machine.
+
 All scripts are optional, and can be in any language.
 Git has to know that they are programs, so make them executable with `chmod +x` before you commit them.
 

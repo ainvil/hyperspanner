@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/ainvil/hyperspanner/internal/wire"
 	"github.com/ainvil/hyperspanner/server/internal/repo"
@@ -270,14 +269,9 @@ func (s *server) placeProject(w http.ResponseWriter, r *http.Request, app App) {
 	ctx, cancel := changing(r)
 	defer cancel()
 	name := r.PathValue("name")
-	m, err := s.store.machine(ctx, app.owner, q.Machine)
-	if err == nil && m.is(stateGone) {
-		err = refusedGone
-	} else if err == nil && m.Deletion.runs() {
-		err = refusedDeleting
-	}
+	m, err := s.takesProjects(ctx, app.owner, q.Machine)
 	if err == nil {
-		err = s.store.placeProject(ctx, app.owner, name, m.ID)
+		err = s.store.placeProject(ctx, app.owner, name, m.ID, false)
 	}
 	if err == nil {
 		s.changes.tell(app.owner, projectsKey(app.owner))
@@ -326,11 +320,7 @@ func (s *server) personalOutput(w http.ResponseWriter, r *http.Request, app App)
 
 // answerOutput asks the runner of the machine, which has the output. It does not wake a machine. Without a project, it is for personal/.
 func (s *server) answerOutput(w http.ResponseWriter, r *http.Request, owner, machine, project string) {
-	c, err := s.runnerFrom(r.Context(), owner, machine, false, sendsOutput, refusedNoOutput)
-	var sent sentLog
-	if err == nil {
-		sent, err = c.askLog(r.Context(), map[string]any{"t": "output", "project": project}, refusedNotConnected, refusedNoAnswer)
-	}
+	sent, err := s.readOutput(r.Context(), owner, machine, project)
 	if err != nil {
 		fail(w, err)
 		return
@@ -338,43 +328,58 @@ func (s *server) answerOutput(w http.ResponseWriter, r *http.Request, owner, mac
 	answer(w, http.StatusOK, map[string]any{"step": sent.step, "output": sent.text})
 }
 
+func (s *server) readOutput(ctx context.Context, owner, machine, project string) (sentLog, error) {
+	c, err := s.runnerFrom(ctx, owner, machine, false, sendsOutput, refusedNoOutput)
+	if err != nil {
+		return sentLog{}, err
+	}
+	return c.askLog(ctx, map[string]any{"t": "output", "project": project}, refusedNotConnected, refusedNoAnswer)
+}
+
 // updateProject has the machine of a project update it now.
 func (s *server) updateProject(w http.ResponseWriter, r *http.Request, app App) {
 	ctx, cancel := changing(r)
 	defer cancel()
-	name := r.PathValue("name")
-	p, err := s.store.placed(ctx, app.owner, name)
-	if err == nil && p.machine == "" {
-		err = refusedNotPlaced
-	} else if err == nil && p.leaving.out() {
-		err = refusedLeaves
+	answerDone(w, s.askProjectUpdate(ctx, app.owner, app.ID, r.PathValue("name"), ""))
+}
+
+// askProjectUpdate refuses if the project is not on this machine any more. An empty ID stands for the one that it is on.
+func (s *server) askProjectUpdate(ctx context.Context, owner, by, name, machine string) error {
+	p, err := s.store.placed(ctx, owner, name)
+	switch {
+	case err != nil:
+		return err
+	case p.machine == "" || machine != "" && p.machine != machine:
+		return refusedNotPlaced
+	case p.leaving.out():
+		return refusedLeaves
 	}
-	if err == nil {
-		err = s.askUpdate(ctx, app, p.machine, name, func(id string) error {
-			_, err := s.store.db.Exec(ctx, `UPDATE project_machines SET update_asked = $4 WHERE owner = $1 AND name = $2 AND machine = $3`, app.owner, name, p.machine, id)
-			return err
-		})
-	}
-	answerDone(w, err)
+	return s.askUpdate(ctx, owner, by, p.machine, name, func(id string) error {
+		_, err := s.store.db.Exec(ctx, `UPDATE project_machines SET update_asked = $4 WHERE owner = $1 AND name = $2 AND machine = $3`, owner, name, p.machine, id)
+		return err
+	})
 }
 
 // updatePersonal does the same for the scripts in the folder personal/.
 func (s *server) updatePersonal(w http.ResponseWriter, r *http.Request, app App) {
 	ctx, cancel := changing(r)
 	defer cancel()
-	machine := r.PathValue("id")
-	answerDone(w, s.askUpdate(ctx, app, machine, personalFolder, func(id string) error {
-		_, err := s.store.db.Exec(ctx, `UPDATE machines SET update_asked = $3 WHERE owner = $1 AND id = $2`, app.owner, machine, id)
+	answerDone(w, s.askPersonalUpdate(ctx, app.owner, app.ID, r.PathValue("id")))
+}
+
+func (s *server) askPersonalUpdate(ctx context.Context, owner, by, machine string) error {
+	return s.askUpdate(ctx, owner, by, machine, personalFolder, func(id string) error {
+		_, err := s.store.db.Exec(ctx, `UPDATE machines SET update_asked = $3 WHERE owner = $1 AND id = $2`, owner, machine, id)
 		return err
-	}))
+	})
 }
 
 // personalFolder stands for the folder personal/ in the log.
 const personalFolder = "personal/"
 
-// askUpdate notes the ID of the person's request, which the runner finds in its list, and wakes the machine.
-func (s *server) askUpdate(ctx context.Context, app App, machine, what string, note func(id string) error) error {
-	m, err := s.store.machine(ctx, app.owner, machine)
+// askUpdate notes the ID of the request, which the runner finds in its list, and wakes the machine.
+func (s *server) askUpdate(ctx context.Context, owner, by, machine, what string, note func(id string) error) error {
+	m, err := s.store.machine(ctx, owner, machine)
 	if err != nil {
 		return err
 	}
@@ -389,7 +394,7 @@ func (s *server) askUpdate(ctx context.Context, app App, machine, what string, n
 	if err := note(newSecret()); err != nil {
 		return err
 	}
-	slog.Info("update asked for", "of", what, "machine", m.ID, "by", app.ID)
+	slog.Info("update asked for", "of", what, "machine", m.ID, "by", by)
 	return s.wakeForProjects(ctx, m)
 }
 
@@ -586,10 +591,15 @@ func (s *store) saveSetups(ctx context.Context, machine, key string, setups wire
 	return err
 }
 
-// placeProject refuses to move a project that is on another machine.
-func (s *store) placeProject(ctx context.Context, owner, name, machine string) error {
-	err := s.onMachine(ctx, owner, machine, func(tx pgx.Tx) error {
-		// A new row locks the project. So it comes before the row in project_machines, as in a yes that deletes both, and the two do not wait for each other.
+// placeProject refuses to move a project that is on another machine. The requests of agents for the project end.
+// If asked is true, it also refuses without one for this machine.
+func (s *store) placeProject(ctx context.Context, owner, name, machine string, asked bool) error {
+	return s.onMachine(ctx, owner, machine, func(tx pgx.Tx) error {
+		// This comes before the rows in the other tables, as in a yes that deletes the project, and the two do not wait for each other.
+		err := lockProject(ctx, tx, owner, name)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO project_history (owner, name, machine) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, owner, name, machine); err != nil {
 			return err
 		}
@@ -599,13 +609,21 @@ func (s *store) placeProject(ctx context.Context, owner, name, machine string) e
 		if err == nil && done.RowsAffected() == 0 {
 			err = refusedPlaced
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		asker, err := endPlaceRequest(ctx, tx, owner, name, machine)
+		if err != nil {
+			return err
+		}
+		if asker == "" && asked {
+			return refusedNoRequest
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM project_requests WHERE owner = $1 AND name = $2`, owner, name); err != nil || asker == "" {
+			return err
+		}
+		return saveAnswer(ctx, tx, owner, personsAnswer{Machine: asker, Project: name, Place: machine, Yes: true})
 	})
-	var problem *pgconn.PgError
-	if errors.As(err, &problem) && problem.Code == foreignKeyViolation {
-		err = refusedNoProject
-	}
-	return err
 }
 
 const foreignKeyViolation = "23503"
