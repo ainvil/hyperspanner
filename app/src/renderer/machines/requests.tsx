@@ -136,8 +136,8 @@ function Branch({ branch, newest, onSeen }: { branch: string; newest: string; on
           ))}
           {changes.files.some(({ path }) => !path.startsWith("plugins/")) && (
             <p className="machines-quiet">
-              After your yes, your machines also run the scripts “setup” that the branch has in “personal” and in the
-              folders of your projects.
+              After your yes, your machines also run the scripts “setup” and “update” that the branch has in “personal”
+              and in the folders of your projects, and the script “teardown” of a project that leaves its machine.
             </p>
           )}
           {hidden.length > 0 && (

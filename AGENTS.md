@@ -7,7 +7,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It runs once on each machine, starts and stops the chat hosts, and passes records between them and the apps, as [`runner/docs/protocol.md`](runner/docs/protocol.md) says.
   It sends the server the list of its sessions (`list.go`), and what needs the machine, so that it does not sleep (`sleep.go`).
   It makes the Git worktrees of a session (`worktree.go`), archives and restores sessions (`archive.go`), and runs the person's scripts for both (`script.go`), as [`runner/docs/scripts.md`](runner/docs/scripts.md) says.
-  It sets up the machine and its projects with the scripts of the person's repo (`projects.go`), as [`runner/docs/projects.md`](runner/docs/projects.md) says.
+  It sets up the machine and its projects with the scripts of the person's repo, updates them (`projects.go`), and takes a project off the machine (`leaving.go`), as [`runner/docs/projects.md`](runner/docs/projects.md) says.
   Before each start of pi, it runs the person's script `start` for the chat host (`start.go`).
   It finds what would be lost with its machine (`deletion.go`).
   The chat hosts and these scripts run in one systemd slice with a memory limit (`memory.go`). Start each further program of a session in it too, with `runInScope`.
@@ -43,6 +43,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   The person publishes a linked folder there, or takes a plugin back to an earlier state (`publish.go`).
   The server builds the plugins on `main`, and those in linked folders, which run in place of them (`plugins.go`).
   It reads the projects on `main`, and knows on which machine each one is and how far its setup is (`projects.go`).
+  A project leaves its machine only after the person has learned what would be lost (`leaving.go`).
   It holds the last list of each machine's sessions (`sessions.go`).
   It creates, starts and stops machines through a [backend](server/docs/backend.md), a program of its own (`backend.go`).
   It stops one that nothing needs, and starts it again once something does (`sleep.go`).

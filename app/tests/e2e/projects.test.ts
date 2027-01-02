@@ -93,8 +93,8 @@ test("the sessions are grouped by project, also after it has moved, and one star
   await expect(dialog(page).getByRole("alert")).toContainText("does not exist");
   await page.keyboard.press("Escape");
 
-  await ask("DELETE", "shop");
-  await ask("PUT", "shop", second);
+  await first.server?.ask(first.token(), "POST", "/api/projects/shop/leaving", {});
+  await expect(async () => ask("PUT", "shop", second)).toPass(); // once it is off the first one
   await startInProject(page, "shop", "web");
   await expect(folderOnScreen(page)).toHaveText(`${second.home}/projects/shop/web on workshop`);
   // The one that began there without the project belongs to it now too.

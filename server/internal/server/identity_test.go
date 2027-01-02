@@ -402,7 +402,7 @@ func TestIdentityOfProjects(t *testing.T) {
 	bao.refuses("shop", s.identity(asMachine, ofAlan.key, receiver), `claim \"owner\" does not match`)
 
 	// The project moves. Nobody changes a rule in OpenBao, and the script in the docs gets the secret on the new machine.
-	equal(t, ada.takeOff("shop").StatusCode, http.StatusNoContent)
+	ada.forgoes(ada.followProjects(), "shop")
 	place(ada, "shop", second.id)
 	bao.refuses("shop", s.identity(asMachine, first.key, receiver), noProject)
 	runner := newRunner(t)
@@ -426,7 +426,7 @@ func TestIdentityOfProjects(t *testing.T) {
 	equal(t, info.Mode().Perm(), 0o600)
 
 	// A machine without a project has no such claim.
-	equal(t, ada.takeOff("shop-api").StatusCode, http.StatusNoContent)
+	ada.forgoes(ada.followProjects(), "shop-api")
 	bao.refuses("shop", s.identity(asMachine, first.key, receiver), `claim \"projects\" is missing`)
 }
 

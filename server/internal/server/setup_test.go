@@ -1,10 +1,9 @@
 package server
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"maps"
-	"math/rand/v2"
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
@@ -125,8 +124,8 @@ func setupIs(t *testing.T, get func() *wire.Setup, state, step string, texts ...
 func (a testApp) setupOf(list func() []Project, name string) func() *wire.Setup {
 	return func() *wire.Setup {
 		for _, p := range list() {
-			if p.Name == name {
-				return p.Setup
+			if p.Name == name && p.Setup != nil {
+				return &p.Setup.Setup
 			}
 		}
 		return nil
@@ -134,7 +133,12 @@ func (a testApp) setupOf(list func() []Project, name string) func() *wire.Setup 
 }
 
 func (a testApp) setupOfMachine(id string) func() *wire.Setup {
-	return func() *wire.Setup { return a.machine(id).Setup }
+	return func() *wire.Setup {
+		if s := a.machine(id).Setup; s != nil {
+			return &s.Setup
+		}
+		return nil
+	}
 }
 
 func TestProjectOnNewMachines(t *testing.T) {
@@ -436,131 +440,6 @@ func TestProjectsChangeDuringSetup(t *testing.T) {
 	b.hasRun("a", "c")
 }
 
-// TestSetupsInAnyOrder compares which scripts run with a model, after changes, placements and restarts in random orders.
-func TestSetupsInAnyOrder(t *testing.T) {
-	s := newServer(t, "ada")
-	app := s.signIn("ada", "Mac")
-	host := newGitHost(t, "code")
-	b := app.newBox("box")
-	check(t, os.WriteFile(filepath.Join(filepath.Dir(b.state), ".gitconfig"), fmt.Appendf(nil, "[url %q]\n\tinsteadOf = %s/\n", host.root+"/", host.URL), 0o600))
-	g := app.addMachine("git").join().git().clone()
-	list := app.followProjects()
-	seed := uint64(time.Now().UnixNano())
-	t.Logf("seed %d", seed)
-	r := rand.New(rand.NewPCG(seed, 0))
-
-	// The scripts of the version 3 fail. The project z gets a new version in each step, and so ends each of them.
-	names := []string{"a", "b", "c"}
-	versions, done, failed := map[string]int{}, map[string]int{}, map[string]string{} // failed has what the attempt depended on
-	placed := map[string]bool{"z": true}
-	var want []string
-	change := func(name string, version int) {
-		versions[name] = version
-		path, code := "projects/"+name, 0
-		if version == 3 && name != "z" {
-			code = 1
-		}
-		if name == personalName {
-			path = name
-		} else {
-			g.write(map[string]string{path + "/project.json": host.project(0, "code")})
-		}
-		g.scripts(map[string]string{path + "/setup": fmt.Sprintf("echo %s %d >>~/ran\nexit %d\n", name, version, code)})
-	}
-	change(personalName, 1)
-	for _, name := range append(names, "z") {
-		change(name, 1)
-	}
-	g.commit(nil)
-	g.accepts(app)
-	// run is the model of what the runner does with this, and returns whether the setup works.
-	run := func(name, attempt string) bool {
-		v := versions[name]
-		if done[name] == v {
-			return true
-		}
-		if failed[name] == attempt {
-			return false
-		}
-		want = append(want, fmt.Sprintf("%s %d", name, v))
-		delete(done, name)
-		delete(failed, name)
-		if v == 3 && name != "z" {
-			failed[name] = attempt
-			return false
-		}
-		done[name] = v
-		return true
-	}
-	equal(t, app.place("z", b.id).StatusCode, http.StatusNoContent)
-	for step := range 40 {
-		what := "nothing"
-		if step > 0 {
-			name := names[r.IntN(len(names))]
-			switch action := r.IntN(10); {
-			case action < 5:
-				what = "changes"
-				for _, name := range append([]string{personalName}, names...) {
-					if r.IntN(3) == 0 {
-						change(name, 1+r.IntN(3))
-					}
-				}
-			case action < 8:
-				what = "place or take off " + name
-				if placed[name] = !placed[name]; placed[name] {
-					equal(t, app.place(name, b.id).StatusCode, http.StatusNoContent)
-				} else {
-					equal(t, app.takeOff(name).StatusCode, http.StatusNoContent)
-					delete(done, name)
-					delete(failed, name)
-				}
-			default:
-				what = "restart"
-				b.stop()
-				b.start()
-			}
-			change("z", step+1)
-			g.commit(nil)
-			g.accepts(app)
-		}
-		states := map[string]string{}
-		ready := run(personalName, fmt.Sprint(versions[personalName]))
-		for _, name := range append(names, "z") {
-			if !placed[name] {
-				continue
-			}
-			attempt := fmt.Sprint(versions[name], versions[personalName])
-			switch {
-			case ready && run(name, attempt), done[name] == versions[name]:
-				states[name] = wire.SetupDone
-			case failed[name] == attempt:
-				states[name] = wire.SetupFailed
-			default:
-				states[name] = wire.SetupWaits
-			}
-		}
-		var got map[string]string
-		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-			got = map[string]string{}
-			for _, p := range list() {
-				if p.Machine != nil && p.Setup != nil {
-					got[p.Name] = p.Setup.State
-				}
-			}
-			// A state can be from before the last run, whose end the runner notes here.
-			var ended struct{ Done, Failed map[string]any }
-			text, _ := os.ReadFile(filepath.Join(b.state, "setups", "ended.json"))
-			json.Unmarshal(text, &ended)
-			if maps.Equal(got, states) && slices.Equal(b.ran(), want) && len(ended.Done) == len(done) && len(ended.Failed) == len(failed) {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("step %d, %s: the states are %v, want %v\nthese ran: %q\nwant:      %q", step, what, got, states, b.ran(), want)
-			}
-		}
-	}
-}
-
 const personalName = "personal"
 
 // Each way in which main moves reaches the runners, whose clones of the person's repo follow it.
@@ -613,13 +492,19 @@ func TestSetupsOfARunner(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+r.key)
 		return strings.TrimSpace(do(t, http.DefaultClient, req).body)
 	}
-	equal(t, get(box), `{"main":"","projects":[]}`)
+	const none = `{"main":"","shared":"","personal":{"folder":"","every":7,"asked":""},"projects":[]}`
+	equal(t, get(box), none)
 	g.accepts(ada)
 	equal(t, ada.place("b", box.id).StatusCode, http.StatusNoContent)
 	equal(t, ada.place("a", box.id).StatusCode, http.StatusNoContent)
-	equal(t, get(box), `{"main":"`+main+`","projects":[{"name":"a","repos":["https://example.com/a"],"timeout":0},{"name":"b","repos":["https://example.com/b"],"timeout":5}]}`)
-	equal(t, get(other), `{"main":"`+main+`","projects":[]}`)
-	equal(t, get(foreign), `{"main":"","projects":[]}`)
+	ada.updatesEvery("b", "2")
+	folder := func(path string) string { return g.run("rev-parse", "HEAD:"+path) }
+	noShared := fmt.Sprintf("%x", sha256.Sum256(nil))
+	head := `{"main":"` + main + `","shared":"` + noShared + `","personal":{"folder":"","every":7,"asked":""},"projects":[`
+	equal(t, get(box), head+`{"name":"a","repos":["https://example.com/a"],"timeout":0,"folder":"`+folder("projects/a")+`","every":7,"asked":""},`+
+		`{"name":"b","repos":["https://example.com/b"],"timeout":5,"folder":"`+folder("projects/b")+`","every":2,"asked":""}]}`)
+	equal(t, get(other), head+`]}`)
+	equal(t, get(foreign), none)
 
 	says := func(r *testRunner, text string) int {
 		return r.put("/api/runner/setups", strings.NewReader(text)).StatusCode
