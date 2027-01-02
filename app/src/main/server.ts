@@ -42,10 +42,20 @@ type Options = {
 };
 
 /**
+/**
  * A machine as the server's list names it (`MachineStatus`). `asks`: its deletion waits for the person's answer.
  * `shortName`: its name in addresses, which stays if the person renames the machine. An older server does not send it.
+ * `web`: the form of its web addresses, such as `https://{port}--dev-box.apps.example.com`, which is missing if the
+ * server has none.
  */
-export type NamedMachine = { id: string; name: string; asks?: boolean; shortName?: string; setup?: Setup | null };
+export type NamedMachine = {
+  id: string;
+  name: string;
+  asks?: boolean;
+  shortName?: string;
+  setup?: Setup | null;
+  web?: string;
+};
 
 type Events = {
   connection(connection: Connection): void;

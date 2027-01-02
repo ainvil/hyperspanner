@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -675,6 +676,35 @@ func TestShortNames(t *testing.T) {
 		seen[short] = true
 	}
 	equal(t, len(seen), len(names)+300)
+}
+
+// The app and the agents get the form of a machine's addresses, or nothing without a second domain.
+func TestWebForm(t *testing.T) {
+	check := func(t *testing.T, s *testServer, want string) {
+		app := s.signIn("ada", "Mac")
+		m := app.newBox("Dev box")
+		_, record, err := app.welcomed(websocket.DialOptions{}).Read(t.Context())
+		equal(t, err, nil)
+		var list struct{ Machines []namedMachine }
+		equal(t, json.Unmarshal(record, &list), nil)
+		equal(t, list.Machines[0].Web, want)
+		equal(t, strings.Contains(string(record), `"web"`), want != "")
+
+		m.open(app, "one")
+		file := filepath.Join(filepath.Dir(m.state), "seen")
+		m.says(app, "one", "/sh echo ${HYPERSPANNER_WEB_ADDRESS-missing} >"+file+".new; mv "+file+".new "+file)
+		var seen []byte
+		eventually(t, 20*time.Second, "the agent runs the command", func() bool { seen, err = os.ReadFile(file); return err == nil })
+		if want == "" {
+			want = "missing"
+		}
+		equal(t, string(seen), want+"\n")
+	}
+	t.Run("with", func(t *testing.T) {
+		s := newWebServer(t, "ada")
+		check(t, s, "http://{port}--dev-box.apps.localhost:"+s.port())
+	})
+	t.Run("without", func(t *testing.T) { check(t, newServer(t, "ada"), "") })
 }
 
 func TestWithoutSecondDomain(t *testing.T) {

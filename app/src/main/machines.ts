@@ -27,7 +27,10 @@ export class Machines {
   private emit: (event: AppEvent) => void;
   private shared: Shared;
   /** By the machine's ID, in the order of the server's list. */
-  private machines = new Map<string, { name: string; asks: boolean; setup: Setup | null; client: Client }>();
+  private machines = new Map<
+    string,
+    { name: string; asks: boolean; web?: string; setup: Setup | null; client: Client }
+  >();
   /** Whether the server has sent its list. */
   private known = false;
   /** The pictures read last, by their reference, the newest at the end. */
@@ -67,13 +70,13 @@ export class Machines {
     const before = this.machines;
     const added: Client[] = [];
     this.machines = new Map(
-      list.map(({ id, name, asks = false, setup = null }) => {
+      list.map(({ id, name, asks = false, setup = null, web }) => {
         let client = before.get(id)?.client;
         if (!client) {
           client = new Client(id, (events) => this.linkTo(id, events), this.shared);
           added.push(client);
         }
-        return [id, { name, asks, setup, client }];
+        return [id, { name, asks, setup, web, client }];
       }),
     );
     this.known = true;
@@ -105,6 +108,22 @@ export class Machines {
     this.shared.opened = open ? session : null;
     if (session && open) this.find(session)?.personOpens(session);
     for (const client of this.clients()) client.settle();
+  }
+
+  /**
+   * Where a link leads that the person clicks. One to a port of `localhost` is for the machine of the session that the
+   * window shows, so it leads to the web address there. Throws if the server has no web addresses.
+   */
+  addressOf(link: string): string {
+    const { hostname, port, pathname, search, hash } = new URL(link);
+    const { selected } = this.shared;
+    const machine = [...this.machines.values()].find(({ client }) => selected !== null && client.owns(selected));
+    if (!machine || !port || !["localhost", "127.0.0.1", "[::1]"].includes(hostname)) return link;
+    if (!machine.web)
+      throw new Error(
+        `It leads to port ${port} of the machine “${machine.name}”. Your server has no web addresses, with which your browser could reach it.`,
+      );
+    return machine.web.replace("{port}", port) + pathname + search + hash;
   }
 
   resync(session: string): void {

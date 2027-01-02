@@ -77,6 +77,8 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   For the repo, it fetches packages from npm (`npm.go`).
 - [`internal/dockertest/`](internal/dockertest/) starts the servers that the Go tests need in Docker.
   Use it for each new one: its containers end with the test program, also if something kills that.
+- [`internal/programtest/`](internal/programtest/) does the same for the programs and systemd units that the Go tests start on the computer itself.
+  Use it for each new one that goes on until a test ends it.
 
 ## Checks
 

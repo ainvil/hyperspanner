@@ -95,7 +95,7 @@ func (s *server) sendLists(l *link, owner string) {
 		named := make([]listed, len(machines))
 		for i, m := range machines {
 			asks := m.Deletion != nil && m.Deletion.Step == stepAsking
-			named[i] = listed{namedMachine{ID: m.ID, Name: m.Name, Asks: asks, ShortName: m.short}, m.Setup}
+			named[i] = listed{namedMachine{ID: m.ID, Name: m.Name, Asks: asks, ShortName: m.short, Web: s.webFormOf(m)}, m.Setup}
 		}
 		if err := l.conn.WriteLongRecord(map[string]any{"t": "machines", "machines": named}); err != nil {
 			return err
@@ -125,6 +125,8 @@ type namedMachine struct {
 	Asks bool `json:"asks,omitempty"`
 	// ShortName is the machine's name in web addresses, and for SSH. Only the apps get it.
 	ShortName string `json:"shortName,omitempty"`
+	// Web is the form of the machine's web addresses, as webFormOf returns it.
+	Web string `json:"web,omitempty"`
 }
 
 // tellPlugins has the runner read the list of its plugins, at the same times.

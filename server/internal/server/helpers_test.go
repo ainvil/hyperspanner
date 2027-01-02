@@ -31,6 +31,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/ainvil/hyperspanner/internal/dockertest"
+	"github.com/ainvil/hyperspanner/internal/programtest"
 )
 
 // The tests run the real program against the fake login provider and a PostgreSQL in Docker.
@@ -102,7 +103,7 @@ func runTests(m *testing.M) (int, error) {
 		}
 	}
 
-	login := exec.Command(fakeLogin, "--client-secret", clientSecret)
+	login := programtest.Bind(exec.Command(fakeLogin, "--client-secret", clientSecret))
 	login.Stderr = os.Stderr
 	stdout, err := login.StdoutPipe()
 	if err != nil {
@@ -250,7 +251,7 @@ func ownPort(t *testing.T) int {
 
 func (s *testServer) start() {
 	s.t.Helper()
-	s.proc = exec.Command(program)
+	s.proc = programtest.Bind(exec.Command(program))
 	s.proc.Stderr = s.log
 	for name, value := range s.env {
 		s.proc.Env = append(s.proc.Env, name+"="+value)

@@ -329,6 +329,34 @@ test("only what the person does wakes a machine that sleeps, and then its host s
   expect([machine.got.one, machine.answered]).toEqual([["hi"], ["one"]]);
 });
 
+test("a link to a port of localhost leads to the machine of the session that the window shows", () => {
+  const { client } = setUp(new Machine(), new Machine());
+  client.update([
+    { id: "m1", name: "first", web: "https://{port}--one.apps.example.com" },
+    { id: "m2", name: "second", web: "https://{port}--two.apps.example.com:8443" },
+  ]);
+  const link = "http://localhost:5173/a%2Fb//c?x=$&&y={port}#/d?e";
+  expect(client.addressOf(link)).toBe(link); // no session, so no machine
+  client.select("m1/one");
+  expect(client.addressOf(link)).toBe("https://5173--one.apps.example.com/a%2Fb//c?x=$&&y={port}#/d?e");
+  client.select("m2/one");
+  expect(client.addressOf("https://127.0.0.1:65535")).toBe("https://65535--two.apps.example.com:8443/");
+  for (const other of [
+    "http://localhost/a",
+    "http://localhost.example.com:5173/",
+    "http://example.com:5173/localhost:1",
+    "http://127.0.0.2:5173/",
+    "http://localhost:5173@example.com/",
+    "mailto:ada@localhost:5173",
+  ])
+    expect(client.addressOf(other)).toBe(other);
+  client.update([{ id: "m2", name: "second" }]);
+  expect(() => client.addressOf(link)).toThrow("port 5173 of the machine “second”");
+  expect(client.addressOf("http://localhost/a")).toBe("http://localhost/a");
+  client.select(null);
+  expect(client.addressOf(link)).toBe(link);
+});
+
 test("once the machine is awake, the person opens its other sessions with a click too", async () => {
   const { machine, client, settle, settleAwake } = setUp();
   machine.connect();
