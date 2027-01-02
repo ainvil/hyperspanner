@@ -88,7 +88,7 @@ It needs a certificate for `*.apps.example.com`, which Let's Encrypt only gives 
   Put the certificate in the secret `hyperspanner-web-tls`, or let cert-manager do it with a DNS challenge.
   If you do not want web addresses, leave out the variable `HYPERSPANNER_WEB_URL` and this ingress.
 
-The server has no limit for the time that an upload to a web server takes, but Traefik has the one for all requests, of five minutes in the examples.
+The server has no limit for the time that an upload to a web server takes, but Traefik has one for every request: 60 seconds, or five minutes in the example for Docker Compose.
 To upload for longer, raise its `readtimeout`.
 
 ## A signed identity
