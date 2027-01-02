@@ -27,6 +27,17 @@ Three things hold for every deployment:
 - **Something in front of the server adds TLS.** It lets WebSockets and requests of 16 MiB through, gives a request five minutes to arrive, and limits the rate of requests to `/login`.
 - **The server ends if it cannot reach the database when it starts.** So something has to start it again.
 
+## Go back to an older version
+
+An update can change the tables in the database, and an older server cannot read the new ones.
+It then ends each time it starts, and its log names two ways out:
+
+- Run the newer version again.
+- Restore a backup of the database from before the update, and then start the older version.
+  What was added since the backup is lost. A machine that has joined since then has to join again, with a new command from the app.
+
+So make a backup of the database before each update.
+
 ## With Docker Compose
 
 The example [`compose.yaml`](compose.yaml) runs the server, a PostgreSQL, and [Traefik](https://traefik.io), which gets a certificate from Let's Encrypt.

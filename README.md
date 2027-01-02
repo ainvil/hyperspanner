@@ -26,7 +26,10 @@ Then sign in once in the browser.
 These conditions must hold for the machine:
 
 - It runs Linux on x86-64, with systemd, and has `curl`.
-- Its login shell finds Node 24 or newer and `pi`.
+- Its login shell finds Node 24 or newer, `pi` 1.5 or newer, and Git.
+  If the packages of its system have an older Node, get one from [NodeSource](https://github.com/nodesource/distributions) or [nodejs.org](https://nodejs.org/en/download).
+  The login shell does not read `~/.bashrc` or `~/.zshrc` as your terminal does, so what nvm puts there does not count.
+  Set the `PATH` in `~/.profile`, or in `~/.zprofile` for zsh.
   The runner reads the environment of that shell each time it starts a chat host.
 - It reaches the server. It does not need an open port.
 - To reach it over SSH through the server, it needs OpenSSH's `sshd`, which Debian and Ubuntu have in the package `openssh-server`.
@@ -40,7 +43,8 @@ The panel “Machines and apps” in the app lists your machines and your signed
    A dialog of the system asks whether to add it.
 2. Run the command that the app shows on the machine.
    It installs the runner and the chat host from the server, and joins the machine to it.
-   The command works once, and for ten minutes.
+   If the machine lacks something, the command says what, and you can run it again after that.
+   It joins one machine, and works for ten minutes.
 
 The runner is a systemd user service, `hyperspanner.service`.
 The installer turns on lingering for your user, so that systemd does not end the service and the sessions when you log out.
@@ -206,6 +210,7 @@ If instead the machine is the one that is behind, as after it was off, the app c
 
 Each machine updates itself once it is connected to the updated server, or as soon as it is on again.
 If you go back to an older server, the machines go back with it.
+The older server does not start if the newer one has changed the database, and [says what to do](server/docs/deploy/README.md#go-back-to-an-older-version).
 If the new runner does not reach the server within a minute, the machine goes back to the old one.
 The panel “Machines and apps” then shows the version and the error, and “Try again” starts the update once more.
 Before that, the machine does not try this version again.
@@ -244,7 +249,7 @@ If a browser downloads it, macOS refuses to open it, so install it with the comm
 
 ## Run the runner from the source
 
-The runner needs Linux with a systemd user manager, Node 24 or newer, and `pi`.
+The runner needs Linux with a systemd user manager, Node 24 or newer, `pi` 1.5 or newer, and Git.
 
 ```sh
 go build ./runner/cmd/hyperspanner-runner

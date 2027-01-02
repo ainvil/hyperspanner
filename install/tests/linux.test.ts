@@ -391,10 +391,22 @@ test("the command that the app shows installs the runner on a new machine, which
     assert.ok(!ok, output);
     assert.match(output, missing);
   };
-  without("/usr/local/bin/pi", /pi does not run in your login shell/);
-  machine.asRoot("printf '#!/bin/sh\\necho v22.1.0\\n' >/usr/bin/node && chmod +x /usr/bin/node");
-  without("/usr/local/bin/node", /node in your login shell on this machine is v22\.1\.0/);
-  machine.asRoot("rm /usr/bin/node");
+  /** As `without`, but with an older program in its place. */
+  const older = (name: string, prints: string, error: RegExp) => {
+    machine.asRoot(`printf '#!/bin/sh\\necho ${prints}\\n' >/usr/bin/${name} && chmod +x /usr/bin/${name}`);
+    without(`/usr/local/bin/${name}`, error);
+    machine.asRoot(`rm /usr/bin/${name}`);
+  };
+  const node = /nodesource\.com\/setup_24\.x.*does not read ~\/\.bashrc/s;
+  without("/usr/bin/git", /git does not run in your login shell.*apt-get install -y git/s);
+  without("/usr/local/bin/pi", /pi does not run in your login shell.*npm install --global/s);
+  older(
+    "pi",
+    "1.4.0",
+    /pi in your login shell on this machine is 1\.4\.0.*needs 1\.5\.0 or newer.*npm install --global/s,
+  );
+  without("/usr/local/bin/node", new RegExp(`node does not run in your login shell.*${node.source}`, "s"));
+  older("node", "v22.1.0", new RegExp(`node in your login shell on this machine is v22\\.1\\.0.*${node.source}`, "s"));
   without("/usr/bin/loginctl", /could not turn on lingering.*sudo loginctl enable-linger/s);
   assert.deepEqual(machine.versions(), []);
   assert.equal(machine.asRoot("ls /home/tester/.config 2>/dev/null || true"), "");
@@ -562,10 +574,14 @@ test("a machine goes back to its old runner if the new one fails, and tries agai
   assert.match(without.update?.error ?? "", /pi does not run in your login shell/);
   assert.equal(await machine.version(), "v1");
   assert.deepEqual(machine.versions(), ["v1"]);
-  machine.asRoot("mv /usr/local/bin/pi.away /usr/local/bin/pi");
+
+  // An update does not ask for more than the first runners did: a machine without Git and with an older pi gets it too.
+  machine.asRoot("printf '#!/bin/sh\\necho 1.4.0\\n' >/usr/local/bin/pi && chmod +x /usr/local/bin/pi");
+  machine.asRoot("mv /usr/bin/git /usr/bin/git.away");
   await machine.updateAgain();
   await machine.shows("it runs v2", 30, (m) => m.connected && m.update === null);
   assert.equal(await machine.version(), "v2");
+  machine.asRoot("mv /usr/local/bin/pi.away /usr/local/bin/pi && mv /usr/bin/git.away /usr/bin/git");
 
   // The new runner starts, and never reaches the server.
   await machine.updateServer("broken");

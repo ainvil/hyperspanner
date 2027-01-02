@@ -111,7 +111,8 @@ func (s *store) migrate(ctx context.Context) error {
 			return err
 		}
 		if version > schemaVersion {
-			return fmt.Errorf("its tables have version %d, and this server knows version %d", version, schemaVersion)
+			return fmt.Errorf("its tables have version %d, and this server knows version %d. A newer version of the server has changed them, and they cannot go back. "+
+				"Run that version again, or restore a backup of the database from before the update", version, schemaVersion)
 		}
 		for version < schemaVersion {
 			version++

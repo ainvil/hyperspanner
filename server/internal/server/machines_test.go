@@ -347,6 +347,21 @@ func TestNewTokenReplacesTheKey(t *testing.T) {
 	replaced.joined(app)
 }
 
+func TestLostDatabase(t *testing.T) {
+	s := newServer(t, "ada")
+	box := s.signIn("ada", "Mac").addMachine("box").join()
+	s.stop()
+	s.sql(`DROP SCHEMA public CASCADE; CREATE SCHEMA public`)
+	s.start()
+	_, asHost := s.dial("/api/plugin-host/control", "the-key-of-a-plugin-host")
+	for _, err := range []error{box.tryConnect(), asHost} {
+		equal(t, refusedWith(err), "unknown_key")
+		if !strings.Contains(err.Error(), "the server's database was lost, or restored from a backup") {
+			t.Errorf("the refusal does not name this case: %v", err)
+		}
+	}
+}
+
 func TestMachinesOfAPerson(t *testing.T) {
 	s := newServer(t, "ada,alan")
 	ada, alan := s.signIn("ada", "Mac"), s.signIn("alan", "Alan's Mac")

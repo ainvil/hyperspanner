@@ -396,7 +396,7 @@ var (
 	refusedOtherName = &refusal{http.StatusBadRequest, "other_name", "That is not the name of the machine, so nothing has changed."}
 
 	refusedNoKey          = &refusal{http.StatusUnauthorized, "no_key", "This address needs the key of a runner."}
-	refusedUnknownKey     = &refusal{http.StatusUnauthorized, "unknown_key", "The server does not know this key. Another runner may have joined as the same machine."}
+	refusedUnknownKey     = &refusal{http.StatusUnauthorized, "unknown_key", "The server does not know this key. Another runner may have joined as the same machine, or the server's database was lost, or restored from a backup that is older than this key. To join again, get a new command for this machine in the app. If the app does not show the machine, add it there."}
 	refusedMachineRemoved = &refusal{http.StatusUnauthorized, "removed", "This machine was removed on the server. Add it again in the app."}
 	refusedName           = &refusal{http.StatusBadRequest, "bad_name", "A name has 1 to 100 characters, without line breaks and invisible marks."}
 	refusedToken          = &refusal{http.StatusForbidden, "bad_token", "This token does not work. A token works once, and only for a while. If a command in the app had it, get a new command there."}
@@ -461,7 +461,7 @@ var (
 	refusedLoss      = &refusal{http.StatusConflict, "other_loss", "What would be lost with this project is not what you have confirmed. Look at it again."}
 	refusedUpdates   = &refusal{http.StatusBadRequest, "bad_update_time", "Updates run after a whole number of days, from 1 up to a year, or never."}
 
-	refusedUnknownHostKey = &refusal{http.StatusUnauthorized, "unknown_key", "The server does not know this key. Another plugin host may have joined."}
+	refusedUnknownHostKey = &refusal{http.StatusUnauthorized, "unknown_key", "The server does not know this key. Another plugin host may have joined, or the server's database was lost, or restored from a backup that is older than this key. To join again, get a new token on the server's page for the plugin host."}
 	refusedHostToken      = &refusal{http.StatusForbidden, "bad_token", "This token does not work. A token works once, and only for an hour. Get a new one on the server's page for the plugin host."}
 	refusedNoPluginHost   = &refusal{http.StatusServiceUnavailable, "no_plugin_host", "The plugin host is not connected to the server."}
 	refusedHostSilent     = &refusal{http.StatusGatewayTimeout, "no_answer", "The plugin host did not answer."}
