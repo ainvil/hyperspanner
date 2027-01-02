@@ -404,9 +404,35 @@ func TestTakingOffWithTeardown(t *testing.T) {
 	g.commit(nil)
 	g.accepts(app)
 	m.runsNext(ran, "b/setup")
+	terminals := app.lines(m.id)
+	terminals.openTerminal("home", "~")
+	terminals.openTerminal("there", "~/projects/b")
+	// A session has a worktree of the project's repo in another project, where its first worktree is.
+	for _, project := range []string{"off", "b"} {
+		m.local(`"op":"create_worktree","session":"elsewhere","repo":` + fmt.Sprintf("%q", filepath.Join(projects, project, "code")) + `,"branch":"fix-z"`)
+	}
+	worktree := ""
+	eventually(t, 10*time.Second, "the worktree is there", func() bool {
+		for _, s := range app.sessionList(m.id).Sessions {
+			for _, w := range s.Worktrees {
+				if strings.HasPrefix(w.Checkout, filepath.Join(projects, "b")+"/") {
+					worktree = w.Path
+				}
+			}
+		}
+		return worktree != ""
+	})
+	equal(t, strings.HasPrefix(worktree, filepath.Join(projects, "off")+"/"), true)
+	terminals.openTerminal("worktree", worktree)
 	equal(t, app.takeOff("b").StatusCode, http.StatusNoContent)
 	m.runsNext(ran, "b/teardown")
 	setupIs(t, app.setupOf(list, "b"), wire.SetupRuns, wire.StepTeardown)
+
+	// Its terminals have ended by now, those elsewhere go on, and none can start there.
+	terminals.ended("there", "worktree")
+	terminals.typed("home", "echo sti''ll\r", "still")
+	terminals.send(`{"rec":{"t":"req","id":"late","op":"open_terminal","terminal":"late","folder":"~/projects/b"}}`)
+	terminals.until(`"id":"late"`, `leaves the machine`)
 	equal(t, app.call("POST", "/api/projects/b/leaving", `{"skip":true}`).StatusCode, http.StatusNoContent)
 	app.isOff(list, "b")
 	equal(t, isThere("b"), false)
