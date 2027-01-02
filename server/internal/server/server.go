@@ -49,7 +49,7 @@ func Serve(ctx context.Context, c Config) error {
 		return err
 	}
 	if c.Backend != "" {
-		if s.backend, err = newBackend(c, store, &s.runners); err != nil {
+		if s.backend, err = newBackend(c, s); err != nil {
 			return err
 		}
 		defer s.backend.stop()
@@ -112,11 +112,14 @@ func (s *server) routes() []route {
 		{pattern: "POST /api/machines", app: s.addMachine},
 		{pattern: "PATCH /api/machines/{id}", app: s.changeMachine},
 		{pattern: "DELETE /api/machines/{id}", app: s.removeMachine},
+		{pattern: "POST /api/machines/{id}/deletion", app: s.deleteMachine},
+		{pattern: "DELETE /api/machines/{id}/deletion", app: s.cancelDeletion},
 		{pattern: "POST /api/machines/{id}/token", app: s.renewToken},
 		{pattern: "POST /api/machines/{id}/start", app: s.want(stateRunning)},
 		{pattern: "POST /api/machines/{id}/stop", app: s.want(stateStopped)},
 		{pattern: "GET /api/machines/{id}/connect", app: s.connectMachine},
 		{pattern: "GET /api/machines/{id}/sessions", app: s.machineSessions},
+		{pattern: "GET /api/archived", app: s.archivedSessions},
 		{pattern: "POST /api/mods", app: s.linkMod},
 		{pattern: "PATCH /api/mods/{id}", app: s.moveMod},
 		{pattern: "DELETE /api/mods/{id}", app: s.removeMod},
@@ -243,7 +246,9 @@ var (
 	refusedSize      = &refusal{http.StatusBadRequest, "bad_size", "A machine needs at least one processor, one MiB of memory and one GiB of disk."}
 	refusedCreating  = &refusal{http.StatusConflict, "creating", "The server is still creating this machine, which then joins by itself."}
 	refusedGone      = &refusal{http.StatusConflict, "gone", "This machine does not exist any more. You can only remove it from the list."}
-	refusedExists    = &refusal{http.StatusConflict, "exists", "The server has made this machine, and cannot delete it yet. Once the machine is gone, you can remove it from the list."}
+	refusedExists    = &refusal{http.StatusConflict, "exists", "The server has made this machine, which has to be deleted and not only removed from the list. This app may be too old for that."}
+	refusedDeleting  = &refusal{http.StatusConflict, "deleting", "The server is deleting this machine."}
+	refusedConfirm   = &refusal{http.StatusConflict, "other_loss", "What would be lost with this machine is not what you have confirmed. Look at it again."}
 
 	refusedSleepTime = &refusal{http.StatusBadRequest, "bad_sleep_time", "A machine goes to sleep after a whole number of minutes, from 1 up to a year, or never."}
 	refusedAsleep    = &refusal{http.StatusServiceUnavailable, "asleep", "The machine is asleep. It starts again once something needs it."}

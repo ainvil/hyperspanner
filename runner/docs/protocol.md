@@ -103,6 +103,8 @@ The `error` of a failed one is a text for the person.
 | `list_machines`        | Lists the person's machines, see [Sessions on other machines](#sessions-on-other-machines)                        |
 | `connect_machine`      | Makes this connection one to another machine                                                                      |
 | `join`                 | Joins a server. The command `hyperspanner-runner join` sends it                                                   |
+| `hold`                 | Starts nothing new for anybody else, see [the end of the machine](#what-the-end-of-the-machine-would-lose)        |
+| `find_loss`            | Looks for what would be lost with the machine, see [the same place](#what-the-end-of-the-machine-would-lose)      |
 
 - **IDs:** the program that sends `start` makes up the session's ID, such as a UUID.
   It can have 1 to 40 letters, digits, `-` and `_`.
@@ -410,6 +412,52 @@ type Need = {
 - **Not noticed:** what runs outside the session's own processes, such as a container that `docker run -d` has started, or a program that goes on after an SSH login has ended.
   For such work, set the machine's time to `"never"`.
 
+## What the end of the machine would lose
+
+The server can [delete the machine](../../server/docs/protocol.md#deleting-a-machine) if it has created it.
+It then opens a connection of its own to the runner, and sends these two operations, which the runner refuses to an app and to another machine.
+
+**The operation `hold`:** from now on, the runner starts nothing new, except for what comes over this connection.
+It refuses all other operations that change something, with an `error` that says that the machine is being deleted.
+This lasts until the connection ends, or until another connection sends `hold`.
+
+**The operation `find_loss`** looks at the whole machine.
+With `"stop":true`, it first ends all agents and what they started, and waits for what else the runner was working on.
+The sessions stay open then, so their agents start again if the machine is not deleted.
+The `data` is this:
+
+```ts
+type FoundLoss = {
+  sessions: string[]; // the IDs of those that are not archived, oldest first
+  lost: {
+    sessions: LostSession[]; // only those that would lose something
+    repos: LostRepo[]; // the same for each place outside of the sessions' worktrees
+  };
+};
+type LostSession = {
+  id: string;
+  title: string | null;
+  work: LostWork[]; // in its worktrees
+  transcript: boolean; // it is only on this machine, since no script `archive` has taken it or would do so
+  problem: string; // why the session cannot be archived, or empty
+};
+type LostRepo = LostWork & { sessions: string[] }; // the sessions that began in the repo or have had a worktree of it
+type LostWork = {
+  path: string;
+  changes: string[]; // these three are as in the answer of `archive`
+  commits: string[];
+  problem: string;
+  rest?: string; // stands for the entries that the lists leave out, and changes with them
+};
+```
+
+- **Which repos:** those of all sessions, also of archived ones, and all others in the home folder, except in folders named `node_modules`, `.cache` or `.cargo`.
+  A folder that the runner cannot read is in the list too, with the reason as its `problem`.
+- **Where in a repo:** the changes in its main checkout and in its other worktrees, and the commits of all branches, tags and stashes that no remote has.
+- **Remotes in the home folder** do not count, since they go with the machine.
+- **If a remote does not answer,** the runner compares with what it last knew, and the repo has that as its `problem`.
+- **Not found:** repos that no session has used and that are only behind a symbolic link, repos without a main checkout that no worktree or clone names, commits that are on no branch, and what the [server's protocol](../../server/docs/protocol.md#deleting-a-machine) names.
+
 ## Sessions on other machines
 
 If the person allows it, this machine can [connect to their other machines](../../server/docs/protocol.md#connection-from-a-machine-to-another-one) through the server.
@@ -531,7 +579,8 @@ If the session is archived, or archiving or restoring it has begun and is not co
       "pushed": true, // a remote has the commit
       "tornDown": true // `teardown` has succeeded, or there is none
     }
-  ]
+  ],
+  "taken": true // the script `archive` has succeeded. Missing if it has not run
 }
 ```
 

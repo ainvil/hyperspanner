@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -95,6 +96,13 @@ func (ss *sleepers) of(id string) *sleeper {
 	return ss.machines[id]
 }
 
+// forget is for a machine that is removed.
+func (ss *sleepers) forget(id string) {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	delete(ss.machines, id)
+}
+
 // has says whether this backend has made the machine.
 func (b *backend) has(m Machine) bool {
 	return b != nil && m.Backend != nil && *m.Backend == b.name
@@ -114,8 +122,8 @@ func (b *backend) needsOf(id string) []need {
 func (b *backend) noteNeeds(id string, c *runnerLink, needs []need) {
 	b.sleepers.mu.Lock()
 	defer b.sleepers.mu.Unlock()
-	s := b.sleepers.of(id)
-	if s.c != c {
+	s := b.sleepers.machines[id]
+	if s == nil || s.c != c {
 		return
 	}
 	s.needs = append([]need{}, needs...)
@@ -130,7 +138,7 @@ func (b *backend) noteNeeds(id string, c *runnerLink, needs []need) {
 func (b *backend) noteAnswer(id string, c *runnerLink, question string, needs []need) {
 	b.sleepers.mu.Lock()
 	defer b.sleepers.mu.Unlock()
-	if s := b.sleepers.of(id); s.c == c && s.asking && s.id == question {
+	if s := b.sleepers.machines[id]; s != nil && s.c == c && s.asking && s.id == question {
 		select {
 		case s.answer <- needs:
 		default: // a second answer
@@ -178,6 +186,11 @@ func (s *sleeper) rouse() {
 
 // wake has a machine run, and keeps one awake that is about to go to sleep.
 func (b *backend) wake(ctx context.Context, owner, id string) (Machine, error) {
+	return b.wakeWith(id, func() (Machine, error) { return b.store.wakeMachine(ctx, owner, id) })
+}
+
+// wakeWith does the same with a change of the database that has the machine run.
+func (b *backend) wakeWith(id string, change func() (Machine, error)) (Machine, error) {
 	b.sleepers.mu.Lock()
 	defer b.sleepers.mu.Unlock()
 	s := b.sleepers.of(id)
@@ -185,7 +198,7 @@ func (b *backend) wake(ctx context.Context, owner, id string) (Machine, error) {
 	if !s.unused.IsZero() {
 		s.unused = time.Now()
 	}
-	m, err := b.store.wakeMachine(ctx, owner, id)
+	m, err := change()
 	if err != nil {
 		return m, err
 	}
@@ -200,6 +213,9 @@ func (b *backend) wake(ctx context.Context, owner, id string) (Machine, error) {
 func (b *backend) letSleep(ctx context.Context, owner, id string) (Machine, error) {
 	b.sleepers.mu.Lock()
 	defer b.sleepers.mu.Unlock()
+	if m, err := b.store.createdMachine(ctx, id); err != nil || m.Deletion.runs() {
+		return m, cmp.Or(err, error(refusedDeleting))
+	}
 	m, err := b.store.wantMachine(ctx, owner, id, stateStopped)
 	if err == nil {
 		b.keep(id)
@@ -223,6 +239,9 @@ func (b *backend) admit(ctx context.Context, m Machine, wake bool) error {
 	m, err := b.store.createdMachine(ctx, m.ID)
 	if err != nil {
 		return err
+	}
+	if m.Deletion.runs() {
+		return refusedDeleting
 	}
 	if *m.Wanted != stateRunning {
 		return refusedAsleep
@@ -343,7 +362,7 @@ func (b *backend) unusedFor(id string, long time.Duration) bool {
 	b.sleepers.mu.Lock()
 	defer b.sleepers.mu.Unlock()
 	s := b.sleepers.of(id)
-	if s.asking || s.asleep || s.unused.IsZero() || time.Since(s.unused) < long || b.runners.get(id) != s.c || b.runners.updating(id) {
+	if s.asking || s.asleep || s.unused.IsZero() || time.Since(s.unused) < long || b.server.runners.get(id) != s.c || b.server.runners.updating(id) {
 		return false
 	}
 	s.asking, s.woken, s.id, s.answer = true, false, newSecret(), make(chan []need, 1)

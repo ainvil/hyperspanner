@@ -24,9 +24,10 @@ import (
 // archive is what the runner keeps about a session that is archived, or that is on the way there or back.
 type archive struct {
 	Step      string             `json:"step"`
-	Time      time.Time          `json:"time"`      // when archiving began
-	Files     map[string]string  `json:"files"`     // the SHA-256 of each file that the folder archive/<id>/ got, apart from session.json
-	Worktrees []archivedWorktree `json:"worktrees"` // one for each of the session's
+	Time      time.Time          `json:"time"`            // when archiving began
+	Files     map[string]string  `json:"files"`           // the SHA-256 of each file that the folder archive/<id>/ got, apart from session.json
+	Worktrees []archivedWorktree `json:"worktrees"`       // one for each of the session's
+	Taken     bool               `json:"taken,omitempty"` // a script archive has got the files
 }
 
 // The steps, in their order. If one fails or the runner ends, the session stays at it.
@@ -61,6 +62,8 @@ type lostWork struct {
 	Changes []string `json:"changes"` // the files that are not committed, as `git status --porcelain` names them
 	Commits []string `json:"commits"` // those that no remote has, newest first, each with its subject
 	Problem string   `json:"problem"` // why the runner could not look, or empty
+	// Rest changes with what the two lists leave out, and is missing if they have all.
+	Rest string `json:"rest,omitempty"`
 }
 
 // maxLost is how many changes and commits of a worktree an answer names.
@@ -397,7 +400,11 @@ func (r *Runner) toArchive(id string, env []string, found []archivedWorktree) er
 	if err := writeFile(filepath.Join(to, "session.json"), b); err != nil {
 		return err
 	}
-	return r.runSessionScript(s, env, "archive")
+	ran, err := r.runSessionScript(s, env, "archive")
+	if err != nil || !ran {
+		return err
+	}
+	return r.changeArchive(id, func(a *archive) { a.Taken = true })
 }
 
 // describe returns the file session.json for the script archive (runner/docs/scripts.md).
@@ -426,7 +433,7 @@ func (r *Runner) describe(s session) ([]byte, error) {
 }
 
 // runSessionScript runs the script archive or restore, if there is one.
-func (r *Runner) runSessionScript(s session, env []string, name string) error {
+func (r *Runner) runSessionScript(s session, env []string, name string) (ran bool, err error) {
 	// Each of the session's worktrees can be of another repo, and the first one's decides for both scripts.
 	from := s.Folder
 	if len(s.Archive.Worktrees) > 0 {
@@ -434,14 +441,14 @@ func (r *Runner) runSessionScript(s session, env []string, name string) error {
 	}
 	path, err := findScript(from, name)
 	if err != nil || path == "" {
-		return err
+		return false, err
 	}
 	folder := r.archiveFolder(s.ID)
 	env = append(slices.Clone(env), "HYPERSPANNER_SESSION_ID="+s.ID, "HYPERSPANNER_ARCHIVE_DIR="+folder)
 	if s.Dir != "" {
 		env = append(env, "HYPERSPANNER_SESSION_DIR="+s.Dir)
 	}
-	return r.runScript(context.Background(), s.ID, path, folder, env)
+	return true, r.runScript(context.Background(), s.ID, path, folder, env)
 }
 
 // tearDown runs the script teardown for a worktree, unless it has succeeded before.
@@ -579,7 +586,7 @@ func (r *Runner) fromArchive(id string) error {
 	if err := os.MkdirAll(from, 0o700); err != nil {
 		return err
 	}
-	if err := r.runSessionScript(s, env, "restore"); err != nil {
+	if _, err := r.runSessionScript(s, env, "restore"); err != nil {
 		return err
 	}
 	files := r.archivedFiles(s)
@@ -818,12 +825,16 @@ type inspector struct {
 	env      []string
 	remotes  map[string]remoteState // by the repo's main checkout, or by the folder of a submodule
 	warnings []string
+	// home is the home folder if it goes too, with the whole machine: a remote in it is then no copy. Else it is empty.
+	home string
 }
 
 // remoteState is what the remotes of a repo have.
 type remoteState struct {
-	asked   bool   // false if one of them did not answer
-	commits string // the commits of all their refs, as input for git rev-list that excludes them
+	asked   bool     // false if one of them did not answer
+	commits string   // the commits of all their refs, as input for git rev-list that excludes them
+	silent  string   // which one did not answer, and why
+	known   []string // the options of git rev-list for what they were last known to have
 }
 
 // all returns how to make each worktree of the session again, and what would be lost.
@@ -848,7 +859,7 @@ func (i *inspector) all(s session) (found []archivedWorktree, err error) {
 			}
 		}
 		if there {
-			if l := i.worktree(ctx, w, &a); l.Problem != "" || len(l.Changes)+len(l.Commits) > 0 {
+			if l := i.worktree(ctx, w, &a); l.any() {
 				lost = append(lost, l)
 			}
 		}
@@ -860,7 +871,11 @@ func (i *inspector) all(s session) (found []archivedWorktree, err error) {
 	return found, err
 }
 
-func (i *inspector) worktree(ctx context.Context, w worktree, a *archivedWorktree) lostWork {
+// worktree looks at the files of a worktree, and at the commits of these revisions, or those of its HEAD.
+func (i *inspector) worktree(ctx context.Context, w worktree, a *archivedWorktree, revisions ...string) lostWork {
+	if len(revisions) == 0 {
+		revisions = []string{"HEAD"}
+	}
 	l := lostWork{Path: w.Path, Changes: []string{}, Commits: []string{}}
 	g := gitIn{ctx, i.env, w.Path}
 	err := func() error {
@@ -877,6 +892,10 @@ func (i *inspector) worktree(ctx context.Context, w worktree, a *archivedWorktre
 			return fmt.Errorf("it is not a worktree any more, but a folder in %s", top)
 		}
 		commit, err := g.run("rev-parse", "--verify", "HEAD")
+		if err != nil && i.home != "" && g.unborn() {
+			// Archiving could not bring this worktree back, but the files can be named.
+			revisions, err = slices.DeleteFunc(slices.Clone(revisions), func(r string) bool { return r == "HEAD" }), nil
+		}
 		if err != nil {
 			return err
 		}
@@ -893,8 +912,9 @@ func (i *inspector) worktree(ctx context.Context, w worktree, a *archivedWorktre
 		if err != nil {
 			return err
 		}
-		l.Changes = firstLost(strings.FieldsFunc(status, func(c rune) bool { return c == 0 }))
-		commits, asked, err := i.unpushed(g, w.Checkout, "HEAD")
+		changes := strings.FieldsFunc(status, func(c rune) bool { return c == 0 })
+		l.Changes = firstLost(changes)
+		commits, asked, err := i.unpushed(g, w.Checkout, revisions...)
 		if err != nil {
 			return err
 		}
@@ -919,7 +939,7 @@ func (i *inspector) worktree(ctx context.Context, w worktree, a *archivedWorktre
 				commits = append(commits, fmt.Sprintf("%s: %s", filepath.Base(folder), c))
 			}
 		}
-		l.Commits = firstLost(commits)
+		l.Commits, l.Rest = firstLost(commits), restOf(changes, commits)
 		return nil
 	}()
 	if err != nil {
@@ -945,12 +965,22 @@ func (i *inspector) unpushed(g gitIn, repo string, revisions ...string) (commits
 		}
 		i.remotes[repo] = state
 	}
+	if len(revisions) == 0 {
+		return nil, state.asked, nil
+	}
+	if slices.Contains(revisions, "--all") {
+		stashes, err := g.stashes() // `--all` has only the newest one
+		if err != nil {
+			return nil, false, err
+		}
+		revisions = slices.Concat(revisions, stashes)
+	}
 	args := slices.Concat([]string{"rev-list", "--no-commit-header", "--format=%h %s", "--ignore-missing"}, revisions)
 	if state.asked {
 		// A commit that the repo does not have is no ancestor of one that it has, since the fetch got all branches.
 		args = append(args, "--stdin")
 	} else {
-		args = append(args, "--not", "--remotes")
+		args = append(append(args, "--not"), state.known...)
 	}
 	out, err := g.runWith(state.commits, args...)
 	if err != nil {
@@ -972,15 +1002,24 @@ func (i *inspector) askRemotes(g gitIn, repo string) (remoteState, error) {
 		return remoteState{}, err
 	}
 	var b strings.Builder
-	for remote := range strings.FieldsSeq(remotes) {
+	names, known := strings.Fields(remotes), []string{"--remotes"}
+	if i.home != "" {
+		names = slices.DeleteFunc(names, func(name string) bool { return g.remoteIn(i.home, name) != "" })
+		known = nil
+		for _, name := range names {
+			known = append(known, "--remotes="+name)
+		}
+	}
+	for _, remote := range names {
 		refs := ""
 		_, err := g.run("fetch", "--quiet", remote)
 		if err == nil {
 			refs, err = g.run("ls-remote", "--quiet", remote)
 		}
 		if err != nil {
-			i.warnings = append(i.warnings, fmt.Sprintf("The runner could not ask the remote %s of %s, and took what it was last known to have: %v", remote, repo, err))
-			return remoteState{}, nil
+			silent := fmt.Sprintf("The runner could not ask the remote %s of %s, and took what it was last known to have: %v", remote, repo, err)
+			i.warnings = append(i.warnings, silent)
+			return remoteState{silent: silent, known: known}, nil
 		}
 		for line := range strings.Lines(refs) {
 			commit, _, _ := strings.Cut(line, "\t")
@@ -988,6 +1027,43 @@ func (i *inspector) askRemotes(g gitIn, repo string) (remoteState, error) {
 		}
 	}
 	return remoteState{asked: true, commits: b.String()}, nil
+}
+
+// remoteIn returns the folder of a remote that is in this folder, or nothing if it is elsewhere.
+func (g gitIn) remoteIn(folder, name string) string {
+	address, err := g.run("remote", "get-url", name)
+	if err != nil {
+		return ""
+	}
+	path := strings.TrimPrefix(strings.TrimSuffix(address, "\n"), "file://")
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(g.folder, path) // as Git reads it. An address such as host:path is no folder there
+	}
+	if path, err = filepath.EvalSymlinks(path); err != nil || !strings.HasPrefix(path, folder+"/") {
+		return ""
+	}
+	return path
+}
+
+// unborn says whether the worktree is on a branch without a commit, as after `git init`.
+func (g gitIn) unborn() bool {
+	branch, err := g.run("symbolic-ref", "--quiet", "HEAD")
+	if err != nil {
+		return false
+	}
+	_, err = g.run("show-ref", "--verify", "--quiet", strings.TrimSuffix(branch, "\n"))
+	return exitedWith(err, 1)
+}
+
+// stashes returns the commits of all stashes of the repo.
+func (g gitIn) stashes() ([]string, error) {
+	if _, err := g.run("show-ref", "--verify", "--quiet", "refs/stash"); exitedWith(err, 1) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	list, err := g.run("log", "--walk-reflogs", "--format=%H", "refs/stash", "--")
+	return strings.Fields(list), err
 }
 
 // remoteURL returns the address of the repo's remote, without a password or a token.

@@ -499,7 +499,7 @@ func (r *Runner) sendReports(from string, o *outbox) {
 		if !running {
 			s, _ := r.get(from)
 			if s.Open && time.Now().After(notBefore) && r.nextReport(o) != nil {
-				if err := r.startMissingHost(from); err != nil && !errors.Is(err, errClosed) && !errors.Is(err, errAsleep) {
+				if err := r.startMissingHost(from); err != nil && !errors.Is(err, errClosed) && !errors.Is(err, errAsleep) && !errors.Is(err, errDeleting) {
 					log.Printf("could not start the chat host of %q for a report: %v", from, err)
 					r.refuse(o)
 					backOff()

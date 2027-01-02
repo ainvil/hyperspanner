@@ -24,13 +24,16 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `GET /api/machines`                     | an app's token          | Lists the person's [machines](#machines)                                                                                                    |
 | `POST /api/machines`                    | an app's token          | Adds a machine and answers with a token, or [creates one](#machines-that-the-server-creates)                                                |
 | `PATCH /api/machines/<id>`              | an app's token          | Renames a machine, or changes whether it [reaches the others](#connection-from-a-machine-to-another-one) or when it goes to [sleep](#sleep) |
-| `DELETE /api/machines/<id>`             | an app's token          | Removes a machine, and ends its connections. It answers 204                                                                                 |
+| `DELETE /api/machines/<id>`             | an app's token          | Removes a machine from the list, and ends its connections. It answers 204                                                                   |
+| `POST /api/machines/<id>/deletion`      | an app's token          | [Deletes](#deleting-a-machine) a machine that the server has created                                                                        |
+| `DELETE /api/machines/<id>/deletion`    | an app's token          | Gives up the [deletion](#deleting-a-machine) of a machine                                                                                   |
 | `POST /api/machines/<id>/token`         | an app's token          | Answers with a new token for the machine's runner                                                                                           |
 | `POST /api/machines/<id>/start`         | an app's token          | Starts a machine that the server has created                                                                                                |
 | `POST /api/machines/<id>/stop`          | an app's token          | Shuts down a machine that the server has created                                                                                            |
 | `POST /api/machines/<id>/update`        | an app's token          | Has the runner try a failed [update](#updates-of-a-runner) again. It answers 204                                                            |
 | `GET /api/machines/<id>/connect`        | an app's token          | Opens a [connection to the machine's runner](#connection-from-an-app-to-a-runner)                                                           |
 | `GET /api/machines/<id>/sessions`       | an app's token          | Gives out the last [list of the machine's sessions](#lists-of-sessions)                                                                     |
+| `GET /api/archived`                     | an app's token          | Lists the archived sessions of [deleted machines](#deleting-a-machine)                                                                      |
 | `POST /api/mods`                        | an app's token          | Links a folder, which installs its [mod](#mods)                                                                                             |
 | `PATCH /api/mods/<id>`                  | an app's token          | Links a mod to another folder                                                                                                               |
 | `DELETE /api/mods/<id>/link`            | an app's token          | Ends the link of a mod, which stays as it was last built. It answers 204                                                                    |
@@ -99,7 +102,9 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 409    | `too_many`       | The server has created as many machines as its setting allows                                                      |
 | 409    | `creating`       | The machine gets its token from the backend, so there is none for the person                                       |
 | 409    | `gone`           | The backend does not have this machine any more                                                                    |
-| 409    | `exists`         | The server has created this machine, which may still exist, so it stays in the list                                |
+| 409    | `exists`         | The server has created this machine, so it has to be [deleted](#deleting-a-machine), and not removed               |
+| 409    | `deleting`       | The server is [deleting](#deleting-a-machine) this machine                                                         |
+| 409    | `other_loss`     | The person has confirmed another loss than the one that this machine's deletion names now                          |
 | 400    | `bad_sleep_time` | A machine cannot go to sleep after this time                                                                       |
 | 400    | `bad_name`       | The name of a machine is empty, too long or has invisible characters                                               |
 | 404    | `no_mod`         | The person has no mod with this ID, or it has another build. For a runner: the folder is not linked on its machine |
@@ -156,14 +161,15 @@ The address `GET /api/machines` answers with `{"machines":[Machine, …]}`, in t
   "unusedToken": false,
   "reachesOthers": false,
   "update": null, // or { "version": "…", "error": "…" }
-  // These seven are null for a machine that joined with a command.
+  // These eight are null for a machine that joined with a command.
   "backend": "hyperspanner-proxmox", // the program that created it
   "size": { "cpus": 4, "memoryMiB": 8192, "diskGiB": 40 },
   "wanted": "running", // or "stopped"
   "state": "running", // or "creating", "joining", "stopped" or "gone"
   "error": null, // or why the last action failed, as a text for the person
   "sleepAfter": null, // the machine's own time in minutes, or "never", or null for the person's setting
-  "needs": [Need, …] // what keeps it awake, or null if its runner has not said it
+  "needs": [Need, …], // what keeps it awake, or null if its runner has not said it
+  "deletion": null // or how far its deletion is
 }
 ```
 
@@ -173,7 +179,7 @@ The address `GET /api/machines` answers with `{"machines":[Machine, …]}`, in t
 - The `reachesOthers` is true if the machine can open [connections to the person's other machines](#connection-from-a-machine-to-another-one).
 - The `update` is there while the runner updates itself to this version of the server, and if that failed.
   Only a failed one has an `error`, which is a text for the person.
-- The `sleepAfter` and the `needs` are about [sleep](#sleep).
+- The `sleepAfter` and the `needs` are about [sleep](#sleep), and the `deletion` is about [deleting the machine](#deleting-a-machine).
 
 - Adding and renaming take `{"name":"<name>"}`, with the same rules as for the name of an app.
 - The address for renaming also takes `{"reachesOthers":true}` or `false`, alone or beside the name.
@@ -200,7 +206,7 @@ A runner joins in these steps:
 
 ### Machines that the server creates
 
-If the server has a [backend](backend.md), it can create machines, and start and stop those.
+If the server has a [backend](backend.md), it can create machines, and start, stop and delete those.
 
 - **Creating:** `POST /api/machines` takes a `size` beside the name, as in `{"name":"devbox","size":{"cpus":8}}`.
   What the size leaves out is 4 processors, 8192 MiB of memory and 40 GiB of disk, so `{}` is a size too.
@@ -209,7 +215,7 @@ If the server has a [backend](backend.md), it can create machines, and start and
 - **Starting and stopping** change what is `wanted`, and answer at once with `{"machine":{…}}`.
   Both also forget the last `error`, and have the server try at once what has failed.
   A machine that is not ready yet stops once it has joined.
-- **Removing** works only once the machine is `gone`. The server cannot delete a machine yet.
+- **Deleting** has [steps of its own](#deleting-a-machine). Removing works only once the machine is `gone`.
 
 | `state`    | What it means                                           | What the server does                                                       |
 | ---------- | ------------------------------------------------------- | -------------------------------------------------------------------------- |
@@ -280,6 +286,84 @@ For an app, this means:
 
 If a machine sleeps with an open question, the question stays in its last list, and its next host asks it again.
 
+### Deleting a machine
+
+The request `POST /api/machines/<id>/deletion` with the body `{}` deletes a machine that the server has created, with its disk.
+Nobody can bring that back, so the server first archives the sessions, and asks the person before something gets lost.
+
+The request `DELETE /api/machines/<id>` does not do that, and is refused with `exists`: an app from before this version uses it, and tells the person that the sessions go on.
+
+The answer comes at once, as `{"machine":{…}}`.
+The app then finds in `GET /api/machines` how far the deletion is:
+
+```ts
+type Deletion = {
+  id: string;
+  step: "looking" | "asking" | "archiving" | "deleting";
+  loss: Loss | null; // what the person has to confirm in the step `asking`, and what they have confirmed in the others
+  confirms?: string; // the ID of the deletion that asked for it, if the person has confirmed a loss
+};
+
+type Loss = {
+  unchecked: string; // why nobody could look at the machine, as a text for the person, or empty
+  forgets: boolean; // the server cannot delete the machine, and only takes it from the list
+  sessions: LostSession[];
+  repos: LostRepo[];
+};
+```
+
+The protocol of the runner says what a [`LostSession` and a `LostRepo`](../../runner/docs/protocol.md#what-the-end-of-the-machine-would-lose) have.
+
+The steps are these:
+
+1. **`looking`:** the server wakes the machine, and has its runner start nothing new for anybody else.
+   The runner then looks for what would be lost: work that is not committed or not pushed, and transcripts that no script `archive` has taken elsewhere.
+   The agents go on meanwhile.
+2. **`asking`:** something would be lost that the person has not confirmed, so the deletion has stopped.
+   The machine goes on as before, until the person confirms the loss or gives up the deletion.
+3. **`archiving`:** nothing else would be lost.
+   The server has the runner end all agents and look again, and then archives each session.
+   If the runner now finds something new or cannot archive a session, the next step is `asking`.
+   The transcript of a session that could not be archived counts as lost.
+4. **`deleting`:** the server calls the backend's `delete`, until that has worked.
+   It then takes the machine from the list.
+
+- **Confirming:** the app shows the person the whole `loss` of a deletion that is `asking`.
+  If they accept it, the app sends the same request with `{"confirm":"<the ID of that deletion>"}`.
+  The server then looks again, and asks again if it finds anything that this loss does not name.
+  With the ID of another deletion, it refuses with `other_loss`.
+- **If nobody can look,** the `loss` has the reason in `unchecked`: the machine does not start, its runner does not connect within three minutes, or its runner cannot look.
+  If the person confirms that and still nobody can look, the server deletes the machine without archiving its sessions.
+  If somebody can look by then, the person gets another question about what there is.
+- **A machine that has never joined** has no sessions, so its first step is `deleting`.
+  The server cuts off a `create` that still runs.
+- **A machine whose backend the server does not have any more:** the server asks at once, with `forgets`.
+  After the confirmation, it only takes the machine from the list, and answers 204.
+  The machine itself can still exist.
+- **Giving up:** `DELETE /api/machines/<id>/deletion` ends a deletion, and answers with `{"machine":{…}}`.
+  Sessions that are archived by then stay archived, and the person can restore them.
+  In the step `deleting`, it is too late, and the server refuses with `deleting`.
+- **While the server deletes the machine,** in each step but `asking`, it refuses with `deleting` what would use the machine: a connection, a start, a stop and a new token.
+  The machine does not go to sleep either.
+- **If something fails or the server restarts,** the server goes on with the step.
+  The machine and its data stay until the backend's `delete`, and a repeated request changes nothing.
+  The machine's `error` says why a `delete` has failed.
+- **Not named:** files that Git ignores, files outside of a repo, the files in `.sessions/<session>/` outside the worktrees, and sessions of the agent that are not in the runner's list.
+  The app should say that the disk goes with all its files.
+
+After the deletion, `GET /api/archived` still lists the archived sessions, without their conversations:
+
+```jsonc
+{
+  "machines": [
+    // the one that was deleted last first, and only those with archived sessions
+    { "id": "…", "name": "devbox", "removed": "2027-01-01T12:00:00Z", "sessions": [Archived, …] }
+  ]
+}
+```
+
+An [`Archived`](../../runner/docs/protocol.md#archiving) has the session's title, its dates, and the repo, branch and commit of each worktree.
+
 ## Lists of sessions
 
 The server keeps the last list of each machine's sessions, so that an app can show them while the machine is not connected.
@@ -311,6 +395,7 @@ In both, an empty `machine` in `startedBy` is the machine that the list is of.
 - **Older runners** never send a list.
   The app then gets `no_sessions`, and everything else works.
 - **Removing the machine** deletes its list.
+  For a machine that the server has created, the [archived sessions](#deleting-a-machine) stay.
 
 ## Mods
 
@@ -500,6 +585,7 @@ The runner sends the first record, its hello, and the server answers with its `w
 { "t": "welcome", "v": 1, "version": "…", "sha256": "…", "machine": { "id": "…", "name": "devbox" }, "asleep": false } // from the server: its build, the archive with its runner, which machine this is, and whether it is about to be stopped
 { "t": "connect", "id": "…", "app": "Ada's Mac" } // from the server: this app wants to reach the runner
 { "t": "connect", "id": "…", "machine": { "id": "…", "name": "laptop" } } // the same for another machine of the person
+{ "t": "connect", "id": "…", "server": true } // the same for the server itself, which deletes the machine
 { "t": "mods" } // from the server, after the welcome and after each change: read the list of linked folders
 { "t": "folder", "id": "…", "folder": "~/mods/clock" } // from the server: does this folder exist?
 { "t": "folder", "id": "…", "folder": "/home/ada/mods/clock" } // the runner's answer, with the same ID
@@ -571,6 +657,7 @@ The server keeps its data in PostgreSQL, and brings the tables up to date when i
 It does not start with the database of a newer server.
 Each token, code and secret has 32 random bytes, and the database holds only its SHA-256.
 The titles of sessions are the person's text, so the server writes them only to its database, and never to its log.
+The same holds for the paths, files and commits that a [deletion](#deleting-a-machine) would lose, which the database has until the deletion ends.
 The row of a removed app or machine stays, so that the server can say why it refuses the token or key.
 
 Run one server for each database.

@@ -50,10 +50,11 @@ type need struct {
 type awake struct {
 	// Held for writing while the runner decides whether the machine can go to sleep, so that nothing new begins meanwhile.
 	gate   sync.RWMutex
-	asleep bool // the server shuts the machine down now, and nothing new begins
+	asleep bool    // the server shuts the machine down now, and nothing new begins
+	held   *client // the server's connection while it deletes the machine: nothing new begins for anybody else (deletion.go)
 
-	mu     sync.Mutex // guards what follows
-	doing  map[*need]bool
+	mu     sync.Mutex           // guards what follows
+	doing  map[*need]*client    // the client that asked for it, or nil
 	used   map[string]time.Time // when the person used each session last
 	record time.Time            // when a client sent a host something last
 	logins []need               // as seen at loginsAt
@@ -63,19 +64,25 @@ type awake struct {
 var errAsleep = errors.New("this machine goes to sleep now")
 
 // begin notes that the runner works on something, until done is called. It refuses once the machine goes to sleep.
-func (r *Runner) begin(n need) (done func(), err error) {
+func (r *Runner) begin(n need) (done func(), err error) { return r.beginFor(nil, n) }
+
+// beginFor also begins what the client asks for that holds the machine.
+func (r *Runner) beginFor(c *client, n need) (done func(), err error) {
 	a := &r.awake
 	a.gate.RLock()
 	defer a.gate.RUnlock()
 	if a.asleep {
 		return nil, errAsleep
 	}
+	if a.held != nil && a.held != c {
+		return nil, errDeleting
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.doing == nil {
-		a.doing = map[*need]bool{}
+		a.doing = map[*need]*client{}
 	}
-	a.doing[&n] = true
+	a.doing[&n] = c
 	return func() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -83,8 +90,8 @@ func (r *Runner) begin(n need) (done func(), err error) {
 	}, nil
 }
 
-// passive are the operations that do not keep a machine awake: they change nothing, and some last as long as their client.
-var passive = []string{"await_message", "list_machines", "saved_sessions", "close_saved_sessions", "archived_sessions", "join", "attach", "detach", "connect_machine"}
+// passive are the operations that do not keep a machine awake: they change nothing on it, and some last as long as their client.
+var passive = []string{"hold", "await_message", "list_machines", "saved_sessions", "close_saved_sessions", "archived_sessions", "join", "attach", "detach", "connect_machine"}
 
 // use notes that the person uses a session in an app.
 func (r *Runner) use(session string) error {

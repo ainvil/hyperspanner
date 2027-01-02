@@ -41,6 +41,8 @@ Each request has the `version`. A program refuses a version that it does not kno
 
 The server also uses `stop` and `start` to put a machine to [sleep](protocol.md#sleep) and to wake it.
 
+It uses `delete` once the person has confirmed what would be lost with a machine, as the [server's protocol](protocol.md#deleting-a-machine) says.
+
 The program ends only when the action is done. For a `create`, this can take many minutes.
 A `create` does not wait until the machine has joined, since only the server sees that.
 
@@ -65,7 +67,7 @@ Neither an answer nor the log contains a token.
 ## Time limits
 
 A `create` has an hour, a `list` two minutes, and every other action ten minutes.
-After that, and also if the server stops, the program gets the signal `SIGTERM`, and five seconds later `SIGKILL`.
+After that, if the server stops, and if the person deletes a machine while another action for it runs, the program gets the signal `SIGTERM`, and five seconds later `SIGKILL`.
 On Linux, it gets `SIGKILL` at once if the server is killed.
 
 ## Repeating an action

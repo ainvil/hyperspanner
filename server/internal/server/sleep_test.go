@@ -55,7 +55,7 @@ func (a testApp) newSleeper(f backendFiles, name string) *sleepBox {
 				return
 			case <-time.After(20 * time.Millisecond):
 			}
-			if now := f.power(id) != stateStopped; now != on {
+			if now := f.power(id) == stateRunning; now != on {
 				on = now
 				if on {
 					s.start()

@@ -84,18 +84,20 @@ type backend struct {
 	program string
 	name    string // of the program, which its machines have in the database
 	env     []string
-	server  string // the address that the machines join
+	address string // the one that the machines join
 	pace    time.Duration
-	runners *runners
+	server  *server
 
 	sleepers sleepers
 	began    time.Time // when the server began
 
-	ctx     context.Context // ends when the server stops
-	cancel  context.CancelFunc
-	mu      sync.Mutex
-	loops   map[string]*loop // by the machine's ID
-	running sync.WaitGroup
+	ctx    context.Context // ends when the server stops
+	cancel context.CancelFunc
+	mu     sync.Mutex
+	loops  map[string]*loop // by the machine's ID
+	// deleting has each machine for which delete runs, and whether it has to look at the machine again.
+	deleting map[string]bool
+	running  sync.WaitGroup
 }
 
 // loop brings one machine to the state that is wanted.
@@ -103,14 +105,38 @@ type loop struct {
 	nudge chan struct{}
 	mu    sync.Mutex // held while the loop looks at the machine and acts
 	ended time.Time  // the end of the last action
+
+	cutting sync.Mutex
+	cut     context.CancelFunc // ends the action that runs, or nil if nothing may do so
 }
 
-func newBackend(c Config, store *store, runners *runners) (*backend, error) {
+func (l *loop) mayCut(cut context.CancelFunc) {
+	l.cutting.Lock()
+	defer l.cutting.Unlock()
+	l.cut = cut
+}
+
+// cutOff ends the action that runs for a machine, unless that deletes it. The machine's loop goes on with the next keep.
+func (b *backend) cutOff(id string) {
+	b.mu.Lock()
+	l := b.loops[id]
+	b.mu.Unlock()
+	if l == nil {
+		return
+	}
+	l.cutting.Lock()
+	defer l.cutting.Unlock()
+	if l.cut != nil {
+		l.cut()
+	}
+}
+
+func newBackend(c Config, s *server) (*backend, error) {
 	every, err := time.ParseDuration(pace)
 	if err != nil {
 		return nil, err
 	}
-	b := &backend{store: store, program: c.Backend, name: filepath.Base(c.Backend), server: c.Public.String(), pace: every, runners: runners, began: time.Now(), loops: map[string]*loop{}}
+	b := &backend{store: s.store, program: c.Backend, name: filepath.Base(c.Backend), address: c.Public.String(), pace: every, server: s, began: time.Now(), loops: map[string]*loop{}, deleting: map[string]bool{}}
 	b.env = backendEnv(b.name, os.Environ())
 	b.ctx, b.cancel = context.WithCancel(context.Background())
 	return b, nil
@@ -141,6 +167,9 @@ func (b *backend) start(ctx context.Context) error {
 	}
 	for _, m := range machines {
 		b.keep(m.ID)
+		if m.Deletion.runs() {
+			b.keepDeleting(m.ID)
+		}
 	}
 	b.running.Go(b.watchUse)
 	b.running.Go(func() {
@@ -199,75 +228,88 @@ func (b *backend) settle(id string, l *loop) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for b.ctx.Err() == nil {
-		m, err := b.store.createdMachine(b.ctx, id)
-		if errors.Is(err, refusedNoMachine) {
-			return false
-		}
-		if err == nil && m.is(stateJoining) && !m.UnusedToken {
-			err = b.store.noteAction(b.ctx, id, stateJoining, stateCreating,
-				"The machine runs, but has not joined the server within an hour. Its log says why. The server tries again.")
-			if err == nil {
-				continue
-			}
-		}
-		if err != nil {
-			if b.ctx.Err() == nil {
-				slog.Error("could not look after a machine", "machine", id, "error", err)
-			}
-			return true
-		}
-		switch {
-		case m.is(stateCreating):
-			err = b.act(m, l, "create", stateJoining)
-		case m.is(stateStopped) && *m.Wanted == stateRunning:
-			b.noteStart(id, false)
-			if err = b.act(m, l, "start", stateRunning); err == nil {
-				b.noteStart(id, true)
-			}
-		case m.is(stateRunning) && *m.Wanted == stateStopped:
-			var still bool
-			if still, err = b.beginStop(id); err == nil && !still {
-				continue // somebody has woken it
-			}
-			if err == nil {
-				err = b.act(m, l, "stop", stateStopped)
-				b.endStop(id, err != nil)
-			}
-		default:
-			return true
-		}
-		if err != nil {
-			return true
+		if again, there := b.settleOnce(id, l); !again {
+			return there
 		}
 	}
 	return true
 }
 
+// settleOnce does the next thing for a machine. It returns whether there can be more to do now, and whether the machine is still there.
+func (b *backend) settleOnce(id string, l *loop) (again, there bool) {
+	ctx, cancel := context.WithCancel(b.ctx)
+	defer cancel()
+	l.mayCut(cancel) // before the look at the machine, so that a deletion either is seen here or cuts off what follows
+	m, err := b.store.createdMachine(ctx, id)
+	if errors.Is(err, refusedNoMachine) {
+		return false, false
+	}
+	if err == nil && m.Deletion != nil && m.Deletion.Step == stepDeleting {
+		l.mayCut(nil)
+		err = b.act(b.ctx, m, l, "delete", stateGone)
+		return false, err != nil
+	}
+	if err == nil && m.is(stateJoining) && !m.UnusedToken {
+		err = b.store.noteAction(ctx, id, stateJoining, stateCreating,
+			"The machine runs, but has not joined the server within an hour. Its log says why. The server tries again.")
+		if err == nil {
+			return true, true
+		}
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Error("could not look after a machine", "machine", id, "error", err)
+		}
+		return false, true
+	}
+	switch {
+	case m.is(stateCreating):
+		err = b.act(ctx, m, l, "create", stateJoining)
+	case m.is(stateStopped) && *m.Wanted == stateRunning:
+		b.noteStart(id, false)
+		if err = b.act(ctx, m, l, "start", stateRunning); err == nil {
+			b.noteStart(id, true)
+		}
+	case m.is(stateRunning) && *m.Wanted == stateStopped:
+		var still bool
+		if still, err = b.beginStop(id); err == nil && !still {
+			return true, true // somebody has woken it
+		}
+		if err == nil {
+			err = b.act(ctx, m, l, "stop", stateStopped)
+			b.endStop(id, err != nil)
+		}
+	default:
+		return false, true
+	}
+	return err == nil, true
+}
+
 // act has the backend do one action, and notes how that ended.
-func (b *backend) act(m Machine, l *loop, action, to string) error {
+func (b *backend) act(ctx context.Context, m Machine, l *loop, action, to string) error {
 	q := backendRequest{Action: action, ID: m.ID}
 	limit := actionLimit
 	if action == "create" {
 		// The server only has the hash of an earlier token, so each try gets a new one.
-		q.Size, q.Server, q.Token = m.Size, b.server, newSecret()
+		q.Size, q.Server, q.Token = m.Size, b.address, newSecret()
 		limit = createLimit
-		if err := b.store.tokenForCreate(b.ctx, m.ID, q.Token, createLimit); errors.Is(err, refusedNoMachine) {
-			return nil // it has joined with the last one
+		if err := b.store.tokenForCreate(ctx, m.ID, q.Token, createLimit); errors.Is(err, refusedNoMachine) {
+			return nil // it has joined with the last one, or is to be deleted
 		} else if err != nil {
 			slog.Error("could not give a machine a token", "machine", m.ID, "error", err)
 			return err
 		}
 	}
 	if action == "start" {
-		if err := b.store.noteStart(b.ctx, m.ID); err != nil {
+		if err := b.store.noteStart(ctx, m.ID); err != nil {
 			slog.Error("could not note the start of a machine", "machine", m.ID, "error", err)
 			return err
 		}
 	}
 	slog.Info("the backend acts", "action", action, "machine", m.ID, "name", m.Name)
-	_, failed := b.call(q, limit)
+	_, failed := b.call(ctx, q, limit)
 	l.ended = time.Now()
-	if failed != nil && b.ctx.Err() != nil {
+	if failed != nil && ctx.Err() != nil {
 		return failed // the server itself has cut it off
 	}
 	problem := ""
@@ -276,9 +318,18 @@ func (b *backend) act(m Machine, l *loop, action, to string) error {
 	} else {
 		slog.Info("the backend has acted", "action", action, "machine", m.ID, "name", m.Name)
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(b.ctx), 5*time.Second)
+	noting, cancel := context.WithTimeout(context.WithoutCancel(b.ctx), 5*time.Second)
 	defer cancel()
-	if err := b.store.noteAction(ctx, m.ID, *m.State, to, problem); err != nil {
+	if action == "delete" && failed == nil {
+		_, err := b.store.removeMachine(noting, m.owner, m.ID, true)
+		if err != nil {
+			slog.Error("could not remove a machine that is deleted", "machine", m.ID, "error", err)
+			return err
+		}
+		b.server.removed(m)
+		return nil
+	}
+	if err := b.store.noteAction(noting, m.ID, *m.State, to, problem); err != nil {
 		slog.Error("could not note what the backend did", "machine", m.ID, "error", err)
 		return err
 	}
@@ -298,7 +349,7 @@ func (b *backend) look() {
 		return
 	}
 	began := time.Now()
-	listed, failed := b.call(backendRequest{Action: "list"}, listLimit)
+	listed, failed := b.call(b.ctx, backendRequest{Action: "list"}, listLimit)
 	states := map[string]string{}
 	for _, m := range listed {
 		states[m.ID] = m.State
@@ -356,15 +407,15 @@ type backendRequest struct {
 type listedMachine struct{ ID, State string }
 
 // call runs the program once. Its error is a text for the person, without the token.
-func (b *backend) call(q backendRequest, limit time.Duration) ([]listedMachine, error) {
+func (b *backend) call(ctx context.Context, q backendRequest, limit time.Duration) ([]listedMachine, error) {
 	q.Version = backendVersion
 	input, err := json.Marshal(q)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(b.ctx, limit)
+	limited, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, b.program)
+	cmd := exec.CommandContext(limited, b.program)
 	out, log := &tail{max: 1 << 20}, &tail{max: logKept}
 	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = b.env, bytes.NewReader(input), out, log
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
@@ -389,7 +440,7 @@ func (b *backend) call(q backendRequest, limit time.Duration) ([]listedMachine, 
 	}
 	invalid := json.Unmarshal(out.b, &a)
 	switch {
-	case ctx.Err() != nil:
+	case limited.Err() != nil:
 		err = fmt.Errorf("the backend did not end within %v", limit)
 	case invalid == nil && a.Error != "":
 		err = errors.New(text(a.Error))
@@ -399,7 +450,7 @@ func (b *backend) call(q backendRequest, limit time.Duration) ([]listedMachine, 
 	case invalid != nil || a.Version != backendVersion || q.Action == "list" && a.Machines == nil:
 		err = errors.New("the backend's answer is not valid")
 	}
-	if err != nil && b.ctx.Err() == nil {
+	if err != nil && ctx.Err() == nil {
 		slog.Warn("an action of the backend failed", "action", q.Action, "machine", q.ID, "error", err, "log", kept)
 	}
 	return a.Machines, err
@@ -461,6 +512,9 @@ func (s *server) want(state string) func(http.ResponseWriter, *http.Request, App
 		}
 		if err == nil && m.is(stateGone) {
 			err = refusedGone
+		}
+		if err == nil && m.Deletion.runs() {
+			err = refusedDeleting
 		}
 		if err == nil {
 			if state == stateRunning {

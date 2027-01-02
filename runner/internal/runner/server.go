@@ -266,6 +266,7 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 		var q struct {
 			T, ID, App, Folder, Version, SHA256 string
 			Asleep                              bool  // the server shuts the machine down
+			Server                              bool  // the server itself wants the connection
 			Machine                             named // in the welcome this one, and in a connect the one that asks
 		}
 		if err := conn.ReadRecord(context.Background(), &q); err != nil {
@@ -292,7 +293,7 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 		case "update":
 			r.updateAgain()
 		case "connect":
-			go r.serveOther(ctx, s, q.ID, origin{app: q.App, machine: q.Machine})
+			go r.serveOther(ctx, s, q.ID, origin{app: q.App, machine: q.Machine, server: q.Server})
 		case "mods":
 			select {
 			case changed <- struct{}{}:
