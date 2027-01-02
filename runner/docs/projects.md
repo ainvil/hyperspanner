@@ -27,6 +27,7 @@ Git has to know that they are programs, so make them executable with `chmod +x` 
 
 One script runs at a time.
 Meanwhile, you can use the machine and start sessions.
+The folder `~/projects/<name>/` of each project is there from the start, so a session can also work in it after a step has failed, and repair the script.
 
 **If a step fails,** the later ones wait.
 Without the repo or `personal/setup`, no project is set up.
@@ -99,8 +100,8 @@ To change a script, work in [a clone of your own](../../app/docs/plugins.md#keep
 - **It has an hour,** or the `timeout` in `project.json`, which also holds for each clone.
   After that, the runner ends it, and it has failed.
 - **Do not print a secret.**
-  The output of each script's last run is in a file on the machine.
-  If the script fails, the server keeps the end of the output, and your apps can read it.
+  The output of each script's last run is in a file on the machine, and your apps can read its end.
+  If the script fails, the server also keeps some of the output.
 - **All that it starts ends with it, and it shares its memory with the sessions.**
   The [scripts of a session](scripts.md#rules-for-a-script) have the same two rules.
 - **The machine stays awake** until the script has ended.

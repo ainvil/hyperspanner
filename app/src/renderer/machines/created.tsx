@@ -235,8 +235,38 @@ export function SleepSelect({ label, value, usual, onChoose }: SleepProps) {
   );
 }
 
+/** What the person types. */
+type TypedSize = { cpus: string; memoryGiB: string; diskGiB: string };
 /** What the server takes for a machine without a size. */
-const USUAL_SIZE = { cpus: "4", memoryGiB: "8", diskGiB: "40" };
+export const USUAL_SIZE: TypedSize = { cpus: "4", memoryGiB: "8", diskGiB: "40" };
+
+export const toSize = ({ cpus, memoryGiB, diskGiB }: TypedSize): MachineSize => ({
+  cpus: Number(cpus),
+  memoryMiB: Math.round(Number(memoryGiB) * 1024),
+  diskGiB: Number(diskGiB),
+});
+
+export function SizeFields({ size, onChange }: { size: TypedSize; onChange(size: TypedSize): void }) {
+  const number = (label: string, key: keyof TypedSize) => (
+    <label>
+      {label}
+      <input
+        type="number"
+        min={0}
+        step="any"
+        value={size[key]}
+        onChange={(e) => onChange({ ...size, [key]: e.target.value })}
+      />
+    </label>
+  );
+  return (
+    <div className="machines-size">
+      {number("Processors", "cpus")}
+      {number("Memory in GiB", "memoryGiB")}
+      {number("Disk in GiB", "diskGiB")}
+    </div>
+  );
+}
 
 type NewProps = {
   onAdd(name: string): Promise<boolean>;
@@ -250,18 +280,6 @@ export function NewMachine({ onAdd, onCreate }: NewProps) {
   const run = async (action: (name: string) => Promise<boolean>) => {
     if (name.trim() && (await action(name.trim()))) setName("");
   };
-  const number = (label: string, key: keyof typeof size) => (
-    <label>
-      {label}
-      <input
-        type="number"
-        min={0}
-        step="any"
-        value={size[key]}
-        onChange={(e) => setSize({ ...size, [key]: e.target.value })}
-      />
-    </label>
-  );
   return (
     <form
       className="machines-new"
@@ -280,26 +298,14 @@ export function NewMachine({ onAdd, onCreate }: NewProps) {
       />
       <details>
         <summary>Size of a machine that the server creates</summary>
-        <div className="machines-size">
-          {number("Processors", "cpus")}
-          {number("Memory in GiB", "memoryGiB")}
-          {number("Disk in GiB", "diskGiB")}
-        </div>
+        <SizeFields size={size} onChange={setSize} />
       </details>
       <div className="machines-buttons">
         <button
           type="button"
           disabled={!name.trim()}
           title="Your server creates the machine"
-          onClick={() =>
-            void run((name) =>
-              onCreate(name, {
-                cpus: Number(size.cpus),
-                memoryMiB: Math.round(Number(size.memoryGiB) * 1024),
-                diskGiB: Number(size.diskGiB),
-              }),
-            )
-          }
+          onClick={() => void run((name) => onCreate(name, toSize(size)))}
         >
           Create…
         </button>

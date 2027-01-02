@@ -25,7 +25,7 @@ import (
 // The runner connects out to the server, as server/docs/protocol.md says.
 
 // controlVersion is the `v` of the runner's hello.
-const controlVersion = 3
+const controlVersion = 4
 
 const (
 	// After a lost connection, the runner waits from retryFirst up to retryMost.
@@ -287,10 +287,10 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 	}()
 	for {
 		var q struct {
-			T, ID, App, Folder, Version, SHA256, Plugin, Hash string
-			Asleep                                            bool  // the server shuts the machine down
-			Server                                            bool  // the server itself wants the connection
-			Machine                                           named // in the welcome this one, and in a connect the one that asks
+			T, ID, App, Folder, Version, SHA256, Plugin, Hash, Project string
+			Asleep                                                     bool  // the server shuts the machine down
+			Server                                                     bool  // the server itself wants the connection
+			Machine                                                    named // in the welcome this one, and in a connect the one that asks
 		}
 		if err := conn.ReadRecord(context.Background(), &q); err != nil {
 			return connected, err
@@ -328,6 +328,8 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 			go r.parts.answer(whileOpen, s, q.ID, q.Plugin, q.Hash)
 		case "log":
 			go r.parts.sendLog(whileOpen, s, q.ID, q.Plugin)
+		case "output":
+			go r.sendOutput(whileOpen, s, q.ID, q.Project)
 		case "folder":
 			go answerFolder(conn, q.ID, q.Folder)
 		}

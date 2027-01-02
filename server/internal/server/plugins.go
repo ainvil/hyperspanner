@@ -89,9 +89,13 @@ func (s *server) sendLists(l *link, owner string) {
 			return err
 		}
 		// Not whether each is connected: nothing tells the changes of that.
-		named := make([]namedMachine, len(machines))
+		type listed struct {
+			namedMachine
+			Setup *Setup `json:"setup"`
+		}
+		named := make([]listed, len(machines))
 		for i, m := range machines {
-			named[i] = namedMachine{m.ID, m.Name, m.Deletion != nil && m.Deletion.Step == stepAsking}
+			named[i] = listed{namedMachine{m.ID, m.Name, m.Deletion != nil && m.Deletion.Step == stepAsking}, m.Setup}
 		}
 		if err := l.conn.WriteLongRecord(map[string]any{"t": "machines", "machines": named}); err != nil {
 			return err

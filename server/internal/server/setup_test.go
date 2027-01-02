@@ -141,6 +141,11 @@ func (a testApp) setupOfMachine(id string) func() *wire.Setup {
 	}
 }
 
+// output returns the answer with the output of the last script of a project, or of a machine's personal/.
+func (a testApp) output(of string) string {
+	return strings.TrimSpace(a.call("GET", "/api/"+of+"/output").body)
+}
+
 func TestProjectOnNewMachines(t *testing.T) {
 	_, app, f := newBackendServer(t)
 	host := newGitHost(t, "shop", "shop-api", "blog")
@@ -148,7 +153,7 @@ func TestProjectOnNewMachines(t *testing.T) {
 	list := app.followProjects()
 	g.scripts(map[string]string{
 		"personal/setup": `test -z "$HYPERSPANNER_PROJECT$HYPERSPANNER_PROJECT_DIR"
-test ! -e ~/projects
+test ! -e ~/projects/*/*
 echo personal >>~/ran
 ` + host.login(),
 		"shared/check": `test "$1" = "$HYPERSPANNER_PROJECT"
@@ -239,7 +244,12 @@ func TestFailedSetups(t *testing.T) {
 
 	setupIs(t, machine, wire.SetupFailed, wire.StepSetup, "personal/setup failed: exit status 3", "agents")
 	setupIs(t, shop, wire.SetupWaits, "")
-	b.open(app, "one") // an agent can repair it
+	// An agent can repair it, and work in the folder of the project.
+	b.open(app, "one")
+	_, err := os.Stat(filepath.Join(filepath.Dir(b.state), "projects", "shop"))
+	check(t, err)
+	equal(t, app.output("machines/"+b.id+"/personal"), `{"output":"no \u0000 agents\n","step":"setup"}`)
+	equal(t, app.output("projects/shop"), `{"output":"","step":""}`)
 
 	g.scripts(map[string]string{"personal/setup": "echo personal >>~/ran\n"})
 	g.commit(nil)
@@ -263,12 +273,14 @@ func TestFailedSetups(t *testing.T) {
 	out, err := os.ReadFile(filepath.Join(b.state, "setups", "projects", "blog.setup.out"))
 	check(t, err)
 	equal(t, string(out), "secret-output\n")
+	equal(t, app.output("projects/blog"), `{"output":"secret-output\n","step":"setup"}`)
 
 	// A script that hangs is ended with all that it has started.
 	g.scripts(map[string]string{"projects/blog/setup": "echo begun\nsetsid sleep 1000 &\necho $! >~/pid\nsleep 1000\n"})
 	g.commit(map[string]string{"projects/blog/project.json": host.project(1, "shop")})
 	g.accepts(app)
 	setupIs(t, blog, wire.SetupRuns, wire.StepSetup)
+	eventually(t, 2*time.Second, "the output is there while the script runs", func() bool { return app.output("projects/blog") == `{"output":"begun\n","step":"setup"}` })
 	setupIs(t, blog, wire.SetupFailed, wire.StepSetup, "it took longer than 3s", "begun")
 	pid, err := os.ReadFile(filepath.Join(filepath.Dir(b.state), "pid"))
 	check(t, err)

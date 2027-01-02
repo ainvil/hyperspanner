@@ -161,17 +161,54 @@ export type BranchChanges = {
 
 /**
  * A project in the server's list (server/docs/protocol.md), which is in the order of the names. `folders`: the name of the
- * folder of each of its repos.
+ * folder of each of its repos. `size`: that of a new machine for it, or null if its `project.json` has none.
  * `machine`: the ID of the one that it is on. `machines`: the IDs of all that have or had it. `setup`: how far it is set
- * up on its machine, or null if that one has not said it.
+ * up on its machine, or null if that one has not said it. `updateEvery`: null if it follows the time for all projects.
+ * `leaving`: how far it is on its way off its machine.
  */
 export type Project = {
   name: string;
+  repos: string[];
   folders: string[];
+  size: MachineSize | null;
   machine: string | null;
   machines: string[];
-  setup: { state: "waiting" | "running" | "failed" | "done" } | null;
+  setup: Setup | null;
+  updateEvery: UpdateEvery | null;
+  leaving: Leaving | null;
 };
+/**
+ * How far a project is set up, or what a machine needs before all projects. `step`: the one that runs or has failed.
+ * `error`: why, with the end of its output. `ran`: when a setup or an update has worked last. `waitsSince`: since when an
+ * automatic update waits for the agents on the machine. Both are ISO times.
+ */
+export type Setup = {
+  state: "waiting" | "running" | "failed" | "done";
+  step?: "fetch" | "clone" | "setup" | "update" | "teardown" | "looking" | "deleting";
+  error?: string;
+  ran?: string;
+  waitsSince?: string;
+  outOfDate: boolean;
+};
+/** The days between two automatic updates. */
+export type UpdateEvery = number | "never";
+/** The times of all `projects` and of the folder `personal`, which follows that of the projects with null. */
+export type UpdateTimes = { projects: UpdateEvery; personal: UpdateEvery | null };
+/**
+ * While the step is `asking`, the person has not confirmed the `loss` yet, and the project stays in use. `skip`: it leaves
+ * without its script `teardown`. `error`: why the last step has failed.
+ */
+export type Leaving = {
+  id: string;
+  step: "looking" | "asking" | "teardown" | "deleting" | "failed";
+  skip?: boolean;
+  loss: Loss | null;
+  error?: string;
+};
+/** What the person fills in. `setup`: the script, or empty for none. `size`: null if no machine is made for it. */
+export type NewProject = { name: string; repos: string[]; setup: string; size: MachineSize | null };
+/** The end of what the script of a `step` has printed, which runs or has run last. Both are empty if none has run. */
+export type ScriptOutput = { step: string; output: string };
 
 /** The server has the app in another `version`, which the command installs. */
 export type AppUpdate = { version: string; command: string };
@@ -203,8 +240,17 @@ export type MachineConnection =
       runnerInstallCommand: string;
     };
 
-/** One of the person's machines, and how the app is connected to it. `asks`: its deletion waits for the person's answer. */
-export type MachineStatus = { id: string; name: string; asks: boolean; connection: MachineConnection };
+/**
+ * One of the person's machines, and how the app is connected to it. `asks`: its deletion waits for the person's answer.
+ * `setup`: how far it is with what comes before all projects, or null if its runner has not said it.
+ */
+export type MachineStatus = {
+  id: string;
+  name: string;
+  asks: boolean;
+  setup: Setup | null;
+  connection: MachineConnection;
+};
 
 /**
  * A message that has no good answer yet. The app sends a `waiting` one by itself.
@@ -235,7 +281,7 @@ export type Machine = {
   unusedToken: boolean;
   reachesOthers: boolean;
   update: { version: string; error?: string } | null;
-  // The server's protocol says more about these. All are null for a machine that joined with a command.
+  // The server's protocol says more about these. All but the `setup` are null for a machine that joined with a command.
   /** The program that has created it. */
   backend: string | null;
   size: MachineSize | null;
@@ -248,6 +294,8 @@ export type Machine = {
   /** What keeps it awake, or null if the server does not know it. */
   needs: Need[] | null;
   deletion: Deletion | null;
+  /** How far the machine is with what comes before all projects, also for one that has joined with a command. */
+  setup: Setup | null;
 };
 export type MachineSize = { cpus: number; memoryMiB: number; diskGiB: number };
 /** How long after its last use a machine goes to sleep, in minutes. */
@@ -450,4 +498,32 @@ export type Api = {
   callServerPart(plugin: string, name: string, args: unknown[]): Promise<unknown>;
   /** The same for its machine part on a machine. With `wake`, it first waits until a machine that sleeps has started. */
   callMachinePart(plugin: string, machine: string, wake: boolean, name: string, args: unknown[]): Promise<unknown>;
+
+  // The person's projects. The list comes as an event. Those that return a boolean ask the person in a dialog of the system.
+  /**
+   * Commits a new project to `main`, and puts it on a machine. With null, the server creates one of the project's `size`,
+   * with the project's name.
+   */
+  addProject(project: NewProject, machine: string | null): Promise<boolean>;
+  /** Puts a project that is on no machine on this one, or with null on a new one. */
+  placeProject(project: string, machine: string | null): Promise<boolean>;
+  /**
+   * Takes a project off its machine, in steps (server/docs/protocol.md). Asks the person before the first one, and again
+   * with the whole loss if the project's `leaving` is `asking`. `skip`: without its script `teardown`.
+   */
+  takeProjectOff(project: string, skip?: boolean): Promise<boolean>;
+  /** Has the project stay on its machine after all. */
+  keepProject(project: string): Promise<void>;
+  /** Runs the project's scripts now, which wakes its machine. */
+  updateProject(project: string): Promise<void>;
+  /** The same for the scripts in `personal/` on a machine. */
+  updatePersonal(machine: string): Promise<void>;
+  updateTimes(): Promise<UpdateTimes>;
+  setUpdateTimes(times: Partial<UpdateTimes>): Promise<void>;
+  /** Null: the project follows the time for all projects. */
+  setProjectUpdates(project: string, every: UpdateEvery | null): Promise<void>;
+  /** Asks the machine of the project, which has to be awake. */
+  projectOutput(project: string): Promise<ScriptOutput>;
+  /** The same for the scripts in `personal/` on a machine. */
+  personalOutput(machine: string): Promise<ScriptOutput>;
 };

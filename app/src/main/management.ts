@@ -8,6 +8,7 @@
 // - the server part of a plugin runs beside the server, or its machine part on the machines,
 // - a linked folder is published, a plugin goes back to an earlier state, or one is turned on again,
 // - the branch of an agent comes to `main`, whose plugins then run,
+// - a new project comes to `main`, a project is put on a machine, where its scripts then run, or it is taken off,
 // - archiving a session loses work, or an archived one is deleted.
 //
 // A dialog names what the ID stands for on the server. A plugin can have renamed a machine before, so the dialog also says
@@ -20,16 +21,22 @@ import type {
   DeletedMachine,
   Deletion,
   JoinCommand,
+  Leaving,
   Loss,
   LostWork,
   Machine,
   MachineSize,
+  NewProject,
   PackageChange,
   Plugin,
   PluginChanges,
   PluginState,
+  Project,
+  ScriptOutput,
   SignedInApp,
   SleepAfter,
+  UpdateEvery,
+  UpdateTimes,
 } from "../shared/api.ts";
 import { appSessionId } from "./client.ts";
 import { WAKING_MS } from "./link.ts";
@@ -82,6 +89,17 @@ type Management = Pick<
   | "callServerPart"
   | "archiveSession"
   | "deleteArchivedSession"
+  | "addProject"
+  | "placeProject"
+  | "takeProjectOff"
+  | "keepProject"
+  | "updateProject"
+  | "updatePersonal"
+  | "updateTimes"
+  | "setUpdateTimes"
+  | "setProjectUpdates"
+  | "projectOutput"
+  | "personalOutput"
 >;
 
 /** A bit more than the minute after which the server itself gives up (`CallTimeout` in internal/wire/wire.go). */
@@ -259,9 +277,22 @@ const isSize = (size: MachineSize) =>
 const sizeText = ({ cpus, memoryMiB, diskGiB }: MachineSize) =>
   `${cpus} ${cpus === 1 ? "processor" : "processors"}, ${memoryMiB} MiB of memory and ${diskGiB} GiB of disk`;
 
+/** What the server takes for a machine without a size. */
+const USUAL_SIZE: MachineSize = { cpus: 4, memoryMiB: 8192, diskGiB: 40 };
+
+/** What the server takes as the name of a project (`folderName` in server/internal/repo/plugins.go). */
+const isProjectName = (name: unknown) => typeof name === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(name);
+
+/** How many lines of a script a dialog shows. */
+const MAX_SCRIPT = 12;
+
+/** What the yes to a project on a machine allows, which the person cannot see in the window. */
+const PLACED =
+  "The scripts in the project's folder of your repo run there as your user, now and after each change and update. From then on, the machine can also read the secrets that other services keep for this project.";
+
 /** `confirm`: asks the person. */
 export function management(
-  server: Pick<ServerLink, "server" | "request" | "plugins" | "pluginRequests"> | null,
+  server: Pick<ServerLink, "server" | "request" | "plugins" | "pluginRequests" | "projects"> | null,
   confirm: (question: Question) => Promise<boolean>,
   sessions: Pick<
     Machines,
@@ -489,7 +520,168 @@ export function management(
     return yes;
   };
 
+  const projectWith = (name: string): Project => {
+    const project = need().projects?.find((p) => p.name === name);
+    if (!project) throw new Error("The server has no such project any more.");
+    return project;
+  };
+  const pathOfProject = (project: string) => `/api/projects/${encodeURIComponent(project)}`;
+  /** Where a project goes: on this machine, or with null on a new one. The function `put` puts it there, after the yes. */
+  const placeFor = async (name: string, id: string | null, size: MachineSize) => {
+    const machine = id === null ? null : one(await listMachines(), id, "machine");
+    const { cpus, memoryMiB, diskGiB } = size;
+    return {
+      on: machine ? `on “${machine.name}”` : "on a new machine",
+      text: machine
+        ? `You added the machine “${machine.name}” on ${day(machine.created)}. ${PLACED}`
+        : `Your server makes a new machine “${name}” with ${sizeText(size)}. ${PLACED}`,
+      put: async () => {
+        const made =
+          machine ??
+          ((await need().request("POST", "/api/machines", { name, size: { cpus, memoryMiB, diskGiB } })) as {
+            machine: Machine;
+          }).machine;
+        await need().request("PUT", `${pathOfProject(name)}/machine`, { machine: made.id });
+      },
+    };
+  };
+
+  const addProject = async (project: NewProject, machine: string | null): Promise<boolean> => {
+    need();
+    const { name, repos, setup, size } = project;
+    if (!isProjectName(name))
+      throw new Error(
+        "The name of a project has to have 1 to 64 lower-case letters, digits, “-” and “_”, and to begin with a letter or a digit.",
+      );
+    if (!Array.isArray(repos) || !repos.length || !repos.every((repo) => typeof repo === "string" && repo))
+      throw new Error("A project needs the address of at least one repo.");
+    if (typeof setup !== "string") throw new Error("The script has to be a text.");
+    if (size !== null && !isSize(size)) throw new Error("The size of a machine has to be in whole numbers above 0.");
+    if (need().projects?.some((p) => p.name === name)) throw new Error(`You already have a project “${name}”.`);
+    const place = await placeFor(name, machine, size ?? USUAL_SIZE);
+    const script = setup.trim() ? setup.trimEnd().split("\n") : [];
+    const yes = await ask({
+      yes: "Add",
+      message: `Add the project “${name}” ${place.on}?`,
+      detail: [
+        `A commit on the branch main of your repo on the server adds the folder “projects/${name}”.`,
+        ["The machine clones these repos:", ...firstOnes(repos, MAX_CHANGES)].join("\n"),
+        script.length
+          ? ["It then runs this script “setup”:", ...firstOnes(script, MAX_SCRIPT)].join("\n")
+          : "The project has no script “setup”.",
+        place.text,
+      ].join("\n\n"),
+    });
+    if (!yes) return false;
+    await need().request("POST", "/api/projects", { name, repos, setup, ...(size && { size }) });
+    try {
+      await place.put();
+    } catch (e) {
+      throw new Error(`Your repo has the project “${name}” now, but it is on no machine yet: ${(e as Error).message}`);
+    }
+    return true;
+  };
+
+  /** Asks before the first step, or before the project leaves without its `teardown`. */
+  const startLeaving = async ({ name, leaving }: Project, on: string, skip: boolean): Promise<boolean> => {
+    const yes = await ask({
+      yes: "Take it off",
+      message: `Take the project “${name}” off ${on}${skip ? " without its script “teardown”" : ""}?`,
+      detail: [
+        leaving?.step === "teardown"
+          ? "You have seen before what would be lost. If there is more by now, the app asks you again."
+          : `The machine first looks for work in the folder “~/projects/${name}” that is nowhere else. If something would be lost, it stops, and the app asks you again.`,
+        skip
+          ? "Then the project's sessions are closed, and the folder is deleted. What the scripts have made outside of the folder stays on the machine."
+          : "Then the project's sessions are closed, its script “teardown” runs, and the folder is deleted.",
+        "The project stays in your repo, and you can put it on a machine again.",
+      ].join("\n\n"),
+    });
+    if (yes) await need().request("POST", `${pathOfProject(name)}/leaving`, skip ? { skip } : {});
+    return yes;
+  };
+
+  /** Names the loss that the machine has found, and sends the ID of this same one. */
+  const confirmLeaving = async ({ name }: Project, on: string, { id }: Leaving, loss: Loss, skip: boolean) => {
+    const pages = lossPages(loss);
+    const then = skip
+      ? "Its script “teardown” does not run."
+      : "Before that, its sessions are closed and its script “teardown” runs.";
+    const questions = pages.map((page, i) => {
+      const last = i === pages.length - 1;
+      return {
+        yes: last ? "Take it off and lose it" : "Next",
+        message: `Take “${name}” off ${on} and lose this?${pages.length > 1 ? ` (${i + 1} of ${pages.length})` : ""}`,
+        detail: last
+          ? `${page}\n\nThe folder “~/projects/${name}” is deleted. ${then} Nobody looks for files that Git ignores.`
+          : page,
+      };
+    });
+    const unseen = {
+      yes: "Take it off",
+      message: `Take “${name}” off ${on} without a look at the machine?`,
+      detail: `Nobody could look at it: ${oneLine(loss.unchecked, 300)}\n\nSo the app cannot say what is there that is nowhere else. The folder “~/projects/${name}” stays on the machine, and the script “teardown” does not run.`,
+    };
+    const yes = await ask(...(loss.unchecked ? [unseen] : questions));
+    if (yes)
+      await need().request("POST", `${pathOfProject(name)}/leaving`, { confirm: id, ...(skip && { skip }) });
+    return yes;
+  };
+
+  const outputOf = async (path: string) => (await need().request("GET", `${path}/output`)) as ScriptOutput;
+
   return {
+    addProject,
+    placeProject: async (name, machine) => {
+      const project = projectWith(name);
+      const place = await placeFor(name, machine, project.size ?? USUAL_SIZE);
+      const yes = await ask({
+        yes: machine === null ? "Create and put it there" : "Put it there",
+        message: `Put the project “${name}” ${place.on}?`,
+        detail: [
+          ["The machine clones these repos:", ...firstOnes(project.repos, MAX_CHANGES)].join("\n"),
+          place.text,
+        ].join("\n\n"),
+      });
+      if (yes) await place.put();
+      return yes;
+    },
+    takeProjectOff: async (name, skip) => {
+      const project = projectWith(name);
+      const { machine, leaving } = project;
+      if (machine === null) throw new Error("The project is on no machine.");
+      const on = `“${one(await listMachines(), machine, "machine").name}”`;
+      const without = Boolean(skip) || Boolean(leaving?.skip);
+      return leaving?.step === "asking" && leaving.loss
+        ? confirmLeaving(project, on, leaving, leaving.loss, without)
+        : startLeaving(project, on, without);
+    },
+    keepProject: async (name) => {
+      await need().request("DELETE", `${pathOfProject(name)}/leaving`);
+    },
+    // These need no question: the scripts are those that the person has said yes to, and the runner also runs them by itself.
+    updateProject: async (name) => {
+      await need().request("POST", `${pathOfProject(name)}/update`);
+    },
+    updatePersonal: async (machine) => {
+      await need().request("POST", `${pathOf(machine)}/personal/update`);
+    },
+    updateTimes: async () => {
+      type Settings = { updateEvery: UpdateEvery; personalUpdateEvery: UpdateEvery | null };
+      const settings = (await need().request("GET", "/api/settings")) as Settings;
+      return { projects: settings.updateEvery, personal: settings.personalUpdateEvery };
+    },
+    setUpdateTimes: async ({ projects, personal }: Partial<UpdateTimes>) => {
+      await need().request("PATCH", "/api/settings", {
+        ...(projects !== undefined && { updateEvery: projects }),
+        ...(personal !== undefined && { personalUpdateEvery: personal }),
+      });
+    },
+    setProjectUpdates: async (name, every) => {
+      await need().request("PATCH", pathOfProject(name), { updateEvery: every });
+    },
+    projectOutput: (name) => outputOf(pathOfProject(name)),
+    personalOutput: (machine) => outputOf(`${pathOf(machine)}/personal`),
     createMachine: async (name, size) => {
       need();
       if (!isName(name)) throw new Error(BAD_NAME);

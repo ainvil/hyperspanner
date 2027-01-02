@@ -31,6 +31,8 @@ const (
 	fromMachines = 2
 	// runsParts is the one from which on a runner runs the machine parts of plugins.
 	runsParts = 3
+	// sendsOutput is the one from which on a runner sends the output of the scripts of projects.
+	sendsOutput = 4
 )
 
 // The reasons for which the server ends one side of a joined connection after the other.
@@ -226,7 +228,7 @@ type runnerLink struct {
 	*link
 	ready chan struct{} // closed once the runner has said hello
 	v     int           // the version of its protocol, once it is ready
-	asked sync.Map      // a chan found for each question about a folder, by its ID, or a chan []byte for one about a log
+	asked sync.Map      // a chan found for each question about a folder, by its ID, or a chan sentLog for one about a log
 	// programs has the last wire.Program of each plugin, by its ID, if this is a plugin host.
 	programs sync.Map
 	called   partCalls // the calls for the programs of a plugin host or a runner

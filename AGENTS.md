@@ -42,7 +42,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   The package `internal/repo/` reads and writes the objects of a repo.
   The person publishes a linked folder there, or takes a plugin back to an earlier state (`publish.go`).
   The server builds the plugins on `main`, and those in linked folders, which run in place of them (`plugins.go`).
-  It reads the projects on `main`, and knows on which machine each one is and how far its setup is (`projects.go`).
+  It reads the projects on `main`, adds a new one there, and knows on which machine each one is and how far its setup is (`projects.go`).
   A project leaves its machine only after the person has learned what would be lost (`leaving.go`).
   It holds the last list of each machine's sessions (`sessions.go`).
   It creates, starts and stops machines through a [backend](server/docs/backend.md), a program of its own (`backend.go`).
