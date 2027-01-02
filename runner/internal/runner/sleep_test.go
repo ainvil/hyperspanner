@@ -3,7 +3,6 @@ package runner
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -86,7 +85,7 @@ esac`)
 		t.Error("there is no error")
 	}
 	var r Runner
-	if needs := r.logins(true); !slices.Equal(needs, []need{{Kind: "unknown", Text: "loginctl does not say who is logged in"}}) {
-		t.Errorf("got %v", needs)
+	if n := r.logins(true); n != -1 {
+		t.Errorf("got %d logins, want -1, which stands for an error", n)
 	}
 }
