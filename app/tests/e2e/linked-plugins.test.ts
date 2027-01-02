@@ -196,8 +196,9 @@ test("a linked folder runs in place of what the repo has, moves to another machi
   ]);
 });
 
-test("the person says no to a branch of an agent, and yes to its next commit", async ({ machine }) => {
+test("the person says no to a branch of an agent, and yes to its next commit", async ({ machine, server }) => {
   const m = machine(ECHO);
+  await server(m);
   const page = await signedIn(m);
   await m.makeSession("writer");
   const repo = (text: string) =>
@@ -257,8 +258,9 @@ test("the person says no to a branch of an agent, and yes to its next commit", a
   expect((await list()).lastAnswers[0]).toMatchObject({ branch: "clock", commit: last, yes: true });
 });
 
-test("an agent asks the person to link a folder, who says no and later yes", async ({ machine }) => {
+test("an agent asks the person to link a folder, who says no and later yes", async ({ machine, server }) => {
   const m = machine(ECHO);
+  await server(m);
   const page = await signedIn(m);
   await m.makeSession("writer");
   m.writePlugin("clock", says("Clock", "linked"));
