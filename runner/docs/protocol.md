@@ -7,23 +7,26 @@ A program on the same machine can also connect to the Unix socket `sockets/runne
 The records are the same on all of these ways.
 Both sides send JSON records in UTF-8, one per line, split on `\n` only.
 
-A record has one of two forms:
+A record has one of three forms:
 
 ```jsonc
 {"session":"<id>","rec":{…}}   // to or from the chat host of that session
+{"terminal":"<id>","rec":{…}}  // to or from that terminal
 {"rec":{…}}                    // to or from the runner itself
 ```
 
 The runner passes the `rec` of a chat host on unread.
 The [protocol of the chat host](../../host/docs/protocol.md) says what it holds.
+The section [Terminals](#terminals) says it for a terminal.
 
 ## Records of the runner
 
 ```jsonc
 {"rec":{"t":"welcome","v":2,"version":"…"}}
 {"rec":{"t":"sessions","sessions":[Session, …]}}
+{"rec":{"t":"terminals","terminals":[Terminal, …]}}
 {"rec":{"t":"res","id":"r1","ok":true,"data":{}}}      // or {"ok":false,"error":"text"}
-{"rec":{"t":"detached","session":"<id>"}}
+{"rec":{"t":"detached","session":"<id>"}}             // or "terminal":"<id>"
 ```
 
 - The `welcome` comes first.
@@ -34,10 +37,13 @@ The [protocol of the chat host](../../host/docs/protocol.md) says what it holds.
   The `error` beside it says why the last try failed.
 - The record `sessions` has the whole list, oldest session first.
   It comes after the `welcome` and after each change.
+- The record `terminals` comes at the same times, with all [terminals](#terminals), oldest first.
+  A runner from before the terminals never sends it.
 - A `res` answers the request with the same `id`.
-  The changes that an operation makes to the list come before its `res`.
+  The changes that an operation makes to the lists come before its `res`.
 - The runner sends `detached` if the connection to a session's host ended without a `detach`, such as after a crash.
   It also sends one for each record to a session that the program is not attached to.
+  Both hold for a terminal too.
 
 ```ts
 type Session = {
@@ -100,6 +106,10 @@ The `error` of a failed one is a text for the person.
 | `await_message`        | Answers once something has become of such a message                                                               |
 | `stop_run`             | Stops the run of the session for another one                                                                      |
 | `use`                  | Says that the person uses the session in an app, see [What needs the machine](#what-needs-the-machine)            |
+| `open_terminal`        | Starts a terminal, see [Terminals](#terminals)                                                                    |
+| `close_terminal`       | Ends a terminal and all that runs in it                                                                           |
+| `attach_terminal`      | Connects this program to a terminal, which sends it the last part of its output                                   |
+| `detach_terminal`      | Ends that connection                                                                                              |
 | `archived_sessions`    | Lists the archived sessions, the one that was archived last first                                                 |
 | `saved_sessions`       | Lists all saved sessions of the agent, newest first, or searches them for the words of `query`                    |
 | `close_saved_sessions` | Ends the process that `saved_sessions` started                                                                    |
@@ -234,6 +244,73 @@ Each `folder` has the layout of a package for pi, and the host gives it to pi wi
 - **Without a server,** there are no parts.
 - **Only the chat host** on the same machine can ask for them.
 
+## Terminals
+
+A terminal runs the person's login shell on this machine:
+
+```jsonc
+{
+  "t": "req",
+  "id": "r1",
+  "op": "open_terminal",
+  "terminal": "<an ID that the program makes up>", // as that of a session
+  "folder": "~/projects/x", // a full path or one that starts with `~/`, or `~` for the home folder
+  "session": "<id>", // in place of the `folder`
+  "cols": 80, // optional, as are the rows
+  "rows": 24
+}
+```
+
+With a `session`, the terminal starts where the [commands of its agent](../../host/docs/protocol.md#worktrees) do: in its newest worktree that is there, or else in its folder.
+It also gets the variables that the script `setup` has set.
+
+The record `terminals` lists those that run:
+
+```ts
+type Terminal = {
+  id: string;
+  folder: string; // the one in which it started
+  session?: string; // the one that it was opened from, if it was
+  created: string; // as an ISO time
+};
+```
+
+A program sends `attach_terminal` with the ID of the `terminal`, and then gets and sends these records:
+
+```jsonc
+{"terminal":"<id>","rec":{"t":"size","cols":80,"rows":24}}            // from the terminal: its size, at first and after each change
+{"terminal":"<id>","rec":{"t":"output","reset":true,"data":"<Base64>"}} // from the terminal
+{"terminal":"<id>","rec":{"t":"ack","bytes":32768}}                   // to the terminal: the program has shown so much more of the `data`
+{"terminal":"<id>","rec":{"t":"input","text":"ls\r"}}                  // to the terminal: what the person types
+{"terminal":"<id>","rec":{"t":"size","cols":100,"rows":30}}           // to the terminal: its new size
+```
+
+- **Output:** the first `output` has `reset`, and begins the last part of the output, which is about 256 KiB, or up to twice as much, if there was so much.
+  For a `reset`, the program clears its terminal, also its modes, and then shows the `data`.
+  The `data` is bytes, and can end in the middle of a character.
+- **Acknowledgements:** a program that has 128 KiB of `data` without an `ack` gets no more until it sends one.
+  So the records of chats on the same connection never wait behind more than that of each terminal.
+- **A slow program:** the terminal waits for nobody.
+  If a program falls so far behind that the terminal has dropped what comes next, it gets an `output` with `reset` again, with the last part.
+- **Several programs** can be attached to one terminal.
+  They share its size, which is the one that came last.
+- **Repeats:** an `open_terminal` for a terminal that runs does nothing, and neither does a `close_terminal` for one that is gone.
+- **What outlives what:** a terminal goes on without programs, and while the runner is stopped or updates itself.
+- **The end:** a terminal ends if its shell exits, with `close_terminal`, or with the machine.
+  All that still runs in it then ends too, also in the background.
+  The program gets the list without the terminal, and then `detached`.
+  After a `detached` for a terminal that is still in the list, attach again.
+  If the terminal's process was killed, that fails, and the list follows within a second.
+  Archiving a session ends those that began in its worktrees, and deleting the machine ends all.
+  If a project [leaves the machine](projects.md#when-a-project-leaves-the-machine), those in its folder and in the worktrees of its repos end.
+- **Input that nobody reads:** the terminal keeps 1 MiB of it, and drops an `input` that does not fit any more.
+- **Secrets:** the runner and the terminal's process keep what is typed or shown in memory, and write it neither to a log nor to the disk.
+  The shell can have a file with its history.
+- **Who can use them:** every program that can start a session, so also [another machine](#sessions-on-other-machines) that the person lets reach this one.
+
+A terminal's process is `hyperspanner-runner terminal`, in a systemd scope of its own in the slice of the sessions.
+If there is no memory left, Linux ends the programs in a terminal before pi and the chat hosts, as it does with those that an agent starts.
+
 ## Archiving
 
 The request `{"op":"archive","session":"<id>"}` does this:
@@ -241,7 +318,7 @@ The request `{"op":"archive","session":"<id>"}` does this:
 1. The runner looks for work that would be lost: changes that are not committed, and commits that no remote has.
    It fetches first, and asks each remote which commits it has now.
    If it finds any, it refuses, and the session goes on.
-2. It ends the chat host and all that it started, and looks again, since the agent could still work until now.
+2. It ends the chat host and all that it started, and the [terminals](#terminals) in its worktrees, and looks again, since the agent could still work until now.
    From here on, the session is closed.
 3. It copies the session's files into the folder `archive/<id>/` in the state folder, and runs the person's script [`archive`](scripts.md#what-the-scripts-archive-and-restore-get).
 4. It runs the script `teardown` for each worktree, and looks for work a last time.
@@ -444,6 +521,7 @@ type Need = {
 | `plugin`    | The [machine part](../../server/docs/protocol.md#machine-parts) of a plugin works on a call                                          | The plugin's ID       |
 | `operation` | The runner works on a request, such as Git for a worktree                                                                            | The operation         |
 | `use`       | The person uses the session in an app                                                                                                |                       |
+| `terminal`  | A command runs in a [terminal](#terminals), also in the background, or the person has just typed in one                              | The command, if any   |
 | `ssh`       | Somebody is logged in over SSH                                                                                                       | How many logins       |
 | `report`    | A report is on its way, or the runner has yet to ask another machine for one                                                         | The machine           |
 | `update`    | The runner updates itself                                                                                                            | The version           |
@@ -453,12 +531,16 @@ type Need = {
   Two kinds of questions do count: one with a time limit, since the agent goes on by itself after that, and one that no tool of the agent has asked, such as a command's.
 - **Use:** an app sends the operation `use` once a minute while the person uses a session.
   It counts for 90 seconds.
+- **Terminals:** one that only shows its shell's prompt does not count, and neither does what the shell's start files have started, such as an agent for SSH keys.
+  The runner takes that to be all that runs when the person first presses Enter, and what is in the shell's own process group.
+  A daemon that a command has started does not count either, since it has left the shell's session.
+  A key counts for five seconds, and after that the server's time begins.
 - **Before the machine sleeps,** the runner asks each host and each machine that it waits for, and does not rely on what they said last.
   While it asks, nothing new begins.
 - **Once the machine is about to sleep,** the runner ends the connection of a program that asks for something new, without an answer, and passes nothing more on to a host.
   The program then sends the same request again, which wakes the machine.
 - **Hosts from before this version** do not say what they do, so they count as `unknown` until the person closes and opens the session.
-- **Not noticed:** what runs outside the session's own processes, such as a container that `docker run -d` has started, or a program that goes on after an SSH login has ended.
+- **Not noticed:** what runs outside the session's own processes, such as a container that `docker run -d` has started, a program in a `tmux` that nobody shows, or a program that goes on after an SSH login has ended.
   For such work, set the machine's time to `"never"`.
 
 ## What the end of the machine would lose
@@ -471,8 +553,9 @@ It refuses all other operations that change something, with an `error` that says
 This lasts until the connection ends, or until another connection sends `hold`.
 
 **The operation `find_loss`** looks at the whole machine.
-With `"stop":true`, it first ends all agents and what they started, and waits for what else the runner was working on.
+With `"stop":true`, it first ends all agents and what they started, and all terminals, and waits for what else the runner was working on.
 The sessions stay open then, so their agents start again if the machine is not deleted.
+The terminals do not.
 The `data` is this:
 
 ```ts
@@ -723,5 +806,8 @@ The file `server.json` has the address of the server that the runner has joined,
 Whoever has this key can take the machine's place on the server and get its identity, so only the user can read the file.
 
 The file `update.json` says which version the runner could not [update itself](../../server/docs/protocol.md#updates-of-a-runner) to, and why.
+
+For each terminal, its process writes `terminals/<id>.json`, with its folder, its session, and the IDs of its processes.
+It listens on `terminals/<id>.sock`, and deletes both files as it ends.
 
 The runner listens on `sockets/runner.sock`, which only the user can open.

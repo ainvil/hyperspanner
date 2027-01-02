@@ -475,9 +475,10 @@ A message has an ID, so a repeat does not arrive twice.
 
 For an app, this means:
 
-- It connects with `wake=true` if the person opens a session or answers a question, or while it has a message that no host has answered yet.
+- It connects with `wake=true` if the person opens a session or a [terminal](../../runner/docs/protocol.md#terminals) or answers a question, or while it has a message that no host has answered yet.
 - While the person uses a session, it sends the runner the operation [`use`](../../runner/docs/protocol.md#what-needs-the-machine) once a minute.
 
+A terminal ends when its machine sleeps.
 If a machine sleeps with an open question, the question stays in its last list, and its next host asks it again.
 
 ### Deleting a machine
@@ -524,7 +525,7 @@ The steps are these:
 2. **`asking`:** something would be lost that the person has not confirmed, so the deletion has stopped.
    The machine goes on as before, until the person confirms the loss or gives up the deletion.
 3. **`archiving`:** nothing else would be lost.
-   The server has the runner end all agents and look again, and then archives each session.
+   The server has the runner end all agents and terminals and look again, and then archives each session.
    If the runner now finds something new or cannot archive a session, the next step is `asking`.
    The transcript of a session that could not be archived counts as lost.
 4. **`deleting`:** the server calls the backend's `delete`, until that has worked.
@@ -1271,9 +1272,9 @@ type Leaving = {
    It looks only at the project's folder, and at the sessions that work there or have a worktree of a repo there.
 2. **`asking`:** if something would be lost, the server asks. The `loss` has the same form as that of a machine.
    The project stays in use until the person sends `{"confirm":"<id>"}` with the `id` that the app has shown.
-3. **`teardown`:** the runner closes the project's sessions, runs the project's script `teardown`, and looks again.
+3. **`teardown`:** the runner closes the project's sessions and ends its [terminals](../../runner/docs/protocol.md#terminals), runs the project's script `teardown`, and looks again.
    If something would be lost that the person has not confirmed, the server asks again.
-   No session can start in the project's folder from now on.
+   No session and no terminal can start in the project's folder from now on.
 4. **`deleting`:** the runner deletes the folder, with the worktrees of the project's sessions. These sessions stay in the list, closed.
    Then the project is on no machine.
 
