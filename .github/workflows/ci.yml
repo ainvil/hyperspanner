@@ -189,17 +189,22 @@ jobs:
           path: release
           merge-multiple: true
 
-      - name: Name the image
+      - name: Name the images
         run: |
           version=$(git rev-parse --short=12 HEAD)
-          echo "VERSION=$version" >>"$GITHUB_ENV"
-          echo "IMAGE=ghcr.io/ainvil/hyperspanner-server:$version" >>"$GITHUB_ENV"
+          {
+            echo "VERSION=$version"
+            echo "IMAGE=ghcr.io/ainvil/hyperspanner-server:$version"
+            echo "PLUGINS_IMAGE=ghcr.io/ainvil/hyperspanner-plugins:$version"
+          } >>"$GITHUB_ENV"
 
       - name: Build
-        run: server/build-image.sh "$VERSION" "$IMAGE" release
+        run: |
+          server/build-image.sh "$VERSION" "$IMAGE" release
+          server/build-plugins-image.sh "$VERSION" "$PLUGINS_IMAGE" release
 
-      - name: Start the example for Docker Compose with the image
-        run: server/tests/image.sh "$VERSION" "$IMAGE" release
+      - name: Start the example for Docker Compose with the images
+        run: server/tests/image.sh "$VERSION" "$IMAGE" "$PLUGINS_IMAGE" release
 
       # The second address has the schemas of Traefik's own resources.
       - name: Check the example for Kubernetes
@@ -209,13 +214,13 @@ jobs:
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/30883252474b5f2f5eba6a187d7bdc40da0678da/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
             <server/docs/deploy/kubernetes.yaml
 
-      - name: Save the image
-        run: docker save --output server-image.tar "$IMAGE"
+      - name: Save the images
+        run: docker save --output images.tar "$IMAGE" "$PLUGINS_IMAGE"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: server-image
-          path: server-image.tar
+          name: images
+          path: images.tar
 
   publish:
     needs: [go, app, node, install, mac, image]
@@ -232,18 +237,20 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       IMAGE: ghcr.io/ainvil/hyperspanner-server
+      PLUGINS_IMAGE: ghcr.io/ainvil/hyperspanner-plugins
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: server-image
+          name: images
 
-      - name: Publish the image with the commit as its tag
+      - name: Publish the images with the commit as their tag
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker load --input server-image.tar
+          docker load --input images.tar
+          docker push "$PLUGINS_IMAGE:${GITHUB_SHA::12}"
           docker push "$IMAGE:${GITHUB_SHA::12}"
 
-      # A job that someone runs again must not replace the image of a newer commit.
+      # A job that someone runs again must not replace the images of a newer commit. Both always have the tag of the same one.
       - name: Move the tag `rolling`, unless a newer commit has it
         run: |
           docker pull --quiet "$IMAGE:rolling"
@@ -251,6 +258,8 @@ jobs:
           status=$(gh api "repos/$GH_REPO/compare/$newest...$GITHUB_SHA" --jq .status)
           echo "Compared with $newest, this commit is $status."
           if [ "$status" != behind ]; then
-            docker tag "$IMAGE:${GITHUB_SHA::12}" "$IMAGE:rolling"
-            docker push "$IMAGE:rolling"
+            for image in "$PLUGINS_IMAGE" "$IMAGE"; do
+              docker tag "$image:${GITHUB_SHA::12}" "$image:rolling"
+              docker push "$image:rolling"
+            done
           fi

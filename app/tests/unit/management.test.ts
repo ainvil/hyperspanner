@@ -13,7 +13,7 @@ let answer: (yes: boolean) => void = () => {};
 
 const plugin: Plugin = {
   ...{ id: "c1", name: "Clock", api: 1, hash: "12ab", changed: created, error: null, created },
-  ...{ machine: "m1", folder: "/home/ada/clock", stays: false },
+  ...{ machine: "m1", folder: "/home/ada/clock", stays: false, server: { state: "asks", error: "" } },
 };
 const server = {
   plugins: [plugin],
@@ -301,6 +301,11 @@ test("each change of the plugins asks the person first, and names the folder and
       request: "DELETE /api/plugins/c1/link",
     },
     { call: () => all.removePlugin("c1"), question: "Remove the plugin “Clock”?", request: "DELETE /api/plugins/c1" },
+    {
+      call: () => all.allowServerPart("c1"),
+      question: "Run the server part of the plugin “Clock”?",
+      request: 'POST /api/plugins/c1/server {"machine":"m1","folder":"/home/ada/clock"}',
+    },
   ];
   for (const { call, question, request } of changes)
     for (const yes of [false, true]) {
@@ -349,9 +354,36 @@ test("each change of the plugins asks the person first, and names the folder and
   ])
     await expect(all.linkPlugin("m1", folder)).rejects.toThrow("1 to 1000 characters");
   await expect(all.linkPlugin("m2", "/a")).rejects.toThrow("no such machine");
-  for (const call of [all.unlinkPlugin, all.removePlugin]) await expect(call("c2")).rejects.toThrow("no such plugin");
+  for (const call of [all.unlinkPlugin, all.removePlugin, all.allowServerPart])
+    await expect(call("c2")).rejects.toThrow("no such plugin");
   await expect(all.movePlugin("c2", "m1", "/a")).rejects.toThrow("no such plugin");
   expect(questions).toEqual([]);
+});
+
+test("the question about a server part says how long the yes counts, and the yes names what the question showed", async () => {
+  for (const part of [null, { state: "running", error: "" }] as const) {
+    const all = management({ ...server, plugins: [{ ...plugin, server: part }] }, confirm, null);
+    await expect(all.allowServerPart("c1")).rejects.toThrow("no server part that waits");
+  }
+  for (const [now, says] of [
+    [
+      {},
+      "Until you end the link, every program that runs as your user on “devbox” can change what runs on your server.",
+    ],
+    [{ machine: null, folder: null }, "this counts only for the version that your server has now"],
+  ] as const) {
+    questions.length = 0;
+    requests = [];
+    const shown = { ...server, plugins: [{ ...plugin, ...now }] };
+    const done = management(shown, confirm, null).allowServerPart("c1");
+    await expect.poll(() => questions).toHaveLength(1);
+    expect(questions[0]?.detail).toContain(says);
+    shown.plugins = [{ ...plugin, folder: "/other" }];
+    answer(true);
+    await done;
+    const body = JSON.stringify({ machine: plugin.machine, folder: plugin.folder, ...now });
+    expect(requests.at(-1)).toBe(`POST /api/plugins/c1/server ${body}`);
+  }
 });
 
 /** A machine with one session, whose runner gives these answers in turn. */

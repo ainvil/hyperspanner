@@ -41,25 +41,25 @@ const (
 // and checks each against the hash in the plugin's package-lock.json. It runs no script of a package.
 // If the registry does not answer, the error is a *RegistryError.
 func (s *Source) BuildWithPackages(ctx context.Context, registry *url.URL) (*Build, error) {
-	return s.build(func(dir, entry string) ([]byte, []string, []bare, error) {
+	return s.build(func(dir string) (app, server []byte, err error) {
 		p, err := newInstaller(s.files[lockFile], dir, registry)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
 		for {
-			code, used, imports, err := run(dir, entry)
+			app, server, _, imports, err := runParts(dir, s.manifest)
 			// The code of the packages from this round can import more.
 			more, problem := p.fetch(ctx, imports)
 			if problem != nil {
-				return nil, nil, nil, problem
+				return nil, nil, problem
 			}
 			if more {
 				continue
 			}
-			if err != nil && p.locked == nil && slices.ContainsFunc(imports, func(i bare) bool { return !slices.Contains(modules, i.name) }) {
+			if err != nil && p.locked == nil && slices.ContainsFunc(imports, func(i bare) bool { return strings.Contains(err.Error(), fmt.Sprintf("Could not resolve %q", i.name)) }) {
 				err = fmt.Errorf("%w\n\nThe plugin has no %s. Without that file, the server does not fetch packages from npm", err, lockFile)
 			}
-			return code, used, imports, err
+			return app, server, err
 		}
 	})
 }
@@ -107,7 +107,7 @@ func (p *installer) fetch(ctx context.Context, imports []bare) (more bool, err e
 	for _, i := range imports {
 		name := packageOf(i.name)
 		from, err := filepath.Rel(p.dir, i.from)
-		if err != nil || !filepath.IsLocal(from) || !fs.ValidPath(name) || slices.Contains(modules, i.name) {
+		if err != nil || !filepath.IsLocal(from) || !fs.ValidPath(name) {
 			continue
 		}
 		// As npm puts them, the nearest one counts.

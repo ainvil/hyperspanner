@@ -462,7 +462,7 @@ func TestModBecomesAPlugin(t *testing.T) {
 	s.signIn("ada", "Mac")
 	s.stop()
 	s.sql(`DROP SCHEMA public CASCADE; CREATE SCHEMA public; CREATE TABLE schema_version (version integer NOT NULL)`)
-	for version := range 12 {
+	for version := range 13 {
 		sql, err := schema.ReadFile(fmt.Sprintf("schema/%d.sql", version+1))
 		check(t, err)
 		s.sql(string(sql))
@@ -475,6 +475,8 @@ func TestModBecomesAPlugin(t *testing.T) {
 			SELECT owner, 'Mod ' || $1::int, id, $2, 1, false, '0123456789abcdef', convert_to('old build ' || $1, 'UTF8'), now(), now() + $1 * interval '1 second' FROM machines`, i, folder)
 	}
 	s.sql(`UPDATE plugins SET hash = NULL, code = NULL, changed = NULL, linked = true WHERE folder = '/never/built'`)
+	// One has only a server part, to which the person has said yes for as long as the link lasts.
+	s.sql(`UPDATE plugins SET hash = NULL, code = NULL, server_hash = 'the server part', server_code = 'code', server_yes = 'link', linked = true WHERE folder = '/c/…'`)
 	s.start()
 	app := s.signIn("ada", "Mac")
 	list := app.followPlugins()
@@ -483,7 +485,12 @@ func TestModBecomesAPlugin(t *testing.T) {
 		if p.Name != fmt.Sprint("Mod ", i) || p.API != 1 || !p.Stays || p.Folder != nil || (p.ID == "my-clock") != (i == 0) || (len(p.ID) == 36) != (i > 0) {
 			t.Errorf("mod %d is %+v", i, p)
 		}
-		equal(t, app.call("GET", "/api/plugins/"+p.ID+"/0123456789abcdef").body, fmt.Sprint("old build ", i))
+		if (p.Server != nil) != (i == 3) || p.Server != nil && p.Server.State != partNoHost {
+			t.Errorf("mod %d has the server part %+v", i, p.Server)
+		}
+		if i < 3 {
+			equal(t, app.call("GET", "/api/plugins/"+p.ID+"/0123456789abcdef").body, fmt.Sprint("old build ", i))
+		}
 	}
 
 	// The person links its folder again, which has a plugin.json by then. After the link, the old build runs again.

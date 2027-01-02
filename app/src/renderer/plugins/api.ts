@@ -12,12 +12,26 @@ import type {
   MachineSize,
   Need,
   Plugin,
+  ServerPart,
   Session,
   SignedInApp,
   SleepAfter,
 } from "../../shared/api.ts";
 
-export type { Deletion, Item, JoinCommand, Loss, Machine, MachineSize, Need, Plugin, Session, SignedInApp, SleepAfter };
+export type {
+  Deletion,
+  Item,
+  JoinCommand,
+  Loss,
+  Machine,
+  MachineSize,
+  Need,
+  Plugin,
+  ServerPart,
+  Session,
+  SignedInApp,
+  SleepAfter,
+};
 /** What the session's chat host says about it, such as its phase, its model and its queue (host/docs/protocol.md). */
 export type SessionState = ClientState;
 export type ToolItem = ItemOf<"tool">;

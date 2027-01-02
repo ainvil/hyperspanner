@@ -4,6 +4,7 @@ import { ConnectionBar } from "./ConnectionBar.tsx";
 import { MachinesThatAsk } from "./MachinesThatAsk.tsx";
 import { NoPlugins } from "./NoPlugins.tsx";
 import { PluginProblems } from "./PluginProblems.tsx";
+import { PluginsThatAsk } from "./PluginsThatAsk.tsx";
 import { PanelButton } from "./panel/PanelButton.tsx";
 import { Panels } from "./panel/Panels.tsx";
 import { useThemeColors } from "./plugins/theme.ts";
@@ -48,6 +49,7 @@ export function App() {
         <ConnectionBar connection={connection} session={session} />
         <AppUpdate />
         <MachinesThatAsk />
+        <PluginsThatAsk />
         <PluginProblems />
         <NoPlugins />
         {session ? <SessionView key={session.id} session={session} /> : <Nothing />}

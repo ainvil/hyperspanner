@@ -13,6 +13,8 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   Tests run the examples of these scripts in `runner/docs/examples/`.
   It also sends the server the source of each plugin whose folder is linked on its machine (`plugins.go`).
   Its command `credential` gives git the runner's key for the person's Git repo on the server (`credential.go`).
+  Its command `plugins` is the plugin host, which runs the server parts of plugins in a container beside the server (`pluginhost.go`, `program.go`).
+  The folder `program/` has what runs in the Node process of a server part, and its module `hyperspanner/program`.
   Its command `mcp` is the MCP server that gives an agent the tools to manage other sessions and to get a worktree (`mcp.go`), and to manage the person's machines (`manage.go`).
 - [`host/`](host/) holds the chat host, in TypeScript, which Node runs without a build.
   A chat host runs one agent (`pi --mode rpc`) for one chat, and its clients talk to it over a Unix socket, as [`host/docs/protocol.md`](host/docs/protocol.md) says.
@@ -42,11 +44,12 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It deletes one only after it has archived its sessions, and asks the person before something gets lost (`deletion.go`).
   It does this for the agents of a machine that may reach the others too, but deletes nothing for them before the person's yes (`agents.go`).
   It also gives out the installers and what they download, from the folder `release` beside its program (`release.go`).
+  It lists the server parts of plugins for the plugin host, once the person has said yes to each (`pluginhost.go`). It never runs one itself.
   It has pages for a browser, on which the person manages their machines and apps (`pages.go`, `pages.tmpl`).
   Its addresses are in `routes` in `internal/server/server.go`, and a test calls each of them without a token, a key or a cookie.
   An address for the apps and a page call the same function for the same work.
   A change to the tables is a new file in `internal/server/schema/`: never change one that is on `main`.
-  Each push to `main` that passes CI publishes it as a container image, which `build-image.sh` builds.
+  Each push to `main` that passes CI publishes it as a container image, which `build-image.sh` builds, and the plugin host as another one (`build-plugins-image.sh`).
   The image holds the whole release: the server, the app, the runner and the chat host of one commit.
   It also holds the backend for Proxmox (`cmd/hyperspanner-proxmox/`, `internal/proxmox/`).
   The folder [`server/docs/deploy/`](server/docs/deploy/README.md) has the examples of how to deploy it.
@@ -97,7 +100,8 @@ install/build-linux.sh test release
 cp install/install.sh release
 echo "no app" >release/hyperspanner-mac-arm64.tar.gz
 server/build-image.sh test hyperspanner-server:test release
-server/tests/image.sh test hyperspanner-server:test release
+server/build-plugins-image.sh test hyperspanner-plugins:test release
+server/tests/image.sh test hyperspanner-server:test hyperspanner-plugins:test release
 ```
 
 CI also checks the example for Kubernetes against the schemas, as the job `image` in [`ci.yml`](.github/workflows/ci.yml) shows.
@@ -129,6 +133,7 @@ Never point one at `~/.local/state` or `~/.pi`: chats that the user has open liv
 - **The runner and the chat host listen on 127.0.0.1 or a Unix socket only.** Anyone who reaches one could run commands on its machine.
   The server may listen elsewhere, since it asks for a token, a key or the cookie of a signed-in browser. Without one, it gives out nothing but the login, a health check and the installers.
 - **A page of the server takes a change only from the server's own pages.** Each page is a `page` in `routes`, which checks that and the cookie. The cookie's secret is never the token of an app.
+- **Code of a plugin runs in an app or in the plugin host,** and never in the server. The plugin host reaches neither the database nor the server's own port, and its key opens only the addresses below `/api/plugin-host`.
 - **Logs and the database do not hold a token, a code, a key or the secret of a cookie.** The database holds only the SHA-256 of each.
 - **The app's token stays in its main process.** It opens all machines of the person, so neither the window nor a plugin may get it, also not in the text of an error.
 - **The main process asks before a change that a plugin must not make alone,** such as removing a machine or linking the folder of a plugin (`management.ts`).

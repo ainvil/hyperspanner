@@ -153,3 +153,117 @@ spec:
     average: 30
     period: 1m
     burst: 20
+---
+# The plugin host runs the server parts of plugins. Leave out the rest of this file if you do not want any.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hyperspanner-plugins
+  namespace: hyperspanner
+spec:
+  # A second one with the same key would be refused.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: hyperspanner-plugins
+  template:
+    metadata:
+      labels:
+        app: hyperspanner-plugins
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false # else the server parts get the addresses of all services as variables
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 65532 # so that it can write to the volume
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: plugins
+          image: ghcr.io/ainvil/hyperspanner-plugins:0123456789ab # the same commit as the server's
+          env: # each further variable here is open to all server parts
+            - name: HYPERSPANNER_PUBLIC_URL
+              value: https://hyperspanner.example.com
+            - name: HYPERSPANNER_PLUGIN_HOST_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hyperspanner-plugins
+                  key: token
+                  optional: true # it works once, so you can delete the secret later
+          resources:
+            requests:
+              memory: 128Mi
+            limits:
+              memory: 1Gi # for all server parts together. Each can use 256 MiB
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: state
+              mountPath: /state # its key
+            - name: temporary
+              mountPath: /tmp
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: hyperspanner-plugins
+        - name: temporary
+          emptyDir:
+            sizeLimit: 256Mi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hyperspanner-plugins
+  namespace: hyperspanner
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+# The plugin host reaches public addresses, the ingress and the cluster's DNS, but nothing else in private networks.
+# It works only if the cluster's network plugin enforces these policies. README.md says how to check that.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hyperspanner-plugins
+  namespace: hyperspanner
+spec:
+  podSelector:
+    matchLabels:
+      app: hyperspanner-plugins
+  policyTypes: [Ingress, Egress] # without a rule for what comes in, nothing does
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: # add the address of your database if it is a public one
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+        - ipBlock:
+            cidr: ::/0
+            except:
+              - fc00::/7
+              - fe80::/10
+    # Many clusters take a short way from a pod to the server's public address, which ends at the ingress.
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }

@@ -12,6 +12,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "tests/*.ts", "tests/fixtures/*.ts"],
+  "include": ["src/**/*.ts", "tests/*.ts", "tests/fixtures/*.ts", "../runner/internal/runner/program/*.ts"],
   "exclude": ["tests/herdr-chat-lock.ts"]
 }

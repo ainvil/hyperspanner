@@ -125,6 +125,38 @@ func TestPackagesFromTheRegistry(t *testing.T) {
 	}
 }
 
+// The server part gets its own packages too, and those of Node and of its program come from neither npm nor the lock file.
+func TestPackagesOfTheServerPart(t *testing.T) {
+	t.Parallel()
+	r := newRegistry(t)
+	s, err := New(map[string][]byte{
+		"plugin.json": []byte(`{"name": "Both", "api": 2, "app": "index.ts", "server": "server.ts"}`),
+		"index.ts":    []byte(`import one from "one"; export default () => one;`),
+		"server.ts":   []byte(`import two from "two"; import { sep } from "node:path"; import "hyperspanner/program"; import react from "react"; export default () => [two, sep, react];`),
+		"package-lock.json": lockOf(map[string]any{
+			"node_modules/one":   r.add("one", map[string]string{"index.js": `export default "for the app"`}),
+			"node_modules/two":   r.add("two", map[string]string{"index.js": `module.exports = require("fs") && "for the server"`}),
+			"node_modules/react": r.add("react", map[string]string{"index.js": `export default "its own React"`}),
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.BuildWithPackages(t.Context(), r.address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b.App), "for the app") || strings.Contains(string(b.App), "for the server") {
+		t.Errorf("the app part is\n%s", b.App)
+	}
+	if !strings.Contains(string(b.Server), "for the server") || !strings.Contains(string(b.Server), "its own React") || b.ServerHash == "" {
+		t.Errorf("the server part is\n%s", b.Server)
+	}
+	if len(r.fetched) != 3 {
+		t.Errorf("the server fetched %v", r.fetched)
+	}
+}
+
 func TestRefusedPackages(t *testing.T) {
 	t.Parallel()
 	r := newRegistry(t)

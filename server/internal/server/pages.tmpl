@@ -36,12 +36,30 @@
 {{if .Sleeps}}<h2>Sleep</h2>
 <p>{{after .SleepAfter}} This holds for all machines without a time of their own.</p>
 <p><a href="/settings">Change when machines sleep</a></p>{{end}}
+<h2>Plugin host</h2>
+<p>{{.PluginHost}}. It runs the parts of your plugins that are for the server.</p>
+<p><a href="/plugin-host">Set up the plugin host</a></p>
 <h2>Signed-in apps</h2>
 <ul aria-label="Signed-in apps">
 {{range .Apps}}<li><bdi>{{.Name}}</bdi>
 {{if eq .ID $.Self}}<p class="quiet">This browser</p><a href="/apps/{{.ID}}/remove">Sign out</a>
 {{else}}<p class="quiet">Last used {{when .Used}}</p><a href="/apps/{{.ID}}/remove">Remove…</a>{{end}}</li>
 {{end}}</ul>
+{{end}}
+
+{{define "plugin-host"}}
+<h1>Plugin host</h1>
+<p role="status">{{.}}</p>
+<p>The plugin host is a container beside the server. It runs the parts of your plugins that are for the server, and joins with a token.</p>
+<p>If one has joined already, it goes on until another one joins with the new token. That one then takes its place.</p>
+<form method="post"><button>Get a token</button></form>
+{{end}}
+
+{{define "plugin-host-token"}}
+<h1>Token for the plugin host</h1>
+<pre class="command">{{.}}</pre>
+<p>Set the variable <code>HYPERSPANNER_PLUGIN_HOST_TOKEN</code> of the plugin host to this token, and start it again. The token works once, and for an hour. This page shows it only now.</p>
+<p><a href="/plugin-host">See whether the plugin host has joined</a></p>
 {{end}}
 
 {{define "app"}}

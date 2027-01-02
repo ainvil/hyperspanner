@@ -148,11 +148,7 @@ func (a testApp) says(branch, commit string) reply {
 
 // pluginFiles are the files of a plugin in the repo.
 func pluginFiles(id, text string) map[string]string {
-	files := map[string]string{}
-	for name, content := range sourceOf(strings.ToUpper(id), text) {
-		files["plugins/"+id+"/"+name] = content
-	}
-	return files
+	return inRepo(id, sourceOf(strings.ToUpper(id), text))
 }
 
 // runs says whether the app has exactly these plugins, each with a build that has the text.

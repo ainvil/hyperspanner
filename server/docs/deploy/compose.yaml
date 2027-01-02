@@ -45,6 +45,23 @@ services:
       interval: 2s
       retries: 30
 
+  # The plugin host runs the server parts of plugins. It reaches the server at its public address, as your machines do.
+  # Its network has neither the database nor the server's own port.
+  plugins:
+    image: ghcr.io/ainvil/hyperspanner-plugins:${HYPERSPANNER_COMMIT:?}
+    restart: unless-stopped
+    environment:
+      HYPERSPANNER_PUBLIC_URL: https://${HYPERSPANNER_HOST:?}
+      HYPERSPANNER_PLUGIN_HOST_TOKEN: ${HYPERSPANNER_PLUGIN_HOST_TOKEN:-}
+      # Each further variable here is open to all server parts.
+    networks: [plugins]
+    volumes:
+      - plugins:/state # its key
+    mem_limit: 1g # for all server parts together. Each can use 256 MiB
+    pids_limit: 500
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
   # Traefik adds TLS, with a certificate from Let's Encrypt.
   # It lets WebSockets and requests of any size through.
   proxy:
@@ -58,6 +75,10 @@ services:
       - --certificatesresolvers.letsencrypt.acme.tlschallenge=true
       - --certificatesresolvers.letsencrypt.acme.storage=/certificates/acme.json
       - --providers.file.filename=/routes.yaml
+    networks:
+      default:
+      plugins:
+        aliases: ["${HYPERSPANNER_HOST:?}"] # so the plugin host needs no way out to the internet and back
     ports:
       - 80:80
       - 443:443
@@ -91,6 +112,11 @@ configs:
             loadBalancer:
               servers: [{url: http://server:8080}]
 
+networks:
+  default:
+  plugins:
+
 volumes:
   database:
+  plugins:
   certificates:

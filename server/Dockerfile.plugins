@@ -1,0 +1,9 @@
+# The image of the plugin host: the runner's program, in its mode `plugins`, with Node. build-plugins-image.sh puts the files together.
+FROM gcr.io/distroless/nodejs24-debian13:nonroot
+COPY hyperspanner-runner THIRD_PARTY.md LICENSE-go.txt /
+# A new volume gets the owner of the folder in the image.
+COPY --chown=65532:65532 state /state
+VOLUME /state
+# A number, since Kubernetes cannot tell from a name that it is not root.
+USER 65532:65532
+ENTRYPOINT ["/hyperspanner-runner", "plugins", "--state-dir", "/state", "--node", "/nodejs/bin/node"]

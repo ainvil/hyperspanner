@@ -127,12 +127,14 @@ func (s *store) changeRepo(ctx context.Context, owner string, read *savedRepo, c
 		}
 		batch.Queue(`DELETE FROM branches WHERE owner = $1 AND name = ANY($2)`, owner, c.deleted)
 		for id, p := range c.built {
-			// A plugin that was linked before keeps its place in the list.
-			batch.Queue(`INSERT INTO plugins (owner, id, name, api, hash, code, changed, created)
-				VALUES ($1, $2, $3, $4, $5, $6, now(), coalesce((SELECT created FROM linked_folders WHERE owner = $1 AND plugin = $2), now()))
+			// The yes to the commit counts for its server parts too. A plugin that was linked before keeps its place in the list.
+			batch.Queue(`INSERT INTO plugins (owner, id, name, api, hash, code, server_hash, server_code, server_yes, changed, created)
+				VALUES ($1, $2, $3, $4, nullif($5, ''), $6, nullif($7, ''), $8, CASE WHEN $7 <> '' THEN 'build' END, now(),
+					coalesce((SELECT created FROM linked_folders WHERE owner = $1 AND plugin = $2), now()))
 				ON CONFLICT (owner, id) DO UPDATE SET name = excluded.name, api = excluded.api, hash = excluded.hash, code = excluded.code,
-					changed = CASE WHEN plugins.hash <> excluded.hash THEN now() ELSE plugins.changed END`,
-				owner, id, p.manifest.Name, p.manifest.API, p.build.Hash, p.build.App)
+					server_hash = excluded.server_hash, server_code = excluded.server_code, server_yes = excluded.server_yes,
+					changed = CASE WHEN (plugins.hash, plugins.server_hash) IS DISTINCT FROM (excluded.hash, excluded.server_hash) THEN now() ELSE plugins.changed END`,
+				owner, id, p.manifest.Name, p.manifest.API, p.build.Hash, p.build.App, p.build.ServerHash, p.build.Server)
 		}
 		batch.Queue(`DELETE FROM plugins WHERE owner = $1 AND id = ANY($2)`, owner, c.removed)
 		if err := tx.SendBatch(ctx, &batch).Close(); err != nil || c.also == nil {
@@ -291,7 +293,7 @@ func (s *server) acceptBranch(ctx context.Context, owner, branch string, commit 
 		return nil, s.store.changeRepo(ctx, owner, saved, repoChange{main: commit, deleted: []string{branch}, built: built, removed: removed})
 	})
 	if err == nil {
-		s.changes.tell(owner)
+		s.changes.tell(owner, pluginHost{owner}.key())
 	}
 	return err
 }
@@ -306,7 +308,7 @@ func (s *server) removePlugin(w http.ResponseWriter, r *http.Request, app App) {
 		fail(w, err)
 		return
 	}
-	s.changes.tell(app.owner, machine)
+	s.changes.tell(app.owner, machine, pluginHost{app.owner}.key())
 	slog.Info("plugin removed", "plugin", id, "by", app.ID)
 	w.WriteHeader(http.StatusNoContent)
 }

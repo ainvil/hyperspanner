@@ -6,64 +6,71 @@ An app and a runner accept only an `https://` address, except for one of their o
 
 ## Addresses
 
-| Address                                   | Needs                   | What it does                                                                                                                                |
-| ----------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /health`                             | nothing                 | Answers 200 if the server reaches its database, and else 503                                                                                |
-| `GET /install.sh`                         | nothing                 | Gives out the app's installer                                                                                                               |
-| `GET /install-runner.sh`                  | nothing                 | Gives out the runner's installer                                                                                                            |
-| `GET /release/<archive>`                  | nothing                 | Gives out an [archive of the release](#the-release)                                                                                         |
-| `GET /login`                              | nothing                 | Starts the [sign-in](#sign-in) in the browser                                                                                               |
-| `GET /login/browser`                      | nothing                 | Starts the sign-in to the server's own [pages](#pages)                                                                                      |
-| `GET /login/callback`                     | the browser's cookie    | Takes the person back from the login provider                                                                                               |
-| `POST /login/confirm`                     | the cookie and a secret | Takes the person's yes                                                                                                                      |
-| `POST /login/token`                       | a code                  | Gives the app its token                                                                                                                     |
-| The addresses of the [pages](#pages)      | a signed-in browser     | Show the person their machines and apps, and take changes                                                                                   |
-| `GET /api/apps`                           | an app's token          | Lists the person's signed-in apps and browsers                                                                                              |
-| `DELETE /api/apps/<id>`                   | an app's token          | Removes one of them, and ends its connections. It answers 204                                                                               |
-| `GET /api/app/control`                    | an app's token          | Opens the app's [control connection](#control-connection-of-an-app)                                                                         |
-| `GET /api/settings`                       | an app's token          | Gives out the person's settings, which so far is when machines go to [sleep](#sleep)                                                        |
-| `PATCH /api/settings`                     | an app's token          | Changes them                                                                                                                                |
-| `GET /api/machines`                       | an app's token          | Lists the person's [machines](#machines)                                                                                                    |
-| `POST /api/machines`                      | an app's token          | Adds a machine and answers with a token, or [creates one](#machines-that-the-server-creates)                                                |
-| `PATCH /api/machines/<id>`                | an app's token          | Renames a machine, or changes whether it [reaches the others](#connection-from-a-machine-to-another-one) or when it goes to [sleep](#sleep) |
-| `DELETE /api/machines/<id>`               | an app's token          | Removes a machine from the list, and ends its connections. It answers 204                                                                   |
-| `POST /api/machines/<id>/deletion`        | an app's token          | [Deletes](#deleting-a-machine) a machine that the server has created                                                                        |
-| `DELETE /api/machines/<id>/deletion`      | an app's token          | Gives up the [deletion](#deleting-a-machine) of a machine                                                                                   |
-| `POST /api/machines/<id>/token`           | an app's token          | Answers with a new token for the machine's runner                                                                                           |
-| `POST /api/machines/<id>/start`           | an app's token          | Starts a machine that the server has created                                                                                                |
-| `POST /api/machines/<id>/stop`            | an app's token          | Shuts down a machine that the server has created                                                                                            |
-| `POST /api/machines/<id>/update`          | an app's token          | Has the runner try a failed [update](#updates-of-a-runner) again. It answers 204                                                            |
-| `GET /api/machines/<id>/connect`          | an app's token          | Opens a [connection to the machine's runner](#connection-from-an-app-to-a-runner)                                                           |
-| `GET /api/machines/<id>/sessions`         | an app's token          | Gives out the last [list of the machine's sessions](#lists-of-sessions)                                                                     |
-| `GET /api/archived`                       | an app's token          | Lists the archived sessions of [deleted machines](#deleting-a-machine)                                                                      |
-| `POST /api/plugins`                       | an app's token          | Links a folder, which installs its [plugin](#plugins)                                                                                       |
-| `PATCH /api/plugins/<id>`                 | an app's token          | Links a plugin to another folder                                                                                                            |
-| `DELETE /api/plugins/<id>/link`           | an app's token          | Ends the [link](#plugins) of a plugin. It answers 204                                                                                       |
-| `DELETE /api/plugins/<id>`                | an app's token          | Removes a plugin, also from the [repo](#the-git-repo). It answers 204                                                                       |
-| `GET /api/plugins/<id>/<hash>`            | an app's token          | Gives out the code of a plugin's build                                                                                                      |
-| `POST /api/repo/main`                     | an app's token          | Takes the person's [yes](#the-yes) to a branch of their repo                                                                                |
-| `GET /repo.git/info/refs`                 | a runner's key          | Lists the branches of the person's [Git repo](#the-git-repo) for git                                                                        |
-| `POST /repo.git/git-upload-pack`          | a runner's key          | Answers a clone or a fetch                                                                                                                  |
-| `POST /repo.git/git-receive-pack`         | a runner's key          | Takes a push of branches other than `main`                                                                                                  |
-| `POST /api/runner/join`                   | a machine's token       | Gives the runner its key                                                                                                                    |
-| `GET /api/runner/control`                 | a runner's key          | Opens the runner's [control connection](#control-connection-of-a-runner)                                                                    |
-| `GET /api/runner/connect/<id>`            | a runner's key          | Opens the runner's side of a connection that an app or another machine waits for                                                            |
-| `GET /api/runner/machines`                | a runner's key          | Lists the [person's machines](#connection-from-a-machine-to-another-one) for the runner                                                     |
-| `POST /api/runner/machines`               | a runner's key          | Creates a machine for an [agent](#requests-of-agents)                                                                                       |
-| `GET /api/runner/machines/<id>`           | a runner's key          | Says how a machine is, for an [agent](#requests-of-agents)                                                                                  |
-| `POST /api/runner/machines/<id>/start`    | a runner's key          | Starts a machine for an [agent](#requests-of-agents)                                                                                        |
-| `POST /api/runner/machines/<id>/stop`     | a runner's key          | Stops a machine that nothing needs, for an [agent](#requests-of-agents)                                                                     |
-| `POST /api/runner/machines/<id>/deletion` | a runner's key          | Asks the person for an [agent](#requests-of-agents) whether to delete a machine                                                             |
-| `GET /api/runner/machines/<id>/connect`   | a runner's key          | Opens a [connection to another machine](#connection-from-a-machine-to-another-one) of the person                                            |
-| `PUT /api/runner/sessions`                | a runner's key          | Takes the [list of the machine's sessions](#lists-of-sessions). It answers 204                                                              |
-| `GET /api/runner/plugins`                 | a runner's key          | Lists the folders that are [linked](#linked-folders) on the machine                                                                         |
-| `PUT /api/runner/plugins/<id>/source`     | a runner's key          | Takes the [source of a plugin](#linked-folders), and builds it. It answers 204                                                              |
-| `PUT /api/runner/plugins/<id>/error`      | a runner's key          | Takes the reason for which a plugin could not be built. It answers 204                                                                      |
+| Address                                    | Needs                   | What it does                                                                                                                                |
+| ------------------------------------------ | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /health`                              | nothing                 | Answers 200 if the server reaches its database, and else 503                                                                                |
+| `GET /install.sh`                          | nothing                 | Gives out the app's installer                                                                                                               |
+| `GET /install-runner.sh`                   | nothing                 | Gives out the runner's installer                                                                                                            |
+| `GET /release/<archive>`                   | nothing                 | Gives out an [archive of the release](#the-release)                                                                                         |
+| `GET /login`                               | nothing                 | Starts the [sign-in](#sign-in) in the browser                                                                                               |
+| `GET /login/browser`                       | nothing                 | Starts the sign-in to the server's own [pages](#pages)                                                                                      |
+| `GET /login/callback`                      | the browser's cookie    | Takes the person back from the login provider                                                                                               |
+| `POST /login/confirm`                      | the cookie and a secret | Takes the person's yes                                                                                                                      |
+| `POST /login/token`                        | a code                  | Gives the app its token                                                                                                                     |
+| The addresses of the [pages](#pages)       | a signed-in browser     | Show the person their machines and apps, and take changes                                                                                   |
+| `GET /api/apps`                            | an app's token          | Lists the person's signed-in apps and browsers                                                                                              |
+| `DELETE /api/apps/<id>`                    | an app's token          | Removes one of them, and ends its connections. It answers 204                                                                               |
+| `GET /api/app/control`                     | an app's token          | Opens the app's [control connection](#control-connection-of-an-app)                                                                         |
+| `GET /api/settings`                        | an app's token          | Gives out the person's settings, which so far is when machines go to [sleep](#sleep)                                                        |
+| `PATCH /api/settings`                      | an app's token          | Changes them                                                                                                                                |
+| `GET /api/machines`                        | an app's token          | Lists the person's [machines](#machines)                                                                                                    |
+| `POST /api/machines`                       | an app's token          | Adds a machine and answers with a token, or [creates one](#machines-that-the-server-creates)                                                |
+| `PATCH /api/machines/<id>`                 | an app's token          | Renames a machine, or changes whether it [reaches the others](#connection-from-a-machine-to-another-one) or when it goes to [sleep](#sleep) |
+| `DELETE /api/machines/<id>`                | an app's token          | Removes a machine from the list, and ends its connections. It answers 204                                                                   |
+| `POST /api/machines/<id>/deletion`         | an app's token          | [Deletes](#deleting-a-machine) a machine that the server has created                                                                        |
+| `DELETE /api/machines/<id>/deletion`       | an app's token          | Gives up the [deletion](#deleting-a-machine) of a machine                                                                                   |
+| `POST /api/machines/<id>/token`            | an app's token          | Answers with a new token for the machine's runner                                                                                           |
+| `POST /api/machines/<id>/start`            | an app's token          | Starts a machine that the server has created                                                                                                |
+| `POST /api/machines/<id>/stop`             | an app's token          | Shuts down a machine that the server has created                                                                                            |
+| `POST /api/machines/<id>/update`           | an app's token          | Has the runner try a failed [update](#updates-of-a-runner) again. It answers 204                                                            |
+| `GET /api/machines/<id>/connect`           | an app's token          | Opens a [connection to the machine's runner](#connection-from-an-app-to-a-runner)                                                           |
+| `GET /api/machines/<id>/sessions`          | an app's token          | Gives out the last [list of the machine's sessions](#lists-of-sessions)                                                                     |
+| `GET /api/archived`                        | an app's token          | Lists the archived sessions of [deleted machines](#deleting-a-machine)                                                                      |
+| `POST /api/plugins`                        | an app's token          | Links a folder, which installs its [plugin](#plugins)                                                                                       |
+| `PATCH /api/plugins/<id>`                  | an app's token          | Links a plugin to another folder                                                                                                            |
+| `DELETE /api/plugins/<id>/link`            | an app's token          | Ends the [link](#plugins) of a plugin. It answers 204                                                                                       |
+| `DELETE /api/plugins/<id>`                 | an app's token          | Removes a plugin, also from the [repo](#the-git-repo). It answers 204                                                                       |
+| `GET /api/plugins/<id>/<hash>`             | an app's token          | Gives out the code of a plugin's build                                                                                                      |
+| `POST /api/plugins/<id>/server`            | an app's token          | Takes the person's yes to the [server part](#server-parts) of a plugin. It answers 204                                                      |
+| `GET /api/plugins/<id>/server/log`         | an app's token          | Gives out the end of what the server part has printed, as `{"log":"…"}`                                                                     |
+| `POST /api/repo/main`                      | an app's token          | Takes the person's [yes](#the-yes) to a branch of their repo                                                                                |
+| `GET /repo.git/info/refs`                  | a runner's key          | Lists the branches of the person's [Git repo](#the-git-repo) for git                                                                        |
+| `POST /repo.git/git-upload-pack`           | a runner's key          | Answers a clone or a fetch                                                                                                                  |
+| `POST /repo.git/git-receive-pack`          | a runner's key          | Takes a push of branches other than `main`                                                                                                  |
+| `POST /api/runner/join`                    | a machine's token       | Gives the runner its key                                                                                                                    |
+| `GET /api/runner/control`                  | a runner's key          | Opens the runner's [control connection](#control-connection-of-a-runner)                                                                    |
+| `GET /api/runner/connect/<id>`             | a runner's key          | Opens the runner's side of a connection that an app or another machine waits for                                                            |
+| `GET /api/runner/machines`                 | a runner's key          | Lists the [person's machines](#connection-from-a-machine-to-another-one) for the runner                                                     |
+| `POST /api/runner/machines`                | a runner's key          | Creates a machine for an [agent](#requests-of-agents)                                                                                       |
+| `GET /api/runner/machines/<id>`            | a runner's key          | Says how a machine is, for an [agent](#requests-of-agents)                                                                                  |
+| `POST /api/runner/machines/<id>/start`     | a runner's key          | Starts a machine for an [agent](#requests-of-agents)                                                                                        |
+| `POST /api/runner/machines/<id>/stop`      | a runner's key          | Stops a machine that nothing needs, for an [agent](#requests-of-agents)                                                                     |
+| `POST /api/runner/machines/<id>/deletion`  | a runner's key          | Asks the person for an [agent](#requests-of-agents) whether to delete a machine                                                             |
+| `GET /api/runner/machines/<id>/connect`    | a runner's key          | Opens a [connection to another machine](#connection-from-a-machine-to-another-one) of the person                                            |
+| `PUT /api/runner/sessions`                 | a runner's key          | Takes the [list of the machine's sessions](#lists-of-sessions). It answers 204                                                              |
+| `GET /api/runner/plugins`                  | a runner's key          | Lists the folders that are [linked](#linked-folders) on the machine                                                                         |
+| `PUT /api/runner/plugins/<id>/source`      | a runner's key          | Takes the [source of a plugin](#linked-folders), and builds it. It answers 204                                                              |
+| `PUT /api/runner/plugins/<id>/error`       | a runner's key          | Takes the reason for which a plugin could not be built. It answers 204                                                                      |
+| `POST /api/plugin-host/join`               | a token for it          | Gives the [plugin host](#the-plugin-host) its key, as `POST /api/runner/join` does for a runner                                             |
+| `GET /api/plugin-host/control`             | the plugin host's key   | Its [control connection](#control-connection-of-the-plugin-host)                                                                            |
+| `GET /api/plugin-host/plugins`             | the plugin host's key   | Lists the server parts to run, as `{"plugins":[{"id":"…","hash":"…"}]}`                                                                     |
+| `GET /api/plugin-host/plugins/<id>/<hash>` | the plugin host's key   | Gives out the code of such a build                                                                                                          |
+| `PUT /api/plugin-host/logs/<id>`           | the plugin host's key   | Takes the log that the server has asked for with this ID. It answers 204                                                                    |
 
-An app sends its token in a header, as in `Authorization: Bearer <token>`, and a runner its key in the same way.
-Git sends the runner's key as a password instead, as [the Git repo](#the-git-repo) says.
+An app sends its token in a header, as in `Authorization: Bearer <token>`, and a runner and the plugin host their keys in the same way.
+Each of the three works only at its own addresses.
 The server does not look for them in an address, since logs often contain addresses.
-Neither follows a redirect.
+None of them follows a redirect.
 
 The server checks the token or key on each request and each new connection, and also whether the person is still on its list.
 It repeats the check every 30 seconds while a connection is open.
@@ -94,20 +101,21 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 401    | `expired`        | The app was not used for 90 days                                                                                      |
 | 403    | `not_allowed`    | The person is not on the server's list                                                                                |
 | 401    | `no_key`         | The header has no key                                                                                                 |
-| 401    | `unknown_key`    | No machine has this key, or a runner has joined with a newer token                                                    |
+| 401    | `unknown_key`    | No machine or plugin host has this key, or another one has joined with a newer token                                  |
 | 403    | `bad_code`       | The code was used already, is older than a minute, or has another verifier                                            |
 | 404    | `no_release`     | This server does not have a release, as one from the source                                                           |
 | 404    | `no_app`         | The person has no app with this ID                                                                                    |
-| 403    | `bad_token`      | The machine's token was used already, is too old, or was replaced by a newer one                                      |
+| 403    | `bad_token`      | The token of the machine or the plugin host was used already, is too old, or was replaced by a newer one              |
 | 404    | `no_machine`     | The person has no machine with this ID                                                                                |
 | 404    | `no_sessions`    | The machine's runner has not sent a list of its sessions yet                                                          |
 | 503    | `not_connected`  | The machine's runner is not connected                                                                                 |
+| 503    | `no_plugin_host` | The person's plugin host is not connected                                                                             |
 | 503    | `updating`       | The machine's runner restarts, since it [updates itself](#updates-of-a-runner)                                        |
 | 503    | `asleep`         | The machine [sleeps](#sleep), and the connection was not one that wakes it                                            |
 | 503    | `waking`         | The machine starts. The same request works once it has                                                                |
-| 504    | `no_answer`      | The machine's runner did not answer within ten seconds                                                                |
+| 504    | `no_answer`      | The machine's runner or the plugin host did not answer within ten seconds                                             |
 | 409    | `same_key`       | Another runner with the same key is connected                                                                         |
-| 404    | `no_call`        | Nobody waits for a connection with this ID to this machine                                                            |
+| 404    | `no_call`        | Nobody waits for a connection with this ID to this machine, or for a log with this ID                                 |
 | 403    | `no_permission`  | The person does not allow this machine to reach their others                                                          |
 | 400    | `own_machine`    | A machine asked for a connection to itself                                                                            |
 | 503    | `old_runner`     | The machine's runner is too old for a connection from another machine                                                 |
@@ -127,6 +135,7 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 400    | `bad_plugin`     | The folder's name cannot be the ID of a plugin                                                                        |
 | 409    | `linked`         | The plugin with this folder's name is linked to another folder                                                        |
 | 409    | `folder_taken`   | The folder is the one of another plugin                                                                               |
+| 409    | `plugin_changed` | The person has said yes to another link of this plugin than it has now, or it has no server part any more             |
 | 400    | `bad_source`     | The server cannot build a plugin from this source. The text says why                                                  |
 | 404    | `no_branch`      | The person's repo has no branch with this name                                                                        |
 | 409    | `other_commit`   | The branch has another commit than the one in the request                                                             |
@@ -175,6 +184,7 @@ An app that does not wait for a code sends it to the server too, which uses it u
 The server has pages of its own, on which the person manages their machines and signed-in apps in a browser, such as on a phone.
 They offer what the app's panel “Machines and apps” offers, and use the same functions of the server as the addresses for the apps.
 They show neither a session nor a plugin.
+The page “Plugin host” is there only: it says whether the [plugin host](#the-plugin-host) is connected, and gives out a token for it.
 
 **The sign-in:**
 
@@ -193,7 +203,7 @@ Without a cookie that works, each page only shows the link to the sign-in.
 **Changes:** each one is a `POST` of a form.
 The server refuses one that does not come from its own pages, by the headers `Sec-Fetch-Site` and `Origin`.
 After a change, the server sends the browser on to a page that can be loaded again.
-Only the page with the command for a machine comes as the answer itself, since the server does not keep the token.
+Only the page with the command for a machine and the one with the token for the plugin host come as the answer itself, since the server does not keep the tokens.
 
 **Without a script:** while something goes on with a machine, its page, the list and the page of its deletion load again every three seconds.
 A page with a form to fill in or with a command does not do that, since it would take away what the person types or has yet to copy.
@@ -481,6 +491,7 @@ In both, an empty `machine` in `startedBy` is the machine that the list is of.
 The server builds the person's plugins, and each of their apps loads all of them.
 What runs comes from the branch `main` of the person's [Git repo](#the-git-repo) on the server.
 A folder that the person links runs in place of what `main` has for that plugin, until the link ends.
+A plugin can also have a part that runs [beside the server](#server-parts).
 The [guide for the author of a plugin](../../app/docs/plugins.md) says what a plugin is.
 
 ```ts
@@ -488,13 +499,17 @@ type Plugin = {
   id: string; // the name of its folder, such as "clock"
   name: string; // from plugin.json, or the ID before the first build
   api: number; // the version of the plugin API that the build is for, which is 1 for a mod
-  hash: string | null; // names the build that runs, or null if there is none
+  hash: string | null; // names the app part of the build that runs, or null if there is none
   changed: string | null; // when that build came
   created: string; // when the plugin was installed
   machine: string | null; // the ID of the linked folder's machine, or null without a link
   folder: string | null; // the full path of the linked folder
   error: string | null; // why the files in the linked folder as they are now cannot be built, for the person
   stays: boolean; // whether the plugin goes on once the link ends
+  server: null | {
+    state: "asks" | "no_host" | "not_connected" | "starting" | "running" | "failed";
+    error: string; // why its program has ended, if it has failed
+  };
 };
 ```
 
@@ -528,8 +543,9 @@ type Plugin = {
    It repeats a request that fails, until the server has taken it.
    If the server does not take a source twice in a row, the runner also sends that as an error, so that the person sees it.
    After `bad_source`, it does so at once, and does not send the same source again.
-4. The server builds the plugin with esbuild, from nothing but the source, into one ES module that imports `react`, `react/jsx-runtime` and `hyperspanner`.
-   It keeps both, and sends each of the person's apps the new list.
+4. The server builds the plugin with esbuild, from nothing but the source, into one ES module for each part.
+   The one for the app imports `react`, `react/jsx-runtime` and `hyperspanner`, and the one for the server `hyperspanner/program` and the modules of Node.
+   It keeps the builds and the hash of the source, and sends each of the person's apps the new list.
 5. Each app gets the code from `GET /api/plugins/<id>/<hash>`.
    This hash has 16 hexadecimal digits, and changes with the code, the name and the API's version.
 
@@ -587,7 +603,7 @@ A push or a yes fetches packages and builds before its turn, for three minutes a
 ### The yes
 
 The address `POST /api/repo/main` takes `{"branch":"<name>","commit":"<the commit that the person has seen>"}`.
-The server builds the plugins that differ, moves `main` to the commit, deletes the branch, and sends each of the person's apps the new list.
+The server builds the plugins that differ, moves `main` to the commit, lets their [server parts](#server-parts) run, deletes the branch, and sends each of the person's apps the new list.
 It answers with `{"main":"<commit>"}`.
 This can take some minutes, since the server fetches the packages of the plugins again.
 
@@ -614,6 +630,63 @@ In the repo, that folder does not count, and the server fetches the packages tha
 
 An archive has at most 32 MiB, and the packages of one plugin have at most 100 MiB unpacked.
 A package from elsewhere, such as from a Git repo, does not work.
+
+### Server parts
+
+The server part of a plugin runs in the [plugin host](#the-plugin-host), and never in the server itself.
+Its build has a hash of its own, so a change to the app part alone does not start it again.
+
+**The person's yes:** a server part runs only after the person has said yes to it.
+
+- **On the branch `main`,** the [yes](#the-yes) that moves `main` to a commit counts for the server parts in it, since the person has seen the whole difference.
+- **From a linked folder,** it needs a yes of its own.
+  Until then, the plugin's `server` has the state `asks`, also if the person has linked the folder before the plugin had this part.
+  The one on `main` does not run then either, since the folder runs in place of it.
+  The yes counts for all that this folder brings until the link ends, also if the plugin has no server part for a while.
+  If the person links the plugin to another folder, it counts only for the last build of the folder before, which runs until the new one has a build.
+- **For the build of an [old plugin](#mods),** which has neither, an earlier yes still counts. Without one, the plugin asks while no folder is linked.
+
+The app asks in a dialog of the system, and then sends `POST /api/plugins/<id>/server` with the link that it has asked about: `{"machine":"<id>","folder":"<path>"}`.
+Both are null if the plugin has no link.
+If the plugin has another link by now, or no server part, the server refuses it with `plugin_changed`.
+
+**The states** after the yes:
+
+| State           | What it means                                                                             |
+| --------------- | ----------------------------------------------------------------------------------------- |
+| `no_host`       | No plugin host has joined the server yet                                                  |
+| `not_connected` | The plugin host is not connected, so the server does not know how the program is          |
+| `starting`      | The program has not started yet, or its entry function has not returned                   |
+| `running`       | The entry function has returned                                                           |
+| `failed`        | The program has ended, for the reason in `error`, and the plugin host will start it again |
+
+**The log** stays with the plugin host, since it can hold the person's text.
+The server passes on the last 64 KiB when an app asks for them, and keeps nothing.
+
+### The plugin host
+
+The plugin host is the runner's program in a mode of its own, `hyperspanner-runner plugins`, in a container beside the server.
+It runs the server parts of one person, each in a Node process of its own.
+It reaches the server at its public address, as a runner does, so its network needs neither the database nor the server's port.
+
+1. The person gets a token on the server's page “Plugin host”.
+   It works once, and for an hour.
+2. They set it as the variable `HYPERSPANNER_PLUGIN_HOST_TOKEN` of the container.
+3. The plugin host exchanges it for its key with `POST /api/plugin-host/join`, which takes `{"token":"…"}` and answers with `{"key":"…"}`.
+   It keeps the key in its state folder, and a token that it has used already does not matter.
+4. It opens its [control connection](#control-connection-of-the-plugin-host), and runs what the server lists.
+
+A person has one plugin host.
+If another one joins, the key of the one before stops working, and it ends its programs.
+While the plugin host cannot reach the server, its programs go on.
+
+**The programs:**
+
+- The next build starts once the one before has ended. A program has five seconds to end after the signal `SIGTERM`.
+- A program that has ended by itself starts again, after one second at first, and after twice the pause each time, up to five minutes. After a minute without an end, the pauses begin anew.
+- The plugin host adds up the memory of a program and of those that it has started, four times a second, and ends them all at more than 256 MiB.
+  It knows them by their process group. One that leaves this group, such as with `detached` in Node, counts only for the limit of the container, and ends only with that.
+- A program cannot be kept from reading what the container holds, such as the key of the plugin host. This key only opens the addresses for the plugin host, which give out nothing but the server parts.
 
 ### Mods
 
@@ -786,6 +859,21 @@ The path in the runner's answer does not contain a symbolic link, so that two wa
 **Two runners with one key,** as after a virtual machine was cloned: the server pings the one that is connected.
 If it answers within two seconds, the server refuses the new one with `same_key`.
 Otherwise the new one takes its place, as after a network cut.
+
+### Control connection of the plugin host
+
+The records are like those of a runner:
+
+```jsonc
+{ "t": "hello", "v": 2, "version": "…" }   // from the plugin host
+{ "t": "welcome", "v": 1, "version": "…" } // from the server, with the same fields as for an app
+{ "t": "plugins" } // from the server, after the welcome and after each change: read the list of the server parts
+{ "t": "program", "plugin": "…", "hash": "…", "state": "failed", "error": "…" } // from the plugin host, for each program after the welcome, and after each change
+{ "t": "log", "id": "…", "plugin": "…" } // from the server: send the log of this plugin to PUT /api/plugin-host/logs/<id>
+```
+
+An `error` has at most 4 KiB.
+For two plugin hosts with one key, the same holds as for two runners.
 
 ### Connection from an app to a runner
 

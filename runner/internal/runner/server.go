@@ -116,7 +116,7 @@ func (r *Runner) join(address, token string) (machine string, err error) {
 		return "", errors.New("the token is missing")
 	}
 	s := savedServer{Address: u.Scheme + "://" + u.Host}
-	s.Key, machine, err = exchange(s.Address, token)
+	s.Key, machine, err = exchange(s.Address+"/api/runner/join", token)
 	if err != nil {
 		return "", fmt.Errorf("could not join the server: %w", err)
 	}
@@ -132,13 +132,14 @@ func (r *Runner) join(address, token string) (machine string, err error) {
 	return machine, nil
 }
 
+// exchange returns the key that the address of the server gives for a token, and the name of its machine.
 func exchange(address, token string) (key, machine string, err error) {
 	body, err := json.Marshal(map[string]string{"token": token})
 	if err != nil {
 		return "", "", err
 	}
 	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: wire.NoRedirect}
-	res, err := client.Post(address+"/api/runner/join", "application/json", bytes.NewReader(body))
+	res, err := client.Post(address, "application/json", bytes.NewReader(body))
 	if err != nil {
 		return "", "", err
 	}

@@ -18,6 +18,9 @@ So whoever controls the server or its image can run programs on all of your mach
 
 The image also has a program with which the server creates [machines on Proxmox VE](proxmox.md), if you set that up.
 
+The server parts of plugins run in a second container, [the plugin host](#the-plugin-host), from the image `ghcr.io/ainvil/hyperspanner-plugins` of the same commit.
+Without it, the server works as before, and the app says that server parts cannot run.
+
 Three things hold for every deployment:
 
 - **One server for each database.** Stop the old one before the new one starts.
@@ -35,6 +38,8 @@ It needs Docker Compose 2.23.1 or newer, and a computer that the internet reache
 
 To update the server, change `HYPERSPANNER_COMMIT` and run the same command again.
 
+If you have copied an older version of the example, take over the service `plugins`, its network and its volume, and the `networks` of the service `proxy`.
+
 ## On Kubernetes
 
 The example [`kubernetes.yaml`](kubernetes.yaml) runs the server behind Traefik.
@@ -47,6 +52,8 @@ It does not contain a database, so you need a PostgreSQL, version 13 or newer, t
 4. Create the secret from it: `kubectl create secret generic hyperspanner-server --namespace hyperspanner --from-env-file secret.env`.
 5. Put the certificate in the secret `hyperspanner-tls`, or let [cert-manager](https://cert-manager.io) do it.
 6. Run `kubectl apply --filename kubernetes.yaml`.
+
+The example also has the plugin host, with a volume for its key.
 
 The server builds plugins in the folder `/tmp`, which has to be writable.
 The example mounts an `emptyDir` there, since the rest of the container's files are read-only.
@@ -61,3 +68,44 @@ A machine with a slow connection can need longer to send a large plugin or push,
 With another ingress than Traefik, replace the `Middleware` and the annotations.
 Some ingresses refuse a request of 64 MiB unless a setting allows it, such as `nginx.ingress.kubernetes.io/proxy-body-size: 65m` for ingress-nginx.
 Some also end a WebSocket that is quiet for a while, but the server sends a ping every five seconds.
+
+## The plugin host
+
+The plugin host runs the server parts of your plugins, which are programs that you or your agents have written.
+So it is a container of its own, which can reach neither the database nor the server's own port.
+
+To let it join:
+
+1. Open the page “Plugin host” of your server, at `/plugin-host`, and get a token. It works once, and for an hour.
+2. Give it to the plugin host:
+   - With Docker Compose, set `HYPERSPANNER_PLUGIN_HOST_TOKEN` in `.env`, and run `docker compose up --detach`.
+   - On Kubernetes, run `kubectl create secret generic hyperspanner-plugins --namespace hyperspanner --from-literal token=<token>`, and then `kubectl rollout restart deployment hyperspanner-plugins --namespace hyperspanner`.
+3. Load the page again. It says “Connected”.
+
+The plugin host keeps its key in the volume at `/state`, so a new container does not need another token.
+It belongs to the person who got the token. A server with several people needs one plugin host for each.
+
+**What the server parts can reach:**
+
+- **Each variable of the container,** apart from the token. Set one there to give a server part a secret, but know that all server parts can read it. They can also read the key of the plugin host, which opens nothing but the server parts themselves.
+- **The internet,** and in Docker Compose also your own network, as every container can. Use the firewall of the computer if they should not.
+- **In Kubernetes, no private address,** apart from the ingress and the cluster's DNS, as the `NetworkPolicy` in the example says.
+  Change these parts of it if your cluster differs:
+  - The example does not know your database. If that has a public address, add it under `except`.
+  - The ingress has to be Traefik with its usual label. For another one, replace the label.
+  - If your server's public name leads to a private address, allow that address.
+
+A `NetworkPolicy` does nothing in a cluster whose network plugin does not enforce it, such as Flannel alone.
+To check yours, run this with the address of your database, which has to print `no`:
+
+```sh
+kubectl exec --namespace hyperspanner deployment/hyperspanner-plugins -- /nodejs/bin/node -e '
+  const s = require("net").connect({ host: process.argv[1], port: 5432, timeout: 5000 });
+  const end = (text) => { console.log(text); process.exit(); };
+  s.on("connect", () => end("yes")).on("timeout", () => end("no")).on("error", () => end("no"));
+' <address of the database>
+```
+
+**Memory:** the plugin host ends a server part that has more than 256 MiB, with the programs that it has started.
+It looks four times a second, so the container has a limit too, of 1 GiB in the examples.
+If you have many server parts, raise it.
