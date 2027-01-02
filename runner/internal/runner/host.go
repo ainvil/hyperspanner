@@ -61,7 +61,7 @@ func (r *Runner) readHost(id string) (hostFile, bool) {
 	return h, h.Socket != "" && r.inScope(h.Pid, id)
 }
 
-// scope is the name of the systemd scope of the session's host, or with scriptScope(id) the one of its script.
+// scope is the name of the systemd scope of the session's host, or with scriptScope(id) or startScope(id) the one of a script.
 // Two runners with state folders of their own never share one.
 func (r *Runner) scope(id string) string { return r.unitPrefix() + "-" + id + ".scope" }
 
@@ -174,7 +174,7 @@ func (r *Runner) stopHost(id string) error {
 			time.Sleep(20 * time.Millisecond)
 		}
 	}
-	return r.stopScope(id)
+	return errors.Join(r.stopScope(id), r.stopStart(id))
 }
 
 // stopScope ends everything in the session's scope, and waits for it.
@@ -207,6 +207,7 @@ func (r *Runner) removeSessionFiles(id string) error {
 		filepath.Join("logs", id+".log"),
 		filepath.Join("logs", id+".out"),
 		filepath.Join("logs", id+".setup.out"),
+		filepath.Join("logs", id+".start.out"),
 		filepath.Join("logs", id+".teardown.out"),
 		filepath.Join("logs", id+".archive.out"),
 		filepath.Join("logs", id+".restore.out"),

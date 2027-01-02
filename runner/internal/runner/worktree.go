@@ -543,22 +543,13 @@ func (r *Runner) setUp(ctx context.Context, env []string, id string, w worktree)
 	if path != "" {
 		s, _ := r.get(id)
 		file := filepath.Join(r.StateDir, "setup", id+".env")
-		if err := writeFile(file, nil); err != nil {
-			return "", err
-		}
-		defer os.Remove(file)
-		env = append(scriptEnv(env, s, w), "HYPERSPANNER_ENV_FILE="+file)
-		if err := r.runScript(ctx, id, path, w.Path, env); err != nil {
+		variables, err = readVariables(path, file, func() error {
+			return r.runScript(ctx, id, path, w.Path, append(scriptEnv(env, s, w), "HYPERSPANNER_ENV_FILE="+file))
+		})
+		if err != nil {
 			return "", err
 		}
 		output = fileTail(r.scriptOutput(id, path))
-		b, err := os.ReadFile(file)
-		if err == nil {
-			variables, err = parseVariables(b)
-		}
-		if err != nil {
-			return "", fmt.Errorf("the script %s failed: %w", path, err)
-		}
 	}
 	return output, r.change(id, func(s *session) {
 		s.Worktrees = slices.Clone(s.Worktrees)

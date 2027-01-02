@@ -306,6 +306,8 @@ func (c *client) do(q request) (any, error) {
 			return struct{}{}, c.hold()
 		}
 		return c.r.findLoss(c, q.Stop)
+	case "run_start":
+		return c.runStart(q.Session)
 	case "create_worktree":
 		return c.r.createWorktree(q)
 	case "open", "archive", "restore":

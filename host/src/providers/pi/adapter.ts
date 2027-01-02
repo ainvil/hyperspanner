@@ -381,9 +381,9 @@ export class PiAdapter {
    * Spawn Pi on `session` (null = a new one). Emits `version`, `session`,
    * `model`, `thinking_levels` and `thinking` events as they become known.
    * Resolves when Pi answers; rejects when it doesn't start (an `exited` event
-   * follows if the process died).
+   * follows if the process died). The `variables` are those that the person's script `start` has set for this Pi.
    */
-  async start(session: string | null, host: AdapterHost): Promise<StartInfo> {
+  async start(session: string | null, host: AdapterHost, variables: Record<string, string>): Promise<StartInfo> {
     this.host = host;
     this.unechoed = [];
     this.queued = { steer: 0, followUp: 0 };
@@ -411,10 +411,11 @@ export class PiAdapter {
     const { chat, stateDir } = this.opts.registry;
     const env = {
       ...process.env,
+      ...variables,
       HERDR_CHAT_HOST: "1",
       PI_CHAT_ID: chat,
       PI_CHAT_STATE_DIR: stateDir,
-      ...(runner ? { HYPERSPANNER_RUNNER: runner } : {}),
+      ...(runner ? { HYPERSPANNER_RUNNER: runner, HYPERSPANNER_START_VARIABLES: Object.keys(variables).join() } : {}),
     };
     host.log(`spawn ${this.opts.command} ${args.join(" ")}`);
     const pi = new PiProcess({ command: this.opts.command, args, cwd: this.opts.cwd, env });
