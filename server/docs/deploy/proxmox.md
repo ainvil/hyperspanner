@@ -4,7 +4,7 @@ The server's image has a program, `/hyperspanner-proxmox`, that creates, starts,
 It is the [backend](../backend.md) for Proxmox.
 The server calls it if you [set it up](#set-up-the-server).
 
-The program, the script and the permissions below have been tried on a fresh Proxmox VE 9.3.1 in a container, but not yet on a Proxmox that someone uses.
+The program, the script and the permissions below have been tried on a cluster with Proxmox VE 9.2 and shared storage, and on a fresh Proxmox VE 9.3.1 in a container.
 
 A new machine is a full copy of a template.
 The new machine runs Ubuntu with Docker, Node, Git, `gh`, pi and the guest agent, and its user `ubuntu` can use `sudo` without a password.
@@ -97,6 +97,7 @@ The program reads its settings from its environment:
 | `HYPERSPANNER_PROXMOX_TEMPLATE` | The template's number, such as `9000`                                              |
 
 Proxmox signs its certificate itself, and its authority's certificate is in `/etc/pve/pve-root-ca.pem` on the host.
+If you have given the API a certificate from an authority of your own, use the certificate of that authority.
 Leave out `HYPERSPANNER_PROXMOX_CA_FILE` if the API has a certificate that every system accepts, such as one from Let's Encrypt.
 The address has to have a name or an IP address that is in the certificate.
 
