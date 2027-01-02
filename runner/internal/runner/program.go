@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,9 +24,10 @@ import (
 )
 
 // A pluginProgram runs the build of one part of a plugin in a Node process of its own, as program/run.ts says.
+// The plugin host has one for each server part (pluginhost.go), and the runner one for each machine part (machineparts.go).
 
 const (
-	// programMemory is how much a program can use, with those in its process group.
+	// programMemory is how much a server part can use, with the programs in its process group.
 	programMemory = 256 << 20
 	memoryEvery   = 250 * time.Millisecond
 	// After a program has ended, it waits from programPause up to programPauseMost before it starts again, twice as long each time.
@@ -50,25 +53,42 @@ var (
 	packageFile []byte
 )
 
-type pluginProgram struct {
-	host   *pluginHost
-	node   string
-	dir    string               // its own, and its working directory
-	env    []string             // of the process
-	report func(*pluginProgram) // is called after each change of state
-	log    logTail              // of all its builds
-	end    func()               // ends the build that runs
-	ended  <-chan struct{}      // closed once that one has ended
-	mu     sync.Mutex           // for the next
-	state  wire.Program         // its Plugin never changes
-	runs   *programRun          // takes calls, and is nil unless the state is wire.ProgramRuns
+// programHost is what a program has around it: the plugin host, or the runner.
+type programHost interface {
+	// ask does what a program asks for, in the name of its plugin.
+	ask(ctx context.Context, plugin string, q programRecord) (json.RawMessage, error)
+	// sendUpdate drops the update while the server is not reached, as nobody keeps one.
+	sendUpdate(plugin string, value json.RawMessage)
 }
 
-// running returns the run that takes calls, or nil.
-func (p *pluginProgram) running() *programRun {
+// launch is how a program starts.
+type launch struct {
+	command []string // the file to run follows
+	folder  string   // the working directory
+	env     []string
+}
+
+type pluginProgram struct {
+	host    programHost
+	dir     string                 // its own, with the build
+	launch  func() (launch, error) // is called before each start
+	limited bool                   // its scope limits its memory, so nobody looks at that here
+	left    func()                 // ends what a run has left running outside of its process group, or nil
+	once    bool                   // it does not start again by itself
+	report  func(*pluginProgram)   // is called after each change of state
+	log     logTail                // of all its builds
+	end     func()                 // ends the build that runs
+	ended   <-chan struct{}        // closed once that one has ended
+	mu      sync.Mutex             // for the next
+	state   wire.Program           // its Plugin never changes
+	runs    *programRun            // takes calls, and is nil unless the state is wire.ProgramRuns
+}
+
+// running returns the run that takes calls, or nil, with the state.
+func (p *pluginProgram) running() (*programRun, wire.Program) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.runs
+	return p.runs, p.state
 }
 
 func (p *pluginProgram) setRunning(r *programRun) {
@@ -135,6 +155,12 @@ func (p *pluginProgram) keepRunning(ctx context.Context, hash string, code []byt
 		if time.Since(began) >= steadyAfter {
 			pause = programPause
 		}
+		if p.once {
+			fmt.Fprintf(&p.log, "\n%s: %s\n\n", time.Now().UTC().Format(time.DateTime), problem)
+			log.Printf("the plugin %s has failed", p.state.Plugin)
+			p.set(hash, wire.ProgramFailed, problem)
+			return
+		}
 		fmt.Fprintf(&p.log, "\n%s: %s\nIt starts again in %v.\n\n", time.Now().UTC().Format(time.DateTime), problem, pause)
 		log.Printf("the plugin %s has failed, and starts again in %v", p.state.Plugin, pause)
 		p.set(hash, wire.ProgramFailed, problem)
@@ -150,6 +176,10 @@ func (p *pluginProgram) keepRunning(ctx context.Context, hash string, code []byt
 // run runs the build once, and returns why it has ended.
 func (p *pluginProgram) run(ctx context.Context, hash string, code []byte) (problem string) {
 	if err := p.lay(code); err != nil {
+		return err.Error()
+	}
+	how, err := p.launch()
+	if err != nil {
 		return err.Error()
 	}
 	// Of each pair of files, the program gets one.
@@ -180,8 +210,9 @@ func (p *pluginProgram) run(ctx context.Context, hash string, code []byte) (prob
 			run.take(r)
 		}
 	}}
-	cmd := exec.Command(p.node, "run.ts")
-	cmd.Dir, cmd.Env = p.dir, p.env
+	args := append(slices.Clone(how.command), filepath.Join(p.dir, "run.ts"))
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Dir, cmd.Env = how.folder, how.env
 	cmd.Stdout, cmd.Stderr = &p.log, &p.log
 	cmd.ExtraFiles = []*os.File{fromHost, toHost}         // 3 and 4, as program/records.ts says
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // so that what the program starts ends with it, unless that leaves the group
@@ -202,11 +233,14 @@ func (p *pluginProgram) run(ctx context.Context, hash string, code []byte) (prob
 	os.WriteFile(fmt.Sprintf("/proc/%d/oom_score_adj", group), []byte("1000"), 0)
 
 	ended, watched := make(chan struct{}), make(chan bool)
-	go func() { watched <- watchProgram(ctx, group, ended) }()
+	go func() { watched <- watchProgram(ctx, group, !p.limited, ended) }()
 	err = cmd.Wait()
 	close(ended)
 	tooLarge := <-watched
 	endGroup(group)
+	if p.left != nil {
+		p.left()
+	}
 	p.setRunning(nil)
 	end()
 	fromProgram.SetReadDeadline(time.Now().Add(time.Second)) // for a program outside of the group that has the other end
@@ -217,6 +251,8 @@ func (p *pluginProgram) run(ctx context.Context, hash string, code []byte) (prob
 		return fmt.Sprintf("It used more than %d MiB of memory, so the plugin host has ended it.", programMemory>>20)
 	case problem != "":
 		return shortened(problem, wire.MaxProgramError)
+	case p.limited && cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() == syscall.SIGKILL:
+		return "Something has killed it. It had probably used too much memory: " + err.Error()
 	case err != nil && !errors.Is(err, exec.ErrWaitDelay):
 		return "It has ended: " + err.Error()
 	}
@@ -239,10 +275,14 @@ func (p *pluginProgram) lay(code []byte) error {
 	return nil
 }
 
-// watchProgram ends the programs of the group if they use too much memory, which it returns, or once ctx ends.
-func watchProgram(ctx context.Context, group int, ended <-chan struct{}) (tooLarge bool) {
-	tick := time.NewTicker(memoryEvery)
-	defer tick.Stop()
+// watchProgram ends the programs of the group once ctx ends. With memory, it also ends them if they use too much of it, which it returns.
+func watchProgram(ctx context.Context, group int, memory bool, ended <-chan struct{}) (tooLarge bool) {
+	var look <-chan time.Time
+	if memory {
+		tick := time.NewTicker(memoryEvery)
+		defer tick.Stop()
+		look = tick.C
+	}
 	over, last := ctx.Done(), (<-chan time.Time)(nil)
 	for {
 		select {
@@ -253,7 +293,7 @@ func watchProgram(ctx context.Context, group int, ended <-chan struct{}) (tooLar
 			syscall.Kill(-group, syscall.SIGTERM)
 		case <-last:
 			syscall.Kill(-group, syscall.SIGKILL)
-		case <-tick.C:
+		case <-look:
 			if !tooLarge && groupMemory(group) > programMemory {
 				tooLarge = true
 				syscall.Kill(-group, syscall.SIGKILL)

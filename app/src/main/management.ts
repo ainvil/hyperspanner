@@ -5,7 +5,7 @@
 // - a machine gets a new command, which can replace its runner,
 // - the agents of a machine may manage the other machines,
 // - a folder is linked, whose code then runs in all of the person's apps,
-// - the server part of a plugin runs beside the server,
+// - the server part of a plugin runs beside the server, or its machine part on the machines,
 // - a linked folder is published, a plugin goes back to an earlier state, or one is turned on again,
 // - archiving a session loses work, or an archived one is deleted.
 //
@@ -29,9 +29,11 @@ import type {
   SleepAfter,
 } from "../shared/api.ts";
 import { appSessionId } from "./client.ts";
+import { WAKING_MS } from "./link.ts";
 import type { Machines } from "./machines.ts";
 import type { ServerLink } from "./server.ts";
 import { runnerInstallCommand } from "./settings.ts";
+import { Refused, WAKING } from "./socket.ts";
 
 /** `yes`: what the button says that the person has to choose. */
 export type Question = { yes: string; message: string; detail: string };
@@ -61,6 +63,8 @@ type Management = Pick<
   | "unlinkPlugin"
   | "removePlugin"
   | "allowServerPart"
+  | "allowMachinePart"
+  | "callMachinePart"
   | "pluginLog"
   | "pluginHistory"
   | "pluginChanges"
@@ -75,6 +79,8 @@ type Management = Pick<
 
 /** A bit more than the minute after which the server itself gives up (`CallTimeout` in internal/wire/wire.go). */
 const CALL_MS = 75_000;
+/** How long a call waits for a machine that starts. */
+const STARTS_MS = 5 * 60_000;
 
 /** What `ValidName` in internal/wire/wire.go takes, so that a name cannot add lines to the dialog. */
 const isName = (name: unknown): name is string =>
@@ -280,10 +286,41 @@ export function management(
     const yes = await ask({
       yes: "Link",
       message: `Link ${plugin ? `the plugin “${plugin.name}” to ` : ""}the folder “${folder}” on “${name}”?`,
-      detail: `You added this machine on ${day(created)}. All your apps then run the code in this folder, now and after each saved change. It can do there what you can do in the app, such as send messages to pi. Until you end the link, every program that runs as your user on “${name}” can change that code, and so act in your apps and, through them, on all your machines. If the plugin has a part for your server, the app asks you again before that part runs. After that yes, such a program can also change what runs on your server.`,
+      detail: `You added this machine on ${day(created)}. All your apps then run the code in this folder, now and after each saved change. It can do there what you can do in the app, such as send messages to pi. Until you end the link, every program that runs as your user on “${name}” can change that code, and so act in your apps and, through them, on all your machines. If the plugin has a part for your server or your machines, the app asks you again before that part runs. After that yes, such a program can also change what runs there.`,
     });
     if (yes) await need().request(method, path, { machine: id, folder });
     return yes;
+  };
+
+  /** Asks whether a part of the plugin can run. `later`: what a program on the linked machine can change from then on. */
+  const allow = async (plugin: Plugin, path: string, message: string, runs: string, later: string) => {
+    const { id, machine, folder } = plugin;
+    const from = machine && (await listMachines()).find((m) => m.id === machine);
+    const where = from ? `“${from.name}”` : "a machine that is not in the list any more";
+    const origin = folder
+      ? `It comes from the folder “${folder}” on ${where}${from ? `, which you added on ${day(from.created)}` : ""}.`
+      : "It comes from a folder whose link has ended.";
+    const yes = await ask({
+      yes: "Allow",
+      message,
+      detail: [
+        `${origin} ${runs}`,
+        folder
+          ? `This counts for each later change in this folder too. Until you end the link, every program that runs as your user on ${where} can change ${later}.`
+          : "The plugin is not linked, so this counts only for the version that your server has now.",
+      ].join("\n\n"),
+    });
+    // The server refuses it if the plugin has another link by now than the one in the question.
+    if (yes) await need().request("POST", `${pathOfPlugin(id)}/${path}`, { machine, folder });
+    return yes;
+  };
+
+  /** Has a part of a plugin run a function. */
+  const callPart = async (path: string, name: string, args: unknown[]): Promise<unknown> => {
+    const answer = await need().request("POST", path, { function: name, args }, CALL_MS);
+    const { value, error } = answer as { value?: unknown; error?: string };
+    if (error !== undefined) throw new Error(error);
+    return value;
   };
 
   const archiveSession = async (id: string): Promise<string[] | null> => {
@@ -530,26 +567,26 @@ export function management(
       return yes;
     },
     allowServerPart: async (id) => {
-      const { name, machine, folder, server } = pluginWith(id);
-      if (server?.state !== "asks") throw new Error("This plugin has no server part that waits for your yes.");
-      const from = machine && (await listMachines()).find((m) => m.id === machine);
-      const where = from ? `“${from.name}”` : "a machine that is not in the list any more";
-      const origin = folder
-        ? `It comes from the folder “${folder}” on ${where}${from ? `, which you added on ${day(from.created)}` : ""}.`
-        : "It comes from a folder whose link has ended.";
-      const yes = await ask({
-        yes: "Allow",
-        message: `Run the server part of the plugin “${name}”?`,
-        detail: [
-          `${origin} It runs beside your server all the time, also while your apps are closed and your machines are off. It can use the network, and can read what the other server parts hold.`,
-          folder
-            ? `This counts for each later change in this folder too. Until you end the link, every program that runs as your user on ${where} can change what runs on your server.`
-            : "The plugin is not linked, so this counts only for the version that your server has now.",
-        ].join("\n\n"),
-      });
-      // The server refuses it if the plugin has another link by now than the one in the question.
-      if (yes) await need().request("POST", `${pathOfPlugin(id)}/server`, { machine, folder });
-      return yes;
+      const plugin = pluginWith(id);
+      if (plugin.server?.state !== "asks") throw new Error("This plugin has no server part that waits for your yes.");
+      return allow(
+        plugin,
+        "server",
+        `Run the server part of the plugin “${plugin.name}”?`,
+        "It runs beside your server all the time, also while your apps are closed and your machines are off. It can use the network, can read what the other server parts hold, and can call the machine parts of your plugins on all your machines.",
+        "what runs on your server",
+      );
+    },
+    allowMachinePart: async (id) => {
+      const plugin = pluginWith(id);
+      if (plugin.machinePart !== "asks") throw new Error("This plugin has no machine part that waits for your yes.");
+      return allow(
+        plugin,
+        "machine",
+        `Run the machine part of the plugin “${plugin.name}” on all your machines?`,
+        "It runs on each machine on which the plugin calls it, also on those that you add later. It runs there as your user, so it can read and change all your files, and run commands.",
+        "what runs on all your machines",
+      );
     },
     pluginHistory: async (id) =>
       ((await need().request("GET", `${pathOfPlugin(id)}/history`)) as { states: PluginState[] }).states,
@@ -566,6 +603,8 @@ export function management(
           error && "The files in the folder cannot be built as they are now. This publishes the last ones that could.",
           changes.parts.includes("server") &&
             "The plugin has a part for your server. Your yes counts for that part too: once the link ends, it runs beside your server all the time and can use the network.",
+          changes.parts.includes("machine") &&
+            "The plugin has a part for your machines. Your yes counts for that part too: once the link ends, it runs as your user on each machine on which the plugin calls it, and can read and change all your files there.",
           off && "The plugin is turned off, and stays so.",
         ]
           .filter(Boolean)
@@ -589,6 +628,8 @@ export function management(
           changedFiles(changes),
           changes.parts.includes("server") &&
             "This state has a part for your server. Your yes counts for that part too: it runs beside your server all the time and can use the network.",
+          changes.parts.includes("machine") &&
+            "This state has a part for your machines. Your yes counts for that part too: it runs as your user on each machine on which the plugin calls it, and can read and change all your files there.",
           off && "The plugin is turned off, and stays so.",
         ]
           .filter(Boolean)
@@ -608,18 +649,27 @@ export function management(
         yes: "Turn on",
         message: `Turn on the plugin “${name}”?`,
         detail:
-          "Its code runs in all your apps again. If it has a part for your server that you have allowed, that part runs again too.",
+          "Its code runs in all your apps again. If it has a part for your server or your machines that you have allowed, that part can run again too.",
       });
       if (yes) await need().request("POST", `${pathOfPlugin(id)}/on`);
       return yes;
     },
-    pluginLog: async (id) => ((await need().request("GET", `${pathOfPlugin(id)}/server/log`)) as { log: string }).log,
-    callServerPart: async (id, name, args) => {
-      const call = { function: name, args };
-      const answer = await need().request("POST", `${pathOfPlugin(id)}/server/call`, call, CALL_MS);
-      const { value, error } = answer as { value?: unknown; error?: string };
-      if (error !== undefined) throw new Error(error);
-      return value;
+    pluginLog: async (id, machine) => {
+      const part = machine === undefined ? "server" : `machines/${encodeURIComponent(machine)}`;
+      return ((await need().request("GET", `${pathOfPlugin(id)}/${part}/log`)) as { log: string }).log;
+    },
+    callServerPart: (id, name, args) => callPart(`${pathOfPlugin(id)}/server/call`, name, args),
+    callMachinePart: async (id, machine, wake, name, args) => {
+      const path = `${pathOfPlugin(id)}/machines/${encodeURIComponent(machine)}/call?wake=${wake}`;
+      for (const end = Date.now() + STARTS_MS; ; ) {
+        try {
+          return await callPart(path, name, args);
+        } catch (e) {
+          const waits = wake && e instanceof Refused && e.code === WAKING && Date.now() < end;
+          if (!waits) throw e;
+        }
+        await new Promise((resolve) => setTimeout(resolve, WAKING_MS));
+      }
     },
   };
 }

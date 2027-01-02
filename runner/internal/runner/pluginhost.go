@@ -257,13 +257,13 @@ func (h *pluginHost) update(ctx context.Context, s savedServer) error {
 	if err != nil {
 		return err
 	}
-	var list struct{ Plugins []wire.ServerPart }
+	var list struct{ Plugins []wire.Part }
 	if err := json.Unmarshal(b, &list); err != nil {
 		return err
 	}
 	h.mu.Lock()
 	for id, p := range h.programs {
-		if !slices.ContainsFunc(list.Plugins, func(part wire.ServerPart) bool { return part.ID == id }) {
+		if !slices.ContainsFunc(list.Plugins, func(part wire.Part) bool { return part.ID == id }) {
 			log.Printf("the plugin %s ends", id)
 			p.remove()
 			delete(h.programs, id)
@@ -297,17 +297,18 @@ func (h *pluginHost) update(ctx context.Context, s savedServer) error {
 func (h *pluginHost) newProgram(plugin string) *pluginProgram {
 	p := &pluginProgram{
 		host: h,
-		node: h.Node,
 		// Another folder each time, since a removed program can still be ending in the last one.
 		dir:    filepath.Join(h.programsDir(), fmt.Sprintf("%s-%d", plugin, time.Now().UnixNano())),
 		state:  wire.Program{Plugin: plugin},
 		report: h.changed,
 	}
+	how := launch{command: []string{h.Node}, folder: p.dir}
 	for _, variable := range os.Environ() {
 		if !strings.HasPrefix(variable, PluginHostToken+"=") {
-			p.env = append(p.env, variable)
+			how.env = append(how.env, variable)
 		}
 	}
+	p.launch = func() (launch, error) { return how, nil }
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.programs[plugin] = p
@@ -342,13 +343,18 @@ func (h *pluginHost) sendLog(ctx context.Context, s savedServer, id, plugin stri
 	h.mu.Lock()
 	p := h.programs[plugin]
 	h.mu.Unlock()
+	putLog(ctx, s, "/api/plugin-host", id, p)
+}
+
+// putLog sends the log of a program, or an empty one if p is nil.
+func putLog(ctx context.Context, s savedServer, below, id string, p *pluginProgram) {
 	var text string
 	if p != nil {
 		text = p.log.String()
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	res, err := ask(ctx, s, http.MethodPut, "/api/plugin-host/logs/"+url.PathEscape(id), "text/plain; charset=utf-8", []byte(text))
+	res, err := ask(ctx, s, http.MethodPut, below+"/logs/"+url.PathEscape(id), "text/plain; charset=utf-8", []byte(text))
 	if err != nil {
 		log.Printf("could not send a log: %v", err)
 		return

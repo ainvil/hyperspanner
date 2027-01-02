@@ -75,8 +75,9 @@ func runTests(m *testing.M) (int, error) {
 		program: "../../cmd/hyperspanner-server", fakeLogin: "../../tests/fake-login", fakeBackend: "../../tests/fake-backend", runnerProgram: "../../../runner/cmd/hyperspanner-runner",
 	} {
 		// The server calls its backend more often than a real one, a minute without use takes a second, use counts for three, and a machine has five to start. A minute of a script that sets up a project takes three.
+		// The machine part of a plugin ends after four seconds without a call, and has less memory, since a test fills it.
 		// A runner of another version than the server's, which does not update itself, since it is not installed.
-		if text, err := exec.Command("go", "build", "-ldflags", "-X main.version="+versions[out]+" -X github.com/ainvil/hyperspanner/server/internal/server.pace=200ms -X github.com/ainvil/hyperspanner/server/internal/server.minute=1s -X github.com/ainvil/hyperspanner/server/internal/server.startLasts=5s -X github.com/ainvil/hyperspanner/runner/internal/runner.useLasts=3s -X github.com/ainvil/hyperspanner/runner/internal/runner.setupMinute=3s", "-o", out, source).CombinedOutput(); err != nil {
+		if text, err := exec.Command("go", "build", "-ldflags", "-X main.version="+versions[out]+" -X github.com/ainvil/hyperspanner/runner/internal/runner.partIdle=4s -X github.com/ainvil/hyperspanner/runner/internal/runner.partMemory=160M -X github.com/ainvil/hyperspanner/server/internal/server.pace=200ms -X github.com/ainvil/hyperspanner/server/internal/server.minute=1s -X github.com/ainvil/hyperspanner/server/internal/server.startLasts=5s -X github.com/ainvil/hyperspanner/runner/internal/runner.useLasts=3s -X github.com/ainvil/hyperspanner/runner/internal/runner.setupMinute=3s", "-o", out, source).CombinedOutput(); err != nil {
 			return 0, fmt.Errorf("go build %s: %w\n%s", source, err, text)
 		}
 	}

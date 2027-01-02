@@ -52,8 +52,8 @@ type part struct {
 
 var (
 	appPart = part{platform: api.PlatformBrowser, modules: []string{"react", "react/jsx-runtime", "hyperspanner"}}
-	// An ES module has no `require`, with which many packages for Node load Node's own modules.
-	serverPart = part{
+	// The server part and the machine part. An ES module has no `require`, with which many packages for Node load Node's own modules.
+	nodePart = part{
 		platform: api.PlatformNode,
 		engines:  []api.Engine{{Name: api.EngineNode, Version: "24"}},
 		modules:  []string{"hyperspanner/program"},
@@ -67,7 +67,7 @@ type Manifest struct {
 	API         int
 	Description string
 	// The paths of the files with the entry functions of the parts. A part that the plugin lacks is empty.
-	App, Server string
+	App, Server, Machine string
 }
 
 // readManifest also returns the plugin's name with an error, if it could read that.
@@ -98,26 +98,25 @@ func readManifest(text []byte) (m Manifest, err error) {
 		return m, errors.New(`the "name" in plugin.json has to have at most 100 characters, and no invisible ones`)
 	}
 	m.Name = name
-	if err := cmp.Or(read("api", &m.API), read("description", &m.Description), read("app", &m.App), read("server", &m.Server)); err != nil {
+	if err := cmp.Or(read("api", &m.API), read("description", &m.Description), read("app", &m.App), read("server", &m.Server), read("machine", &m.Machine)); err != nil {
 		return m, err
 	}
 	if m.API != APIVersion {
 		return m, fmt.Errorf(`the "api" in plugin.json has to be %d, the version of the plugin API`, APIVersion)
 	}
 	for _, field := range slices.Sorted(maps.Keys(fields)) {
-		switch field {
-		case "machine", "agent":
+		if field == "agent" {
 			return m, fmt.Errorf("plugin.json names the part %q, which this version of Hyperspanner does not know yet", field)
 		}
 		return m, fmt.Errorf("plugin.json has a field %q, which this version of Hyperspanner does not know", field)
 	}
-	if m.App == "" && m.Server == "" {
+	if m.App == "" && m.Server == "" && m.Machine == "" {
 		return m, errors.New(`plugin.json names no part, such as "app": the file with the entry function, as in "index.tsx"`)
 	}
 	for _, part := range []struct {
 		field string
 		path  *string
-	}{{"app", &m.App}, {"server", &m.Server}} {
+	}{{"app", &m.App}, {"server", &m.Server}, {"machine", &m.Machine}} {
 		if *part.path == "" {
 			continue
 		}
@@ -247,24 +246,26 @@ type Build struct {
 	// Hash and App are empty if the plugin has no part for the app.
 	Hash string
 	App  []byte // an ES module
-	// ServerHash names the code of the server part. Both are empty if there is none.
-	ServerHash string
-	Server     []byte // an ES module for Node
+	// ServerHash and MachineHash name the code of these two parts. Hash and code are empty if there is no such part.
+	ServerHash  string
+	Server      []byte // an ES module for Node
+	MachineHash string
+	Machine     []byte // the same
 }
 
 // Build builds the plugin from nothing but the source: the same source gives the same build on any computer.
 // An error in the source is a *SourceError. Any other one is a fault of this computer.
 func (s *Source) Build() (*Build, error) {
-	return s.build(func(dir string) (app, server []byte, err error) {
-		app, server, _, _, err = runParts(dir, s.manifest)
-		return app, server, err
+	return s.build(func(dir string) (codes, error) {
+		code, _, _, err := runParts(dir, s.manifest)
+		return code, err
 	})
 }
 
 // running is held while esbuild runs, since it needs much memory for a large plugin.
 var running sync.Mutex
 
-func (s *Source) build(run func(dir string) (app, server []byte, err error)) (*Build, error) {
+func (s *Source) build(run func(dir string) (codes, error)) (*Build, error) {
 	dir, err := os.MkdirTemp("", "hyperspanner-plugin-")
 	if err != nil {
 		return nil, err
@@ -282,8 +283,7 @@ func (s *Source) build(run func(dir string) (app, server []byte, err error)) (*B
 			return nil, err
 		}
 	}
-	b := &Build{}
-	b.App, b.Server, err = run(dir)
+	code, err := run(dir)
 	var mine *fault
 	if errors.As(err, &mine) {
 		return nil, mine.error
@@ -291,17 +291,23 @@ func (s *Source) build(run func(dir string) (app, server []byte, err error)) (*B
 	if err != nil {
 		return nil, &SourceError{err}
 	}
+	b := &Build{App: code.app, Server: code.server, Machine: code.machine, ServerHash: hashOf(code.server), MachineHash: hashOf(code.machine)}
 	if b.App != nil {
 		hash := sha256.New()
 		fmt.Fprintf(hash, "%q %d\n", s.manifest.Name, s.manifest.API)
 		hash.Write(b.App)
 		b.Hash = hex.EncodeToString(hash.Sum(nil))[:16]
 	}
-	if b.Server != nil {
-		hash := sha256.Sum256(b.Server)
-		b.ServerHash = hex.EncodeToString(hash[:])[:16]
-	}
 	return b, nil
+}
+
+// hashOf names the code of a part, and is empty if there is none.
+func hashOf(code []byte) string {
+	if code == nil {
+		return ""
+	}
+	hash := sha256.Sum256(code)
+	return hex.EncodeToString(hash[:])[:16]
 }
 
 // fault is an error of this computer or of the registry, and not of the source.
@@ -316,23 +322,28 @@ func (e *SourceError) Unwrap() error { return e.Err }
 // bare is an import of a package by its name, in a file of the folder from.
 type bare struct{ name, from string }
 
+// codes has the built parts of a plugin. A part that it lacks is nil.
+type codes struct{ app, server, machine []byte }
+
 // runParts builds the parts that the manifest names, and also returns the files and the packages that they used.
 // The packages come with an error too.
-func runParts(dir string, m Manifest) (app, server []byte, used []string, imports []bare, err error) {
-	if m.App != "" {
-		if app, used, imports, err = run(dir, m.App, appPart); err != nil {
-			return nil, nil, nil, imports, err
+func runParts(dir string, m Manifest) (built codes, used []string, imports []bare, err error) {
+	for _, one := range []struct {
+		entry string
+		part  part
+		code  *[]byte
+	}{{m.App, appPart, &built.app}, {m.Server, nodePart, &built.server}, {m.Machine, nodePart, &built.machine}} {
+		if one.entry == "" {
+			continue
 		}
-	}
-	if m.Server != "" {
-		code, files, packages, err := run(dir, m.Server, serverPart)
+		code, files, packages, err := run(dir, one.entry, one.part)
 		imports = append(imports, packages...)
 		if err != nil {
-			return nil, nil, nil, imports, err
+			return codes{}, nil, imports, err
 		}
-		server, used = code, append(used, files...)
+		*one.code, used = code, append(used, files...)
 	}
-	return app, server, used, imports, nil
+	return built, used, imports, nil
 }
 
 // run builds one part in the folder, and also returns the files and the packages that it used.
@@ -490,7 +501,7 @@ func Pack(dir string) (name string, _ *Source, _ error) {
 	if err != nil {
 		return m.Name, nil, err
 	}
-	app, server, used, imports, err := runParts(dir, m)
+	built, used, imports, err := runParts(dir, m)
 	if err != nil {
 		return m.Name, nil, err
 	}
@@ -503,11 +514,12 @@ func Pack(dir string) (name string, _ *Source, _ error) {
 		return m.Name, nil, err
 	}
 	s := &Source{files: map[string][]byte{ManifestFile: text}, manifest: m}
-	both := sha256.New()
-	fmt.Fprintf(both, "%d\n", len(app))
-	both.Write(app)
-	both.Write(server)
-	s.code = [sha256.Size]byte(both.Sum(nil))
+	all := sha256.New()
+	for _, code := range [][]byte{built.app, built.server, built.machine} {
+		fmt.Fprintf(all, "%d\n", len(code))
+		all.Write(code)
+	}
+	s.code = [sha256.Size]byte(all.Sum(nil))
 	room := MaxBytes
 	for _, name := range slices.Concat(names, ofPackages) {
 		if name == ManifestFile {

@@ -34,7 +34,7 @@ type Places = {
 };
 
 /** The two functions of `onUpdate`. */
-type UpdateListener = { update(value: unknown): void; missed?(): void };
+type UpdateListener = { update(value: unknown, machine: string | null): void; missed?(): void };
 
 /** Each list is in the order in which the plugins were installed, so that a plugin keeps its place when it is loaded again. */
 const places = createState<Places>({
@@ -146,6 +146,12 @@ export function loadPlugin(plugin: Loadable, entry: Entry, origin = OWN): () => 
       fromHere(() => {
         needText(name, "the name of a function");
         return window.hyperspanner.callServerPart(origin.id, name, args) as Promise<T>;
+      }),
+    callMachine: <T>(on: { machine: string; wake?: boolean }, name: string, ...args: unknown[]) =>
+      fromHere(() => {
+        needText(on?.machine, "the ID of a machine");
+        needText(name, "the name of a function");
+        return window.hyperspanner.callMachinePart(origin.id, on.machine, on.wake === true, name, args) as Promise<T>;
       }),
     onUpdate: (update, missed) => addUpdateListener({ update, missed }),
   };
