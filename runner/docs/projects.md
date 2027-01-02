@@ -27,6 +27,7 @@ Each one is a part of your repo: copy its folders to the same place there, and c
 
 - [Ansible](examples/ansible): the projects [`shop`](examples/ansible/projects/shop) and [`blog`](examples/ansible/projects/blog) share the [role](examples/ansible/ansible/roles/database/tasks/main.yml) that gives each of them a database.
   The setup of `shop` also gets a secret from OpenBao with the [identity of the machine](../../server/docs/identity.md#in-the-script-setup-of-a-project), so the machine does not have to store a login for that.
+  It needs the program `bao`, which your `personal/setup` has to install.
 - [mise](examples/mise): [`mise.toml`](examples/mise/projects/site/mise.toml) names the tools, the packages and the service of a project, which [`mise bootstrap`](https://mise.jdx.dev/bootstrap.html) installs and starts.
 - [Plain shell](examples/shell): [`setup`](examples/shell/projects/api/setup) installs a package, and starts a database with Docker.
 

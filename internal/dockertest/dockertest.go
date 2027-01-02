@@ -36,8 +36,11 @@ func Start(env, options []string, image string, args ...string) (container strin
 // The shell runs on this computer, and removes the container once its input closes.
 // It ignores SIGPIPE, which would end it before the removal if nobody reads that the container has started.
 const removeOnceInputCloses = `trap "" PIPE
-docker run --detach --name "$0" "$@" >/dev/null && echo started 2>/dev/null && cat
-docker rm --force --volumes "$0" >/dev/null`
+docker run --detach --name "$0" "$@" >/dev/null
+status=$?
+[ $status != 0 ] || { echo started 2>/dev/null && cat; }
+docker rm --force --volumes "$0" >/dev/null
+exit $status`
 
 // StartMachine is like Start, for an image whose first process has to be its own, such as systemd.
 // Its container can start again. It also ends with this process, unless something kills the shell too.

@@ -1,6 +1,8 @@
 #!/bin/sh
-# Deletes the project's database and its secret. PostgreSQL stays, since another project can use it.
+# Deletes the project's secret and its database. PostgreSQL stays, since another project can use it.
 set -eu
 
-dropdb --if-exists shop
 rm -rf ~/.config/shop
+if command -v dropdb >/dev/null; then # the setup can have failed before it came to that
+  dropdb --if-exists shop
+fi

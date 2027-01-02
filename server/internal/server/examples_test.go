@@ -1,9 +1,9 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -28,7 +28,7 @@ type container struct {
 
 const machineImage = "hyperspanner-examples-test"
 
-// newContainer starts one on which the addresses of these servers work, although they listen only on this computer.
+// newContainer starts one. After boot, the addresses of these servers work on it, although they listen only on this computer.
 func newContainer(t *testing.T, servers ...string) *container {
 	t.Helper()
 	file, err := os.Open("../../tests/machine/Dockerfile")
@@ -49,10 +49,16 @@ func newContainer(t *testing.T, servers ...string) *container {
 	for _, address := range servers {
 		_, port, err := net.SplitHostPort(strings.TrimPrefix(address, "http://"))
 		check(t, err)
-		listener, err := net.Listen("unix", filepath.Join(folder, port))
+		forward := exec.Command("node", "../../../install/tests/forward.mjs", filepath.Join(folder, port), port)
+		stdout, err := forward.StdoutPipe()
 		check(t, err)
-		t.Cleanup(func() { listener.Close() })
-		go passOn(listener, "127.0.0.1:"+port)
+		check(t, forward.Start())
+		t.Cleanup(func() {
+			forward.Process.Kill()
+			forward.Wait()
+		})
+		_, err = bufio.NewReader(stdout).ReadString('\n') // it listens
+		check(t, err)
 		c.forward = append(c.forward, port)
 	}
 
@@ -64,33 +70,10 @@ func newContainer(t *testing.T, servers ...string) *container {
 	return c
 }
 
-// passOn gives each connection to an address.
-func passOn(listener net.Listener, address string) {
-	for {
-		near, err := listener.Accept()
-		if err != nil {
-			return
-		}
-		go func() {
-			defer near.Close()
-			far, err := net.Dial("tcp", address)
-			if err != nil {
-				return
-			}
-			defer far.Close()
-			go func() {
-				io.Copy(far, near)
-				far.(*net.TCPConn).CloseWrite()
-			}()
-			io.Copy(near, far)
-		}()
-	}
-}
-
-// boot waits for systemd, and starts the runner and what leads to the servers of this computer.
+// boot waits for systemd, and starts what leads to the servers of this computer.
 func (c *container) boot() {
 	c.t.Helper()
-	c.until("the machine has started", func() bool {
+	eventually(c.t, time.Minute, "the machine has started", func() bool {
 		out, _ := exec.Command("docker", "exec", c.name, "systemctl", "is-system-running").Output()
 		return strings.HasPrefix(string(out), "running") || strings.HasPrefix(string(out), "degraded")
 	})
@@ -102,19 +85,10 @@ func (c *container) boot() {
 func (c *container) serve() {
 	c.t.Helper()
 	c.must("systemd-run --user --quiet --unit hyperspanner-runner .local/bin/hyperspanner-runner serve")
-	c.until("the runner answers", func() bool {
+	eventually(c.t, time.Minute, "the runner answers", func() bool {
 		_, err := c.try("test -S .local/state/hyperspanner/sockets/runner.sock")
 		return err == nil
 	})
-}
-
-func (c *container) until(what string, ok func() bool) {
-	c.t.Helper()
-	for deadline := time.Now().Add(time.Minute); !ok(); time.Sleep(200 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			c.t.Fatalf("not within a minute: %s", what)
-		}
-	}
 }
 
 func (c *container) asRoot(command string) string {
@@ -143,12 +117,13 @@ func (c *container) must(command string, input ...string) string {
 	return out
 }
 
-// contents lists all that a second run of a script must not change: the packages, the services, the containers and the files of the user and the system.
+// contents lists what a second run of an example could change: the packages, its services, containers and databases, and the files of the user and the system.
 func (c *container) contents() string {
 	c.t.Helper()
 	return c.asRoot(`dpkg-query --show
 systemctl show --property=Id,MainPID,ActiveEnterTimestamp 'postgresql*' 'valkey*' docker.service
 docker ps --all --quiet | xargs --no-run-if-empty docker inspect --format '{{.Id}} {{.State.StartedAt}}'
+if command -v createdb >/dev/null && id postgres >/dev/null 2>&1; then runuser --user postgres -- psql --command 'SELECT oid, datname FROM pg_database ORDER BY oid'; fi
 find /etc /usr/local /home/tester -path /home/tester/.local/state -prune -o -path /home/tester/.cache -prune -o -type f -print0 | sort --zero-terminated | xargs --null sha256sum
 find /etc /usr/local /home/tester -path /home/tester/.local/state -prune -o -path /home/tester/.cache -prune -o -printf '%p %M %u %l\n' | sort`)
 }
@@ -226,19 +201,19 @@ for name in shop blog site api; do git init --quiet --bare --initial-branch=main
 		gone     string // fails once the projects have left
 	}{
 		{"shell", []string{"api"}, func() {
-			c.until("the database answers", func() bool {
+			eventually(c.t, time.Minute, "the database answers", func() bool {
 				out, err := c.try("PGPASSWORD=api psql --host 127.0.0.1 --port 5433 --username postgres --tuples-only --no-align --command 'SELECT 42'")
 				return err == nil && out == "42"
 			})
 		}, "docker volume inspect api_data"},
 		{"mise", []string{"site"}, func() {
-			c.until("the service answers", func() bool { out, err := c.try("valkey-cli ping"); return err == nil && out == "PONG" })
+			eventually(c.t, time.Minute, "the service answers", func() bool { out, err := c.try("valkey-cli ping"); return err == nil && out == "PONG" })
 			equal(t, strings.HasPrefix(c.must("cd projects/site/site && node --version"), "v22."), true)
 			equal(t, strings.HasPrefix(c.must("node --version"), "v24."), true) // the machine's own stays outside of the project
 		}, "valkey-cli ping"},
 		{"ansible", []string{"blog", "shop"}, func() {
 			for _, name := range []string{"blog", "shop"} {
-				c.until("the database "+name+" answers", func() bool {
+				eventually(c.t, time.Minute, "the database "+name+" answers", func() bool {
 					out, err := c.try("psql --tuples-only --no-align --command 'SELECT current_database()' " + name)
 					return err == nil && out == name
 				})
