@@ -87,7 +87,7 @@ test("the person adds a project on a new machine, sees its script run, and start
   await expect(field(page, "Name")).toHaveValue("shop");
   m.answer("Add");
   await button(page, "Add…").click();
-  await expect(panel(page)).toContainText("On shop (Step 1 of 2");
+  await expect(panel(page)).toContainText("On shop (Step 2 of 2");
   m.playCreated();
   await expect(panel(page)).toContainText("The script “setup” runs");
   await expect(panel(page).getByLabel("Output of setup")).toContainText("begun for shop");
@@ -132,7 +132,7 @@ test("the app shows why a script has failed, also in the session, and runs it ag
   await button(page, "New project").click();
   await field(page, "Name").fill("shop");
   await field(page, "Addresses of its repos").fill(`${host}/web.git`);
-  await field(page, "Script “setup”").fill('#!/bin/sh\necho "no compiler"\ntest -e ~/compiler\necho "built"\n');
+  await field(page, "Script “setup”").fill('#!/bin/sh\nset -e\necho "no compiler"\ntest -e ~/compiler\necho "built"\n');
   await expect(field(page, "Machine")).toHaveValue(m.id);
   await expect(field(page, "Processors")).toHaveCount(0);
   m.answer("Add");
