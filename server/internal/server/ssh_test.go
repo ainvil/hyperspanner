@@ -396,6 +396,9 @@ func TestAnswersToAnSSHConnection(t *testing.T) {
 		answers <- err
 	}()
 	asked := <-r.apps
+	for asked.T != "connect" { // the server also tells a runner this new about the parts of plugins
+		asked = <-r.apps
+	}
 	check(t, r.conn.WriteRecord(map[string]any{"t": "connect", "id": asked.ID, "asleep": true, "error": "this machine goes to sleep now"}))
 	equal(t, refusedWith(<-answers), "waking")
 
