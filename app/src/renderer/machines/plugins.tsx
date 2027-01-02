@@ -25,8 +25,8 @@ import {
   usePlugins,
 } from "hyperspanner";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { useAgain } from "./again.ts";
 import { Files, Request, requestKey } from "./requests.tsx";
+import { time, useAgain } from "./shared.tsx";
 
 export function Plugins() {
   const plugins = usePlugins();
@@ -93,8 +93,6 @@ export function Plugins() {
     </div>
   );
 }
-
-const time = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 type RowProps = {
   plugin: Plugin;

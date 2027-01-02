@@ -25,6 +25,7 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Created, NewMachine, SleepSelect, stateOf } from "./created.tsx";
 import { Plugins } from "./plugins.tsx";
 import { Projects } from "./projects.tsx";
+import { time } from "./shared.tsx";
 
 export default function machines(app: Hyperspanner): void {
   app.addPanel({ id: "machines", title: "Machines and apps", Panel: MachinesAndApps });
@@ -169,8 +170,6 @@ function MachinesAndApps() {
     </div>
   );
 }
-
-const time = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 type RowProps = {
   machine: Machine;

@@ -1,14 +1,7 @@
 // What a plugin can do with the person's projects. The functions that return a boolean ask the person in a dialog of the system, and
 // return false after a no. Without a server in the settings, all of them fail.
 
-import type {
-  NewProject,
-  Project,
-  ScriptOutput,
-  Setup,
-  UpdateEvery,
-  UpdateTimes,
-} from "../../shared/api.ts";
+import type { NewProject, Project, ScriptOutput, Setup, UpdateEvery, UpdateTimes } from "../../shared/api.ts";
 import { useApp } from "../store.ts";
 import { fromHere } from "./problems.ts";
 

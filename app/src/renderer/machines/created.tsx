@@ -15,6 +15,7 @@ import {
   stopMachine,
 } from "hyperspanner";
 import { type FormEvent, type ReactNode, useState } from "react";
+import { TimeSelect } from "./shared.tsx";
 
 /** The other steps wait for the person, or for what the server can tell them. The machine goes on as before in these. */
 const DELETING: Partial<Record<Deletion["step"], string>> = {
@@ -214,28 +215,14 @@ type SleepProps = {
   onChoose(after: SleepAfter | null): void;
 };
 
-export function SleepSelect({ label, value, usual, onChoose }: SleepProps) {
-  const times = value === null || TIMES.includes(value) ? TIMES : [value, ...TIMES];
-  return (
-    <label className="machines-sleep">
-      {label}
-      <select
-        value={String(value)}
-        onChange={(e) => {
-          const { value } = e.target;
-          onChoose(value === "null" ? null : value === "never" ? value : Number(value));
-        }}
-      >
-        {usual !== undefined && <option value="null">as all machines: {timeText(usual)}</option>}
-        {times.map((time) => (
-          <option key={time} value={time}>
-            {timeText(time)}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
+export const SleepSelect = ({ usual, ...props }: SleepProps) => (
+  <TimeSelect
+    {...props}
+    times={TIMES}
+    text={timeText}
+    usual={usual === undefined ? undefined : { of: "all machines", time: usual }}
+  />
+);
 
 /** What the person types. */
 type TypedSize = { cpus: string; memoryGiB: string; diskGiB: string };

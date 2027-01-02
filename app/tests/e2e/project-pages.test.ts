@@ -100,6 +100,24 @@ test("the person adds a project on a new machine, sees its script run, and start
   await expect(panel(page).getByLabel("Output of setup")).toContainText("begun for shop");
 });
 
+test("a project whose machine cannot be made is in the repo, and goes on another machine", async ({ machine }) => {
+  const m = machine(ECHO); // its server has no backend
+  const page = await m.open();
+  const host = await repos(m);
+  await openProjects(page);
+  await button(page, "New project").click();
+  await field(page, "Name").fill("shop");
+  await field(page, "Addresses of its repos").fill(`${host}/web.git`);
+  await field(page, "Machine").selectOption("new");
+  m.answer("Add");
+  await button(page, "Add…").click();
+  await expect(panel(page)).toContainText("It is on no machine.");
+  await expect(panel(page).getByRole("alert")).toContainText("Your repo has the project “shop” now");
+  m.answer("Put it there");
+  await button(page, "Put it there…").click();
+  await expect(panel(page)).toContainText("Up to date, since");
+});
+
 test("the app shows why a script has failed, also in the session, and runs it again", async ({ machine }) => {
   test.setTimeout(120_000);
   const m = machine(ECHO);

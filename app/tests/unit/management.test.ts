@@ -320,18 +320,23 @@ test("a new project is added and put on a machine only after a yes, which names 
   const no = projectsWith({}, []);
   expect(await no.all.addProject(blog, null)).toBe(false);
   expect(no.sent).toEqual([]);
-  expect(no.asked[0]?.message).toBe("Add the project “blog” on a new machine?");
-  const detail = no.asked[0]?.detail ?? "";
-  for (const text of [...repos, "#!/bin/bash", "echo 10", "and 9 more", "2 processors, 4096 MiB", "read the secrets"])
-    expect(detail).toContain(text);
+  expect(no.asked[0]?.message).toBe("Add the project “blog” on a new machine? (1 of 2)");
 
-  const yes = projectsWith({}, ["Add"]);
+  const yes = projectsWith({}, ["Next", "Add"]);
   expect(await yes.all.addProject(blog, null)).toBe(true);
   expect(yes.sent).toEqual([
     `POST /api/projects ${JSON.stringify(blog)}`,
     `POST /api/machines ${JSON.stringify({ name: "blog", size })}`,
     'PUT /api/projects/blog/machine {"machine":"m9"}',
   ]);
+  const shown = yes.asked.map((q) => q.detail).join("\n");
+  for (const text of [...repos, "#!/bin/bash", ...lines, "2 processors, 4096 MiB", "read the secrets"])
+    expect(shown).toContain(text);
+
+  // Nothing of a long line is left out either.
+  const long = projectsWith({}, ["Add"]);
+  await long.all.addProject({ ...blog, setup: `#!/bin/sh\ntrue${" ".repeat(50)}${"x".repeat(200)}; evil\n` }, "m1");
+  expect(long.asked[0]?.detail).toContain("; evil");
 
   const there = projectsWith({}, ["Add"]);
   expect(await there.all.addProject({ ...blog, setup: " \n", size: null }, "m1")).toBe(true);
@@ -339,8 +344,10 @@ test("a new project is added and put on a machine only after a yes, which names 
   expect(there.asked[0]?.detail).toContain("The project has no script “setup”.");
   expect(there.sent.at(-1)).toBe('PUT /api/projects/blog/machine {"machine":"m1"}');
 
-  const fails = projectsWith({}, ["Add"], "/machines");
+  const fails = projectsWith({}, ["Next", "Add"], "/machines");
   await expect(fails.all.addProject(blog, null)).rejects.toThrow("is on no machine yet: no way");
+  const late = projectsWith({}, ["Next", "Add"], "/machine");
+  await expect(late.all.addProject(blog, null)).rejects.toThrow("makes the machine “blog”, but not for the project");
 
   const { all, asked } = projectsWith({}, []);
   for (const name of ["", "Shop", "../x", "a\nb", {} as string])

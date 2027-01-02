@@ -23,9 +23,9 @@ import {
   useMachineSetup,
   useProjects,
 } from "hyperspanner";
-import { type FormEvent, type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
-import { useAgain } from "./again.ts";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { SizeFields, stateOf, toSize, USUAL_SIZE } from "./created.tsx";
+import { TimeSelect, time, useAgain } from "./shared.tsx";
 
 /** What the script begins with that the person writes. As long as it is only that, the project has no script. */
 const EMPTY_SCRIPT = "#!/bin/bash\nset -eu\n";
@@ -49,10 +49,10 @@ export function Projects() {
   const { value: lists, problem: unread } = useAgain(readLists);
   const [failed, setFailed] = useState<string | null>(null);
   const [shown, setShownHere] = useState(lastShown);
-  const show = (next: Shown) => {
+  const show = (next: Shown, problem: string | null = null) => {
     lastShown = next;
     setShownHere(next);
-    setFailed(null);
+    setFailed(problem);
   };
 
   /** Runs what the person asked for. Returns false after an error or a no. */
@@ -81,7 +81,8 @@ export function Projects() {
           <NewProjectForm
             machines={machines}
             run={run}
-            onAdded={(name) => show({ project: name })}
+            projects={projects}
+            onAdded={(name) => show({ project: name }, failed)}
             onCancel={() => show("list")}
           />
         ) : project ? (
@@ -159,8 +160,6 @@ function whereIs({ machine, setup, leaving }: Project, machines: Machine[]): str
   const name = machines.find((m) => m.id === machine)?.name ?? "a machine";
   return `On ${name}. ${leaving ? LEAVING[leaving.step] : setupText(setup)}`;
 }
-
-const time = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 const RUNNING: Record<NonNullable<Setup["step"]>, string> = {
   fetch: "The machine fetches your repo",
@@ -263,9 +262,12 @@ function LiveOutput({ read }: { read(): Promise<ScriptOutput> }) {
   if (!value.step) return <p className="machines-quiet">No script has run yet.</p>;
   return (
     <section className="projects-output" aria-label={`Output of ${value.step}`}>
-      <p className="machines-quiet">{text ? `Output of “${value.step}”:` : `“${value.step}” has not printed anything.`}</p>
+      <p className="machines-quiet">
+        {text ? `Output of “${value.step}”:` : `“${value.step}” has not printed anything.`}
+      </p>
       {text && (
         <pre
+          className="projects-printed"
           ref={box}
           onScroll={(e) => {
             const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
@@ -335,7 +337,9 @@ function ProjectPage({ project, machines, usual, run, onBack }: PageProps) {
               {machine && ofMachine && ofMachine.state !== "done" && (
                 <>
                   <h2>The folder “personal” on {machine.name}</h2>
-                  <p className="machines-quiet">The project waits until this has worked.</p>
+                  {setup?.state === "waiting" && (
+                    <p className="machines-quiet">The project waits until this has worked.</p>
+                  )}
                   <PersonalState machine={machine} run={run} />
                 </>
               )}
@@ -426,11 +430,20 @@ function MachineChoice({ machines, value, onChoose }: ChoiceProps) {
   );
 }
 
-type FormProps = { machines: Machine[]; run: Run; onAdded(name: string): void; onCancel(): void };
+type FormProps = {
+  projects: Project[];
+  machines: Machine[];
+  run: Run;
+  /** The project is in the repo. It can be on no machine, if that has failed. */
+  onAdded(name: string): void;
+  onCancel(): void;
+};
 
-function NewProjectForm({ machines, run, onAdded, onCancel }: FormProps) {
+function NewProjectForm({ projects, machines, run, onAdded, onCancel }: FormProps) {
   const [form, setFormHere] = useState(lastForm);
   const [adding, setAdding] = useState(false);
+  /** The new name that the person has sent last. */
+  const [sent, setSent] = useState<string | null>(null);
   const set = (patch: Partial<typeof form>) => {
     lastForm = { ...lastForm, ...patch };
     setFormHere(lastForm);
@@ -443,12 +456,18 @@ function NewProjectForm({ machines, run, onAdded, onCancel }: FormProps) {
     setAdding(true);
     const script = setup.trim() === EMPTY_SCRIPT.trim() ? "" : setup;
     const project = { name: name.trim(), repos, setup: script, size: machine === null ? toSize(size) : null };
-    const added = await run(() => addProject(project, machine));
+    setSent(projects.some((p) => p.name === project.name) ? null : project.name);
+    await run(() => addProject(project, machine));
     setAdding(false);
-    if (!added) return;
-    lastForm = EMPTY_FORM;
-    onAdded(project.name);
   };
+  // Once the project is in the list, its page has the rest, also if it could not be put on a machine.
+  const isThere = !adding && sent !== null && projects.some((p) => p.name === sent);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: onAdded is another function each time
+  useEffect(() => {
+    if (!isThere) return;
+    lastForm = EMPTY_FORM;
+    onAdded(sent);
+  }, [isThere]);
   return (
     <form className="projects-form" aria-label="New project" onSubmit={(e) => void add(e)}>
       <h2>New project</h2>
@@ -513,25 +532,11 @@ type UpdateProps = {
   onChoose(every: UpdateEvery | null): void;
 };
 
-function UpdateSelect({ label, value, usual, onChoose }: UpdateProps) {
-  const times = value === null || TIMES.includes(value) ? TIMES : [value, ...TIMES];
-  return (
-    <label className="machines-sleep">
-      {label}
-      <select
-        value={String(value)}
-        onChange={(e) => {
-          const { value } = e.target;
-          onChoose(value === "null" ? null : value === "never" ? value : Number(value));
-        }}
-      >
-        {usual !== undefined && <option value="null">as all projects: {everyText(usual)}</option>}
-        {times.map((every) => (
-          <option key={every} value={every}>
-            {everyText(every)}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
+const UpdateSelect = ({ usual, ...props }: UpdateProps) => (
+  <TimeSelect
+    {...props}
+    times={TIMES}
+    text={everyText}
+    usual={usual === undefined ? undefined : { of: "all projects", time: usual }}
+  />
+);
