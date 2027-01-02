@@ -1,0 +1,7 @@
+#!/bin/sh
+# Deletes the project's database. PostgreSQL stays, since another project can use it.
+set -eu
+
+if command -v dropdb >/dev/null; then # the setup can have failed before it came to that
+  dropdb --if-exists blog
+fi

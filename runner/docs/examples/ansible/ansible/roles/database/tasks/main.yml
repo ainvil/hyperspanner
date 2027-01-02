@@ -1,0 +1,30 @@
+# Gives a project a database in the PostgreSQL of this machine, which your user can open without a password.
+# The variable database holds its name.
+- name: Install PostgreSQL
+  become: true
+  ansible.builtin.apt:
+    name: postgresql
+    update_cache: true
+    cache_valid_time: 86400 # seconds
+    lock_timeout: 600
+
+- name: Start PostgreSQL, now and with the machine
+  become: true
+  ansible.builtin.systemd_service:
+    name: postgresql
+    state: started
+    enabled: true
+
+- name: Create your user and the database
+  become: true
+  ansible.builtin.command:
+    argv: "{{ ['runuser', '--user', 'postgres', '--'] + item }}"
+    chdir: /
+  environment:
+    LC_ALL: C # the text below is in English
+  register: created
+  changed_when: created.rc == 0
+  failed_when: created.rc != 0 and 'already exists' not in created.stderr
+  loop:
+    - [createuser, "{{ ansible_facts.user_id }}"]
+    - [createdb, "--owner={{ ansible_facts.user_id }}", "{{ database }}"]

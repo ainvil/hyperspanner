@@ -18,6 +18,22 @@ projects/
 All scripts are optional, and can be in any language.
 Git has to know that they are programs, so make them executable with `chmod +x` before you commit them.
 
+If you have a project on another machine, [the guide for moving one](moving.md) says what to take along.
+
+## Examples
+
+These examples run in our tests.
+Each one is a part of your repo: copy its folders to the same place there, and change them.
+
+- [Ansible](examples/ansible): the projects [`shop`](examples/ansible/projects/shop) and [`blog`](examples/ansible/projects/blog) share the [role](examples/ansible/ansible/roles/database/tasks/main.yml) that gives each of them a database.
+  The setup of `shop` also gets a secret from OpenBao with the [identity of the machine](../../server/docs/identity.md#in-the-script-setup-of-a-project), so the machine does not have to store a login for that.
+  It needs the program `bao`, which your `personal/setup` has to install.
+- [mise](examples/mise): [`mise.toml`](examples/mise/projects/site/mise.toml) names the tools, the packages and the service of a project, which [`mise bootstrap`](https://mise.jdx.dev/bootstrap.html) installs and starts.
+- [Plain shell](examples/shell): [`setup`](examples/shell/projects/api/setup) installs a package, and starts a database with Docker.
+
+In the first two, `personal/setup` installs the tool itself, so that each project finds it.
+You can have only one `personal/setup`, so put the lines of both into it if you use both.
+
 ## What happens on a machine
 
 1. The runner fetches the repo, at the commit of `main`.
@@ -98,11 +114,14 @@ To change a script, work in [a clone of your own](../../app/docs/plugins.md#keep
   So it must cope with what an earlier run has left.
 - **It has an hour,** or the `timeout` in `project.json`, which also holds for each clone.
   After that, the runner ends it, and it has failed.
+- **Do not store a login for your secrets in the repo.**
+  A script can [log in with the identity of the machine](../../server/docs/identity.md#in-the-script-setup-of-a-project).
 - **Do not print a secret.**
   The output of each script's last run is in a file on the machine.
   If the script fails, the server keeps the end of the output, and your apps can read it.
 - **All that it starts ends with it, and it shares its memory with the sessions.**
   The [scripts of a session](scripts.md#rules-for-a-script) have the same two rules.
+  So start a service with systemd or Docker, in such a way that it also starts with the machine: no script runs then.
 - **The machine stays awake** until the script has ended.
   If your repo cannot be fetched, only the first try keeps it awake.
   A script does not keep you from deleting the machine, which ends the script.

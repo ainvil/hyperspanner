@@ -87,15 +87,17 @@ func (r *Runner) dialMachine(id string, wake bool) (io.ReadWriteCloser, error) {
 	if at == nil {
 		return nil, errNotOnServer
 	}
-	path := "/api/runner/machines/" + url.PathEscape(id) + "/connect"
-	if wake {
-		path += "?wake=true"
-	}
-	conn, err := onceAwake(at.ctx, func() (*wire.Conn, error) { return dial(at.ctx, machineTimeout, at.server, path) })
+	return dialOther(at.ctx, at.server, "/api/runner", id, wake)
+}
+
+// dialOther does it with the key of a runner or of a plugin host, whose addresses begin with below. The connection ends with ctx.
+func dialOther(ctx context.Context, s savedServer, below, id string, wake bool) (io.ReadWriteCloser, error) {
+	path := fmt.Sprintf("%s/machines/%s/connect?wake=%t", below, url.PathEscape(id), wake)
+	conn, err := onceAwake(ctx, func() (*wire.Conn, error) { return dial(ctx, machineTimeout, s, path) })
 	if err != nil {
 		return nil, err
 	}
-	return kept{conn, keep(at.ctx, conn)}, nil
+	return kept{conn, keep(ctx, conn)}, nil
 }
 
 // reachMachine does the same for the runner's own requests.
@@ -104,12 +106,7 @@ func (r *Runner) reachMachine(id string, wake bool) (*toolConn, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := newToolConn(conn)
-	if err := c.greet(); err != nil {
-		c.close()
-		return nil, err
-	}
-	return c, nil
+	return greeted(context.Background(), conn)
 }
 
 // listMachines returns what the server says about the person's machines, or an empty object if the runner has not joined one.

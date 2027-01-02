@@ -12,12 +12,15 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   Before each start of pi, it runs the person's script `start` for the chat host (`start.go`).
   It finds what would be lost with its machine (`deletion.go`).
   It runs terminals for the person (`terminal.go`), each in a process of its own that goes on without the runner (`terminalprocess.go`).
-  The chat hosts, the terminals and these scripts run in one systemd slice with a memory limit (`memory.go`). Start each further program of a session in it too, with `runInScope`.
-  Tests run the examples of these scripts in `runner/docs/examples/`.
+  It starts an `sshd` for each SSH connection that an app opens through the server (`ssh.go`).
+  The chat hosts, the terminals, these `sshd`s and these scripts run in one systemd slice with a memory limit (`memory.go`). Start each further program of a session in it too, with `runInScope`.
+  Tests run the examples of these scripts in `runner/docs/examples/`. Those for projects run on a machine in a container (`server/internal/server/examples_test.go`).
   It also sends the server the source of each plugin whose folder is linked on its machine (`plugins.go`).
   It runs the machine parts of plugins, each in a process of its own (`machineparts.go`).
+  It gets the skills and extensions of plugins for each start of pi (`agentparts.go`), and passes on the calls of their tools (`plugintools.go`).
   Its command `credential` gives git the runner's key for the person's Git repo on the server (`credential.go`).
   Its command `plugins` is the plugin host, which runs the server parts of plugins in a container beside the server (`pluginhost.go`, `program.go`), and passes on their calls, updates and stores (`programcalls.go`).
+  What plugins do with sessions and machines is in `pluginsessions.go`.
   The folder `program/` has what runs in the Node process of a server part or a machine part, and its module `hyperspanner/program`.
   Its command `mcp` is the MCP server that gives an agent the tools to manage other sessions and to get a worktree (`mcp.go`), to manage the person's machines (`manage.go`), and to ask for changes of their plugins (`pluginrequests.go`).
 - [`host/`](host/) holds the chat host, in TypeScript, which Node runs without a build.
@@ -42,6 +45,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   Machines push other branches (`git.go`), and `main` moves only after the person's yes.
   The person sees what a branch changes, and the agents learn of the answer (`requests.go`). An agent can also ask for the link of a folder there.
   The package `internal/repo/` reads and writes the objects of a repo.
+  The server pushes `main` to the person's remote, and brings what others push there as the branch `remote/main` (`remote.go`). Its Git client is in `internal/remote/`.
   The person publishes a linked folder there, or takes a plugin back to an earlier state (`publish.go`).
   The server builds the plugins on `main`, and those in linked folders, which run in place of them (`plugins.go`).
   It reads the projects on `main`, and knows on which machine each one is and how far its setup is (`projects.go`).
@@ -55,6 +59,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It lists the server parts of plugins for the plugin host, once the person has said yes to each (`pluginhost.go`). It never runs one itself.
   It passes calls from the apps to them and their updates to the apps, and holds a store for each (`plugincalls.go`).
   It does the same for the machine parts, which it gives to the runners (`machineparts.go`).
+  It gives the runners what plugins bring for the agent, and has the plugins answer the calls of their tools (`agentparts.go`).
   It signs tokens with which a machine or the server parts of plugins log in to another service (`identity.go`), as [`server/docs/identity.md`](server/docs/identity.md) says.
   It has pages for a browser, on which the person manages their machines and apps, and turns a plugin off (`pages.go`, `pages.tmpl`).
   It opens the web servers on a machine at addresses of a second domain, each with a login of its own (`web.go`).
@@ -99,13 +104,15 @@ Like the tests of `server/`, they need Docker, and use the fake login provider a
 
 The tests of the examples for scripts skip a language that the machine lacks, except in CI.
 The one for S3 needs the AWS CLI, and Docker for its S3 server.
+The test of the examples for projects, `TestProjectExamples`, needs the internet, from which the examples install their programs. CI runs it in a job of its own.
 
 One test of `runner/` also needs the real Pi, whose program the variable `PI_BIN` names, and skips without it.
 The tests of `host/` below show how to install it.
 
-The tests of `server/` need Docker, in which they start a PostgreSQL and an OpenBao.
+The tests of `server/` need Docker, in which they start a PostgreSQL, an OpenBao and a Gitea.
 They sign in through [`server/tests/fake-login/`](server/tests/fake-login/main.go), a login provider that believes everybody.
 Some of them also start a real runner with its chat hosts, so they need what the tests of `runner/` need.
+The tests of SSH also need OpenSSH with its `sshd`, whose service need not run. They use keys and folders of their own, and never those in `~/.ssh`.
 
 The test of the server's image starts the example for Docker Compose, without the internet and without a port on your computer.
 Only a Mac can build the app's archive, so any other file can stand in for it here:
@@ -149,8 +156,9 @@ Never point one at `~/.local/state` or `~/.pi`: chats that the user has open liv
   The server may listen elsewhere, since it asks for a token, a key or the cookie of a signed-in browser. Without one, it gives out nothing but the login, a health check, the installers, and the public key for the identities that it signs, with the document that says where the key is. At a web address, it gives out only the way to the login, and the same one for each machine, whether there is one or not.
 - **A page of the server takes a change only from the server's own pages.** Each page is a `page` in `routes`, which checks that and the cookie. The cookie's secret is never the token of an app.
 - **A web address takes a request only from its own pages,** or a link to one. All other addresses are elsewhere, also the other web addresses and the server's own. The web server on the machine never gets the cookie of the login.
-- **Code of a plugin runs in an app, in the plugin host or on a machine beside its runner,** and never in the server. On a machine, the code runs only after the person has said yes to the machine part, or to the commit on `main` that has this part. The plugin host reaches neither the database nor the server's own port, and its key opens only the addresses below `/api/plugin-host`.
+- **Code of a plugin runs in an app, in the plugin host or on a machine beside its runner,** and never in the server. On a machine, the code runs only after the person has said yes to the machine part or to the part for the agent, which pi loads, or to the commit on `main` that has this part. The plugin host reaches neither the database nor the server's own port, and its key opens only the addresses below `/api/plugin-host`.
 - **Logs and the database do not hold a token, a code, a key or the secret of a cookie.** The database holds only the SHA-256 of each.
+  The logins for remotes come from a file that the environment names, and are not in the database at all.
   The private key for identities comes from a file that the environment names, and is not in the database at all.
 - **The app's token stays in its main process.** It opens all machines of the person, so neither the window nor a plugin may get it, also not in the text of an error.
 - **The main process asks before a change that a plugin must not make alone,** such as removing a machine, linking or publishing the folder of a plugin, or accepting a branch (`management.ts`).

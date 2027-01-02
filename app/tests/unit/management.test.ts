@@ -9,6 +9,7 @@ import type {
   Plugin,
   PluginChanges,
   PluginRequest,
+  RepoRemote,
   Session,
 } from "../../src/shared/api.ts";
 import { random } from "./random.ts";
@@ -23,7 +24,7 @@ let answer: (yes: boolean) => void = () => {};
 const plugin: Plugin = {
   ...{ id: "c1", name: "Clock", api: 1, hash: "12ab", changed: created, error: null, created },
   ...{ machine: "m1", folder: "/home/ada/clock", stays: false, off: false },
-  ...{ server: { state: "asks", error: "" }, machinePart: "asks" },
+  ...{ server: { state: "asks", error: "" }, machinePart: "asks", agentPart: "asks" },
 };
 const asks = { machine: "m1", machineName: "devbox", asked: created, folder: "/home/ada/notes", session: "m1/s" };
 const server = {
@@ -323,6 +324,11 @@ test("each change of the plugins asks the person first, and names the folder and
       question: "Run the machine part of the plugin “Clock” on all your machines?",
       request: 'POST /api/plugins/c1/machine {"machine":"m1","folder":"/home/ada/clock"}',
     },
+    {
+      call: () => all.allowAgentPart("c1"),
+      question: "Give the agent the part of the plugin “Clock” on all your machines?",
+      request: 'POST /api/plugins/c1/agent {"machine":"m1","folder":"/home/ada/clock"}',
+    },
   ];
   for (const { call, question, request } of changes)
     for (const yes of [false, true]) {
@@ -371,7 +377,13 @@ test("each change of the plugins asks the person first, and names the folder and
   ])
     await expect(all.linkPlugin("m1", folder)).rejects.toThrow("1 to 1000 characters");
   await expect(all.linkPlugin("m2", "/a")).rejects.toThrow("no such machine");
-  for (const call of [all.unlinkPlugin, all.removePlugin, all.allowServerPart, all.allowMachinePart])
+  for (const call of [
+    all.unlinkPlugin,
+    all.removePlugin,
+    all.allowServerPart,
+    all.allowMachinePart,
+    all.allowAgentPart,
+  ])
     await expect(call("c2")).rejects.toThrow("no such plugin");
   await expect(all.movePlugin("c2", "m1", "/a")).rejects.toThrow("no such plugin");
   expect(questions).toEqual([]);
@@ -477,7 +489,7 @@ test("the yes to a commit on main names what the person has seen, and the dialog
   now = {
     ...changes,
     state,
-    parts: ["app", "server"],
+    parts: ["app", "server", "agent"],
     files: Array.from({ length: 20 }, (_, i) => ({
       path: `f${i}\nx`,
       change: "added" as const,
@@ -501,6 +513,7 @@ test("the yes to a commit on main names what the person has seen, and the dialog
     "  and 12 more",
     "  a 1.0.0\n  b 1.0.0 (removed)\n  c 1.0.0 (with other files)\n  d 1.0.0 → 2.0.0",
     "it runs beside your server all the time",
+    "pi loads it in each session that starts on your machines",
   ])
     expect(other?.detail).toContain(text);
   expect(asked).toBe("/api/plugins/c1/changes?commit=bb");
@@ -646,10 +659,78 @@ test("the yes to a branch names both commits that the person has seen, and the d
   answer(false);
   expect(await done).toBe(false);
 
+  now = {
+    ...changes,
+    plugins: [...changes.plugins, { id: "zoo", change: "added", parts: ["agent"], packages: [] }],
+  };
+  const withAgent = all.acceptBranch("two", { commit: "bb", main: "aa" });
+  await expect.poll(() => questions).toHaveLength(1);
+  const aboutAgent = questions.pop()?.detail ?? "";
+  expect(aboutAgent).toContain("\n  zoo (added), runs with the agent\n");
+  expect(aboutAgent).toContain("the part for the agent too, which 1 of these plugins has. Pi loads it in each session");
+  answer(false);
+  await withAgent;
+
   // A no asks nothing.
   sent.length = 0;
   await all.refuseBranch("two", "bb");
   expect(sent).toEqual(['POST /api/repo/refuse {"branch":"two","commit":"bb"} undefined']);
+  expect(questions).toEqual([]);
+});
+
+test("the whole repo goes to a remote only after a yes that names the address", async () => {
+  let remote: RepoRemote | null = null;
+  const sent: string[] = [];
+  const all = management(
+    {
+      ...server,
+      request: async (method: string, path: string, body?: object, timeout?: number) => {
+        if (method !== "GET") sent.push(`${method} ${path} ${JSON.stringify(body)} ${timeout}`);
+        return { remote };
+      },
+    },
+    confirm,
+    null,
+  );
+  questions.length = 0;
+  for (const [address, text] of [
+    ["", "such as https://github.com/"],
+    ["git@github.com:ada/plugins.git", "such as https://github.com/"],
+    ["http://example.com/ada/plugins.git", "such as https://github.com/"],
+    ["ssh://git@github.com/ada/plugins.git", "such as https://github.com/"],
+    ["https://github.com", "such as https://github.com/"],
+    ["https://github.com/ada/plugins.git?a", "such as https://github.com/"],
+    ["https://secret@github.com/ada/plugins.git", "Leave the login out"],
+  ] as const)
+    await expect(all.setRepoRemote(address)).rejects.toThrow(text);
+  await expect(all.removeRepoRemote()).rejects.toThrow("no remote any more");
+  expect(questions).toEqual([]);
+
+  const answers = async (run: () => Promise<boolean>, yes: boolean) => {
+    const done = run();
+    await expect.poll(() => questions).toHaveLength(1);
+    expect(sent).toEqual([]);
+    answer(yes);
+    expect(await done).toBe(yes);
+    return questions.pop();
+  };
+  // The dialog names the host as it is, and not as it looks.
+  const set = () => all.setRepoRemote(" https://gıthub.com/ada/plugins.git\n");
+  const question = await answers(set, false);
+  expect(question?.message).toBe("Push your whole repo to “https://xn--gthub-n4a.com/ada/plugins.git”?");
+  expect(question?.detail).not.toContain("takes the place");
+  expect(sent).toEqual([]);
+
+  const address = "https://example.com/ada/old.git";
+  remote = { address, looked: null, pushed: null, current: false, problem: "", request: "" };
+  expect((await answers(set, true))?.detail).toContain("This takes the place of “https://example.com/ada/old.git”");
+  expect(sent.splice(0)).toEqual([
+    'PUT /api/repo/remote {"address":"https://xn--gthub-n4a.com/ada/plugins.git"} undefined',
+  ]);
+  expect((await answers(all.removeRepoRemote, true))?.message).toBe(`Remove the remote “${address}”?`);
+  expect(sent.splice(0)).toEqual(["DELETE /api/repo/remote undefined undefined"]);
+  expect(await all.syncRepoRemote()).toEqual(remote);
+  expect(sent).toEqual(["POST /api/repo/remote/sync undefined 780000"]);
   expect(questions).toEqual([]);
 });
 

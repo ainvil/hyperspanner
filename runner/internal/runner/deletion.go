@@ -66,7 +66,7 @@ func (r *Runner) release(c *client) {
 	}
 }
 
-// stopAll ends the setup of projects, the hosts of all sessions, the terminals and what else works for them. The client holds the machine, so nothing starts again.
+// stopAll ends the setup of projects, the hosts of all sessions, the terminals, the SSH connections through the server and what else works for them. The client holds the machine, so nothing starts again.
 // The sessions stay open, as when the machine sleeps.
 func (r *Runner) stopAll(c *client) error {
 	for {
@@ -79,7 +79,7 @@ func (r *Runner) stopAll(c *client) error {
 		// What had begun before the hold can still make a session or start a host.
 		rest := r.awake.othersWork(c)
 		everyOne := func(terminalFile) bool { return true }
-		if err := errors.Join(r.stopHosts(), r.closeTerminals(everyOne)); err != nil || !rest {
+		if err := errors.Join(r.stopHosts(), r.closeTerminals(everyOne), r.stopScope(sshScope("*"))); err != nil || !rest {
 			return err
 		}
 		time.Sleep(100 * time.Millisecond)

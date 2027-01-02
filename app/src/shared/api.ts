@@ -32,12 +32,45 @@ export type Session = {
   asks: boolean;
   /** The ID of the session that started it, or null if the person did. An older runner does not send it. */
   startedBy?: string | null;
+  /** The ID of the plugin that started it, or null if none did. */
+  startedByPlugin?: string | null;
   /** Whether the chat host keeps the agent from editing files in a main checkout. An older runner does not send it. */
   guard?: boolean;
   /** Those that are there, the oldest first. An older runner does not send them. */
   worktrees?: Worktree[];
   /** The app has asked for the session's host, which can first have to wait for its machine to start. */
   opening?: boolean;
+};
+
+/** What a plugin gives to start a session. `machine`: its ID. `model`: as in "anthropic/claude-opus-4-5", or pi's default without one. */
+export type NewSession = { machine: string; folder: string; message: string; title?: string; model?: string };
+
+/**
+ * A part of a session's conversation, without what the agent thinks and without the output of tools. `question`: what the
+ * session asks the person now. `items`: the oldest first. `hasOlder`: `before` gets the ones before them.
+ */
+export type Conversation = {
+  title: string | null;
+  phase: string | null;
+  question: string | null;
+  items: ConversationItem[];
+  hasOlder: boolean;
+};
+
+/**
+ * `created`: as an ISO time. `text`: for a tool, the title of the call. `status`: of a tool. `from`: who sent a message of the
+ * kind "user", if not the person, which is the title of a session or the ID of a plugin.
+ */
+export type ConversationItem = {
+  id: string;
+  kind: "user" | "assistant" | "tool" | "notice";
+  created: string;
+  text: string;
+  status?: string;
+  error?: string;
+  from?: string;
+  fromSessionId?: string;
+  fromPlugin?: string;
 };
 
 /** `checkout`: the repo's main checkout. `branch`: the one that the worktree is on now, or empty if it is on none. */
@@ -79,6 +112,8 @@ export type Plugin = {
   server: ServerPart | null;
   /** Whether its machine part can run, or waits for the person's yes. Null if it has none, or if the plugin is off. */
   machinePart: "asks" | "allowed" | null;
+  /** The same for its part for the agent: skills, extensions and prompts that pi has in each session. */
+  agentPart: "asks" | "allowed" | null;
 };
 
 /**
@@ -104,7 +139,7 @@ export type PluginChanges = {
   files: FileChange[];
   packages: PackageChange[];
   /** What the plugin has after the change. */
-  parts: ("app" | "server" | "machine")[];
+  parts: ("app" | "server" | "machine" | "agent")[];
   /** Why this cannot be done, or empty. */
   problem: string;
 };
@@ -128,11 +163,29 @@ export type PackageChange = { name: string; before: string; after: string };
 /**
  * What an agent asks the person for, and what runs only after their yes: that `main` moves to the `commit` of a `branch`, or
  * the link of a `folder` on its machine, for which the `session` asks. `asked`: as an ISO time.
+ *
+ * What somebody has pushed to the repo's remote asks in the same way, with a branch. Then `machine` is empty, and `machineName` is
+ * the host of the remote.
  */
 export type PluginRequest = { machine: string; machineName: string; asked: string } & (
   | { branch: string; commit: string; folder?: undefined }
   | { folder: string; session: string; title: string; branch?: undefined }
 );
+
+/** The repo on another server, such as GitHub, to which `main` goes too. The times are ISO times. */
+export type RepoRemote = {
+  address: string;
+  /** When the server last saw what the remote has, or null. */
+  looked: string | null;
+  /** When the server last pushed there, or null. */
+  pushed: string | null;
+  /** The remote has the same `main`, as of the last look. */
+  current: boolean;
+  /** Why the last try failed, or what the person has to do, or empty. */
+  problem: string;
+  /** Whether the remote has commits that wait for the person's yes, or have got a no. Empty if there are none. */
+  request: "asks" | "refused" | "";
+};
 
 /** What the yes to a branch would change on `main`, which is at the commit `main` now, or empty. */
 export type BranchChanges = {
@@ -142,7 +195,7 @@ export type BranchChanges = {
   /** Who made the commit, and why, as they wrote it. */
   author: string;
   text: string;
-  /** The machine that pushed the branch. */
+  /** The machine that pushed the branch, or the host of the remote. */
   machineName: string;
   /** All files of the repo that differ. */
   files: FileChange[];
@@ -425,6 +478,8 @@ export type Api = {
   allowServerPart(plugin: string): Promise<boolean>;
   /** The same for its machine part, on all machines of the person. */
   allowMachinePart(plugin: string): Promise<boolean>;
+  /** The same for its part for the agent, in the sessions on all machines of the person. */
+  allowAgentPart(plugin: string): Promise<boolean>;
   /** The earlier states of the plugin on `main`, the newest one first. */
   pluginHistory(plugin: string): Promise<PluginState[]>;
   /** What publishing the linked folder would change, or going back to the state with this commit. */
@@ -439,6 +494,14 @@ export type Api = {
   acceptBranch(branch: string, seen: Pick<BranchChanges, "commit" | "main">): Promise<boolean>;
   /** Says no to this commit of the branch, without a question. The agents learn of it, and the next push asks again. */
   refuseBranch(branch: string, commit: string): Promise<void>;
+  /** The remote of the person's repo, or null. */
+  repoRemote(): Promise<RepoRemote | null>;
+  /** Has the server push `main` to this address, now and after each change. The person has to say yes. */
+  setRepoRemote(address: string): Promise<boolean>;
+  /** Ends that. The remote keeps what it has. */
+  removeRepoRemote(): Promise<boolean>;
+  /** Has the server fetch from the remote and push to it now, without a question. Returns how the remote is after that. */
+  syncRepoRemote(): Promise<RepoRemote | null>;
   /** Answers the request for a link of this folder. Only a yes asks the person in a dialog. */
   answerLinkRequest(machine: string, folder: string, yes: boolean): Promise<boolean>;
   /** Stops the plugin in all apps and on the server, without a question. */
@@ -453,4 +516,19 @@ export type Api = {
   callServerPart(plugin: string, name: string, args: unknown[]): Promise<unknown>;
   /** The same for its machine part on a machine. With `wake`, it first waits until a machine that sleeps has started. */
   callMachinePart(plugin: string, machine: string, wake: boolean, name: string, args: unknown[]): Promise<unknown>;
+  /**
+   * These four are for what a plugin does and not the person: the runner holds the plugin to its limits, and the session
+   * shows which plugin it was. They wait for a connection to the machine, and wake it unless their comment says otherwise.
+   * This one starts a session, sends its first message, and returns its ID.
+   */
+  pluginStartsSession(plugin: string, session: NewSession): Promise<string>;
+  /** Without `wake`, it fails if the machine sleeps or falls asleep before the answer. */
+  pluginReadsSession(
+    plugin: string,
+    session: string,
+    options: { before?: string; wake?: boolean },
+  ): Promise<Conversation>;
+  pluginSendsMessage(plugin: string, session: string, text: string, afterRun: boolean): Promise<void>;
+  /** Stops the run of the session's agent, or archives the session. Returns warnings, which only `archive` can have. */
+  pluginEndsSession(plugin: string, op: "stop_run" | "archive", session: string): Promise<string[]>;
 };

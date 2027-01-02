@@ -1,0 +1,15 @@
+name: api
+services:
+  database:
+    image: postgres:17-alpine
+    restart: unless-stopped # it also starts with the machine
+    environment:
+      POSTGRES_PASSWORD: api # no secret, since only this machine reaches the port below
+    ports: ["127.0.0.1:5433:5432"]
+    volumes: ["data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: pg_isready --host 127.0.0.1 --username postgres
+      interval: 2s
+      retries: 30
+volumes:
+  data:

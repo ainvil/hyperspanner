@@ -29,7 +29,7 @@ echo 'deb [signed-by=/etc/apt/keyrings/nodesource.asc] https://deb.nodesource.co
   >/etc/apt/sources.list.d/nodesource.list
 apt update
 apt upgrade
-apt install docker.io docker-buildx docker-compose-v2 git gh nodejs
+apt install docker.io docker-buildx docker-compose-v2 git gh nodejs openssh-server
 npm install --global --ignore-scripts @earendil-works/pi-coding-agent
 usermod --append --groups docker ubuntu
 loginctl enable-linger ubuntu

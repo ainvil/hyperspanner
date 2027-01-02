@@ -65,12 +65,21 @@ const api = {
   acceptBranch: call("acceptBranch"),
   refuseBranch: call("refuseBranch"),
   answerLinkRequest: call("answerLinkRequest"),
+  repoRemote: call("repoRemote"),
+  setRepoRemote: call("setRepoRemote"),
+  removeRepoRemote: call("removeRepoRemote"),
+  syncRepoRemote: call("syncRepoRemote"),
   turnPluginOff: call("turnPluginOff"),
   turnPluginOn: call("turnPluginOn"),
   callServerPart: call("callServerPart"),
   allowMachinePart: call("allowMachinePart"),
+  allowAgentPart: call("allowAgentPart"),
   callMachinePart: call("callMachinePart"),
   removePlugin: call("removePlugin"),
+  pluginStartsSession: call("pluginStartsSession"),
+  pluginReadsSession: call("pluginReadsSession"),
+  pluginSendsMessage: call("pluginSendsMessage"),
+  pluginEndsSession: call("pluginEndsSession"),
 } as Api;
 
 contextBridge.exposeInMainWorld("hyperspanner", api);

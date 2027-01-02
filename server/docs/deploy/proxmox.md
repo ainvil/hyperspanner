@@ -7,7 +7,7 @@ The server calls it if you [set it up](#set-up-the-server).
 The program, the script and the permissions below have been tried on a cluster with Proxmox VE 9.2 and shared storage, and on a fresh Proxmox VE 9.3.1 in a container.
 
 A new machine is a full copy of a template.
-The new machine runs Ubuntu with Docker, Node, Git, `gh`, pi and the guest agent, and its user `ubuntu` can use `sudo` without a password.
+The new machine runs Ubuntu with Docker, Node, Git, `gh`, pi, OpenSSH's server and the guest agent, and its user `ubuntu` can use `sudo` without a password.
 It gets its network address by DHCP, and it has to reach the server.
 Its disk has at least 16 GiB, as the template's has.
 

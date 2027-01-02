@@ -1,0 +1,9 @@
+#!/bin/sh
+# Installs and starts what mise.toml names.
+# The file goes beside the repos, since mise uses the tools of a file only in its folder and those below.
+set -eu
+
+cp mise.toml "$HYPERSPANNER_PROJECT_DIR"
+cd "$HYPERSPANNER_PROJECT_DIR"
+mise trust
+mise bootstrap --yes

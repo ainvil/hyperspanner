@@ -40,8 +40,13 @@ func ServeMCP(stateDir, session, version string) error {
 	if !validID.MatchString(session) {
 		return errors.New("mcp needs the ID of the agent's session in --session")
 	}
+	endAfterCommands()
 	t := &tools{stateDir: stateDir, self: session, unsure: map[string]*attempt{}}
-	return t.server(version).Run(context.Background(), &mcp.StdioTransport{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := t.server(version)
+	t.addToolsOfPlugins(ctx, s)
+	return s.Run(ctx, &mcp.StdioTransport{})
 }
 
 // Text that several descriptions share.
@@ -308,6 +313,9 @@ func (t *tools) listSessions(ctx context.Context, in machineArgs) (string, error
 		if e.StartedBy != nil {
 			by = *e.StartedBy
 		}
+		if by.Plugin != "" {
+			by.Session = "the plugin " + by.Plugin
+		}
 		line, err := jsonLine(struct {
 			Session   string  `json:"session"`
 			You       bool    `json:"you,omitempty"`
@@ -399,28 +407,36 @@ func (t *tools) startSession(ctx context.Context, in startArgs) (string, error) 
 // After a refusal, the message has not gone out.
 func (t *tools) startWith(c, own *toolConn, a *attempt, in startArgs) error {
 	if !a.sending {
-		if _, err := c.ask(map[string]any{"op": "start", "session": a.id, "folder": in.Folder, "by": t.me()}); err != nil {
+		if err := c.startSilent(a.id, t.me(), in); err != nil {
 			return err
-		}
-		if in.Title != "" || in.Model != "" {
-			if _, _, err := c.attach(a.id); err != nil {
-				return err
-			}
-		}
-		if in.Model != "" {
-			if err := c.setModel(a.id, in.Model); err != nil {
-				return err
-			}
-		}
-		if in.Title != "" {
-			if _, err := c.request(a.id, map[string]any{"op": "set_name", "name": in.Title}); err != nil {
-				return err
-			}
 		}
 		a.sending = true
 	}
 	_, err := own.ask(map[string]any{"op": "send_message", "machine": c.machine, "session": a.id, "by": t.me(), "message": a.id, "text": in.Message, "report": in.Report})
 	return err
+}
+
+// startSilent makes a session with the model and the title, and does not send its first message.
+func (c *toolConn) startSilent(session string, by ref, in startArgs) error {
+	if _, err := c.ask(map[string]any{"op": "start", "session": session, "folder": in.Folder, "by": by}); err != nil {
+		return err
+	}
+	if in.Title != "" || in.Model != "" {
+		if _, _, err := c.attach(session); err != nil {
+			return err
+		}
+	}
+	if in.Model != "" {
+		if err := c.setModel(session, in.Model); err != nil {
+			return err
+		}
+	}
+	if in.Title != "" {
+		if _, err := c.request(session, map[string]any{"op": "set_name", "name": in.Title}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (t *tools) sendMessage(ctx context.Context, in sendArgs) (string, error) {
@@ -505,6 +521,9 @@ func (t *tools) mayEnd(c *toolConn, session string) error {
 	}
 	if e.StartedBy == nil {
 		return refusal("the person started this session, so only the person can stop, close or archive it")
+	}
+	if e.StartedBy.Plugin != "" {
+		return refusal("a plugin started this session, so only the person or the plugin can stop, close or archive it")
 	}
 	return nil
 }
