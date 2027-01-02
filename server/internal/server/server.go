@@ -136,6 +136,8 @@ func (s *server) routes() []route {
 		{pattern: "GET /machines/{id}/deletion", page: s.deletionPage},
 		{pattern: "POST /machines/{id}/deletion", page: s.deleteMachineOnPage},
 		{pattern: "POST /machines/{id}/deletion/cancel", page: s.cancelDeletionOnPage},
+		{pattern: "GET /plugins", page: s.pluginsPage},
+		{pattern: "POST /plugins/{id}/off", page: s.turnPluginOffOnPage},
 		{pattern: "GET /plugin-host", page: s.pluginHostPage},
 		{pattern: "POST /plugin-host", page: s.pluginHostTokenOnPage},
 		{pattern: "GET /api/apps", app: s.listApps},
@@ -160,6 +162,12 @@ func (s *server) routes() []route {
 		{pattern: "DELETE /api/plugins/{id}", app: s.removePlugin},
 		{pattern: "DELETE /api/plugins/{id}/link", app: s.unlinkPlugin},
 		{pattern: "GET /api/plugins/{id}/{hash}", app: s.pluginCode},
+		{pattern: "GET /api/plugins/{id}/history", app: s.history},
+		{pattern: "GET /api/plugins/{id}/changes", app: s.showChanges},
+		{pattern: "POST /api/plugins/{id}/publish", app: s.publishPlugin},
+		{pattern: "POST /api/plugins/{id}/back", app: s.goBack},
+		{pattern: "POST /api/plugins/{id}/off", app: s.turnPlugin(true)},
+		{pattern: "POST /api/plugins/{id}/on", app: s.turnPlugin(false)},
 		{pattern: "POST /api/repo/main", app: s.moveMain},
 		{pattern: "POST /api/plugins/{id}/server", app: s.allowServerPart},
 		{pattern: "GET /api/plugins/{id}/server/log", app: s.pluginLog},
@@ -329,6 +337,9 @@ var (
 	refusedFolder      = &refusal{http.StatusBadRequest, "bad_folder", "The path of the folder has to have 1 to 1000 characters, and no invisible ones."}
 	refusedFolderTaken = &refusal{http.StatusConflict, "folder_taken", "This folder is linked as another plugin. End that link first."}
 	refusedOtherPart   = &refusal{http.StatusConflict, "plugin_changed", "The plugin has changed since the app asked you, so your yes does not count. Answer again."}
+	refusedNoSource    = &refusal{http.StatusConflict, "no_source", "The server has no files of a linked folder for this plugin. If a folder is linked, they come once its machine is connected and the plugin can be built."}
+	refusedNoState     = &refusal{http.StatusNotFound, "no_state", "The branch main has no such state of this plugin."}
+	refusedSame        = &refusal{http.StatusConflict, "no_change", "The branch main already has the plugin like this."}
 
 	refusedNoBranch = &refusal{http.StatusNotFound, "no_branch", "There is no such branch."}
 	refusedCommit   = &refusal{http.StatusConflict, "other_commit", "The branch has another commit by now. Look at that one first."}

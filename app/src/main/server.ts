@@ -106,10 +106,10 @@ export class ServerLink {
   }
 
   /** Sends one of the requests in server/docs/protocol.md. It goes on if the connections end, as after the app removed itself. */
-  async request(method: string, path: string, body?: object): Promise<unknown> {
+  async request(method: string, path: string, body?: object, ms?: number): Promise<unknown> {
     if (!this.token) throw new Error("The app is not signed in.");
     const headers = { ...bearer(this.token), "Content-Type": "application/json" };
-    return ask(this.address("http", path), { method, headers, ...(body && { body: JSON.stringify(body) }) });
+    return ask(this.address("http", path), { method, headers, ...(body && { body: JSON.stringify(body) }) }, ms);
   }
 
   /**

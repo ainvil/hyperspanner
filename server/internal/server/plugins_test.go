@@ -294,10 +294,12 @@ func TestPluginsInAnyOrder(t *testing.T) {
 	type state struct {
 		id     string
 		stays  bool
+		off    bool
 		runner int // -1 without a link
 		folder string
 		// Of the linked folder, or else of the build that stays.
 		hash, problem string
+		source        string // that the server has of the folder
 	}
 	var sources []map[string]string
 	sourceHash := map[string]string{"": "", "old": ""} // by the hash of the build
@@ -308,6 +310,7 @@ func TestPluginsInAnyOrder(t *testing.T) {
 		sources, builds, sourceHash[build] = append(sources, files), append(builds, build), source
 	}
 	model := map[string]*state{}
+	off := map[string]bool{} // also for a plugin that has gone with its link
 	// Two of the four have a build that stays, until the person removes the plugin.
 	for _, id := range []string{"plugin0", "plugin1"} {
 		s.sql(`INSERT INTO plugins (owner, id, name, api, hash, code, changed) SELECT owner, $1, '', 1, 'old', '', now() FROM machines LIMIT 1`, id)
@@ -326,6 +329,9 @@ func TestPluginsInAnyOrder(t *testing.T) {
 		if m.runner < 0 {
 			m.hash = map[bool]string{true: "old"}[m.stays]
 		}
+		if m.runner != runner || m.folder != folder {
+			m.source = ""
+		}
 		m.runner, m.folder, m.problem = runner, folder, ""
 	}
 	seed := uint64(time.Now().UnixNano())
@@ -335,7 +341,16 @@ func TestPluginsInAnyOrder(t *testing.T) {
 		runner, id := r.IntN(2), fmt.Sprintf("plugin%d", r.IntN(4))
 		folder := fmt.Sprintf("/%c/plugin%d", 'a'+r.IntN(2), r.IntN(4))
 		m := model[id]
-		switch action := r.IntN(12); {
+		switch action := r.IntN(14); {
+		case action > 11:
+			turn := r.IntN(2) == 0
+			res := app.call("POST", "/api/plugins/"+id+map[bool]string{true: "/off", false: "/on"}[turn])
+			if m == nil {
+				equal(t, res.refusedWith(), "no_plugin")
+				break
+			}
+			equal(t, res.StatusCode, http.StatusNoContent)
+			off[id] = turn
 		case action < 2:
 			id = folder[3:]
 			m = model[id]
@@ -377,6 +392,7 @@ func TestPluginsInAnyOrder(t *testing.T) {
 			if r.IntN(3) == 0 {
 				equal(t, app.call("DELETE", "/api/plugins/"+id).StatusCode, http.StatusNoContent)
 				delete(model, id)
+				delete(off, id)
 			}
 		case action < 6:
 			res := app.call("PATCH", "/api/plugins/"+id, placeOf(runners[runner].id, folder))
@@ -405,7 +421,7 @@ func TestPluginsInAnyOrder(t *testing.T) {
 			equal(t, res.StatusCode, http.StatusNoContent)
 			m.problem = problem
 			if problem == "" {
-				m.hash = builds[which]
+				m.hash, m.source = builds[which], sourceHash[builds[which]]
 			}
 		}
 		if step%10 != 0 {
@@ -414,7 +430,12 @@ func TestPluginsInAnyOrder(t *testing.T) {
 		byID := func(a, b state) int { return strings.Compare(a.id, b.id) }
 		want := []state{}
 		for _, m := range model {
-			want = append(want, *m)
+			shown := *m
+			shown.source = "" // only the runner hears of it
+			if shown.off = off[m.id]; shown.off {
+				shown.hash = "" // what an app loads
+			}
+			want = append(want, shown)
 		}
 		slices.SortFunc(want, byID)
 		var got []state
@@ -427,7 +448,7 @@ func TestPluginsInAnyOrder(t *testing.T) {
 				}
 				for _, p := range plugins {
 					at := slices.IndexFunc(runners, func(r *testRunner) bool { return r.id == text(p.Machine) })
-					got = append(got, state{p.ID, p.Stays, at, text(p.Folder), text(p.Hash), text(p.Error)})
+					got = append(got, state{p.ID, p.Stays, p.Off, at, text(p.Folder), text(p.Hash), text(p.Error), ""})
 				}
 				slices.SortFunc(got, byID)
 				if !slices.Equal(got, want) {
@@ -438,7 +459,7 @@ func TestPluginsInAnyOrder(t *testing.T) {
 				var wanted []wire.LinkedPlugin
 				for _, m := range want {
 					if m.runner == i {
-						wanted = append(wanted, wire.LinkedPlugin{ID: m.id, Folder: m.folder, Source: sourceHash[m.hash], Error: m.problem})
+						wanted = append(wanted, wire.LinkedPlugin{ID: m.id, Folder: m.folder, Source: model[m.id].source, Error: m.problem})
 					}
 				}
 				got := runner.plugins.Load()

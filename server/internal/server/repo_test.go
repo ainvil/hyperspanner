@@ -403,6 +403,25 @@ func TestPluginWithPackages(t *testing.T) {
 	eventually(t, time.Second, "the plugin is gone", func() bool { return len(list()) == 0 })
 	equal(t, app.says("change", slow).refusedWith(), "behind_main")
 	equal(t, len(g.onServer()), 3)
+
+	// The person can do so while they publish a folder too, and the plugin does not come back.
+	main := g.onServer()["main"]
+	box := app.addMachine("another box").join().connect()
+	app.link(box.id, "/linked")
+	files := map[string]string{"node_modules/slow/package.json": `{"main": "index.js"}`, "node_modules/slow/index.js": `module.exports = "here"`}
+	for name, text := range uses("slow") {
+		files[strings.TrimPrefix(name, "plugins/packed/")] = text
+	}
+	equal(t, box.sendsSource("linked", "/linked", files).StatusCode, http.StatusNoContent)
+	published := make(chan reply, 1)
+	changes := app.changes("linked", "")
+	go func() { published <- app.publishes("linked", changes) }()
+	<-arrived
+	equal(t, app.call("DELETE", "/api/plugins/linked").StatusCode, http.StatusNoContent)
+	goOn <- struct{}{}
+	equal(t, (<-published).refusedWith(), "no_source")
+	equal(t, g.onServer()["main"], main)
+	eventually(t, time.Second, "the linked plugin is gone", func() bool { return len(list()) == 0 })
 }
 
 func TestRefusedPushes(t *testing.T) {
@@ -556,11 +575,59 @@ func TestRepoInAnyOrder(t *testing.T) {
 		}, ""
 	}
 	names := []string{"one", "two", "three/four", "main"}
-	accepted := 0
-	for step := range 80 {
+	accepted, wentBack := 0, 0
+	for step := range 100 {
 		g := gits[r.IntN(2)]
 		branch := names[r.IntN(len(names))]
-		switch action := r.IntN(10); {
+		switch action := r.IntN(13); {
+		case action > 9:
+			// The person takes a plugin back to what it was in a commit, which can be one that main lacks.
+			id := fmt.Sprintf("plugin%d", r.IntN(3))
+			old := slices.Sorted(maps.Keys(texts))
+			to, main := old[r.IntN(len(old))], branches["main"]
+			if main != "" && r.IntN(4) > 0 {
+				// Few random commits are on main and have another state of the plugin, so look for such a pair.
+				g.run("fetch", "origin")
+				var pairs [][2]string
+				for _, commit := range strings.Fields(g.run("rev-list", main)) {
+					for _, id := range slices.Sorted(maps.Keys(plugins)) {
+						if text := texts[commit][id]; text != "" && text != plugins[id] {
+							pairs = append(pairs, [2]string{id, commit})
+						}
+					}
+				}
+				if len(pairs) > 0 {
+					pair := pairs[r.IntN(len(pairs))]
+					id, to = pair[0], pair[1]
+				}
+			}
+			if r.IntN(8) == 0 {
+				main = to
+			}
+			code := app.backTo(id, main, to).refusedWith()
+			now := texts[to][id]
+			switch {
+			case plugins[id] == "":
+				equal(t, code, "no_plugin")
+			case main != branches["main"]:
+				equal(t, code, "plugin_changed")
+			case to == "" || !contains(main, to) || now == "":
+				equal(t, code, "no_state")
+			case now == plugins[id]:
+				equal(t, code, "no_change")
+			default:
+				equal(t, code, "")
+				wentBack++
+				for _, g := range gits {
+					g.run("fetch", "origin")
+				}
+				made := g.run("rev-parse", "origin/main")
+				equal(t, g.run("rev-parse", "origin/main^"), main)
+				equal(t, g.run("rev-parse", made+":plugins/"+id), g.run("rev-parse", to+":plugins/"+id))
+				plugins = maps.Clone(plugins)
+				plugins[id] = now
+				branches["main"], texts[made] = made, plugins
+			}
 		case action < 3:
 			made, before := commit(g, step), branches[branch]
 			_, err := g.try("push", "origin", made+":refs/heads/"+branch)
@@ -647,6 +714,7 @@ func TestRepoInAnyOrder(t *testing.T) {
 			g.checkRepo()
 		}
 	}
+	t.Logf("main moved to %d branches, and %d plugins went back", accepted, wentBack)
 	if accepted == 0 {
 		t.Error("main never moved")
 	}

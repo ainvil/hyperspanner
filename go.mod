@@ -3,6 +3,7 @@ module github.com/ainvil/hyperspanner
 go 1.27.4
 
 require (
+	github.com/aymanbagabas/go-udiff v0.4.2
 	github.com/coder/websocket v1.8.17
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/evanw/esbuild v0.28.2

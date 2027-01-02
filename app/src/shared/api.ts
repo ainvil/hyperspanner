@@ -55,7 +55,7 @@ export type Plugin = {
   id: string;
   name: string;
   api: number;
-  /** Names the last build of its app part that worked. Null if there is none, as for a plugin that has only a server part. */
+  /** Names the last build of its app part that worked. Null if there is none, as for a plugin that has only a server part, or if it is off. */
   hash: string | null;
   /** When that build came, as an ISO time. */
   changed: string | null;
@@ -71,7 +71,9 @@ export type Plugin = {
   folder: string | null;
   /** Without a link, the plugin goes on with what the branch `main` has, or with the last build of an old mod. */
   stays: boolean;
-  /** How its server part is, which runs in the plugin host beside the server. Null if it has none. */
+  /** The person has turned the plugin off, so no part of it runs. */
+  off: boolean;
+  /** How its server part is, which runs in the plugin host beside the server. Null if it has none, or if the plugin is off. */
   server: ServerPart | null;
 };
 
@@ -82,6 +84,27 @@ export type Plugin = {
 export type ServerPart = {
   state: "asks" | "no_host" | "not_connected" | "starting" | "running" | "failed";
   error: string;
+};
+
+/** A commit on `main` that changed the plugin (server/docs/protocol.md). `current`: `main` has the same files now. */
+export type PluginState = { commit: string; time: string; author: string; text: string; current: boolean };
+
+/**
+ * What would change on the branch `main`, which is at the commit `main` now, or empty. `to` is the hash of the linked
+ * folder's source, or the commit of an earlier state, which is then in `state`.
+ */
+export type PluginChanges = {
+  main: string;
+  to: string;
+  state: PluginState | null;
+  /** `diff` is empty for a file that is no text or too long. */
+  files: { path: string; change: "added" | "removed" | "changed"; diff: string }[];
+  /** The packages from npm that differ in the lock file. A version is empty on the side that lacks it. */
+  packages: { name: string; before: string; after: string }[];
+  /** What the plugin has after the change. */
+  parts: ("app" | "server")[];
+  /** Why this cannot be done, or empty. */
+  problem: string;
 };
 
 /** The server has the app in another `version`, which the command installs. */
@@ -315,7 +338,8 @@ export type Api = {
   /** Asks the person. */
   removeApp(app: string): Promise<boolean>;
 
-  // The plugins on the server. The list comes as an event. The person has to say yes to each of these in a dialog of the system.
+  // The plugins on the server. The list comes as an event. The person has to say yes in a dialog of the system to each of these
+  // that returns a boolean.
   /** Installs the plugin in a folder of a connected machine. The name of the folder is its ID. */
   linkPlugin(machine: string, folder: string): Promise<boolean>;
   /** Links the plugin to another folder. Its last build stays until that folder has one. */
@@ -325,6 +349,17 @@ export type Api = {
   removePlugin(plugin: string): Promise<boolean>;
   /** Lets the plugin's server part run: as it is now, and with each later change until the link ends. */
   allowServerPart(plugin: string): Promise<boolean>;
-  /** The end of what the server part has printed. It needs no yes. */
+  /** The earlier states of the plugin on `main`, the newest one first. */
+  pluginHistory(plugin: string): Promise<PluginState[]>;
+  /** What publishing the linked folder would change, or going back to the state with this commit. */
+  pluginChanges(plugin: string, commit?: string): Promise<PluginChanges>;
+  /** Commits the linked folder to `main`. Fails if anything has changed since the person saw these changes. */
+  publishPlugin(plugin: string, seen: Pick<PluginChanges, "main" | "to">): Promise<boolean>;
+  /** Gives the plugin its earlier files on `main`, and ends its link. Fails as `publishPlugin` does. */
+  goBackWithPlugin(plugin: string, seen: Pick<PluginChanges, "main" | "to">): Promise<boolean>;
+  /** Stops the plugin in all apps and on the server, without a question. */
+  turnPluginOff(plugin: string): Promise<void>;
+  turnPluginOn(plugin: string): Promise<boolean>;
+  /** The end of what the server part has printed. */
   pluginLog(plugin: string): Promise<string>;
 };

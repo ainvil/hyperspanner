@@ -37,6 +37,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It holds a Git repo for each person, whose branch `main` has the plugins that run (`repo.go`).
   Machines push other branches (`git.go`), and `main` moves only after the person's yes.
   The package `internal/repo/` reads and writes the objects of a repo.
+  The person publishes a linked folder there, or takes a plugin back to an earlier state (`publish.go`).
   The server builds the plugins on `main`, and those in linked folders, which run in place of them (`plugins.go`).
   It holds the last list of each machine's sessions (`sessions.go`).
   It creates, starts and stops machines through a [backend](server/docs/backend.md), a program of its own (`backend.go`).
@@ -45,7 +46,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It does this for the agents of a machine that may reach the others too, but deletes nothing for them before the person's yes (`agents.go`).
   It also gives out the installers and what they download, from the folder `release` beside its program (`release.go`).
   It lists the server parts of plugins for the plugin host, once the person has said yes to each (`pluginhost.go`). It never runs one itself.
-  It has pages for a browser, on which the person manages their machines and apps (`pages.go`, `pages.tmpl`).
+  It has pages for a browser, on which the person manages their machines and apps, and turns a plugin off (`pages.go`, `pages.tmpl`).
   Its addresses are in `routes` in `internal/server/server.go`, and a test calls each of them without a token, a key or a cookie.
   An address for the apps and a page call the same function for the same work.
   A change to the tables is a new file in `internal/server/schema/`: never change one that is on `main`.
@@ -136,7 +137,7 @@ Never point one at `~/.local/state` or `~/.pi`: chats that the user has open liv
 - **Code of a plugin runs in an app or in the plugin host,** and never in the server. The plugin host reaches neither the database nor the server's own port, and its key opens only the addresses below `/api/plugin-host`.
 - **Logs and the database do not hold a token, a code, a key or the secret of a cookie.** The database holds only the SHA-256 of each.
 - **The app's token stays in its main process.** It opens all machines of the person, so neither the window nor a plugin may get it, also not in the text of an error.
-- **The main process asks before a change that a plugin must not make alone,** such as removing a machine or linking the folder of a plugin (`management.ts`).
+- **The main process asks before a change that a plugin must not make alone,** such as removing a machine, or linking or publishing the folder of a plugin (`management.ts`).
   It asks in a dialog of the system: plugins can draw in the window, and call all that the window can.
 - **Every old runner can update itself to every later build.** The server's protocol lists [what must never change](server/docs/protocol.md#what-must-never-change) for that.
 - **Our own features use the plugin interfaces.** Do not give the app, an adapter or a backend that ships with Hyperspanner a way in that a plugin lacks.
