@@ -374,7 +374,10 @@ export type Machine = {
 export type MachineSize = { cpus: number; memoryMiB: number; diskGiB: number };
 /** How long after its last use a machine goes to sleep, in minutes. */
 export type SleepAfter = number | "never";
-/** `session`: the `id` of a `Session`. The runner's protocol lists the kinds, and what the `text` says for each. */
+/**
+ * `session`: the `id` of a `Session`. The runner's protocol lists the kinds, and what the `text` says for each. The
+ * server adds the kind `web`, whose `text` is a web address.
+ */
 export type Need = { kind: string; session?: string; text?: string };
 /**
  * How far the deletion of a machine is. While it is `asking`, the person has not confirmed the `loss` yet. `by`: the
