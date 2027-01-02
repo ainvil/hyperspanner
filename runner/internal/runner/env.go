@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -15,10 +14,7 @@ import (
 // loginEnv returns the environment that the user's login shell sets up.
 // A user service has a bare one, without the PATH and the keys that pi needs.
 func loginEnv() ([]string, error) {
-	shell := os.Getenv("SHELL")
-	if shell == "" {
-		shell = "/bin/sh"
-	}
+	shell := userShell()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	// The shell's start files can print something too, so a line marks where the environment begins.

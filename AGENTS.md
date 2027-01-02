@@ -11,7 +11,8 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It connects the server to a port of its machine, for the web addresses (`port.go`).
   Before each start of pi, it runs the person's script `start` for the chat host (`start.go`).
   It finds what would be lost with its machine (`deletion.go`).
-  The chat hosts and these scripts run in one systemd slice with a memory limit (`memory.go`). Start each further program of a session in it too, with `runInScope`.
+  It runs terminals for the person (`terminal.go`), each in a process of its own that goes on without the runner (`terminalprocess.go`).
+  The chat hosts, the terminals and these scripts run in one systemd slice with a memory limit (`memory.go`). Start each further program of a session in it too, with `runInScope`.
   Tests run the examples of these scripts in `runner/docs/examples/`.
   It also sends the server the source of each plugin whose folder is linked on its machine (`plugins.go`).
   It runs the machine parts of plugins, each in a process of its own (`machineparts.go`).

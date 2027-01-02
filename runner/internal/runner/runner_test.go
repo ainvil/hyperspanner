@@ -172,6 +172,7 @@ type app struct {
 	mu      sync.Mutex
 	own     []map[string]any            // the runner's records
 	hosts   map[string][]map[string]any // the hosts' records, by session
+	screens map[string]*screen          // by terminal
 	badLine string
 }
 
@@ -182,7 +183,7 @@ func (s *service) connect() *app {
 		s.t.Fatal(err)
 	}
 	conn := dialed.(*net.UnixConn)
-	a := &app{s: s, conn: conn, hosts: map[string][]map[string]any{}}
+	a := &app{s: s, conn: conn, hosts: map[string][]map[string]any{}, screens: map[string]*screen{}}
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
@@ -192,13 +193,15 @@ func (s *service) connect() *app {
 				return
 			}
 			var env struct {
-				Session string
-				Rec     map[string]any
+				Session, Terminal string
+				Rec               map[string]any
 			}
 			err = json.Unmarshal(line, &env)
 			a.mu.Lock()
 			if err != nil || env.Rec == nil {
 				a.badLine = string(line)
+			} else if env.Terminal != "" {
+				a.screens[env.Terminal].take(line)
 			} else if env.Session != "" {
 				a.hosts[env.Session] = append(a.hosts[env.Session], env.Rec)
 			} else {
