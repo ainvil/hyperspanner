@@ -64,6 +64,39 @@ func (s *Source) BuildWithPackages(ctx context.Context, registry *url.URL) (*Bui
 	})
 }
 
+// LacksLock says whether the source brings files of npm packages, but not the file without which the server cannot fetch them.
+func (s *Source) LacksLock() bool {
+	_, locked := s.files[lockFile]
+	return !locked && len(s.OwnFiles()) < len(s.files)
+}
+
+// ErrNoLock is the problem that LacksLock finds.
+var ErrNoLock = fmt.Errorf("The plugin uses packages from npm, but its folder has no %s. Without that file, the server cannot fetch them. Run `npm install` in the folder to get it", lockFile)
+
+// Packages returns the packages that the lock file among a plugin's files names, by their folders. It is empty if npm did not write the file.
+func Packages(files map[string][]byte) map[string]Package {
+	var q struct{ Packages map[string]lockedPackage }
+	if json.Unmarshal(files[lockFile], &q) != nil {
+		return nil
+	}
+	found := map[string]Package{}
+	for folder, p := range q.Packages {
+		at := strings.LastIndex(folder, packages+"/")
+		if at < 0 {
+			continue // the plugin itself
+		}
+		name := folder[at+len(packages)+1:]
+		if p.Name != "" && p.Name != name {
+			name += " (" + p.Name + ")"
+		}
+		found[folder] = Package{name, p.Version, p.Integrity}
+	}
+	return found
+}
+
+// Package is a package as a lock file names it.
+type Package struct{ Name, Version, Integrity string }
+
 // RegistryError says why the server could not fetch a package, which can work later.
 type RegistryError struct{ Err error }
 

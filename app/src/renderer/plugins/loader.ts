@@ -35,7 +35,7 @@ export class PluginLoader {
       }
     this.list = plugins;
     for (const plugin of plugins) {
-      if (plugin.error !== null) {
+      if (plugin.error !== null && !plugin.off) {
         const stays = plugin.hash ? " Its last working version stays." : "";
         setProblem(plugin.id, "build", `The plugin “${plugin.name}” could not be built.${stays}`, plugin.error);
       } else clearProblem(plugin.id, "build");
@@ -43,7 +43,7 @@ export class PluginLoader {
         this.wanted.set(plugin.id, plugin.hash);
         void this.load(plugin, plugin.hash);
       }
-      // The plugin has lost its app part, and goes on with the one for the server.
+      // The plugin is off, or has lost its app part and goes on with the one for the server.
       if (plugin.hash === null && this.wanted.delete(plugin.id)) {
         clearProblem(plugin.id, "run");
         this.remove(plugin.id);

@@ -12,7 +12,7 @@ import { random } from "./random.ts";
 const created = "2027-01-01T12:00:00Z";
 const plugin = (id: string, hash: string | null): Plugin => ({
   ...{ id, name: id, api: 2, hash, changed: null, error: null, created },
-  ...{ machine: "m1", folder: `/${id}`, stays: false, server: null },
+  ...{ machine: "m1", folder: `/${id}`, stays: false, off: false, server: null },
 });
 
 test("whatever order the builds arrive in, the newest of each plugin runs, once and after the cleanup of the last", async () => {
@@ -61,6 +61,19 @@ test("a plugin whose next build fails keeps the version that the app has", async
   expect(toolCard("x")?.plugin).toBe("a");
   loader.update([]);
   expect(toolCard("x")).toBeUndefined();
+});
+
+test("a plugin that is off does not run, and comes back", async () => {
+  const loader = new PluginLoader(async () => ({
+    default: (app: Hyperspanner) => app.addToolCard({ tool: "y", Card: () => null }),
+  }));
+  loader.update([plugin("b", "1")]);
+  await expect.poll(() => toolCard("y")?.plugin).toBe("b");
+  loader.update([{ ...plugin("b", null), error: "broken", off: true }]);
+  expect(toolCard("y")).toBeUndefined();
+  loader.update([plugin("b", "1")]);
+  await expect.poll(() => toolCard("y")?.plugin).toBe("b");
+  loader.update([]);
 });
 
 test("a plugin's address holds any ID", () => {

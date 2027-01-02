@@ -6,7 +6,7 @@ import { createServer, type Server } from "node:http";
 import path from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { test as base, type Machine } from "./machine.ts";
-import { TestServer } from "./server.ts";
+import { signInOnPage, TestServer } from "./server.ts";
 
 /** Has the runner of `m` join, which may have just started. */
 async function join(m: Machine, token: string, server: TestServer): Promise<void> {
@@ -50,13 +50,6 @@ const test = base.extend<{ backend: Backend }>({
 
 test.use({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true });
 
-async function signIn(page: Page, server: TestServer, sub = "ada"): Promise<void> {
-  await page.goto(server.address);
-  await page.getByRole("link", { name: "Sign in" }).click();
-  await page.getByLabel("sub").fill(sub);
-  await page.getByRole("button", { name: "Sign in" }).click();
-}
-
 /** Nothing on the page is wider than the screen. */
 async function fits(page: Page): Promise<void> {
   const [wide, screen] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
@@ -74,7 +67,7 @@ test("a person creates, stops, starts and deletes a machine", async ({ page, mac
   test.setTimeout(120_000);
   // The tests' server counts a minute as a second. So the machine must not follow the usual 30 minutes here, and its own time below is longer than this test can last.
   await backend.server.ask(await backend.server.signInApp(), "PATCH", "/api/settings", { sleepAfter: "never" });
-  await signIn(page, backend.server);
+  await signInOnPage(page, backend.server);
   await expect(page.getByText("You have not added a machine yet.")).toBeVisible();
   await fits(page);
   await open(page, "Add a machine");
@@ -138,7 +131,7 @@ test("a person creates, stops, starts and deletes a machine", async ({ page, mac
 test("a person adds a machine with a command, and removes an app", async ({ page, machine, backend }) => {
   const { server } = backend;
   const token = await server.signInApp();
-  await signIn(page, server);
+  await signInOnPage(page, server);
   await open(page, "Add a machine");
   const form = page.locator("form").filter({ hasText: "Get the command" });
   await form.getByLabel("Name").fill("old box");
@@ -181,12 +174,12 @@ test("nobody else sees or changes anything", async ({ page, browser, backend }) 
     expect((await stranger.goto(url))?.status()).toBe(401);
     await expect(stranger.getByText("devbox")).toBeHidden();
   }
-  await signIn(stranger, server, "eve");
+  await signInOnPage(stranger, server, "eve");
   await expect(stranger.getByText("You are not on the list")).toBeVisible();
   expect((await stranger.goto(address))?.status()).toBe(401);
 
   // Two pages of others: one on another site, and one of a program on the same computer. The browser sends the cookie with a request from the second one.
-  await signIn(page, server);
+  await signInOnPage(page, server);
   await page.goto(address);
   await expect(page.getByRole("heading", { name: "devbox" })).toBeVisible();
   const evil: Server = createServer((_, res) => {

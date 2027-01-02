@@ -151,3 +151,21 @@
 .machines-size input {
   width: 100%;
 }
+
+.plugins-changes {
+  margin-bottom: 12px;
+}
+
+.plugins-changes p {
+  margin: 8px 0 4px;
+}
+
+.machines .plugins-history {
+  padding: 0;
+  list-style: none;
+}
+
+.plugins-history p {
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+}
