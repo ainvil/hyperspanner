@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -10,38 +9,11 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/coder/websocket"
 )
 
-// followProjects returns the newest list of projects that came over a control connection of the app, or nil.
-func (a testApp) followProjects() func() []Project {
-	a.s.t.Helper()
-	conn := a.welcomed(websocket.DialOptions{})
-	conn.SetReadLimit(-1)
-	var newest atomic.Pointer[[]Project]
-	go func() {
-		for {
-			_, record, err := conn.Read(context.Background())
-			if err != nil {
-				return
-			}
-			var q struct{ Projects []Project }
-			if json.Unmarshal(record, &q) == nil && q.Projects != nil {
-				newest.Store(&q.Projects)
-			}
-		}
-	}()
-	return func() []Project {
-		if list := newest.Load(); list != nil {
-			return *list
-		}
-		return nil
-	}
-}
+func (a testApp) followProjects() func() []Project { return follow[Project](a, "projects") }
 
 func (a testApp) place(project, machine string) reply {
 	a.s.t.Helper()
@@ -217,14 +189,16 @@ func TestProjectFile(t *testing.T) {
 		`{"repos": ["https://example.com/a"], "size": {"cpu": 1}}`:                                              `unknown field "cpu"`,
 		`{"repos": ["https://example.com/a"], "timeout": 0}`:                                                    "from 1 to 1440",
 		`{"repos": ["https://example.com/a"], "timeout": 1441}`:                                                 "from 1 to 1440",
-		`{"repos": ["https://example.com/a"], "timeout": 1.5}`:                                                  "cannot unmarshal",
+		`{"repos": ["https://example.com/a"], "timeout": 1.5}`:                                                  `the "timeout" cannot be a number 1.5`,
 		`{"repos": ["https://example.com/a"], "script": "x"}`:                                                   `unknown field "script"`,
 		`{"repos": ["https://example.com/a"]} {}`:                                                               "something follows",
-		`{"repos": "https://example.com/a"}`:                                                                    "cannot unmarshal",
+		`{"repos": "https://example.com/a"}`:                                                                    `the "repos" cannot be a string`,
 		`{"repos": [null]}`:                                                                                     "is not an address",
 		`{"repos": []}`:                                                                                         `no "repos"`,
 		`null`:                                                                                                  `no "repos"`,
-		``:                                                                                                      "EOF",
+		``:                                                                                                      "the file is empty",
+		`{"repos": [`:                                                                                           "ends too early",
+		`[]`:                                                                                                    "has to hold a JSON object",
 		// Two repos cannot get the same folder.
 		repos("https://github.com/a/shop", "https://github.com/b/shop.git"):  `would both get the folder "shop"`,
 		repos("https://github.com/a/shop/", "git@example.com:shop.git"):      `would both get the folder "shop"`,
@@ -240,21 +214,21 @@ func TestProjectFile(t *testing.T) {
 		repos("http://localhost:8080/shop"):        "",
 		repos("https://[::1]:8080/a/.github"):      "",
 		// Git would start a program for these, or read a folder of the machine.
-		repos("ext::sh -c x"):                 "is not an address",
-		repos("-oProxyCommand=x:shop"):        "is not an address",
-		repos("ssh://-oProxyCommand=x/shop"):  "is not an address",
-		repos("ssh://-oProxy@host/shop"):      "is not an address",
-		repos("file:///home/ada/shop"):        "is not an address",
-		repos("/home/ada/shop"):               "is not an address",
-		repos("../shop"):                      "is not an address",
-		repos("https:///shop"):                "is not an address",
-		repos("https://example.com/shop?a=b"): "is not an address",
-		repos("https://example.com/shop\n"):   "is not an address",
-		repos("https://example.com/%zz"):      "is not an address",
-		repos("https://example.com"):          "does not end in a name",
-		repos("https://example.com/a/.."):     "does not end in a name",
-		repos("https://example.com/a/%2e%2e"): "does not end in a name",
-		repos("https://example.com/a/.git"):   "does not end in a name",
+		repos("ext::sh -c x"):                                             "is not an address",
+		repos("-oProxyCommand=x:shop"):                                    "is not an address",
+		repos("ssh://-oProxyCommand=x/shop"):                              "is not an address",
+		repos("ssh://-oProxy@host/shop"):                                  "is not an address",
+		repos("file:///home/ada/shop"):                                    "is not an address",
+		repos("/home/ada/shop"):                                           "is not an address",
+		repos("../shop"):                                                  "is not an address",
+		repos("https:///shop"):                                            "is not an address",
+		repos("https://example.com/shop?a=b"):                             "is not an address",
+		repos("https://example.com/shop\n"):                               "is not an address",
+		repos("https://example.com/%zz"):                                  "is not an address",
+		repos("https://example.com"):                                      "does not end in a name",
+		repos("https://example.com/a/.."):                                 "does not end in a name",
+		repos("https://example.com/a/sh%6fp", "https://example.com/shop"): "", // git does not decode the name
+		repos("https://example.com/a/.git"):                               "does not end in a name",
 	} {
 		_, err := readProject([]byte(text))
 		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {

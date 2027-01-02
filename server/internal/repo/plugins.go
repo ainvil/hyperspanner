@@ -72,7 +72,7 @@ func (r *Repo) foldersBelow(commit Hash, folder string) (found []entry, err erro
 	return found, nil
 }
 
-// maxVisits is how many files and folders of a plugin the server looks at. A tree can name the same folder many times.
+// maxVisits is how many files and folders of a plugin the server looks at, or of all projects. A tree can name the same folder many times.
 const maxVisits = 20_000
 
 // Files reads a plugin's own files, by their paths in its folder. It leaves out what a runner leaves out of a linked folder.

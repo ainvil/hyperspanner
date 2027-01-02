@@ -250,3 +250,31 @@ func gitChecks(t *testing.T, pack []byte, objects int) {
 		t.Errorf("the pack has %d objects, want %d", found, objects)
 	}
 }
+
+// TestProjectsWithOneTree has many projects whose folders are the same large one.
+func TestProjectsWithOneTree(t *testing.T) {
+	file := blob([]byte("{}"))
+	hash := func(i item) Hash { return plumbing.ComputeHash(i.kind, i.text) }
+	for files, want := range map[int]string{100: "", 300: "more than 20000"} {
+		entries := []entry{{"100644", ProjectFile, hash(file)}}
+		for n := range files {
+			entries = append(entries, entry{"100644", fmt.Sprintf("x%05d", n), hash(file)})
+		}
+		folder := tree(entries...)
+		var same []entry
+		for n := range 100 {
+			same = append(same, entry{modeFolder, fmt.Sprintf("p%03d", n), hash(folder)})
+		}
+		projects := tree(same...)
+		top := tree(entry{modeFolder, projectsFolder, hash(projects)})
+		commit := item{kind: plumbing.CommitObject, text: fmt.Appendf(nil, "tree %s\n\n", hash(top))}
+		r, err := Open(packOf(file, folder, projects, top, commit))
+		if err != nil {
+			t.Fatal(err)
+		}
+		found, err := r.Projects(hash(commit))
+		if want == "" && (err != nil || len(found) != 100) || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("with %d files: %d projects, %v", files, len(found), err)
+		}
+	}
+}

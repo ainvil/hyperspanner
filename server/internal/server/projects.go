@@ -45,7 +45,7 @@ func readProject(text []byte) (p projectFile, err error) {
 	d := json.NewDecoder(bytes.NewReader(text))
 	d.DisallowUnknownFields() // a field with a typing mistake would else do nothing
 	if err := d.Decode(&p); err != nil {
-		return p, err
+		return p, notRead(err)
 	}
 	if _, err := d.Token(); err != io.EOF {
 		return p, errors.New("something follows the object")
@@ -75,6 +75,22 @@ func readProject(text []byte) (p projectFile, err error) {
 	return p, nil
 }
 
+// notRead says why the text is not the JSON of a project.
+func notRead(err error) error {
+	var other *json.UnmarshalTypeError
+	switch {
+	case err == io.EOF:
+		return errors.New("the file is empty")
+	case err == io.ErrUnexpectedEOF:
+		return errors.New("the file ends too early")
+	case errors.As(err, &other) && other.Field == "":
+		return errors.New("the file has to hold a JSON object")
+	case errors.As(err, &other):
+		return fmt.Errorf("the %q cannot be a %s", other.Field, other.Value)
+	}
+	return err
+}
+
 var (
 	repoHost = regexp.MustCompile(`^[A-Za-z0-9\[][A-Za-z0-9._:\[\]-]*$`)
 	repoUser = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
@@ -89,7 +105,7 @@ var (
 
 // repoFolder returns the name of the folder that a repo with this address gets, as git names it.
 func repoFolder(address string) (string, error) {
-	if !wire.ValidFolder(address) { // the same rule
+	if !wire.ValidRepoAddress(address) {
 		return "", errRepoAddress
 	}
 	var path string
@@ -114,10 +130,10 @@ func repoFolder(address string) (string, error) {
 		default:
 			return "", errRepoAddress
 		}
-		if !repoHost.MatchString(u.Host) || u.RawQuery != "" || u.Fragment != "" {
+		if !repoHost.MatchString(u.Host) || strings.ContainsAny(address, "?#") {
 			return "", errRepoAddress
 		}
-		path = u.Path
+		_, path, _ = strings.Cut(address[strings.Index(address, "://")+3:], "/") // as written, since git does not decode it here
 	} else if short := sshRepo.FindStringSubmatch(address); short != nil {
 		if path = short[1]; strings.Contains(path, "@") { // as in name:password@host:path
 			return "", errRepoSecret

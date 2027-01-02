@@ -12,7 +12,7 @@ const projectsFolder = "projects"
 // ProjectFile is the file that makes a folder a project.
 const ProjectFile = "project.json"
 
-// What the server reads of the projects, all of which it sends to each app. A tree can name the same file many times.
+// What the server reads of the projects, all of which it sends to each app. A tree can name the same folder many times.
 const (
 	maxProjects     = 500
 	maxProjectBytes = 16 << 10
@@ -27,7 +27,7 @@ func (r *Repo) Projects(commit Hash) (map[string][]byte, error) {
 	if len(folders) > maxProjects {
 		return nil, errorf("the repo has more than %d projects", maxProjects)
 	}
-	files := map[string][]byte{}
+	files, visits := map[string][]byte{}, 0
 	for _, f := range folders {
 		path := projectsFolder + "/" + f.name
 		if !folderName.MatchString(f.name) {
@@ -36,6 +36,9 @@ func (r *Repo) Projects(commit Hash) (map[string][]byte, error) {
 		entries, err := r.tree(f.hash)
 		if err != nil {
 			return nil, err
+		}
+		if visits += len(entries); visits > maxVisits {
+			return nil, errorf("the folders of the projects have more than %d files and folders", maxVisits)
 		}
 		at := slices.IndexFunc(entries, func(e entry) bool { return e.name == ProjectFile })
 		if at < 0 {
