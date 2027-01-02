@@ -84,7 +84,7 @@ func (s *store) repo(ctx context.Context, owner string, withPack bool) (*savedRe
 	return r, err
 }
 
-// repoChange is what changes in a repo, and in the plugins with it.
+// repoChange is what changes in a repo, and in the plugins and projects with it.
 type repoChange struct {
 	pack    []byte               // nil if it stays
 	main    repo.Hash            // zero if it stays
@@ -92,8 +92,10 @@ type repoChange struct {
 	machine string               // that pushed them
 	deleted []string             // branches
 	built   map[string]*builtPlugin
-	removed []string           // plugins
-	also    func(pgx.Tx) error // in the same transaction, or nil
+	removed []string // plugins
+	// projects are all that the new main has, or nil if they stay.
+	projects map[string]projectFile
+	also     func(pgx.Tx) error // in the same transaction, or nil
 }
 
 type builtPlugin struct {
@@ -136,6 +138,10 @@ func (s *store) changeRepo(ctx context.Context, owner string, read *savedRepo, c
 					changed = CASE WHEN (plugins.hash, plugins.server_hash) IS DISTINCT FROM (excluded.hash, excluded.server_hash) THEN now() ELSE plugins.changed END`,
 				owner, id, p.manifest.Name, p.manifest.API, p.build.Hash, p.build.App, p.build.ServerHash, p.build.Server)
 		}
+		if c.projects != nil {
+			queueProjects(&batch, owner, c.projects)
+		}
+		// Last, since the end of a plugin locks the person's row (schema/16.sql). Every change takes that lock after all others, as removeMachine does.
 		batch.Queue(`DELETE FROM plugins WHERE owner = $1 AND id = ANY($2)`, owner, c.removed)
 		if err := tx.SendBatch(ctx, &batch).Close(); err != nil || c.also == nil {
 			return err
@@ -245,7 +251,7 @@ func (done builds) compare(r *repo.Repo, main, commit repo.Hash, ref string) (bu
 	return built, removed, needed, nil
 }
 
-// moveMain is the person's yes to a branch: main moves to its commit, and the plugins there run in all apps.
+// moveMain is the person's yes to a branch: main moves to its commit, the plugins there run in all apps, and the projects there are the person's.
 func (s *server) moveMain(w http.ResponseWriter, r *http.Request, app App) {
 	var q struct{ Branch, Commit string }
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&q); err != nil || !plumbing.IsHash(q.Commit) {
@@ -285,12 +291,16 @@ func (s *server) acceptBranch(ctx context.Context, owner, branch string, commit 
 				return nil, refusedBehind
 			}
 		}
+		projects, err := projectsOf(objects, commit)
+		if err != nil {
+			return nil, err
+		}
 		built, removed, needed, err := done.compare(objects, saved.main, commit, "")
 		if err != nil || needed != nil {
 			return needed, err
 		}
 		// The branch has got what it asked for.
-		return nil, s.store.changeRepo(ctx, owner, saved, repoChange{main: commit, deleted: []string{branch}, built: built, removed: removed})
+		return nil, s.store.changeRepo(ctx, owner, saved, repoChange{main: commit, deleted: []string{branch}, built: built, removed: removed, projects: projects})
 	})
 	if err == nil {
 		s.changes.tell(owner, pluginHost{owner}.key())
@@ -410,6 +420,9 @@ func (s *server) takePush(ctx context.Context, m Machine, pushed []pushedBranch,
 		}
 		var needed []missing
 		for name, commit := range change.pushed {
+			if _, err := projectsOf(objects, commit); err != nil {
+				return nil, &refusedRef{"refs/heads/" + name, err}
+			}
 			_, _, more, err := done.compare(objects, saved.main, commit, "refs/heads/"+name)
 			if err != nil {
 				return nil, err

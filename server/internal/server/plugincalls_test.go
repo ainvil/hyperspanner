@@ -525,3 +525,59 @@ func TestStoreEndsWithItsPlugin(t *testing.T) {
 		}
 	}
 }
+
+// TestMachineAndMainAtTheSameTime removes a machine while main loses what is on it. The two change rows of the same
+// tables, and would wait for each other forever if they took their locks in different orders.
+func TestMachineAndMainAtTheSameTime(t *testing.T) {
+	s := newServer(t, "ada")
+	app := s.signIn("ada", "Mac")
+	g := app.addMachine("second").join().git().clone()
+	waiting := func(count int) func() bool {
+		return func() (enough bool) {
+			check(t, s.db.QueryRow(context.Background(), `
+				SELECT count(*) >= $1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`, count).Scan(&enough))
+			return enough
+		}
+	}
+	for _, mainFirst := range []bool{true, false} {
+		if g.onServer()["main"] != "" {
+			g.run("pull", "--quiet", "--ff-only", "origin", "main")
+		}
+		files := inRepo("hello", withServer("Hello", "export default () => {}"))
+		files["projects/shop/project.json"] = `{"repos": ["https://example.com/shop"]}`
+		commit := g.commit(files)
+		g.run("push", "--quiet", "origin", "HEAD:change")
+		equal(t, app.says("change", commit).StatusCode, http.StatusOK)
+		box := app.addMachine("box").join().connect()
+		app.link(box.id, "/hello")
+		equal(t, app.call("PUT", "/api/projects/shop/machine", fmt.Sprintf(`{"machine":%q}`, box.id)).StatusCode, http.StatusNoContent)
+		check(t, os.RemoveAll(filepath.Join(g.dir, "plugins")))
+		check(t, os.RemoveAll(filepath.Join(g.dir, "projects")))
+		commit = g.commit(map[string]string{"notes.md": fmt.Sprint(mainFirst)})
+		g.run("push", "--quiet", "origin", "HEAD:change")
+
+		// Both wait for the person's row, so that each holds all that it locks before.
+		requests := []func() reply{
+			func() reply { return app.says("change", commit) },
+			func() reply { return app.call("DELETE", "/api/machines/"+box.id) },
+		}
+		if !mainFirst {
+			slices.Reverse(requests)
+		}
+		s.sql(`BEGIN`)
+		s.sql(`SELECT FROM people FOR NO KEY UPDATE`)
+		codes := make([]int, len(requests))
+		var both sync.WaitGroup
+		for i, request := range requests {
+			both.Go(func() { codes[i] = request().StatusCode })
+			eventually(t, 5*time.Second, "the request waits", waiting(i+1))
+		}
+		s.sql(`COMMIT`)
+		both.Wait()
+		for i, code := range codes {
+			if code >= 300 {
+				t.Errorf("main first: %v, request %d: %d", mainFirst, i, code)
+			}
+		}
+	}
+}

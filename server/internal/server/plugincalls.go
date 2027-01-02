@@ -356,7 +356,7 @@ func (s *store) storedValue(ctx context.Context, owner, plugin, key string) (val
 
 func (s *store) setStored(ctx context.Context, owner, plugin, key, value string) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		// Two values at the same time could otherwise both fit, and be too long together. The end of a plugin waits for this too (schema/15.sql).
+		// Two values at the same time could otherwise both fit, and be too long together. The end of a plugin waits for this too (schema/16.sql).
 		if _, err := tx.Exec(ctx, `SELECT FROM people WHERE id = $1 FOR NO KEY UPDATE`, owner); err != nil {
 			return err
 		}

@@ -18,7 +18,7 @@ import (
 	"github.com/ainvil/hyperspanner/server/internal/repo"
 )
 
-// changes tells the open control connections that the plugins of their person or machine have changed, or the list of the person's machines.
+// changes tells the open control connections that the plugins of their person or machine have changed, or the lists of the person's machines and projects.
 // Under sessionsKey(person), it tells them that a list of sessions has changed.
 type changes struct {
 	mu        sync.Mutex
@@ -60,7 +60,7 @@ func (c *changes) tell(ids ...string) {
 	}
 }
 
-// sendLists sends the app the lists of its person's machines and plugins, now and after each change, until the link ends.
+// sendLists sends the app the lists of its person's machines, plugins and projects, now and after each change, until the link ends.
 func (s *server) sendLists(l *link, owner string) {
 	first := true
 	s.afterChanges(l, owner, func() error {
@@ -74,9 +74,13 @@ func (s *server) sendLists(l *link, owner string) {
 		if err == nil {
 			err = s.describePlugins(ctx, owner, plugins)
 		}
+		var projects []Project
+		if err == nil {
+			projects, err = s.store.projects(ctx, owner)
+		}
 		if err != nil {
 			if l.ctx.Err() == nil {
-				slog.Error("could not read the machines and plugins", "error", err)
+				slog.Error("could not read the machines, plugins and projects", "error", err)
 			}
 			return err
 		}
@@ -89,6 +93,9 @@ func (s *server) sendLists(l *link, owner string) {
 			return err
 		}
 		if err := l.conn.WriteLongRecord(map[string]any{"t": "plugins", "plugins": plugins}); err != nil {
+			return err
+		}
+		if err := l.conn.WriteLongRecord(map[string]any{"t": "projects", "projects": projects}); err != nil {
 			return err
 		}
 		if first {

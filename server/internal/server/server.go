@@ -164,6 +164,8 @@ func (s *server) routes() []route {
 		{pattern: "DELETE /api/plugins/{id}/link", app: s.unlinkPlugin},
 		{pattern: "GET /api/plugins/{id}/{hash}", app: s.pluginCode},
 		{pattern: "POST /api/repo/main", app: s.moveMain},
+		{pattern: "PUT /api/projects/{name}/machine", app: s.placeProject},
+		{pattern: "DELETE /api/projects/{name}/machine", app: s.takeProjectOff},
 		{pattern: "POST /api/plugins/{id}/server", app: s.allowServerPart},
 		{pattern: "GET /api/plugins/{id}/server/log", app: s.pluginLog},
 		{pattern: "POST /api/plugins/{id}/server/call", app: s.callServerPart},
@@ -346,6 +348,9 @@ var (
 	refusedCommit   = &refusal{http.StatusConflict, "other_commit", "The branch has another commit by now. Look at that one first."}
 	refusedBehind   = &refusal{http.StatusConflict, "behind_main", "The branch main has commits that this branch lacks. Merge main into the branch, and push it again."}
 	refusedMoved    = &refusal{http.StatusConflict, "repo_changed", "Your repo has just changed. Try again."}
+
+	refusedNoProject = &refusal{http.StatusNotFound, "no_project", "There is no such project on the branch main of your repo."}
+	refusedPlaced    = &refusal{http.StatusConflict, "on_machine", "The project is on another machine. Take it off that one first."}
 
 	refusedUnknownHostKey = &refusal{http.StatusUnauthorized, "unknown_key", "The server does not know this key. Another plugin host may have joined."}
 	refusedHostToken      = &refusal{http.StatusForbidden, "bad_token", "This token does not work. A token works once, and only for an hour. Get a new one on the server's page for the plugin host."}

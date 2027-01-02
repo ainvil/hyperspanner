@@ -1,24 +1,15 @@
--- What the server part of a plugin keeps on the server (plugincalls.go).
-CREATE TABLE plugin_store (
-  owner  uuid NOT NULL REFERENCES people,
-  plugin text NOT NULL, -- the ID
-  key    text NOT NULL,
-  value  text NOT NULL, -- JSON, as the plugin has written it
-  PRIMARY KEY (owner, plugin, key)
+-- The projects on the branch main of a person's repo (projects.go), as of the last yes.
+CREATE TABLE projects (
+  owner uuid NOT NULL REFERENCES people,
+  name  text NOT NULL,
+  file  json NOT NULL, -- what its project.json says
+  PRIMARY KEY (owner, name)
 );
-
--- It goes with the plugin, once neither main nor a linked folder has it: another plugin can get the same ID later.
-CREATE FUNCTION end_plugin_store() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE
-  gone text;
-BEGIN
-  IF TG_TABLE_NAME = 'plugins' THEN gone := OLD.id; ELSE gone := OLD.plugin; END IF;
-  -- One after the other for each person, also with setStored. Otherwise two removals at the same time could each see what the other one removes.
-  PERFORM FROM people WHERE id = OLD.owner FOR NO KEY UPDATE;
-  DELETE FROM plugin_store s WHERE s.owner = OLD.owner AND s.plugin = gone
-    AND NOT EXISTS (SELECT FROM plugins p WHERE p.owner = s.owner AND p.id = s.plugin)
-    AND NOT EXISTS (SELECT FROM linked_folders l WHERE l.owner = s.owner AND l.plugin = s.plugin);
-  RETURN NULL;
-END $$;
-CREATE TRIGGER end_store AFTER DELETE ON plugins FOR EACH ROW EXECUTE FUNCTION end_plugin_store();
-CREATE TRIGGER end_store AFTER DELETE ON linked_folders FOR EACH ROW EXECUTE FUNCTION end_plugin_store();
+-- The machine of each project that is on one.
+CREATE TABLE project_machines (
+  owner   uuid NOT NULL,
+  name    text NOT NULL,                     -- of the project
+  machine uuid NOT NULL REFERENCES machines,
+  PRIMARY KEY (owner, name),
+  FOREIGN KEY (owner, name) REFERENCES projects ON DELETE CASCADE
+);

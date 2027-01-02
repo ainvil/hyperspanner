@@ -275,6 +275,11 @@ func ValidAudience(audience string) bool {
 	return validText(audience, 1000)
 }
 
+// ValidRepoAddress is the same for the address of a Git repo. It does not say whether git can use it.
+func ValidRepoAddress(address string) bool {
+	return validText(address, 1000)
+}
+
 func validText(text string, most int) bool {
 	return text != "" && utf8.ValidString(text) && utf8.RuneCountInString(text) <= most &&
 		!strings.ContainsFunc(text, func(r rune) bool { return !unicode.IsPrint(r) })
