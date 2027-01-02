@@ -3,6 +3,7 @@ package runner
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -864,6 +865,30 @@ func TestRandomOperations(t *testing.T) {
 				}
 				return maps.Equal(got, want)
 			})
+		}
+	}
+}
+
+func TestProjectOfAFolder(t *testing.T) {
+	real, home := t.TempDir(), filepath.Join(t.TempDir(), "home")
+	if err := errors.Join(os.Symlink(real, home), os.Mkdir(filepath.Join(real, "projects"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	for folder, want := range map[string]string{
+		home + "/projects/shop":             "shop",
+		home + "/projects/shop/api":         "shop",
+		home + "/projects/shop/api/src":     "shop",
+		real + "/projects/shop/api":         "shop",
+		home + "/projects/shop-old/api":     "shop-old",
+		home + "/projects":                  "",
+		home + "/projects-old/shop":         "",
+		home + "/work/projects/shop":        "",
+		home + "/shop":                      "",
+		"/elsewhere" + home + "/projects/x": "",
+	} {
+		if got := projectOf(folder, projectFolders()); got != want {
+			t.Errorf("%s is in %q, want %q", folder, got, want)
 		}
 	}
 }
