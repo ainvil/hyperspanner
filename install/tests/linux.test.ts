@@ -146,6 +146,7 @@ class Machine {
     const app = {
       server: this.server.address,
       plugins: null,
+      projects: null,
       pluginRequests: [],
       request: (method: string, path: string, body?: object) => this.server.ask(this.token, method, path, body),
     };
