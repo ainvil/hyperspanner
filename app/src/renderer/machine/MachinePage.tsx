@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import type { Machine, MachineStatus } from "../../shared/api.ts";
 import { PanelButton } from "../panel/PanelButton.tsx";
 import type { MachineSection } from "../plugins/api.ts";
@@ -9,6 +9,12 @@ import { ErrorBoundary } from "../timeline/ErrorBoundary.tsx";
 import { useMachine, useMachinesProblem } from "./details.ts";
 import { MachineMark } from "./Marks.tsx";
 import { standingOf } from "./standing.ts";
+
+function back(): void {
+  showMachine(null);
+  // The chat can take the focus only once the page does not cover it any more.
+  requestAnimationFrame(() => composerField()?.focus());
+}
 
 type Props = {
   status: MachineStatus;
@@ -26,20 +32,20 @@ export function MachinePage({ status, hasChat }: Props) {
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => title.current?.focus(), []);
 
-  const back = () => {
-    showMachine(null);
-    // The chat can take the focus only once the page does not cover it any more.
-    requestAnimationFrame(() => composerField()?.focus());
-  };
-  const onKeyDown = (e: KeyboardEvent) => {
-    // A dialog or a menu of a section lies elsewhere, and its Escape closes only itself.
-    const isHere = e.currentTarget.contains(e.target as Node);
-    if (e.key !== "Escape" || e.defaultPrevented || !isHere) return;
-    e.preventDefault();
-    back();
-  };
+  const page = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      // After a click on plain text, nothing has the focus. In a panel, a dialog or a menu, Escape is not for the page.
+      const isHere = e.target === document.body || page.current?.contains(e.target as Node);
+      if (e.key !== "Escape" || e.defaultPrevented || !isHere) return;
+      e.preventDefault();
+      back();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
   return (
-    <section className="machine-page" aria-label={`Machine ${status.name}`} onKeyDown={onKeyDown}>
+    <section className="machine-page" aria-label={`Machine ${status.name}`} ref={page}>
       <header className="machine-head">
         <button type="button" className="button quiet machine-back" title="Back (Esc)" onClick={back}>
           <span aria-hidden="true">‹</span> {hasChat ? "Back to the chat" : "Back"}

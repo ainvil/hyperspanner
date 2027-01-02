@@ -41,6 +41,12 @@ test("the person goes from a chat to a machine and back, and the chat is as they
   await expect(textBox(page)).toHaveText("half a thought");
   expect(await place()).toEqual(before);
 
+  // Also after a click on plain text, which leaves nothing with the focus.
+  await openMachine(page);
+  await machinePage(page).getByRole("heading", { name: "Overview" }).click();
+  await page.keyboard.press("Escape");
+  await expect(textBox(page)).toBeFocused();
+
   // In the field for the name, Escape takes back only what was typed there.
   await openMachine(page);
   const name = machinePage(page).getByLabel("Name");

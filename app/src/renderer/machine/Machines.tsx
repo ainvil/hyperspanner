@@ -1,7 +1,7 @@
 import type { MachineStatus } from "../../shared/api.ts";
 import { showOwnPanel } from "../panel/layout.ts";
 import { machineOnScreen, showMachine, useApp } from "../store.ts";
-import { useFollowMachines, useMachine } from "./details.ts";
+import { useFollowMachines, useMachine, useMachinesProblem } from "./details.ts";
 import { MachineMark, WarningMark } from "./Marks.tsx";
 import { standingOf, warningsOf } from "./standing.ts";
 
@@ -10,6 +10,8 @@ export function Machines() {
   useFollowMachines();
   const machines = useApp((s) => s.machines);
   const shown = useApp(machineOnScreen);
+  const problem = useMachinesProblem();
+  const online = useApp((s) => s.connection.state === "connected");
   if (!machines) return null;
   return (
     <section className="machine-list" aria-label="Machines">
@@ -25,6 +27,8 @@ export function Machines() {
           +
         </button>
       </div>
+      {/* Most warnings come from that list, so without it, a machine can look better than it is. */}
+      {problem && online && <p className="machine-list-problem">The app cannot read what they need: {problem}</p>}
       {machines.length > 0 && (
         <ul aria-label="Machines">
           {machines.map((machine) => (

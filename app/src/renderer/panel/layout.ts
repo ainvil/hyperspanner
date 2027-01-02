@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import type { Panel } from "../plugins/api.ts";
 import { keyLabel } from "../plugins/keys.ts";
 import { type Added, allPanels, useCommands } from "../plugins/registry.ts";
-import { composerField } from "../session/composerField.ts";
+import { focusMain } from "../session/composerField.ts";
 import { createState } from "../state.ts";
 
 type Layout = {
@@ -88,7 +88,7 @@ const focusTab = () => document.querySelector<HTMLElement>(".panels [role=tab][a
 export function hidePanels(): void {
   const inside = document.querySelector(".panels")?.contains(document.activeElement);
   setLayout({ open: false });
-  if (inside) composerField()?.focus();
+  if (inside) focusMain();
 }
 
 /** The key of the app's command `panel`, for a tooltip. A plugin can have a command of that name in its place. */

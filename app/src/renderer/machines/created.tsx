@@ -24,13 +24,21 @@ const DELETING: Partial<Record<Deletion["step"], string>> = {
   deleting: "The server deletes the machine",
 };
 
-/** How the machine is, in a few words. */
-export function stateOf({ state, wanted, connected, deletion }: Machine): string {
+/** What the server does with the machine before it can be used, or to delete it. Null if it does neither. */
+export function stepOf({ state, deletion }: Machine): string | null {
   const deletes = deletion && DELETING[deletion.step];
   if (deletes) return deletes;
   if (state === "creating") return "Step 1 of 2: the server creates the machine";
   if (state === "joining") return "Step 2 of 2: the machine starts and installs its runner";
   if (state === "gone") return "Does not exist any more";
+  return null;
+}
+
+/** How the machine is, in a few words. */
+export function stateOf(machine: Machine): string {
+  const { state, wanted, connected } = machine;
+  const step = stepOf(machine);
+  if (step) return step;
   if (state === "stopped") return wanted === "running" ? "Starts" : "Asleep";
   if (state === "running" && wanted === "stopped") return "Shuts down";
   return connected ? "Connected" : "Not connected";
@@ -45,8 +53,9 @@ export const isDeleting = ({ deletion }: Machine): boolean => deletion !== null 
 export const canDelete = ({ backend, state, deletion }: Machine): boolean =>
   backend !== null && state !== "gone" && deletion === null;
 
-export const DeleteButton = ({ machine: { id }, run }: Props) => (
-  <button type="button" onClick={() => void run(() => deleteMachine(id))}>
+/** `onDone`: the deletion has begun, or asks the person, which the notices say. */
+export const DeleteButton = ({ machine: { id }, run, onDone }: Props & { onDone(): void }) => (
+  <button type="button" onClick={() => void run(() => deleteMachine(id)).then((done) => done && onDone())}>
     Delete…
   </button>
 );

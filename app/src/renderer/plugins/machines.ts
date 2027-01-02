@@ -71,9 +71,9 @@ export function removeMachine(machine: string): Promise<boolean> {
 
 /**
  * Has the server create a machine, which joins by itself after a while. Asks the person in a dialog of the system first,
- * and returns false after a no.
+ * and returns null after a no, or else the ID of the machine.
  */
-export function createMachine(name: string, size: MachineSize): Promise<boolean> {
+export function createMachine(name: string, size: MachineSize): Promise<string | null> {
   return change(() => window.hyperspanner.createMachine(name, size));
 }
 

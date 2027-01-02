@@ -29,7 +29,7 @@ import { type FormEvent, type ReactNode, useCallback, useEffect, useLayoutEffect
 import { time, useAgain } from "./again.ts";
 import { SizeFields, stateOf, toSize, USUAL_SIZE } from "./created.tsx";
 import { PlaceRequest, projectRequestKey } from "./requests.tsx";
-import type { Run } from "./run.ts";
+import { type Run, useRun } from "./run.ts";
 import { openInProject } from "./terminals.tsx";
 import { TimeSelect } from "./times.tsx";
 
@@ -67,7 +67,7 @@ function Projects() {
   const projects = useProjects();
   const requests = useProjectRequests();
   const { value: lists, problem: unread } = useAgain(readLists);
-  const [failed, setFailed] = useState<string | null>(null);
+  const { failed, run, setFailed } = useRun();
   const [shown, setShownHere] = useState(lastShown);
   const show = (next: Shown, problem: string | null = null) => {
     lastShown = next;
@@ -80,17 +80,6 @@ function Projects() {
       showIn = null;
     };
   }, []);
-
-  /** Runs what the person asked for. Returns false after an error or a no. */
-  const run: Run = async (action) => {
-    setFailed(null);
-    try {
-      return (await action()) !== false;
-    } catch (e) {
-      setFailed((e as Error).message);
-      return false;
-    }
-  };
 
   const machines = lists?.machines ?? [];
   const project = typeof shown === "object" && projects.find((p) => p.name === shown.project);

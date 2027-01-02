@@ -385,7 +385,7 @@ After a no, they return null or false.
 | `newJoinCommand(id)`                       | Returns a new command for a machine, such as one that was set up anew                        | yes  |
 | `updateMachine(id)`                        | Has the runner try an update again that has failed                                           | no   |
 | `removeMachine(id)`                        | Removes a machine, which loses its connection                                                | yes  |
-| `createMachine(name, size)`                | Has the server create a machine, which joins by itself                                       | yes  |
+| `createMachine(name, size)`                | Has the server create a machine, which joins by itself. Returns its ID                       | yes  |
 | `startMachine(id)`                         | Starts a machine that the server has created, or has the server try again what has failed    | no   |
 | `stopMachine(id)`                          | Shuts it down, whatever runs there                                                           | no   |
 | `deleteMachine(id)`                        | Deletes it with its disk. If something would be lost, the next call asks again and names it  | yes  |

@@ -22,7 +22,7 @@ import {
 } from "hyperspanner";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { useAgain } from "./again.ts";
-import { canDelete, DeleteButton, isDeleting, Needs, Notices, Power, SleepSelect, stateOf } from "./created.tsx";
+import { canDelete, DeleteButton, isDeleting, Needs, Notices, Power, SleepSelect, stepOf } from "./created.tsx";
 import { closeOffer, noteToken, offerCommand, useOffer } from "./offer.ts";
 import { PersonalState, ProjectOnMachine } from "./projects.tsx";
 import { useRun } from "./run.ts";
@@ -43,6 +43,15 @@ const Failed = ({ text }: { text: string | null }) =>
     </p>
   );
 
+/** The overview of the page that shows. */
+let overview: HTMLElement | null = null;
+
+/** For a button further down whose result shows in the overview, which can be out of sight. */
+function goToOverview(): void {
+  overview?.scrollIntoView();
+  overview?.focus({ preventScroll: true });
+}
+
 function Overview({ machine }: Props) {
   const { id, update, size, state, needs } = machine;
   const { failed, run } = useRun();
@@ -50,9 +59,17 @@ function Overview({ machine }: Props) {
   const status = useMachines()?.find((m) => m.id === id);
   const error = status?.connection.state === "connecting" ? status.connection.error : null;
   const updating = update && !update.error ? `Updating to version ${update.version}` : null;
+  // The head of the page has the state in a word, so this adds only what that leaves out.
+  const more = updating ?? stepOf(machine) ?? error;
   const host = ssh?.hosts[id];
   return (
-    <>
+    <div
+      className="machine-overview"
+      tabIndex={-1}
+      ref={(el) => {
+        overview = el;
+      }}
+    >
       <Failed text={failed ?? problem} />
       <Command machine={machine} />
       {status && <OtherVersion status={status} />}
@@ -80,10 +97,7 @@ function Overview({ machine }: Props) {
       )}
       {machine.backend && <Notices machine={machine} run={run} />}
       <dl className="machine-facts">
-        <Fact name="State">
-          {updating ?? stateOf(machine)}
-          {error && state !== "creating" && state !== "joining" && <span className="machines-quiet"> ({error})</span>}
-        </Fact>
+        {more && <Fact name="State">{more}</Fact>}
         {size && <Fact name="Size">{sizeText(size)}</Fact>}
         {state === "running" && !isDeleting(machine) && needs && (
           <Fact name="Kept awake by">{needs.length ? <Needs needs={needs} /> : "Nothing"}</Fact>
@@ -116,7 +130,7 @@ function Overview({ machine }: Props) {
         )}
       </dl>
       {machine.backend && <Power machine={machine} run={run} />}
-    </>
+    </div>
   );
 }
 
@@ -273,7 +287,9 @@ function Settings({ machine }: Props) {
             onClick={() =>
               void run(async () => {
                 const command = await newJoinCommand(id);
-                if (command) offerCommand(command);
+                if (!command) return;
+                offerCommand(command);
+                goToOverview();
               })
             }
           >
@@ -285,7 +301,7 @@ function Settings({ machine }: Props) {
             Remove…
           </button>
         )}
-        {canDelete(machine) && <DeleteButton machine={machine} run={run} />}
+        {canDelete(machine) && <DeleteButton machine={machine} run={run} onDone={goToOverview} />}
       </div>
     </>
   );

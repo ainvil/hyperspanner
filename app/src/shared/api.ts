@@ -562,7 +562,7 @@ export type Api = {
   /** Asks the person. */
   removeMachine(machine: string): Promise<boolean>;
   /** Asks the person, and then has the server create the machine, which takes a while. Returns whether it does. */
-  createMachine(name: string, size: MachineSize): Promise<boolean>;
+  createMachine(name: string, size: MachineSize): Promise<string | null>;
   /** Starts a machine that the server has created, or has the server try again what has failed. */
   startMachine(machine: string): Promise<void>;
   /** Shuts it down, whatever runs there. */

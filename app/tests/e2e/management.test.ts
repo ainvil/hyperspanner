@@ -70,6 +70,9 @@ test("the person adds a machine, and renames it, and gives it a new command", as
   const key = m.key();
   m.answer("Get a new command");
   await row.getByRole("button", { name: "New command…" }).click();
+  // The button is at the other end of the page, so the command comes into sight.
+  await expect(row.locator(".machine-overview")).toBeFocused();
+  await expect(row.locator(".code")).toBeInViewport();
   await m.joinWith(await shownToken(s, row));
   await expect(row.locator(".code")).toHaveCount(0);
   expect(m.key()).not.toBe(key);
@@ -292,7 +295,7 @@ test("after a no, nothing changes, also when a plugin made the call", async ({ m
   await page.getByRole("tabpanel").getByRole("button", { name: "Go" }).click();
   const invalid = "The name has to have 1 to 100 characters, and no invisible ones.";
   const none = [null, null, false, false];
-  const rest = Array(24).fill(false);
+  const rest = [...Array(16).fill(false), null, null, ...Array(6).fill(false)]; // the two are of createMachine
   await expect(page.getByRole("tabpanel")).toHaveText(`Go ${JSON.stringify([...none, ...none, ...rest, invalid])}`);
   expect(m.questions()).toHaveLength(36);
   expect(await state()).toEqual(before);

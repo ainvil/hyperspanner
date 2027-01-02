@@ -50,10 +50,9 @@ async function add(name: string): Promise<boolean> {
 
 /** Has the server create a machine, and shows its page, which has each step. Returns false after a no. */
 async function create(name: string, size: MachineSize): Promise<boolean> {
-  const before = (await listMachines()).map(({ id }) => id);
-  if (!(await createMachine(name, size))) return false;
-  const created = (await listMachines()).find((m) => m.name === name && !before.includes(m.id));
-  if (created) showMachine(created.id);
+  const machine = await createMachine(name, size);
+  if (!machine) return false;
+  showMachine(machine);
   return true;
 }
 
