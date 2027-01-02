@@ -38,7 +38,7 @@ func newRunner(t *testing.T) *realRunner {
 	if runtimeDir == "" {
 		runtimeDir = fmt.Sprintf("/run/user/%d", os.Getuid())
 	}
-	r.env = []string{"HOME=" + home, "SHELL=/bin/bash", "PATH=" + os.Getenv("PATH"), "XDG_RUNTIME_DIR=" + runtimeDir}
+	r.env = []string{"HOME=" + home, "SHELL=/bin/bash", "PATH=" + filepath.Join(home, "bin") + ":" + os.Getenv("PATH"), "XDG_RUNTIME_DIR=" + runtimeDir}
 	check(t, os.WriteFile(filepath.Join(home, "scenario.json"), []byte(`{"default":[{"assistant":{"text":"the whole answer","chunk":4,"every":20}}]}`), 0o600))
 	check(t, os.WriteFile(filepath.Join(home, ".profile"), fmt.Appendf(nil,
 		"export PATH=\"%s:$PATH\" FAKE_PI_SCENARIO=\"$HOME/scenario.json\" PI_CODING_AGENT_DIR=\"$HOME/pi\"\n", filepath.Dir(node)), 0o600))

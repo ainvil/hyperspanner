@@ -39,6 +39,8 @@ Each request has the `version`. A program refuses a version that it does not kno
 | `delete` | `id`                            | Cuts the machine's power, and deletes it with its disk                                                               |
 | `list`   | nothing                         | Lists the machines that the program has made                                                                         |
 
+The server also uses `stop` and `start` to put a machine to [sleep](protocol.md#sleep) and to wake it.
+
 The program ends only when the action is done. For a `create`, this can take many minutes.
 A `create` does not wait until the machine has joined, since only the server sees that.
 

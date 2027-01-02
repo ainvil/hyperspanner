@@ -20,9 +20,14 @@ const EXT = "pi-chat-subagents-processes.ts";
 async function load(t: TestContext, env: ExtensionEnv = {}) {
   const { handlers, events } = await loadExtension(t, EXT, { HERDR_CHAT_HOST: "1", ...env });
   const widgets: Record<string, string[]> = {};
+  let running = { subagents: 0, processes: 0 };
   // This keeps widgets as the host does: a widget stays until its extension clears it.
   const ui = {
     setWidget: (key: string, lines?: string[]) => void (lines ? (widgets[key] = lines) : delete widgets[key]),
+    setStatus: (key: string, text: string) => {
+      assert.equal(key, "pi-chat-running");
+      running = JSON.parse(text);
+    },
   };
   return {
     events,
@@ -34,6 +39,11 @@ async function load(t: TestContext, env: ExtensionEnv = {}) {
     async shows(want: Record<string, string[]>) {
       await new Promise((resolve) => setImmediate(resolve));
       assert.deepEqual(widgets, want);
+    },
+    /** Checks how many the extension tells the host, once every reply has arrived. */
+    async counts(subagents: number, processes: number) {
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual(running, { subagents, processes });
     },
   };
 }
@@ -430,4 +440,26 @@ test("subagents-processes extension: it stays out of Pi's TUI, where the two ext
   const { handlers, events } = await loadExtension(t, EXT);
   assert.deepEqual(handlers, {});
   assert.deepEqual(events.eventNames(), []);
+});
+
+test("subagents-processes extension: it tells the host how many subagents, workflows and processes run, also those that a subagent started, and not the failed ones", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { events, start, shutdown, counts } = await load(t);
+  const { subagent, workflow } = fakePiSubagents(events);
+  const { proc } = fakePiProcesses(t, events);
+  start();
+  const nested = { ...plan, parentAgentId: "a1" };
+  subagent(explore, "running", "started");
+  subagent(nested, "queued", "created");
+  proc("dev-server", "running");
+  await counts(2, 1);
+  workflow(review, "running");
+  subagent(explore, "error", "failed");
+  await counts(2, 1);
+  workflow(review, "completed");
+  subagent(nested, "stopped"); // pi-subagents sends no event for this
+  t.mock.timers.tick(30_000);
+  await counts(0, 1);
+  shutdown();
+  await counts(0, 0);
 });

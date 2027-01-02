@@ -247,9 +247,16 @@ type box struct {
 }
 
 func (a testApp) newBox(name string) *box {
+	a.s.t.Helper()
+	m := a.addMachine(name)
+	return a.boxOf(m.id, m.token)
+}
+
+// boxOf makes the box of a machine that has yet to join.
+func (a testApp) boxOf(id, token string) *box {
 	t := a.s.t
 	t.Helper()
-	b := &box{realRunner: newRunner(t), network: newNetwork(t, a.s)}
+	b := &box{realRunner: newRunner(t), id: id, network: newNetwork(t, a.s)}
 	say := func(text string) any { return map[string]any{"assistant": map[string]any{"text": text}} }
 	tool := func(ms int) []any {
 		return []any{
@@ -258,23 +265,32 @@ func (a testApp) newBox(name string) *box {
 			say("Worked."),
 		}
 	}
+	// As our extension says what goes on beside the agent.
+	runs := func(subagents, processes int) []any {
+		text := fmt.Sprintf(`{"subagents":%d,"processes":%d}`, subagents, processes)
+		return []any{map[string]any{"ui": map[string]any{"method": "setStatus", "statusKey": "pi-chat-running", "statusText": text}}}
+	}
 	scenario, err := json.Marshal(map[string]any{
 		"default": []any{say("ok")},
+		"extensionCommands": map[string]any{
+			"subagent": runs(1, 0),
+			"process":  runs(0, 1),
+			"nothing":  runs(0, 0),
+			"sh":       []any{map[string]any{"sh": "{args}"}},
+		},
 		"prompts": []any{
 			map[string]any{"match": ">\nwork", "once": false, "steps": tool(2000)},
-			map[string]any{"match": ">\nlong", "once": false, "steps": tool(60000)},
-			map[string]any{"match": ">\nask", "once": false, "steps": []any{map[string]any{"dialog": map[string]any{"method": "confirm", "title": "Delete it?"}}, say("Asked.")}},
+			map[string]any{"match": "^(<hc.*>\n)?long", "once": false, "steps": tool(60000)},
+			map[string]any{"match": "^(<hc.*>\n)?ask", "once": false, "steps": slices.Insert(tool(0), 1, any(map[string]any{"dialog": map[string]any{"method": "confirm", "title": "Delete it?"}}))},
 		},
 	})
 	check(t, err)
 	check(t, os.WriteFile(filepath.Join(filepath.Dir(b.state), "scenario.json"), scenario, 0o600))
-	m := a.addMachine(name)
-	b.id = m.id
-	out, err := b.join(b.network.url, m.token)
+	out, err := b.join(b.network.url, token)
 	if err != nil {
 		t.Fatalf("join: %v\n%s", err, out)
 	}
-	eventually(t, 10*time.Second, name+" is connected", func() bool { return a.connected(b.id) })
+	eventually(t, 10*time.Second, "the box is connected", func() bool { return a.connected(b.id) })
 	return b
 }
 

@@ -170,6 +170,8 @@ export type ChatOptions = {
   questions?: Question[];
   /** The questions for the chat's next host, after each change, with the answers that Pi hasn't got yet. */
   onQuestions?: (questions: Question[]) => void;
+  /** What `needs()` says may have changed. */
+  onNeeds?: () => void;
   onShutdown?: () => void;
 };
 
@@ -275,6 +277,10 @@ export class Chat {
   /** Follow-ups the host holds: the next goes as a prompt when the run settles, one per run. */
   private held: Held[] = [];
   private heldSending = false;
+  /** What the session's extensions run. */
+  private running = { subagents: 0, processes: 0 };
+  /** The requests that the host has not answered yet, but for `needs`. */
+  private requests = 0;
   private retryNotice: string | null = null;
   private compactionNotice: string | null = null;
   /**
@@ -717,6 +723,8 @@ export class Chat {
    */
   private clearExtensionUi(): void {
     this.set({ statuses: [], widgets: [], title: null });
+    this.running = { subagents: 0, processes: 0 };
+    this.opts.onNeeds?.();
   }
 
   private onExit(ev: EventOf<"exited">): void {
@@ -865,6 +873,10 @@ export class Chat {
       }
       case "title":
         this.set({ title: ev.text ? stripAnsi(ev.text) : null });
+        return;
+      case "running":
+        this.running = { subagents: ev.subagents, processes: ev.processes };
+        this.opts.onNeeds?.();
         return;
       case "extension_ui_cleared":
         // Like Pi's terminal UI, this doesn't answer the old session's asks: their extensions have ended.
@@ -1457,6 +1469,34 @@ export class Chat {
     }
   }
 
+  /** What speaks against an end of this host now. The registry has it too. */
+  needs(): { works: boolean; subagents: number; processes: number } {
+    return { works: this.works, ...this.running };
+  }
+
+  /** Whether the end of this host would cut something off. A question of a run stays for the next host, so it doesn't count. */
+  private get works(): boolean {
+    // The host has these only in its memory.
+    if (this.held.length || this.heldSending || this.sendingAnswers) return true;
+    // Pi asks the questions of its start again.
+    if (this.state.phase === "starting") return !this.dialogs.length;
+    return this.busy && !this.onlyAsks;
+  }
+
+  /** Whether the run does nothing but wait for the person's answers. */
+  private get onlyAsks(): boolean {
+    const asks = this.runDialogs();
+    // At its timeout, the run goes on without the person.
+    if (!asks.length || asks.some((d) => d.timeoutAt !== undefined)) return false;
+    if (this.unconfirmed.size || this.agentQueue.steering.length || this.agentQueue.followUp.length) return false;
+    let tools = 0;
+    for (const it of this.timeline.items) {
+      if ((it.kind === "assistant" || it.kind === "thinking") && it.streaming) return false;
+      if (it.kind === "tool" && (it.status === "pending" || it.status === "running")) tools++;
+    }
+    return tools > 0 && tools <= asks.length; // else another tool still runs
+  }
+
   private async handOver(args: SendArgs, opts: SendOptions): Promise<{ disposition: string }> {
     const text = String(args.text ?? "");
     const imagePaths = Array.isArray(args.images) ? args.images.map(String) : [];
@@ -1888,6 +1928,19 @@ export class Chat {
 
   /** The `op` dispatcher used by the server. `view`: the chat view that asks. */
   async op(name: string, a: Rec, view?: string): Promise<unknown> {
+    if (name === "needs") {
+      const now = this.needs();
+      return { ...now, works: now.works || this.requests > 0 };
+    }
+    this.requests++;
+    try {
+      return await this.runOp(name, a, view);
+    } finally {
+      this.requests--;
+    }
+  }
+
+  private async runOp(name: string, a: Rec, view?: string): Promise<unknown> {
     const otherSender = name === "send" && (a.source === "external" || typeof a.from === "string");
     if (view && !AUTOMATIC.has(name) && !otherSender) this.editorTexts.asked(view);
     switch (name) {

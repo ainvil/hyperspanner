@@ -42,7 +42,7 @@ type Machine struct {
 	UnusedToken bool `json:"unusedToken"`
 	// ReachesOthers: the person lets its runner connect to their other machines.
 	ReachesOthers bool `json:"reachesOthers"`
-	// The database does not know these three. SameKey: the server has just refused a second runner with the machine's key.
+	// The database does not know these three, nor Needs. SameKey: the server has just refused a second runner with the machine's key.
 	Connected bool    `json:"connected"`
 	SameKey   bool    `json:"sameKey"`
 	Update    *Update `json:"update"` // nil if the runner has the server's version, or does not update itself
@@ -71,7 +71,7 @@ type signin struct {
 //go:embed schema/*.sql
 var schema embed.FS
 
-const schemaVersion = 7
+const schemaVersion = 8
 
 func openStore(ctx context.Context, url, issuer string) (*store, error) {
 	db, err := pgxpool.New(ctx, url)
@@ -241,12 +241,12 @@ func (s *store) removeApp(ctx context.Context, owner, id string) (App, error) {
 }
 
 const machineColumns = `machines.id, machines.name, machines.created, coalesce(machines.token_expires > now(), false), machines.reaches_others, machines.owner,
-	machines.backend, machines.size, machines.wanted, machines.state, machines.error`
+	machines.backend, machines.size, machines.wanted, machines.state, machines.error, machines.sleep_after`
 
 // columns is where machineColumns go.
 func (m *Machine) columns() []any {
 	return []any{&m.ID, &m.Name, &m.Created, &m.UnusedToken, &m.ReachesOthers, &m.owner,
-		&m.Backend, &m.Size, &m.Wanted, &m.State, &m.Error}
+		&m.Backend, &m.Size, &m.Wanted, &m.State, &m.Error, &m.SleepAfter}
 }
 
 func scanMachine(row pgx.CollectableRow) (Machine, error) {
@@ -312,6 +312,44 @@ func (s *store) wantMachine(ctx context.Context, owner, id, wanted string) (Mach
 		WHERE owner = $1 AND id = $2 AND removed IS NULL RETURNING `+machineColumns, owner, id, wanted)
 }
 
+// wakeMachine has a machine run. It changes nothing if that is wanted already, so the last error stays.
+func (s *store) wakeMachine(ctx context.Context, owner, id string) (Machine, error) {
+	return s.oneMachine(ctx, `
+		UPDATE machines SET wanted = 'running', error = CASE WHEN wanted = 'running' THEN error END
+		WHERE owner = $1 AND id = $2 AND removed IS NULL RETURNING `+machineColumns, owner, id)
+}
+
+// awakeMachine is one that runs and should run. After is the time in minutes after which it goes to sleep, or 0.
+type awakeMachine struct {
+	ID, Owner string
+	After     int
+}
+
+func (s *store) sleepTimes(ctx context.Context, backend string) ([]awakeMachine, error) {
+	rows, _ := s.db.Query(ctx, `
+		SELECT machines.id, owner, coalesce(machines.sleep_after, people.sleep_after)
+		FROM machines JOIN people ON people.id = owner
+		WHERE backend = $1 AND state = 'running' AND wanted = 'running' AND removed IS NULL`, backend)
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[awakeMachine])
+}
+
+func (s *store) sleepAfter(ctx context.Context, person string) (after sleepTime, err error) {
+	err = s.db.QueryRow(ctx, `SELECT sleep_after FROM people WHERE id = $1`, person).Scan(&after)
+	return after, err
+}
+
+func (s *store) setSleepAfter(ctx context.Context, person string, after sleepTime) error {
+	_, err := s.db.Exec(ctx, `UPDATE people SET sleep_after = $2 WHERE id = $1`, person, after)
+	return err
+}
+
+// setSleepAfterOf sets the time of one machine that the server has made, or takes it away if it is nil.
+func (s *store) setSleepAfterOf(ctx context.Context, owner, id string, after *sleepTime) (Machine, error) {
+	return s.oneMachine(ctx, `
+		UPDATE machines SET sleep_after = $3
+		WHERE owner = $1 AND id::text = $2 AND removed IS NULL RETURNING `+machineColumns, owner, id, after)
+}
+
 // tokenForCreate gives a machine the token for its next create, unless it has joined.
 func (s *store) tokenForCreate(ctx context.Context, id, token string, works time.Duration) error {
 	_, err := s.oneMachine(ctx, `
@@ -320,17 +358,25 @@ func (s *store) tokenForCreate(ctx context.Context, id, token string, works time
 	return err
 }
 
+// noteStart is for before the backend starts a machine.
+func (s *store) noteStart(ctx context.Context, id string) error {
+	_, err := s.db.Exec(ctx, `UPDATE machines SET starting = true WHERE id = $1`, id)
+	return err
+}
+
 // noteAction takes a machine from one state to the next, unless it has joined meanwhile.
 // A machine that joins after some tries keeps the last problem until then.
 func (s *store) noteAction(ctx context.Context, id, from, to, problem string) error {
 	_, err := s.db.Exec(ctx, `
 		UPDATE machines SET state = $3::text,
-			error = CASE WHEN $4::text <> '' THEN $4::text WHEN $3::text = 'joining' THEN error END
+			error = CASE WHEN $4::text <> '' THEN $4::text WHEN $3::text = 'joining' THEN error END,
+			starting = starting AND $4::text <> ''
 		WHERE id = $1 AND state = $2 AND removed IS NULL`, id, from, to, problem)
 	return err
 }
 
 // noteListed takes over the state from the backend's list, or an empty one for a machine that is not in it.
+// If a stopped machine runs without a start of the server's own, somebody else has started it, so the server lets it run.
 // A list says nothing about a create that has not worked. If a machine that has to join does not run, it needs another create.
 func (s *store) noteListed(ctx context.Context, id, state string) (Machine, error) {
 	return s.oneMachine(ctx, `
@@ -341,6 +387,8 @@ func (s *store) noteListed(ctx context.Context, id, state string) (Machine, erro
 				WHEN key_hash IS NOT NULL THEN $2::text
 				WHEN $2::text = 'running' THEN 'joining'
 				ELSE 'creating' END,
+			wanted = CASE WHEN key_hash IS NOT NULL AND $2::text = 'running' AND state IN ('stopped', 'gone') AND NOT starting THEN 'running' ELSE wanted END,
+			starting = false,
 			error = CASE WHEN key_hash IS NOT NULL AND $2::text = wanted THEN NULL ELSE error END
 		WHERE id = $1 AND removed IS NULL RETURNING `+machineColumns, id, state)
 }
@@ -432,14 +480,50 @@ func (s *store) useKey(ctx context.Context, key string, allowed []string) (Machi
 
 // saveSessions replaces the machine's list of sessions.
 // It looks at the key again: since the request began, another runner can have joined, or the person can have removed the machine.
-func (s *store) saveSessions(ctx context.Context, machine, key string, list []byte) error {
-	changed, err := s.db.Exec(ctx, `
-		UPDATE machines SET sessions = $3, sessions_version = sessions_version + 1
-		WHERE id = $1 AND key_hash = $2 AND removed IS NULL`, machine, hash(key), list)
-	if err == nil && changed.RowsAffected() == 0 {
-		err = refusedUnknownKey
-	}
-	return err
+// It returns those of the person's machines of the backend with a session that waits for news of this list.
+// They are wanted to run with the same change, so that a server that ends here does not forget to wake them.
+func (s *store) saveSessions(ctx context.Context, machine, key string, list []byte, backend string) (waiting []string, err error) {
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var before []byte
+		var owner string
+		err := tx.QueryRow(ctx, `
+			SELECT sessions, owner FROM machines WHERE id = $1 AND key_hash = $2 AND removed IS NULL FOR UPDATE`, machine, hash(key)).Scan(&before, &owner)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return refusedUnknownKey
+		} else if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE machines SET sessions = $2, sessions_version = sessions_version + 1 WHERE id = $1`, machine, list); err != nil {
+			return err
+		}
+		news := withNews(before, list)
+		if len(news) == 0 {
+			return nil
+		}
+		rows, _ := tx.Query(ctx, `
+			SELECT id, sessions FROM machines
+			WHERE owner = $1 AND id <> $2 AND backend = $3 AND state <> 'gone' AND removed IS NULL AND strpos(sessions::text, $2::text) > 0`, owner, machine, backend)
+		type other struct {
+			ID   string
+			List []byte
+		}
+		others, err := pgx.CollectRows(rows, pgx.RowToStructByPos[other])
+		if err != nil {
+			return err
+		}
+		for _, o := range others {
+			if waitsFor(o.List, machine, news) {
+				waiting = append(waiting, o.ID)
+			}
+		}
+		if len(waiting) == 0 {
+			return nil
+		}
+		_, err = tx.Exec(ctx, `UPDATE machines SET wanted = 'running' WHERE id = ANY($1)`, waiting)
+		return err
+	})
+	return waiting, err
 }
 
 // sessions returns the last list that the machine's runner sent, as it came.

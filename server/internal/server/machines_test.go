@@ -106,6 +106,7 @@ type testRunner struct {
 	// welcome is the server's answer to the hello.
 	welcome struct {
 		T, Version, SHA256 string
+		Asleep             bool
 		Machine            namedMachine
 	}
 	v    int // the version in its hello, or 0 for the newest

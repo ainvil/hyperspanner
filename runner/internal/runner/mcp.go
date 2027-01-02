@@ -110,6 +110,7 @@ func (t *tools) server(version string) *mcp.Server {
 			"A session can have worktrees of several repos, and of several branches of one.")
 	add(s, "list_machines", reads, t.listMachines,
 		"Lists the person's machines: whether each is connected, and whether you may manage the sessions on it. Yours has `you`. "+
+			"One that is `asleep` starts again when you call a tool with it, which can take a minute. "+
 			"The other tools take the `machine` of an answer, except create_worktree, which works only on yours. Only the person can allow your machine to reach the others, in their app's panel “Machines and apps”.")
 	add(s, "list_sessions", reads, t.listSessions,
 		"Lists the agent sessions on your machine or another one, the open ones first, and the newest first among those: each one's ID, title, folder and state, and the session that started it. "+
@@ -190,6 +191,9 @@ func showProgress(ctx context.Context, text string) (done func()) {
 	return func() { cancel(); <-ended }
 }
 
+// mayStart is the text for showProgress while a call reaches another machine.
+const mayStart = "The machine may have to start first, which can take a minute."
+
 func (t *tools) me() ref { return ref{Session: t.self} }
 
 func (t *tools) createWorktree(ctx context.Context, in worktreeArgs) (string, error) {
@@ -230,6 +234,7 @@ func (t *tools) listMachines(ctx context.Context, _ noArgs) (string, error) {
 		Name      string `json:"name"`
 		You       bool   `json:"you,omitempty"` // the agent runs on it
 		Connected bool   `json:"connected"`
+		Asleep    bool   `json:"asleep,omitempty"`
 		Allowed   bool   `json:"allowed"`
 	}
 	b, err := c.ask(map[string]any{"op": "list_machines"})
@@ -241,6 +246,7 @@ func (t *tools) listMachines(ctx context.Context, _ noArgs) (string, error) {
 		Machines []struct {
 			named
 			Connected bool
+			Asleep    bool
 		}
 		Self    string
 		Allowed bool
@@ -253,7 +259,7 @@ func (t *tools) listMachines(ctx context.Context, _ noArgs) (string, error) {
 	var lines []string
 	for _, m := range list.Machines {
 		you := m.ID == list.Self
-		line, err := jsonLine(machine{m.ID, m.Name, you, m.Connected || you, list.Allowed || you})
+		line, err := jsonLine(machine{m.ID, m.Name, you, m.Connected || you, m.Asleep && !you, list.Allowed || you})
 		if err != nil {
 			return "", err
 		}
@@ -264,7 +270,7 @@ func (t *tools) listMachines(ctx context.Context, _ noArgs) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		line, err := jsonLine(machine{c.own, name, true, true, true})
+		line, err := jsonLine(machine{c.own, name, true, true, false, true})
 		if err != nil {
 			return "", err
 		}
@@ -432,6 +438,9 @@ func (t *tools) sendMessage(ctx context.Context, in sendArgs) (string, error) {
 		mode := "auto"
 		if in.AfterRun {
 			mode = "followUp"
+		}
+		if machine != "" {
+			defer showProgress(ctx, mayStart)()
 		}
 		b, err := c.ask(map[string]any{"op": "send_message", "machine": machine, "session": in.Session, "by": t.me(), "message": a.id, "text": in.Message, "mode": mode, "report": in.Report})
 		if err != nil {

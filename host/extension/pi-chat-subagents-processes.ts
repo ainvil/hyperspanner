@@ -10,6 +10,9 @@
 //
 // The chat lists only what its session started itself, and not what its subagents or workflows start.
 //
+// It also tells the host how many of them run, in a status that the host takes for itself (src/providers/pi/adapter.ts).
+// The host's machine does not go to sleep while one does.
+//
 // A chat's host sets HERDR_CHAT_HOST=1 for its own Pi.
 // Without that variable, as in the TUI, this extension does nothing, because the TUI has the panels.
 //
@@ -86,6 +89,17 @@ export default function piChatSubagentsProcesses(pi: ExtensionAPI) {
   const show = (key: "subagents" | "workflows" | "processes", lines: string[]) =>
     ui?.setWidget(key, lines.length ? lines : undefined);
 
+  const count = { subagents: 0, workflows: 0, processes: 0 };
+  let told = "";
+  /** Tells the host what runs. A workflow counts as a subagent. */
+  const tell = (change: Partial<typeof count>) => {
+    Object.assign(count, change);
+    const now = JSON.stringify({ subagents: count.subagents + count.workflows, processes: count.processes });
+    if (now === told) return;
+    told = now;
+    ui?.setStatus("pi-chat-running", now);
+  };
+
   let nextList: NodeJS.Timeout | undefined;
   const askForSubagents = () => pi.events.emit("subagents:rpc:list", { requestId: "pi-chat" });
   pi.events.on("subagents:rpc:list:reply:pi-chat", (reply) => {
@@ -98,20 +112,25 @@ export default function piChatSubagentsProcesses(pi: ExtensionAPI) {
     const active = own.filter((a) => a.status === "running" || a.status === "queued");
     // The failed ones come first, because a closed widget shows only its first line.
     show("subagents", [...failed, ...active].map(subagentLine));
+    // Those that a subagent or a workflow started count too: they can outlive it.
+    const working = agents.filter((a) => a.status === "running" || a.status === "queued").length;
+    tell({ subagents: working });
     // Pi-subagents sends no event when somebody stops a waiting subagent, or when it drops the record of a failed one.
-    // So this extension asks again every 30 seconds while the chat lists such a subagent.
+    // Nor does it send one for each end of a subagent that the chat does not list.
+    // So this extension asks again every 30 seconds while there is such a subagent, or one that works.
     clearTimeout(nextList);
-    if (ui && (failed.length || active.some((a) => a.status === "queued")))
-      nextList = setTimeout(askForSubagents, 30_000);
+    if (ui && (failed.length || working)) nextList = setTimeout(askForSubagents, 30_000).unref();
   });
   const askForWorkflows = () => pi.events.emit("subagents:rpc:workflow_list", { requestId: "pi-chat" });
   pi.events.on("subagents:rpc:workflow_list:reply:pi-chat", (reply) => {
     const { workflows } = (reply as { data: { workflows: Workflow[] } }).data;
     // A workflow can also be "paused", but a user can pause it only in the TUI.
+    const running = workflows.filter((w) => w.status === "running");
     show(
       "workflows",
-      workflows.filter((w) => w.status === "running").map((w) => `${w.name} · ${w.description}`),
+      running.map((w) => `${w.name} · ${w.description}`),
     );
+    tell({ workflows: running.length });
   });
   // If a process did not stop in time and ends later, pi-processes doesn't notice (aliou/pi-processes#184).
   // So this extension checks for itself whether each process still runs.
@@ -123,6 +142,7 @@ export default function piChatSubagentsProcesses(pi: ExtensionAPI) {
       "processes",
       running.map((p) => `${p.name} · ${STATUS[p.status]}`),
     );
+    tell({ processes: running.length });
     clearTimeout(nextCheck);
     if (ui && running.some((p) => p.status !== "running")) nextCheck = setTimeout(showProcesses, 5000, all);
   };
@@ -155,6 +175,7 @@ export default function piChatSubagentsProcesses(pi: ExtensionAPI) {
     show("subagents", []);
     show("workflows", []);
     show("processes", []);
+    tell({ subagents: 0, workflows: 0, processes: 0 });
     clearTimeout(nextList);
     ui = null;
   });

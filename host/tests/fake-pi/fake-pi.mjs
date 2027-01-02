@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 // fake-pi: a scriptable stand-in for `pi --mode rpc`. No dependencies.
 // LF-framed JSONL on stdin/stdout, like Pi. See README.md for the scenario format.
@@ -727,6 +728,8 @@ function runScenario() {
     } else if (step.crash !== undefined) {
       process.stderr.write(`fake-pi: crashing with code ${step.crash}\n`);
       process.exit(Number(step.crash) || 1);
+    } else if (step.sh) {
+      execFileSync("/bin/sh", ["-c", String(step.sh)], { stdio: "ignore" });
     } else if (step.hang) {
       await waitUntil(() => false, ctx, typeof step.hang === "number" ? step.hang : 0);
     } else if (step.run) {

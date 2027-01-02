@@ -21,8 +21,11 @@ const (
 )
 
 // keepRemoved is how long the runner knows the messages of a removed session.
-// Whoever waits for one asks every watchInterval.
-const keepRemoved = time.Minute
+// Whoever waits for one asks every watchInterval, but its machine may have to wake first.
+const keepRemoved = 10 * time.Minute
+
+// reportPrefix begins the ID of each message that is a report.
+const reportPrefix = "report-"
 
 // outbox is what the runner keeps about the messages that one session sent to others (reports.json).
 // It lasts until the session has a report about each.
@@ -30,6 +33,8 @@ type outbox struct {
 	Waits []wait `json:"waits"`
 	// The report that is on its way. It is written down first, so that a repeat after the runner's end has the same ID.
 	Sending *report `json:"sending,omitempty"`
+
+	refused string // the key of the last report that the session did not take
 }
 
 // wait is a message that the session waits for.
@@ -92,6 +97,9 @@ type report struct {
 	About   []news `json:"about"`
 }
 
+// key is the same for two reports that say the same.
+func (rep *report) key() string { return fmt.Sprint(rep.About) }
+
 // news is what a report says about one message.
 type news struct {
 	Machine   string `json:"machine,omitempty"`
@@ -127,6 +135,9 @@ func (r *Runner) loadReports() {
 		go r.sendReports(from, o)
 		for _, w := range o.Waits {
 			if w.Machine != "" && !w.ended() {
+				if _, ok := r.unheard[w.Machine]; !ok {
+					r.unheard[w.Machine] = time.Now()
+				}
 				r.startHearing(w.Machine)
 			}
 		}
@@ -184,6 +195,11 @@ func (r *Runner) sendMessage(q request) (any, error) {
 		if err != nil {
 			if m, _, e := r.whatBecame(q.Session, q.Message); e == nil && m.known {
 				return unknown, nil // a repeat
+			}
+			if errors.Is(err, errNoHost) {
+				if err = r.startMissingHost(q.Session); err == nil {
+					continue
+				}
 			}
 			forget()
 			return nil, err
@@ -470,7 +486,7 @@ func (r *Runner) sendReports(from string, o *outbox) {
 				pause = 0
 				continue
 			case m.End != "":
-				r.reported(o, false)
+				r.refuse(o)
 				backOff()
 				continue
 			case m.known:
@@ -480,7 +496,18 @@ func (r *Runner) sendReports(from string, o *outbox) {
 				continue
 			}
 		}
-		if !running || h.RunsWithoutPerson == nil || h.Phase != nil && *h.Phase == "conflict" {
+		if !running {
+			s, _ := r.get(from)
+			if s.Open && time.Now().After(notBefore) && r.nextReport(o) != nil {
+				if err := r.startMissingHost(from); err != nil && !errors.Is(err, errClosed) && !errors.Is(err, errAsleep) {
+					log.Printf("could not start the chat host of %q for a report: %v", from, err)
+					r.refuse(o)
+					backOff()
+				}
+			}
+			continue
+		}
+		if !h.takesReports() {
 			continue
 		}
 		// The host takes reports again at once after the person has written. If it refused for another reason, only time helps.
@@ -493,15 +520,20 @@ func (r *Runner) sendReports(from string, o *outbox) {
 				continue
 			}
 		}
-		_, err := askHost(h, map[string]any{
+		done, err := r.begin(need{Kind: "report", Session: from})
+		if err != nil {
+			continue
+		}
+		_, err = askHost(h, map[string]any{
 			"op": "send", "text": sending.Text, "mode": "auto", "message": sending.ID,
 			"from": sending.From, "fromSession": ref{sending.Machine, sending.Session},
 		}, nil)
+		done()
 		if why, refused := errors.AsType[refusal](err); refused {
 			if m, _, err := r.whatBecame(from, sending.ID); err == nil && !m.known {
 				log.Printf("a report to %q has to wait: %v", from, why)
 				refusedAt = *h.RunsWithoutPerson
-				r.reported(o, false)
+				r.refuse(o)
 				backOff()
 			}
 		}
@@ -552,16 +584,48 @@ func (r *Runner) reported(o *outbox, taken bool) {
 	r.saveOrLog()
 }
 
+// refuse does the same for a report that the session did not take. It does not keep the machine awake until there is more to say.
+func (r *Runner) refuse(o *outbox) {
+	r.reporting.Lock()
+	o.refused = o.Sending.key()
+	r.reporting.Unlock()
+	r.reported(o, false)
+}
+
 // nextReport puts all that is new for the session into one report, and writes it down.
 // It returns nil if nothing is new.
 func (r *Runner) nextReport(o *outbox) *report {
 	r.reporting.Lock()
 	waits := slices.Clone(o.Waits)
 	r.reporting.Unlock()
-	rep := &report{ID: "report-" + rand.Text()}
+	rep, unneeded := r.news(waits)
+
+	r.reporting.Lock()
+	defer r.reporting.Unlock()
+	if len(unneeded) > 0 {
+		o.Waits = slices.DeleteFunc(o.Waits, func(w wait) bool {
+			return slices.ContainsFunc(unneeded, w.isFor)
+		})
+		r.saveOrLog()
+	}
+	if len(rep.About) == 0 {
+		return nil
+	}
+	o.Sending = rep
+	if err := r.saveReports(); err != nil {
+		log.Printf("could not write down a report: %v", err)
+		o.Sending = nil // it would get another ID after the runner's end, and arrive twice
+		return nil
+	}
+	return rep
+}
+
+// news makes a report of all that is new about some messages, and returns the waits that need none any more.
+// The report is about nothing if nothing is new.
+func (r *Runner) news(waits []wait) (rep *report, unneeded []wait) {
+	rep = &report{ID: reportPrefix + rand.Text()}
 	var lines []string
 	titles := map[ref]string{}
-	var unneeded []wait
 	for _, w := range waits {
 		var m message
 		var state string
@@ -605,17 +669,8 @@ func (r *Runner) nextReport(o *outbox) *report {
 		lines = append(lines, describe(fmt.Sprintf("the session %q (%s)", title, name), w, m, state)...)
 		rep.About = append(rep.About, news{w.Machine, w.Session, w.Message, len(m.Questions), m.End != ""})
 	}
-
-	r.reporting.Lock()
-	defer r.reporting.Unlock()
-	if len(unneeded) > 0 {
-		o.Waits = slices.DeleteFunc(o.Waits, func(w wait) bool {
-			return slices.ContainsFunc(unneeded, w.isFor)
-		})
-		r.saveOrLog()
-	}
 	if len(rep.About) == 0 {
-		return nil
+		return rep, unneeded
 	}
 	rep.Machine, rep.Session = rep.About[0].Machine, rep.About[0].Session
 	rep.From = titles[ref{rep.Machine, rep.Session}]
@@ -626,13 +681,39 @@ func (r *Runner) nextReport(o *outbox) *report {
 	if len(lines) > 1 {
 		rep.Text = "- " + strings.Join(lines, "\n- ")
 	}
-	o.Sending = rep
-	if err := r.saveReports(); err != nil {
-		log.Printf("could not write down a report: %v", err)
-		o.Sending = nil // it would get another ID after the runner's end, and arrive twice
-		return nil
+	return rep, unneeded
+}
+
+// waitsOf returns the sessions on other machines from which a session still expects reports.
+func (r *Runner) waitsOf(id string) (on []ref) {
+	r.reporting.Lock()
+	defer r.reporting.Unlock()
+	if o := r.outboxes[id]; o != nil {
+		for _, w := range o.Waits {
+			if at := (ref{w.Machine, w.Session}); w.Machine != "" && !w.ended() && !slices.Contains(on, at) {
+				on = append(on, at)
+			}
+		}
 	}
-	return rep
+	return on
+}
+
+// countReports counts what the messages that a session got have led to, and what its sender gets a report on.
+func (r *Runner) countReports(id string, running, asks bool) (n int) {
+	messages, err := r.readMessages(id)
+	if err != nil {
+		return 0 // the next list says it
+	}
+	for message, m := range messages {
+		if !m.known || strings.HasPrefix(message, reportPrefix) {
+			continue
+		}
+		n += len(m.Questions)
+		if m.End != "" || m.cutOff(running, asks) {
+			n++
+		}
+	}
+	return n
 }
 
 // describe says what is new about a message, one sentence or two for each question and for its end.

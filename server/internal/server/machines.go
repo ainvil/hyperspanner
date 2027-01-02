@@ -46,7 +46,7 @@ func (s *server) listMachines(w http.ResponseWriter, r *http.Request, app App) {
 		return
 	}
 	for i := range machines {
-		s.runners.describe(&machines[i])
+		s.describe(&machines[i])
 	}
 	answer(w, http.StatusOK, map[string]any{"machines": machines})
 }
@@ -97,32 +97,50 @@ func (s *server) renewToken(w http.ResponseWriter, r *http.Request, app App) {
 		fail(w, err)
 		return
 	}
-	s.runners.describe(&m)
+	s.describe(&m)
 	slog.Info("machine gets a new token", "machine", m.ID, "name", m.Name, "by", app.ID)
 	answer(w, http.StatusOK, map[string]any{"machine": m, "token": token})
 }
 
-// changeMachine renames a machine, or changes whether its runner can connect to the person's other machines.
+// changeMachine renames a machine, or changes whether its runner can connect to the person's other machines, or after what time it goes to sleep.
 func (s *server) changeMachine(w http.ResponseWriter, r *http.Request, app App) {
 	var q struct {
 		Name          *string
 		ReachesOthers *bool
+		SleepAfter    json.RawMessage // empty if the request leaves it out
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q); err != nil {
 		fail(w, refusedRequest)
 		return
 	}
-	if q.Name == nil && q.ReachesOthers == nil || q.Name != nil && !wire.ValidName(*q.Name) {
+	if q.Name == nil && q.ReachesOthers == nil && q.SleepAfter == nil || q.Name != nil && !wire.ValidName(*q.Name) {
 		fail(w, refusedName)
 		return
 	}
 	// If the caller goes away meanwhile, a machine without the permission still loses its connections.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
 	defer cancel()
-	m, err := s.store.changeMachine(ctx, app.owner, r.PathValue("id"), q.Name, q.ReachesOthers)
+	m, err := s.store.machine(ctx, app.owner, r.PathValue("id"))
+	var after *sleepTime
+	if err == nil && q.SleepAfter != nil {
+		if !s.backend.has(m) {
+			err = refusedNoBackend
+		} else if json.Unmarshal(q.SleepAfter, &after) != nil {
+			err = refusedSleepTime
+		}
+	}
+	if err == nil {
+		m, err = s.store.changeMachine(ctx, app.owner, m.ID, q.Name, q.ReachesOthers)
+	}
+	if err == nil && q.SleepAfter != nil {
+		m, err = s.store.setSleepAfterOf(ctx, app.owner, m.ID, after)
+	}
 	if err != nil {
 		fail(w, err)
 		return
+	}
+	if q.SleepAfter != nil {
+		slog.Info("machine goes to sleep after another time", "machine", m.ID, "name", m.Name, "minutes", string(q.SleepAfter), "by", app.ID)
 	}
 	if q.Name != nil {
 		s.changes.tell(app.owner)
@@ -134,7 +152,7 @@ func (s *server) changeMachine(w http.ResponseWriter, r *http.Request, app App) 
 		}
 		slog.Info("machine gets or loses the permission for the others", "machine", m.ID, "name", m.Name, "allowed", m.ReachesOthers, "by", app.ID)
 	}
-	s.runners.describe(&m)
+	s.describe(&m)
 	answer(w, http.StatusOK, map[string]any{"machine": m})
 }
 
@@ -223,6 +241,14 @@ func (u runnerUpdate) running() bool {
 }
 
 // describe fills in what the database does not know.
+func (s *server) describe(m *Machine) {
+	s.runners.describe(m)
+	if s.backend.has(*m) {
+		m.Needs = s.backend.needsOf(m.ID)
+	}
+}
+
+// describe does the same for what the runners' connections say.
 func (rs *runners) describe(m *Machine) {
 	m.Connected = rs.get(m.ID) != nil
 	rs.mu.Lock()
@@ -357,7 +383,16 @@ func (s *server) runnerControl(w http.ResponseWriter, r *http.Request, m Machine
 	if s.runnerSHA256 != "" {
 		welcome["sha256"] = s.runnerSHA256
 	}
-	if err := l.conn.WriteRecord(welcome); err != nil {
+	write := func(asleep bool) error {
+		welcome["asleep"] = asleep
+		return l.conn.WriteRecord(welcome)
+	}
+	if s.backend.has(m) {
+		err = s.backend.welcome(m.ID, c, write)
+	} else {
+		err = write(false)
+	}
+	if err != nil {
 		l.end(err)
 		return
 	}
@@ -372,7 +407,10 @@ func (s *server) runnerControl(w http.ResponseWriter, r *http.Request, m Machine
 // readRunner takes up what the runner says, until its connection ends.
 func (s *server) readRunner(c *runnerLink, m Machine) {
 	for {
-		var q struct{ T, Version, ID, Folder, Error string }
+		var q struct {
+			T, Version, ID, Folder, Error string
+			Needs                         []need
+		}
 		if err := c.conn.ReadRecord(context.Background(), &q); err != nil {
 			c.end(err)
 			return
@@ -381,6 +419,12 @@ func (s *server) readRunner(c *runnerLink, m Machine) {
 			if answer, ok := c.asked.LoadAndDelete(q.ID); ok {
 				answer.(chan found) <- found{q.Folder, q.Error}
 			}
+		}
+		if s.backend.has(m) && q.T == "needs" {
+			s.backend.noteNeeds(m.ID, c, q.Needs)
+		}
+		if s.backend.has(m) && q.T == "sleep" {
+			s.backend.noteAnswer(m.ID, c, q.ID, q.Needs)
 		}
 		if q.T != "update" {
 			continue
@@ -508,10 +552,11 @@ func (s *server) runnerMachines(w http.ResponseWriter, r *http.Request, m Machin
 	type other struct {
 		namedMachine
 		Connected bool `json:"connected"`
+		Asleep    bool `json:"asleep"`
 	}
 	list := make([]other, len(machines))
 	for i, o := range machines {
-		list[i] = other{namedMachine{o.ID, o.Name}, s.runners.get(o.ID) != nil}
+		list[i] = other{namedMachine{o.ID, o.Name}, s.runners.get(o.ID) != nil, s.backend.has(o) && *o.Wanted == stateStopped}
 	}
 	answer(w, http.StatusOK, map[string]any{"machines": list, "self": m.ID, "allowed": m.ReachesOthers})
 }
@@ -531,7 +576,17 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, from asker, m M
 		return
 	}
 	defer l.close()
-	runner, err := s.callRunner(r, l, m, from)
+	wake := r.URL.Query().Get("wake") == "true"
+	var runner *link
+	if s.backend.has(m) {
+		err = s.backend.admit(r.Context(), m, wake)
+	}
+	if err == nil {
+		runner, err = s.callRunner(r, l, m, from)
+		if wake && s.backend.has(m) && errors.Is(err, refusedNotConnected) && s.backend.starts(r.Context(), m.ID) {
+			err = refusedWaking
+		}
+	}
 	if err != nil {
 		fail(w, err)
 		return

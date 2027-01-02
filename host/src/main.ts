@@ -105,6 +105,9 @@ async function serve(a: Args): Promise<void> {
           : null,
     phase: null,
     asks: questions.length > 0,
+    works: true, // it starts
+    subagents: 0,
+    processes: 0,
     lastMessageAt: 0,
     runsWithoutPerson: previous?.runsWithoutPerson ?? 0,
     questions,
@@ -129,6 +132,7 @@ async function serve(a: Args): Promise<void> {
   let shuttingDown = false;
   let registryCheck: NodeJS.Timeout | undefined;
   const attachments = new Attachments(join(stateDir, "attachments", chatId));
+  let onNeeds = () => {};
   const chat = new Chat({
     chat: chatId,
     cwd,
@@ -150,6 +154,7 @@ async function serve(a: Args): Promise<void> {
     onQuestions: (now) => {
       if (JSON.stringify(now) !== JSON.stringify(entry.questions)) save({ questions: structuredClone(now) });
     },
+    onNeeds: () => onNeeds(),
     onShutdown: () => void exit(0),
   });
   const server = new ChatServer(chat, socket, log);
@@ -161,8 +166,10 @@ async function serve(a: Args): Promise<void> {
     const unknown = historyPending || phase === "starting" || phase === "conflict" || phase === "error";
     const title = unknown ? entry.title : chat.chatTitle();
     const asks = dialog !== null;
-    if (phase !== entry.phase || title !== entry.title || asks !== entry.asks) save({ phase, title, asks });
+    const now = { phase, title, asks, ...chat.needs() };
+    if (Object.entries(now).some(([k, v]) => entry[k as keyof typeof now] !== v)) save(now);
   };
+  onNeeds = saveChat;
   chat.sinks.push({ patch: saveChat, snapshot: saveChat, toast: () => {}, bye: () => {} });
 
   const exit = async (code: number) => {
@@ -176,7 +183,8 @@ async function serve(a: Args): Promise<void> {
     chat.releaseLock();
     // Cleared only while the registry names this host: a second host of the chat may have
     // written it since, and the chat (connected to that one) must keep finding it.
-    if (readRegistry(stateDir, chatId)?.pid === process.pid) save({ pid: null, socket: null });
+    if (readRegistry(stateDir, chatId)?.pid === process.pid)
+      save({ pid: null, socket: null, works: false, subagents: 0, processes: 0 });
     // Before the claim goes: closing removes the socket file, which would else be the next host's.
     await server.close().catch(() => {});
     release();

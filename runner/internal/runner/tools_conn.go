@@ -107,7 +107,9 @@ func (t *tools) reachMachine(ctx context.Context, machine string) (*toolConn, er
 	if machine = c.other(machine); machine == "" {
 		return c, nil
 	}
+	done := showProgress(ctx, mayStart)
 	_, err = c.ask(map[string]any{"op": "connect_machine", "machine": machine})
+	done()
 	if err == nil {
 		err = c.greet()
 	}
