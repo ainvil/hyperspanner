@@ -276,6 +276,14 @@ func TestFailedSetups(t *testing.T) {
 	g.accepts(app)
 	setupIs(t, blog, wire.SetupFailed, wire.StepSetup, "make it executable with git update-index --chmod=+x projects/blog/setup")
 
+	// A link to a script that is missing is not the same as no script.
+	check(t, os.Remove(filepath.Join(g.dir, "projects/blog/setup")))
+	check(t, os.Symlink("../../shared/setup", filepath.Join(g.dir, "projects/blog/setup")))
+	g.commit(nil)
+	g.accepts(app)
+	setupIs(t, blog, wire.SetupFailed, wire.StepSetup, "projects/blog/setup in your repo is a link to a file that does not exist")
+	check(t, os.Remove(filepath.Join(g.dir, "projects/blog/setup")))
+
 	// The folder of a project is a repo of the person's, which stays as it is.
 	g.commit(map[string]string{"projects/new/project.json": good})
 	g.accepts(app)
@@ -357,6 +365,37 @@ func TestSetupCutOff(t *testing.T) {
 	runs(6)
 	app.deletes(m.id, "")
 	eventually(t, 20*time.Second, "the machine is deleted", func() bool { return !app.has(m.id) })
+}
+
+// A change of which projects are on the machine counts at once, also while the setup of one runs.
+func TestProjectsChangeDuringSetup(t *testing.T) {
+	s := newServer(t, "ada")
+	app := s.signIn("ada", "Mac")
+	host := newGitHost(t, "code")
+	b := app.newBox("box")
+	g := app.addMachine("git").join().git().clone()
+	list := app.followProjects()
+	g.scripts(map[string]string{
+		"personal/setup":   host.login(),
+		"projects/a/setup": "echo a >>~/ran\nsleep 1000\n",
+		"projects/b/setup": "echo b >>~/ran\n",
+		"projects/c/setup": "echo c >>~/ran\n",
+	})
+	g.commit(map[string]string{
+		"projects/a/project.json": host.project(60, "code"),
+		"projects/b/project.json": host.project(0, "code"),
+		"projects/c/project.json": host.project(0, "code"),
+	})
+	g.accepts(app)
+	equal(t, app.place("a", b.id).StatusCode, http.StatusNoContent)
+	equal(t, app.place("b", b.id).StatusCode, http.StatusNoContent)
+	setupIs(t, app.setupOf(list, "a"), wire.SetupRuns, wire.StepSetup)
+	equal(t, app.place("c", b.id).StatusCode, http.StatusNoContent)
+	setupIs(t, app.setupOf(list, "c"), wire.SetupWaits, "")
+	equal(t, app.takeOff("b").StatusCode, http.StatusNoContent)
+	equal(t, app.takeOff("a").StatusCode, http.StatusNoContent)
+	setupIs(t, app.setupOf(list, "c"), wire.SetupDone, "")
+	b.hasRun("a", "c")
 }
 
 // TestSetupsInAnyOrder compares which scripts run with a model, after changes, placements and restarts in random orders.
@@ -441,7 +480,6 @@ func TestSetupsInAnyOrder(t *testing.T) {
 				what = "restart"
 				b.stop()
 				b.start()
-				clear(failed)
 			}
 			change("z", step+1)
 			g.commit(nil)
@@ -472,10 +510,10 @@ func TestSetupsInAnyOrder(t *testing.T) {
 				}
 			}
 			// A state can be from before the last run, whose end the runner notes here.
-			var ended map[string]string
-			text, _ := os.ReadFile(filepath.Join(b.state, "setups", "done.json"))
+			var ended struct{ Done, Failed map[string]any }
+			text, _ := os.ReadFile(filepath.Join(b.state, "setups", "ended.json"))
 			json.Unmarshal(text, &ended)
-			if maps.Equal(got, states) && slices.Equal(b.ran(), want) && len(ended) == len(done) {
+			if maps.Equal(got, states) && slices.Equal(b.ran(), want) && len(ended.Done) == len(done) && len(ended.Failed) == len(failed) {
 				break
 			}
 			if time.Now().After(deadline) {

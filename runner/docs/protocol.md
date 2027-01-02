@@ -476,6 +476,7 @@ type LostWork = {
 ```
 
 - **Which repos:** those of all sessions, also of archived ones, and all others in the home folder, except in folders named `node_modules`, `.cache` or `.cargo`.
+  The runner's own clone of the person's repo does not count, and neither does a clone for a project that is not complete yet.
   A folder that the runner cannot read is in the list too, with the reason as its `problem`.
 - **Where in a repo:** the changes in its main checkout and in its other worktrees, and the commits of all branches, tags and stashes that no remote has.
 - **Remotes in the home folder** do not count, since they go with the machine.
@@ -639,8 +640,8 @@ The output of each script's last run is in `logs/<id>.<script>.out`, and the var
 Those of `start` are never in the state folder: while it runs, they are in a file in `$XDG_RUNTIME_DIR`.
 The runner's clone of the person's repo is in `repo/`.
 The output of each step that [sets up](projects.md) the machine or a project is in `setups/`, as in `setups/personal.setup.out` and `setups/projects/shop.clone.out`.
-The file `setups/done.json` has the hash in Git of each folder whose `setup` has worked, as in `{"personal":"…","projects/shop":"…"}`.
-An entry is missing while the `setup` runs, and after it has failed.
+The file `setups/ended.json` has the setups that have ended: in `done` the hash in Git of each folder whose `setup` has worked, and in `failed` the error of each other one with what it depended on.
+A setup has no entry while it runs.
 The chat host writes the [files of its own](../../host/docs/protocol.md#files-in-the-state-folder), which the runner reads twice a second while a program or its server is connected.
 The file `reports.json` has the messages that each session waits for, and the report that is on its way to it.
 For a message on another machine, it also has what that machine has said so far.

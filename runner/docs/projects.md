@@ -34,9 +34,9 @@ If a project fails, the others go on.
 - It runs a `setup` only if something in the script's folder has changed since this `setup` last worked.
   A change elsewhere in the repo, such as in a folder that several projects share, does not count.
 - If a `setup` was cut off, as by a restart, the runner runs it again.
-- If a step has failed, the runner tries again after a change in the folder or in `personal/`, and when the runner starts again.
-  If it cannot fetch the repo, it tries again by itself.
-- If a project leaves the machine and comes back later, it is set up as a new one.
+- If a step has failed, the runner tries again only after a change in the folder or in `personal/`.
+  It also tries a clone again when the runner starts, and fetches your repo again until that works.
+- If a project leaves the machine, the runner ends its setup. If it comes back later, it is set up as a new one.
 
 ## What a script gets
 

@@ -18,35 +18,21 @@ const listInterval = time.Second
 // keepListOnServer sends the list to the server now and after each change, until ctx ends.
 func (r *Runner) keepListOnServer(ctx context.Context, s savedServer) {
 	r.setListSent(0)
-	r.refresh()                                // nothing did if neither a client nor the server was connected
-	sent, wait, problem := 0, listInterval, "" // the first list has the version 1
-	for {
+	r.refresh() // nothing did if neither a client nor the server was connected
+	keepSending(ctx, "the list of sessions", func(sent int) (int, error) {
 		r.mu.Lock()
 		version, entries := r.version, r.entries
 		r.mu.Unlock()
-		if version != sent {
-			// The version also changes with the archived sessions.
-			err := putList(ctx, s, listBody(entries, r.archivedSessions(), wire.MaxListBytes))
-			switch {
-			case ctx.Err() != nil:
-				return
-			case err == nil:
-				sent, wait, problem = version, listInterval, ""
-				r.setListSent(version)
-			default:
-				wait = min(2*wait, retryMost)
-				if text := err.Error(); text != problem {
-					log.Printf("could not send the list of sessions to the server, and tries again: %s", text)
-					problem = text
-				}
-			}
+		if version == sent {
+			return sent, nil
 		}
-		select {
-		case <-time.After(wait):
-		case <-ctx.Done():
-			return
+		// The version also changes with the archived sessions.
+		err := putBody(ctx, s, "/api/runner/sessions", listBody(entries, r.archivedSessions(), wire.MaxListBytes))
+		if err == nil {
+			r.setListSent(version)
 		}
-	}
+		return version, err
+	})
 }
 
 func (r *Runner) setListSent(version int) {
@@ -69,11 +55,37 @@ func listBody(entries []entry, archived []archivedEntry, limit int) []byte {
 	}
 }
 
-func putList(ctx context.Context, s savedServer, body []byte) error {
+// keepSending calls send now and after each change, until ctx ends.
+// The function send gets the version that the server has, which is 0 at first. It sends a newer one if there is one, and returns its version.
+func keepSending(ctx context.Context, what string, send func(sent int) (version int, err error)) {
+	sent, wait, problem := 0, listInterval, ""
+	for {
+		version, err := send(sent)
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err == nil:
+			sent, wait, problem = version, listInterval, ""
+		default:
+			wait = min(2*wait, retryMost)
+			if text := err.Error(); text != problem {
+				log.Printf("could not send %s to the server, and tries again: %s", what, text)
+				problem = text
+			}
+		}
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func putBody(ctx context.Context, s savedServer, path string, body []byte) error {
 	// Longer than the server takes for it, so that this request never ends after the next one.
 	ctx, cancel := context.WithTimeout(ctx, wire.UploadTimeout+30*time.Second)
 	defer cancel()
-	res, err := ask(ctx, s, http.MethodPut, "/api/runner/sessions", "application/json", body)
+	res, err := ask(ctx, s, http.MethodPut, path, "application/json", body)
 	if err != nil {
 		return err
 	}
