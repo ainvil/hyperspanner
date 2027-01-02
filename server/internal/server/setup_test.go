@@ -157,8 +157,8 @@ echo "$1" >>~/ran
 `,
 		"projects/shop/setup": `test -f project.json
 cat "$HYPERSPANNER_PROJECT_DIR/shop/code" "$HYPERSPANNER_PROJECT_DIR/shop-api/code"
-../../shared/check shop
 echo made >>"$HYPERSPANNER_PROJECT_DIR/shop/code" # a clone that is there stays as it is
+../../shared/check shop # the last one, since it notes the run, for which the test waits
 `,
 		"projects/blog/setup": "../../shared/check blog\n",
 	})
