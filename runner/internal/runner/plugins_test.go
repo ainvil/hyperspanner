@@ -172,12 +172,6 @@ func TestPluginsAreSentAfterASave(t *testing.T) {
 	})
 	s.until(t, 1, "the busy plugin is built too", func(m wire.LinkedPlugin, _ string) bool { return m.Source != "" })
 	s.until(t, 2, "the folder has no plugin", func(m wire.LinkedPlugin, _ string) bool { return m.Error == "the folder has no plugin.json" })
-	time.Sleep(time.Second)
-	before := s.requests()
-	time.Sleep(3 * pluginsInterval * maxLooks / 2)
-	if got := s.requests(); got != before {
-		t.Errorf("the log alone had the runner send %d requests", got-before)
-	}
 	savePlugin(t, busy, map[string]string{"index.tsx": "export default () => 22"})
 	s.until(t, 1, "a save of the busy plugin comes", func(_ wire.LinkedPlugin, code string) bool { return strings.Contains(code, "22") })
 	stop()
@@ -187,6 +181,30 @@ func TestPluginsAreSentAfterASave(t *testing.T) {
 	})
 	savePlugin(t, calm, map[string]string{"node_modules/later/index.js": ""})
 	s.until(t, 0, "an installed package mends the build", func(m wire.LinkedPlugin, _ string) bool { return m.Source != "" && m.Error == "" })
+}
+
+// TestLogAloneIsNotSent looks at the folder itself, with a write before each look.
+// The runner looks by the clock, so on a busy machine two of its looks can have no write between them: the log then rests, and the runner sends it.
+func TestLogAloneIsNotSent(t *testing.T) {
+	t.Parallel()
+	folder := t.TempDir()
+	savePlugin(t, folder, map[string]string{"plugin.json": helloManifest, "index.tsx": "export default () => {}"})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	t.Cleanup(server.Close)
+	p := &plugin{LinkedPlugin: wire.LinkedPlugin{ID: "0", Folder: folder}}
+	sent, requests := make(chan func()), 0
+	for i := range 4 * (maxLooks + 1) { // the runner packs such a folder at every ninth look
+		write(t, filepath.Join(folder, "log"), strings.Repeat("x", i))
+		p.refresh()
+		p.send(t.Context(), savedServer{Address: server.URL, Key: "the-key"}, sent)
+		if p.sending {
+			(<-sent)()
+			requests++
+		}
+	}
+	if requests != 1 || p.Source == "" {
+		t.Errorf("the runner sent %d requests, and the server has the source %q", requests, p.Source)
+	}
 }
 
 // TestPluginsReachTheServer saves and breaks a plugin in random orders, while the server refuses requests and sends lists.
