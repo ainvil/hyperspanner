@@ -94,7 +94,8 @@ func fillsTab(r *http.Request) bool {
 // isNavigation says whether the request only asks for such a page, and does not send a form.
 func isNavigation(r *http.Request) bool { return r.Method == http.MethodGet && fillsTab(r) }
 
-// isUse says whether the person uses a page with the request, which keeps the machine awake. The script of a forgotten tab can ask for news, but changes nothing.
+// isUse says whether the request counts as use of a page by the person, which keeps the machine awake.
+// The script of a forgotten tab asks for news, mostly with GET. Its POST counts, since the server cannot tell that from a change.
 func isUse(r *http.Request) bool {
 	return opensPage(r) || !slices.Contains([]string{http.MethodGet, http.MethodHead, http.MethodOptions}, r.Method)
 }
@@ -181,6 +182,10 @@ func (s *server) passOn(w http.ResponseWriter, r *http.Request, a webAddress, m 
 		control.SetReadDeadline(soon)
 		control.SetWriteDeadline(soon)
 	})()
+	if m.is(stateGone) {
+		showWebError(w, r, a, m, refusedGone)
+		return
+	}
 	if s.backend.has(m) && isUse(r) {
 		s.backend.usePage(m.ID, a)
 	}
@@ -212,6 +217,10 @@ func (s *server) passOn(w http.ResponseWriter, r *http.Request, a webAddress, m 
 			p.Out.URL.RawQuery = p.In.URL.RawQuery                                                  // also if Go could not parse it
 			p.Out.Header.Set("X-Forwarded-Proto", s.Web.Scheme)
 			dropCookies(p.Out.Header, s.cookieName(webCookie), s.cookieName(webStateCookie))
+		},
+		ModifyResponse: func(res *http.Response) error {
+			res.Header.Set(answerFrom, "machine")
+			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			slog.Debug("a request got no answer from a web server", "machine", m.ID, "port", a.port, "error", err)
@@ -318,13 +327,13 @@ func showWebError(w http.ResponseWriter, r *http.Request, a webAddress, m Machin
 	showWebProblem(w, r, status, p)
 }
 
-// webProblem is the header that tells an answer of the server from one of the web server. The script of a page that waits reads it.
-const webProblem = "Hyperspanner-Problem"
+// answerFrom is the header that says whether an answer comes from the "server" or from the web server on the "machine". The script of a page that waits reads it.
+const answerFrom = "Hyperspanner-Answer"
 
 // showWebProblem answers with a page, or with its title and its text on two lines if the request is not for a page in a tab.
 func showWebProblem(w http.ResponseWriter, r *http.Request, status int, p page) {
 	noStore(w.Header())
-	w.Header().Set(webProblem, "true")
+	w.Header().Set(answerFrom, "server")
 	if fillsTab(r) {
 		showPage(w, status, p)
 		return

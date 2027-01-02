@@ -60,17 +60,20 @@ input:not([type=radio]) { box-sizing: border-box; display: block; width: 100%; m
 
 // waitScript looks every three seconds whether the web server answers, and only then loads the page again.
 // Until then, it shows what the server says. It looks with fetch, since loading a page counts as use by the person and wakes a machine (web.go).
-// It goes on if the server itself does not answer. It has no comments, since the template would drop them and the hash would be wrong.
+// It goes on if the server itself does not answer, also if a proxy in front of it then does. It has no comments, since the template would drop them and the hash would be wrong.
 const waitScript = `
 const look = async () => {
   try {
     const res = await fetch(location.href, { cache: "no-store", redirect: "manual" });
-    if (!res.headers.has("` + webProblem + `")) return location.reload();
-    const body = await res.text();
-    const end = body.indexOf("\n");
-    document.querySelector("h1").textContent = body.slice(0, end);
-    document.getElementById("text").textContent = body.slice(end);
-    if (res.status < 500) return document.getElementById("waits").remove();
+    const from = res.headers.get("` + answerFrom + `");
+    if (from === "machine" || res.type === "opaqueredirect") return location.reload();
+    if (from === "server") {
+      const body = await res.text();
+      const end = body.indexOf("\n");
+      document.querySelector("h1").textContent = body.slice(0, end);
+      document.getElementById("text").textContent = body.slice(end);
+      if (res.status < 500) return document.getElementById("waits").remove();
+    }
   } catch {}
   setTimeout(look, 3000);
 };

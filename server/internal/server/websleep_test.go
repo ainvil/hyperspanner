@@ -30,9 +30,10 @@ func (s *testServer) waits(b *http.Client, address string) {
 	s.t.Helper()
 	eventually(s.t, 20*time.Second, "the web server answers", func() bool {
 		res := s.sends(b, "GET", address, byScript)
-		if res.Header.Get(webProblem) == "" {
+		if res.Header.Get(answerFrom) == "machine" {
 			return true
 		}
+		equal(s.t, res.Header.Get(answerFrom), "server")
 		equal(s.t, res.StatusCode, http.StatusServiceUnavailable)
 		equal(s.t, res.body, "The machine is waking up\n“box” is starting.\n")
 		return false
@@ -144,13 +145,24 @@ func TestWebAddressOfAMachineThatDoesNotStart(t *testing.T) {
 	f.remove("fault")
 	says("“box” is starting.")
 	says("The machine is not connected to the server.")
+
+	// No page can wake one that somebody has deleted.
+	app.must(r.id, "stop")
+	app.reaches(r.id, stateStopped)
+	f.remove(r.id + ".json")
+	app.reaches(r.id, stateGone)
+	res = do(t, b, request(t, "GET", address+"/", nil, clicked...))
+	equal(t, res.StatusCode, http.StatusConflict)
+	equal(t, !res.looksAgain() && strings.Contains(res.body, "does not exist any more"), true)
 }
 
 // The person uses a page just as the machine is about to sleep, or as an agent wants to stop it.
 func TestUseOfAPageBeforeAStop(t *testing.T) {
 	s, app, f := newBackendServer(t)
 	s.openWeb()
-	r := app.created(f, "box").connect()
+	r := app.created(f, "box")
+	r.v = servesPorts
+	r.connect()
 	address := s.web("box", 5173)
 	b := s.webBrowser()
 	hears := func(what string) connectRecord {

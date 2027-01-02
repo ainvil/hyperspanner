@@ -345,7 +345,7 @@ func TestWebAddressRefuses(t *testing.T) {
 		method, path, _ := strings.Cut(route.pattern, " ")
 		path = strings.NewReplacer("{$}", "", "{", "", "}", "").Replace(path)
 		res := do(t, s.webBrowser(), request(t, method, address+path, nil, "Authorization", "Bearer "+app.token))
-		if res.StatusCode != http.StatusUnauthorized || !strings.HasPrefix(res.body, "You are not signed in.") {
+		if res.StatusCode != http.StatusUnauthorized || !strings.HasPrefix(res.body, "You are not signed in\n") {
 			t.Errorf("%s answers %d:\n%s", route.pattern, res.StatusCode, res.body)
 		}
 	}

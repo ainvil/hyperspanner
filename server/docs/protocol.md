@@ -348,9 +348,10 @@ So a page of another address cannot show this one in a frame.
 
 **If the web server does not answer,** the server's own page says why.
 A request that is not for a page in a tab gets a title and a text, on two lines, with the same status: 502 if nothing listens or the answer is not HTTP, and the status of the [refusal](#refusals) if the machine cannot be reached.
-Both have the header `Hyperspanner-Problem`, which an answer of the web server lacks.
+Both have the header `Hyperspanner-Answer: server`, and each answer of the web server gets `Hyperspanner-Answer: machine`.
 The script of the page asks for the address again every three seconds, and shows the new title and text.
-Once an answer comes without that header, the script loads the page again.
+Once the web server answers, the script loads the page again.
+An answer without the header is from a proxy in front of the server, and the script goes on.
 
 **Sleep:** whether a request wakes a machine that the server has created, or keeps it [awake](#sleep), depends on its headers and its method:
 
@@ -363,7 +364,8 @@ Once an answer comes without that header, the script loads the page again.
 - Without `Sec-Fetch-Site`, a request is for a page if its `Accept` has `text/html`.
 - While the machine starts, a page in a tab says so and then loads by itself, as above.
   If the machine does not start, the page says why.
-- A form that wakes the machine does not get to the web server. The page says that the person has to send it again.
+- A form that wakes the machine does not get to the web server.
+  The page says that the person has to send it again.
 - A request that does not wake a sleeping machine gets 503.
 - The server's own page looks again with requests of the last kind.
   So a forgotten tab with it neither wakes a machine nor keeps it awake.
