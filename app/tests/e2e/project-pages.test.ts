@@ -12,7 +12,12 @@ const ECHO = { default: [{ assistant: { text: "Fine." } }] };
 
 const panel = (page: Page) => page.getByRole("complementary", { name: "Panel" });
 const button = (page: Page, name: string) => panel(page).getByRole("button", { name, exact: true });
-const field = (page: Page, name: string) => panel(page).getByLabel(name, { exact: true });
+/** The field whose label begins with this. The text of a label also has the options or the script of the field in it. */
+const field = (page: Page, name: string) =>
+  panel(page)
+    .locator("label")
+    .filter({ hasText: new RegExp(`^${name}`) })
+    .locator("input, select, textarea");
 const note = (page: Page) => page.locator(".session-note");
 
 /** Serves a repo with one commit, from which each address that ends in `.git` can be cloned. */
@@ -94,7 +99,7 @@ test("the person adds a project on a new machine, sees its script run, and start
   await expect(panel(page)).toContainText("Up to date, since");
   await expect(note(page)).toHaveCount(0);
   await startInProject(page, "web");
-  await expect(page.locator(".chat-folder")).toHaveText(`${m.home}/projects/shop/web on shop`);
+  await expect(page.locator(".chat-folder")).toHaveText(`${m.home}/projects/shop/web`);
   expect(existsSync(join(m.home, "projects/shop/web/made"))).toBe(true);
   await button(page, "Show the output").click();
   await expect(panel(page).getByLabel("Output of setup")).toContainText("begun for shop");
@@ -136,7 +141,7 @@ test("the app shows why a script has failed, also in the session, and runs it ag
   await expect(panel(page).locator(".code")).toContainText("no compiler");
 
   await startInProject(page);
-  await expect(page.locator(".chat-folder")).toHaveText(`${m.home}/projects/shop/web on devbox`);
+  await expect(page.locator(".chat-folder")).toHaveText(`${m.home}/projects/shop/web`);
   await expect(note(page)).toContainText("The setup of “shop” has failed, so something can be missing there.");
   await screenshot(page, "project-failed");
   await startSession(page, "~/project", undefined, "No project");
@@ -173,7 +178,7 @@ test("a session starts in a project also if what comes before its repos has fail
   await expect(panel(page).locator(".code")).toContainText("no login");
   await screenshot(page, "project-waits");
   await startInProject(page);
-  await expect(page.locator(".chat-folder")).toHaveText(`${m.home}/projects/shop on devbox`);
+  await expect(page.locator(".chat-folder")).toHaveText(`${m.home}/projects/shop`);
   await expect(note(page)).toContainText("The setup of “devbox” has failed");
 
   // Then the repo is not there.
