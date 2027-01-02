@@ -330,7 +330,7 @@ func TestAppHearsOfARequestToDelete(t *testing.T) {
 			check(t, err)
 			var list struct{ Machines []namedMachine }
 			check(t, json.Unmarshal(record, &list))
-			if slices.Contains(list.Machines, namedMachine{d.id, "box", asks}) {
+			if slices.Contains(list.Machines, namedMachine{ID: d.id, Name: "box", Asks: asks}) {
 				return
 			}
 		}

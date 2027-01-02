@@ -94,7 +94,7 @@ func (s *server) sendLists(l *link, owner string) {
 		}
 		named := make([]listed, len(machines))
 		for i, m := range machines {
-			named[i] = listed{namedMachine{m.ID, m.Name, m.Deletion != nil && m.Deletion.Step == stepAsking}, m.Setup}
+			named[i] = listed{namedMachine{m.ID, m.Name, m.Deletion != nil && m.Deletion.Step == stepAsking, s.webFormOf(m)}, m.Setup}
 		}
 		if err := l.conn.WriteLongRecord(map[string]any{"t": "machines", "machines": named}); err != nil {
 			return err
@@ -122,6 +122,8 @@ type namedMachine struct {
 	Name string `json:"name"`
 	// Asks: the deletion waits for the person's answer.
 	Asks bool `json:"asks,omitempty"`
+	// Web is the form of the machine's web addresses, as webFormOf returns it.
+	Web string `json:"web,omitempty"`
 }
 
 // tellPlugins has the runner read the list of its plugins, at the same times.

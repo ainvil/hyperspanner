@@ -313,6 +313,9 @@ Without it, there are no such addresses, and the server answers at every name in
 - If another machine has the short name already, also one of another person, the new one gets a number, as in `dev-box-2`.
 - The short name stays if the person renames the machine. It is free again once the machine is removed.
 - The page of a machine shows its address.
+- The apps and the machine's runner get the form of its addresses, with `{port}` in place of the port, as in `https://{port}--dev-box.apps.example.com`.
+  It is the `web` of the machine, in the lists of the [control connection of an app](#control-connection-of-an-app) and in the runner's [`welcome`](#control-connection-of-a-runner).
+  The app opens links to `localhost` with it, and the runner gives it to the agents.
 
 **The login:** each address has a cookie of its own, so a login at one does not count at another one or at the server's own pages.
 
@@ -1561,7 +1564,7 @@ The server sends the first record:
 Then it sends the lists of the person's [machines](#machines), [plugins](#plugins), [projects](#projects) and [requests for plugins](#requests-for-plugins), now and after each change:
 
 ```jsonc
-{ "t": "machines", "machines": [{ "id": "…", "name": "devbox", "asks": true, "setup": Setup }, …] } // in the order in which they were added
+{ "t": "machines", "machines": [{ "id": "…", "name": "devbox", "asks": true, "setup": Setup, "web": "https://{port}--devbox.apps.example.com" }, …] } // in the order in which they were added
 { "t": "plugins", "plugins": [Plugin, …] }
 { "t": "projects", "projects": [Project, …] }
 { "t": "requests", "requests": [Request, …] } // what the agents ask the person for
@@ -1595,7 +1598,7 @@ The runner sends the first record, its hello, and the server answers with its `w
 
 ```jsonc
 { "t": "hello", "v": 7, "version": "…" }   // from the runner: its version of these records, and its build
-{ "t": "welcome", "v": 1, "version": "…", "sha256": "…", "machine": { "id": "…", "name": "devbox" }, "asleep": false } // from the server: its build, the archive with its runner, which machine this is, and whether it is about to be stopped
+{ "t": "welcome", "v": 1, "version": "…", "sha256": "…", "machine": { "id": "…", "name": "devbox", "web": "https://{port}--devbox.apps.example.com" }, "asleep": false } // from the server: its build, the archive with its runner, which machine this is, the form of its web addresses, and whether it is about to be stopped
 { "t": "connect", "id": "…", "app": "Ada's Mac" } // from the server: this app wants to reach the runner
 { "t": "connect", "id": "…", "machine": { "id": "…", "name": "laptop" } } // the same for another machine of the person
 { "t": "connect", "id": "…", "server": true } // the same for the server itself, which deletes the machine

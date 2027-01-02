@@ -110,7 +110,11 @@ func (r *Runner) startHost(s session) error {
 	}
 	r.mu.Lock()
 	delete(r.removed, id) // if the session was removed and another one has its ID, or its removal failed
+	web := r.server.Web
 	r.mu.Unlock()
+	if web != "" {
+		env = append(env, "HYPERSPANNER_WEB_ADDRESS="+web) // pi and its commands get it from the host
+	}
 	logs := filepath.Join(r.StateDir, "logs")
 	if err := os.MkdirAll(logs, 0o700); err != nil {
 		return err
