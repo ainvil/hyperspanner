@@ -75,6 +75,7 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `GET /api/projects/<name>/output`                       | an app's token          | Gives out what the project's [last script](#the-output-of-a-script) has printed                                                             |
 | `POST /api/projects/<name>/leaving`                     | an app's token          | Takes a project [off its machine](#taking-a-project-off-its-machine). It answers 204                                                        |
 | `DELETE /api/projects/<name>/leaving`                   | an app's token          | Has it stay there after all. It answers 204                                                                                                 |
+| `POST /api/project-requests/answer`                     | an app's token          | Takes the person's answer to an [agent's request for a project](#projects-for-agents). It answers 204                                       |
 | `GET /repo.git/info/refs`                               | a runner's key          | Lists the branches of the person's [Git repo](#the-git-repo) for git                                                                        |
 | `POST /repo.git/git-upload-pack`                        | a runner's key          | Answers a clone or a fetch                                                                                                                  |
 | `POST /repo.git/git-receive-pack`                       | a runner's key          | Takes a push of branches other than `main`                                                                                                  |
@@ -88,6 +89,12 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `POST /api/runner/machines/<id>/stop`                   | a runner's key          | Stops a machine that nothing needs, for an [agent](#requests-of-agents)                                                                     |
 | `POST /api/runner/machines/<id>/deletion`               | a runner's key          | Asks the person for an [agent](#requests-of-agents) whether to delete a machine                                                             |
 | `GET /api/runner/projects`                              | a runner's key          | Lists the [projects](#setting-up-a-project) on the machine                                                                                  |
+| `GET /api/runner/all-projects`                          | a runner's key          | Lists the projects, what waits for the person and their last answers, for an [agent](#projects-for-agents)                                  |
+| `POST /api/runner/project-requests`                     | a runner's key          | Asks the person for an [agent](#projects-for-agents) to put a project on a machine                                                          |
+| `POST /api/runner/projects/<name>/update`               | a runner's key          | Updates a project for an [agent](#projects-for-agents)                                                                                      |
+| `GET /api/runner/projects/<name>/output`                | a runner's key          | Gives an [agent](#projects-for-agents) what the last script has printed, and how the setup is                                               |
+| `POST /api/runner/machines/<id>/personal/update`        | a runner's key          | Does the same as for a project, for the folder `personal/` on a machine                                                                     |
+| `GET /api/runner/machines/<id>/personal/output`         | a runner's key          | The same                                                                                                                                    |
 | `PUT /api/runner/setups`                                | a runner's key          | Takes how far the [setup](#setting-up-a-project) of the machine and its projects is. It answers 204                                         |
 | `GET /api/runner/parts`                                 | a runner's key          | Lists the [machine parts](#machine-parts) that can run, as `{"parts":[{"id":"…","hash":"…"}]}`                                              |
 | `GET /api/runner/parts/<id>/<hash>`                     | a runner's key          | Gives out the code of such a build                                                                                                          |
@@ -810,7 +817,7 @@ A push or a yes fetches packages and builds before its turn, for three minutes a
      machineName: string; // the machine that pushed the branch, or the host of the remote for `remote/main`
      files: FileChange[]; // all that differ in the repo, also those that no build reads, such as `.env`
      plugins: { id: string; change: FileChange["change"]; parts: ("app" | "server" | "machine" | "agent")[]; packages: PackageChange[] }[]; // the packages are as for publishing
-     projects: { name: string; change: FileChange["change"]; repos: string[] | null }[]; // the repos after the change, or null if they stay
+     projects: { name: string; change: FileChange["change"]; repos: string[] | null; scripts: { name: string; change: FileChange["change"] }[] }[]; // the repos after the change, or null if they stay, and the scripts that differ
      problem: string; // why the person cannot say yes, or empty
    };
    ```
@@ -939,7 +946,7 @@ type ForAgents = {
 };
 ```
 
-The server keeps the person's last 50 answers, and shows a folder only to the machine that it is on.
+The server keeps the person's last 50 answers, also those about [projects](#projects-for-agents), and shows a folder only to the machine that it is on.
 
 ### Publishing and going back
 
@@ -1390,6 +1397,7 @@ type Setup = {
   // Only from the runner:
   folder?: string; // the hashes with which setup has worked last
   shared?: string;
+  asked?: string; // the last request for an update that is done, or empty
   left?: { id: string; step: string; loss?: Loss; error?: string }; // how a step of leaving has ended
 };
 ```
@@ -1478,6 +1486,60 @@ type Leaving = {
 - **If nobody can reach the machine,** the `loss` has an `unchecked` that says why.
   After the person's yes, the server takes the project off without the runner, and its folder stays there.
 - **If a machine is deleted,** the `teardown` of its projects does not run.
+
+### Projects for agents
+
+An agent changes projects as it changes plugins: it pushes a branch, which asks for the [yes](#the-yes).
+For the rest, the runner of its machine has these requests.
+Those with `POST` have the `by` of [every request of an agent](#requests-of-agents).
+
+- **The list:** `GET /api/runner/all-projects` works on every machine. It does not have the error of a setup, since that can have a part of the output:
+
+  ```ts
+  type ProjectsForAgents = {
+    projects: {
+      name: string;
+      description?: string;
+      repos: string[];
+      machine: string | null;
+      setup?: Setup;
+      leaving?: string; // the step, if the project is to leave its machine
+    }[];
+    machines: { machine: string; name: string; setup?: Setup }[]; // how the folder `personal/` is on each
+    requests: ( // that wait for the person
+      | { branch: string; commit: string; state: string; asked: string } // as for the plugins
+      | { project: string; machine: string; asked: string }
+    )[];
+    answers: { branch?: string; commit?: string; project?: string; machine?: string; yes: boolean; answered: string }[]; // the newest one first
+  };
+  ```
+
+- **On a machine:** `POST /api/runner/project-requests` asks the person to put a project on a machine.
+  It takes `{"by":{…},"project":"shop","machine":"<id>"}`. Without a `machine`, it is the agent's own.
+  The person always has to say yes, also if the agent's machine may reach the others, since the machine can then read the project's secrets.
+  The answer is `{"placed":false,"machineName":"…"}`. The field `placed` is true if the project is there already, so that there is nothing to ask.
+  The same request does not ask twice at the same time, and the agents of a machine can have 20 that wait.
+- **The person's answer** goes to `POST /api/project-requests/answer`, as `{"project":"shop","machine":"<id>","yes":true}`.
+  If the person puts the project on this machine in another way, that counts as a yes too.
+  All requests for a project end once it is on a machine. They also end with the project, and with the machine that asks or that is asked for.
+- **An update** does not need a yes, since it runs only what is on `main`. Otherwise, it works as [for an app](#updating-a-project).
+- **The output** comes as `{"setup":Setup,"pending":false,"step":"setup","output":"…"}`, with the error in the `setup`.
+  The field `pending` is true if somebody has asked for an update that has not begun. The rest is then about the run before it.
+
+An agent can update a project on its own machine, and read its output there.
+For another machine, the server refuses both with `no_permission`, unless the person lets the agent's machine reach the others.
+
+The [control connection](#control-connection-of-an-app) brings each app the requests that wait, the oldest one first:
+
+```ts
+type ProjectRequest = {
+  project: string;
+  machine: string; // where the project is to go
+  machineName: string;
+  asked: string;
+  by: { machine: string; machineName: string; session: string; title: string };
+};
+```
 
 ## Identities
 
@@ -1598,13 +1660,14 @@ The server sends the first record:
 - The `version` is the server's build.
   If the app is of another one, it shows the command that installs the server's.
 
-Then it sends the lists of the person's [machines](#machines), [plugins](#plugins), [projects](#projects) and [requests for plugins](#requests-for-plugins), now and after each change:
+Then it sends the lists of the person's [machines](#machines), [plugins](#plugins), [projects](#projects) and [requests for plugins](#requests-for-plugins) and [for projects](#projects-for-agents), now and after each change:
 
 ```jsonc
 { "t": "machines", "machines": [{ "id": "…", "name": "devbox", "asks": true, "shortName": "devbox", "setup": Setup, "web": "https://{port}--devbox.apps.example.net" }, …] } // in the order in which they were added
 { "t": "plugins", "plugins": [Plugin, …] }
 { "t": "projects", "projects": [Project, …] }
 { "t": "requests", "requests": [Request, …] } // what the agents ask the person for
+{ "t": "project_requests", "project_requests": [ProjectRequest, …] }
 ```
 
 After the first lists, it names each machine that has a [list of sessions](#lists-of-sessions), and later each machine whose list is new:
@@ -1829,7 +1892,7 @@ The server keeps its data in PostgreSQL, and brings the tables up to date when i
 It does not start with the database of a newer server.
 Each token, code and secret has 32 random bytes, and the database holds only its SHA-256.
 The titles of sessions are the person's text, so the server writes them only to its database, and never to its log.
-The same holds for the title beside a request of an agent, which a [request for a link](#requests-for-plugins) keeps until its answer, and for the paths, files and commits that a [deletion](#deleting-a-machine) or a project on its [way off a machine](#taking-a-project-off-its-machine) would lose, which the database has until that ends.
+The same holds for the title beside a request of an agent, which a [request for a link](#requests-for-plugins) or [for a project](#projects-for-agents) keeps until it ends, and for the paths, files and commits that a [deletion](#deleting-a-machine) or a project on its [way off a machine](#taking-a-project-off-its-machine) would lose, which the database has until that ends.
 The output of a [setup](#setting-up-a-project) that has failed is in the database until the next one, and not in the log.
 The [Git repos](#the-git-repo) are in the database too, and so in its backup.
 Of a [remote](#the-remote), the database has the address, but not the login.

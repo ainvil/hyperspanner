@@ -116,11 +116,11 @@ func TestTools(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	if want := []string{"archive_session", "close_session", "create_machine", "create_worktree", "delete_machine", "get_machine", "link_plugin", "list_machines", "list_plugins", "list_sessions", "read_session", "send_message", "start_machine", "start_session", "stop_machine", "stop_run"}; !slices.Equal(names, want) {
+	if want := []string{"archive_session", "close_session", "create_machine", "create_worktree", "delete_machine", "get_machine", "link_plugin", "list_machines", "list_plugins", "list_projects", "list_sessions", "place_project", "read_project_output", "read_session", "send_message", "start_machine", "start_session", "stop_machine", "stop_run", "update_project"}; !slices.Equal(names, want) {
 		t.Errorf("the tools are %q", names)
 	}
 	slices.Sort(readOnly)
-	if want := []string{"get_machine", "list_machines", "list_plugins", "list_sessions", "read_session"}; !slices.Equal(readOnly, want) {
+	if want := []string{"get_machine", "list_machines", "list_plugins", "list_projects", "list_sessions", "read_project_output", "read_session"}; !slices.Equal(readOnly, want) {
 		t.Errorf("the tools that only read are %q", readOnly)
 	}
 

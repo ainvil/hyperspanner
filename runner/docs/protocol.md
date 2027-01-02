@@ -132,6 +132,10 @@ The `error` of a failed one is a text for the person.
 | `delete_machine`       | Has the server ask the person whether to delete a machine                                                         |
 | `list_plugins`         | Lists the person's plugins and what waits for them, see [Plugins for agents](#plugins-for-agents)                 |
 | `link_plugin`          | Has the server ask the person whether to link a `folder`                                                          |
+| `list_projects`        | Lists the person's projects and what waits for them, see [Projects for agents](#projects-for-agents)              |
+| `place_project`        | Has the server ask the person whether to put a `project` on a `machine`                                           |
+| `update_project`       | Has the server run the scripts of a `project`, or of `personal/`                                                  |
+| `read_project_output`  | Asks the server what such a script has printed                                                                    |
 | `list_tools`           | Lists the tools of plugins, see [Tools of plugins](#tools-of-plugins)                                             |
 | `call_tool`            | Has a plugin answer the call of a tool                                                                            |
 | `connect_machine`      | Makes this connection one to another machine                                                                      |
@@ -761,6 +765,17 @@ These two operations work only for a program on the runner's own machine.
   It answers as soon as the server has the request: `{"folder":"<the full path>","linked":false}`.
   The field `linked` is true if the folder is linked already.
 
+### Projects for agents
+
+An agent can see the person's projects, run their scripts, and ask for a machine for one, as the [docs of the server](../../server/docs/protocol.md#projects-for-agents) say.
+These four operations work only for a program on the runner's own machine, and all but the first have a `by`.
+
+- **`list_projects`:** the `data` is `{"clone":"<command>","list":{…}}`, as for [`list_plugins`](#plugins-for-agents).
+- **`place_project`** takes a `project` and a `machine`. Without a `machine`, it is this one.
+- **`update_project`** and **`read_project_output`** take a `project`, and the server knows its machine.
+  Without one, they are about the folder `personal/` on the `machine`, or on this one.
+- **Answer:** for these three, the `data` is the server's answer.
+
 ## The command `mcp`
 
 An agent gets the operations above as tools, from the MCP server `hyperspanner-runner mcp --session <id> --state-dir <dir>`.
@@ -769,29 +784,37 @@ The server speaks MCP over its input and output, and ends when its input ends.
 The runner gives each chat host the path of the runner's program, and the host's extension `host/extension/hyperspanner-mcp.ts` hands the server to pi, which shows the tools as `mcp__hyperspanner__<tool>`.
 A server with the name `hyperspanner` in the person's `mcp.json` takes its place.
 
-| Tool              | Arguments                                                      | What it asks for                                                                             |
-| ----------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `create_worktree` | `repo`, `branch`, `base?`                                      | `create_worktree`                                                                            |
-| `list_machines`   |                                                                | `list_machines`. It lists only the agent's own machine if the runner has not joined a server |
-| `create_machine`  | `name`, `cpus?`, `memory_mib?`, `disk_gib?`                    | `create_machine`                                                                             |
-| `get_machine`     | `machine`                                                      | `get_machine`                                                                                |
-| `start_machine`   | `machine`                                                      | `start_machine`                                                                              |
-| `stop_machine`    | `machine`                                                      | `stop_machine`                                                                               |
-| `delete_machine`  | `machine`                                                      | `delete_machine`                                                                             |
-| `list_plugins`    |                                                                | `list_plugins`                                                                               |
-| `link_plugin`     | `folder`                                                       | `link_plugin`                                                                                |
-| `list_sessions`   | `machine?`                                                     | The record `sessions`, open sessions first                                                   |
-| `read_session`    | `session`, `machine?`, `before?`                               | `attach`, and the host's `snapshot` and `history`                                            |
-| `start_session`   | `folder`, `message`, `machine?`, `title?`, `model?`, `report?` | `start`, the host's `models`, `set_model` and `set_name`, and `send_message`                 |
-| `send_message`    | `session`, `message`, `machine?`, `after_run?`, `report?`      | `send_message`, with the mode `followUp` for `after_run`                                     |
-| `stop_run`        | `session`, `machine?`                                          | `stop_run`                                                                                   |
-| `close_session`   | `session`, `machine?`                                          | `close`                                                                                      |
-| `archive_session` | `session`, `machine?`                                          | `archive`, without `lose`                                                                    |
+| Tool                  | Arguments                                                      | What it asks for                                                                             |
+| --------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `create_worktree`     | `repo`, `branch`, `base?`                                      | `create_worktree`                                                                            |
+| `list_machines`       |                                                                | `list_machines`. It lists only the agent's own machine if the runner has not joined a server |
+| `create_machine`      | `name`, `cpus?`, `memory_mib?`, `disk_gib?`                    | `create_machine`                                                                             |
+| `get_machine`         | `machine`                                                      | `get_machine`                                                                                |
+| `start_machine`       | `machine`                                                      | `start_machine`                                                                              |
+| `stop_machine`        | `machine`                                                      | `stop_machine`                                                                               |
+| `delete_machine`      | `machine`                                                      | `delete_machine`                                                                             |
+| `list_plugins`        |                                                                | `list_plugins`                                                                               |
+| `link_plugin`         | `folder`                                                       | `link_plugin`                                                                                |
+| `list_projects`       |                                                                | `list_projects`                                                                              |
+| `place_project`       | `project`, `machine?`                                          | `place_project`                                                                              |
+| `update_project`      | `project?`, `machine?`                                         | `update_project`                                                                             |
+| `read_project_output` | `project?`, `machine?`                                         | `read_project_output`                                                                        |
+| `list_sessions`       | `machine?`                                                     | The record `sessions`, open sessions first                                                   |
+| `read_session`        | `session`, `machine?`, `before?`                               | `attach`, and the host's `snapshot` and `history`                                            |
+| `start_session`       | `folder`, `message`, `machine?`, `title?`, `model?`, `report?` | `start`, the host's `models`, `set_model` and `set_name`, and `send_message`                 |
+| `send_message`        | `session`, `message`, `machine?`, `after_run?`, `report?`      | `send_message`, with the mode `followUp` for `after_run`                                     |
+| `stop_run`            | `session`, `machine?`                                          | `stop_run`                                                                                   |
+| `close_session`       | `session`, `machine?`                                          | `close`                                                                                      |
+| `archive_session`     | `session`, `machine?`                                          | `archive`, without `lose`                                                                    |
 
 - **Plugins:** `list_plugins` answers with a JSON object that has the command `clone`, the `plugins`, what is `waitingForThePerson`, and their `lastAnswers`.
   Changes go through Git: the agent pushes a branch, and nothing of it runs before the person's yes.
   The texts of both tools tell the agent not to ask again after a no, unless the person tells it to.
-- **Another machine:** with a `machine`, the tools work on the sessions of that one, as [above](#sessions-on-other-machines).
+- **Projects:** `list_projects` answers in the same way, with the `projects`, and with how the folder `personal/` is on each machine as `personal`.
+  The text of `place_project` also tells the agent not to ask again after a no.
+  The tool `read_project_output` answers with a line of JSON that has the `state`, the `step` and the `error` of the setup, and then with at most the last 20 KB of the output.
+  If a run that was asked for has not begun, the state is `waiting`, and the output is that of the run before it.
+- **Another machine:** with a `machine`, the tools for sessions work on the sessions of that one, as [above](#sessions-on-other-machines).
   Without it, or with the ID of the agent's own machine, they work on this one.
   The IDs of sessions on two machines can be the same.
   The tool `create_worktree` does not take one, and makes worktrees only on the agent's own machine.

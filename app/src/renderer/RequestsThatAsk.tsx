@@ -1,24 +1,41 @@
-import { useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 import type { PluginRequest } from "../shared/api.ts";
-import { Request, requestKey } from "./machines/requests.tsx";
-import { pluginRequests } from "./store.ts";
+import { PlaceRequest, projectRequestKey, Request, requestKey } from "./machines/requests.tsx";
+import { pluginRequests, projectRequests } from "./store.ts";
 
 /** How many notices show at once, so that the chat keeps its place. */
 const MOST = 3;
 
-/** What the agents ask the person for, also while the panel with the plugins is closed. */
+type Notice = { key: string; asked: string; name: string; show: (onLater: () => void) => ReactNode };
+
+/** What the agents ask the person for, also while the panels with the plugins and the projects are closed. The oldest request comes first. */
 export function RequestsThatAsk() {
-  const requests = pluginRequests.use((requests) => requests);
+  const forPlugins = pluginRequests.use((requests) => requests);
+  const forProjects = projectRequests.use((requests) => requests);
   /** Those that the person has put off. A new commit on a branch asks again. */
   const [later, setLater] = useState<string[]>([]);
-  const now = requests.filter((q) => !later.includes(nameOf(q)));
+  const all: Notice[] = [
+    ...forPlugins.map((q) => ({
+      key: requestKey(q),
+      asked: q.asked,
+      name: nameOf(q),
+      show: (onLater: () => void) => <Request request={q} onLater={onLater} />,
+    })),
+    ...forProjects.map((q) => ({
+      key: `project ${projectRequestKey(q)}`,
+      asked: q.asked,
+      name: `project ${projectRequestKey(q)} ${q.asked}`,
+      show: (onLater: () => void) => <PlaceRequest request={q} onLater={onLater} />,
+    })),
+  ];
+  const now = all.filter(({ name }) => !later.includes(name)).sort((a, b) => Date.parse(a.asked) - Date.parse(b.asked));
   if (!now.length) return null;
   return (
     <section className="requests" aria-label="Requests that wait for you">
-      {now.slice(0, MOST).map((q) => (
-        <Request key={requestKey(q)} request={q} onLater={() => setLater([...later, nameOf(q)])} />
+      {now.slice(0, MOST).map(({ key, name, show }) => (
+        <Fragment key={key}>{show(() => setLater([...later, name]))}</Fragment>
       ))}
-      {now.length > MOST && <p>There are {now.length - MOST} more in the panel “Plugins”.</p>}
+      {now.length > MOST && <p>There are {now.length - MOST} more in the panels “Plugins” and “Projects”.</p>}
     </section>
   );
 }

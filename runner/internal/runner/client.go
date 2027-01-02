@@ -112,6 +112,8 @@ type request struct {
 	Tool      string          `json:"tool"`
 	Arguments json.RawMessage `json:"arguments"`
 
+	Project string `json:"project"` // for the operations in projectOps
+
 	// These are for start_session and read_session.
 	Title  string `json:"title"`
 	Model  string `json:"model"`
@@ -254,7 +256,7 @@ func (c *client) answer(q request, data any, err error) {
 		if lost, ok := errors.AsType[lostWorkError](err); ok {
 			res["data"] = lost
 		}
-	} else if slices.Contains([]string{"start", "open", "close", "remove", "archive", "restore", "create_worktree", "set_guard", "start_session", "send_message", "stop_run", "create_machine", "start_machine", "stop_machine", "delete_machine", "link_plugin", "open_terminal", "close_terminal"}, q.Op) {
+	} else if slices.Contains([]string{"start", "open", "close", "remove", "archive", "restore", "create_worktree", "set_guard", "start_session", "send_message", "stop_run", "create_machine", "start_machine", "stop_machine", "delete_machine", "link_plugin", "place_project", "update_project", "open_terminal", "close_terminal"}, q.Op) {
 		log.Printf("%s %q%s", q.Op, about, c.by())
 	}
 	// As with a host, the client has an operation's effects before its answer.
@@ -313,6 +315,12 @@ func (c *client) do(q request) (any, error) {
 	}
 	if c.plugins && (!slices.Contains(forPlugins, q.Op) || q.By == nil || q.By.Plugin == "") {
 		return nil, errOnlyPlugins
+	}
+	if slices.Contains(projectOps, q.Op) { // the server finds the machine for these
+		if !c.local {
+			return nil, errOnlyHere
+		}
+		return c.r.doWithProjects(q)
 	}
 	if q.Machine != "" {
 		return c.doOnMachine(q)

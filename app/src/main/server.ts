@@ -2,7 +2,7 @@ import { readFileSync, rmSync } from "node:fs";
 import type { Duplex } from "node:stream";
 import { setTimeout as wait } from "node:timers/promises";
 import { createWebSocketStream, type WebSocket } from "ws";
-import type { AppUpdate, Connection, Plugin, PluginRequest, Project, Setup } from "../shared/api.ts";
+import type { AppUpdate, Connection, Plugin, PluginRequest, Project, ProjectRequest, Setup } from "../shared/api.ts";
 import { appSessionId } from "./client.ts";
 import { writePrivate } from "./files.ts";
 import { type Link, type LinkEvents, RETRY_MS, recordFramer, STARTS_MS, WAKING_MS } from "./link.ts";
@@ -70,6 +70,8 @@ type Events = {
   pluginRequests(requests: PluginRequest[]): void;
   /** The same for the projects. */
   projects(projects: Project[]): void;
+  /** The same for the projects that agents ask the person to put on a machine. */
+  projectRequests(requests: ProjectRequest[]): void;
   /** The server part of a plugin has sent this value, or its machine part on this machine. */
   pluginUpdate(plugin: string, value: unknown, machine: string | null): void;
 };
@@ -102,6 +104,7 @@ export class ServerLink {
   projects: Project[] | null = null;
   /** The newest list of what the agents ask the person for. */
   pluginRequests: PluginRequest[] = [];
+  projectRequests: ProjectRequest[] = [];
   /** Ends with the control connection, and the requests that would otherwise wait for a lost network end too. */
   private control: AbortSignal = AbortSignal.abort();
 
@@ -245,6 +248,13 @@ export class ServerLink {
               q.folder === undefined ? q : { ...q, title: q.title ?? "", session: appSessionId(q.machine, q.session) },
             );
             this.events.pluginRequests(this.pluginRequests);
+          }
+          if (rec?.t === "project_requests") {
+            this.projectRequests = (rec.project_requests as ProjectRequest[]).map((q) => ({
+              ...q,
+              by: { ...q.by, session: appSessionId(q.by.machine, q.by.session) },
+            }));
+            this.events.projectRequests(this.projectRequests);
           }
           if (rec?.t === "projects") {
             this.projects = rec.projects as Project[];
@@ -413,7 +423,17 @@ export class ServerLink {
 
 type Parsed = Partial<
   Record<
-    "t" | "v" | "version" | "machine" | "machines" | "plugins" | "requests" | "plugin" | "projects" | "value",
+    | "t"
+    | "v"
+    | "version"
+    | "machine"
+    | "machines"
+    | "plugins"
+    | "requests"
+    | "plugin"
+    | "projects"
+    | "project_requests"
+    | "value",
     unknown
   >
 >;

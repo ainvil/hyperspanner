@@ -93,7 +93,7 @@ func (r *Runner) beginFor(c *client, n need) (done func(), err error) {
 
 // passive are the operations that do not keep a machine awake: they change nothing on it, and some last as long as their client.
 // For run_start and agent_parts, the host already says that it works, and it starts pi whatever the answer is.
-var passive = []string{"run_start", "agent_parts", "list_tools", "hold", "await_message", "list_machines", "get_machine", "list_plugins", "saved_sessions", "close_saved_sessions", "archived_sessions", "join", "attach", "detach", "attach_terminal", "detach_terminal", "connect_machine"}
+var passive = []string{"run_start", "agent_parts", "list_tools", "hold", "await_message", "list_machines", "get_machine", "list_plugins", "list_projects", "read_project_output", "saved_sessions", "close_saved_sessions", "archived_sessions", "join", "attach", "detach", "attach_terminal", "detach_terminal", "connect_machine"}
 
 // use notes that the person uses a session in an app.
 func (r *Runner) use(session string) error {

@@ -350,67 +350,69 @@ These are for the person's machines, signed-in apps, projects and plugins on the
 Before most of them change something, the app asks the person in a dialog of the system.
 After a no, they return null or false.
 
-| Function                          | What it does                                                                                 | Asks |
-| --------------------------------- | -------------------------------------------------------------------------------------------- | ---- |
-| `useMachines()`                   | The machines in a component, each with this app's connection to it. Null at first            | no   |
-| `machineProblem(machine)`         | Why the app is not connected to one of them, in a sentence, or the empty text                | no   |
-| `listMachines()`                  | The machines, and how each is: connected, asleep, or what keeps it awake                     | no   |
-| `addMachine(name)`                | Adds a machine, and returns the command that installs its runner and joins it                | yes  |
-| `renameMachine(id, name)`         | Renames a machine                                                                            | no   |
-| `letReachOthers(id, allowed)`     | Lets the agents of a machine manage the others. Asks only if `allowed` is true               | yes  |
-| `newJoinCommand(id)`              | Returns a new command for a machine, such as one that was set up anew                        | yes  |
-| `updateMachine(id)`               | Has the runner try an update again that has failed                                           | no   |
-| `removeMachine(id)`               | Removes a machine, which loses its connection                                                | yes  |
-| `createMachine(name, size)`       | Has the server create a machine, which joins by itself                                       | yes  |
-| `startMachine(id)`                | Starts a machine that the server has created, or has the server try again what has failed    | no   |
-| `stopMachine(id)`                 | Shuts it down, whatever runs there                                                           | no   |
-| `deleteMachine(id)`               | Deletes it with its disk. If something would be lost, the next call asks again and names it  | yes  |
-| `keepMachine(id)`                 | Gives up the deletion of a machine                                                           | no   |
-| `sleepAfter()`                    | After how many minutes without use machines go to sleep, or `"never"`                        | no   |
-| `setSleepAfter(after)`            | Changes that time                                                                            | no   |
-| `setMachineSleepAfter(id, after)` | Gives a machine a time of its own, or the one for all machines with null                     | no   |
-| `sshSetup()`                      | Whether programs on this computer reach the machines over SSH, and by which names            | no   |
-| `setUpSSH()`                      | Gives the machines these names, with a line in `~/.ssh/config`                               | yes  |
-| `undoSSH()`                       | Takes that line out again                                                                    | yes  |
-| `listApps()`                      | The signed-in apps. The field `self` marks this one                                          | no   |
-| `removeApp(id)`                   | Removes an app, which loses its connection and has to sign in again                          | yes  |
-| `usePlugins()`                    | The installed plugins, in a component. Null until the server has sent the list               | no   |
-| `linkPlugin(machine, folder)`     | Installs the plugin in this folder, whose name is the plugin's ID                            | yes  |
-| `movePlugin(id, machine, folder)` | Links a plugin to another folder                                                             | yes  |
-| `unlinkPlugin(id)`                | Ends the link. The plugin stops if its field `stays` is false                                | yes  |
-| `removePlugin(id)`                | Removes a plugin from all apps and from your repo                                            | yes  |
-| `pluginHistory(id)`               | The states that a plugin has had in your repo, the newest one first                          | no   |
-| `pluginChanges(id, commit)`       | What publishing the folder would change, or with a `commit`, going back to that state        | no   |
-| `publishPlugin(id, changes)`      | Commits the linked folder to your repo, if the changes are still the same                    | yes  |
-| `goBackWithPlugin(id, changes)`   | Takes a plugin back to an earlier state, and ends its link                                   | yes  |
-| `usePluginRequests()`             | What waits for your answer, in a component: a branch or the link of a folder                 | no   |
-| `branchChanges(branch)`           | What your yes to a branch would change                                                       | no   |
-| `acceptBranch(branch, changes)`   | Brings a branch to `main`, if the changes are still the same                                 | yes  |
-| `refuseBranch(branch, commit)`    | Says no to this commit of a branch                                                           | no   |
-| `answerLinkRequest(id, dir, yes)` | Answers the request to link a folder of this machine. Asks only if `yes` is true             | yes  |
-| `repoRemote()`                    | The remote of your repo, or null                                                             | no   |
-| `setRepoRemote(address)`          | Has the server push your repo to this address after each change                              | yes  |
-| `removeRepoRemote()`              | Ends that. The remote keeps what it has                                                      | yes  |
-| `syncRepoRemote()`                | Has the server fetch and push now, and returns the remote                                    | no   |
-| `turnPluginOff(id)`               | Stops a plugin in all apps, on the server and on all machines                                | no   |
-| `turnPluginOn(id)`                | Lets it run again                                                                            | yes  |
-| `allowServerPart(id)`             | Lets the plugin's part for the server run                                                    | yes  |
-| `allowMachinePart(id)`            | Lets the plugin's part for your machines run                                                 | yes  |
-| `allowAgentPart(id)`              | Gives the agent the plugin's skills, extensions and prompts                                  | yes  |
-| `pluginLog(id, machine?)`         | The end of what its part for the server has printed, or the one on this machine              | no   |
-| `useProjects()`                   | The projects in your repo, in a component, with the machine of each and how far its setup is | no   |
-| `useMachineSetup(id)`             | How far a machine is with the scripts in `personal/`, in a component                         | no   |
-| `addProject(project, machine)`    | Commits a new project to your repo, and puts it on a machine, or with null on a new one      | yes  |
-| `placeProject(name, machine)`     | Puts a project that is on no machine on this one, or with null on a new one                  | yes  |
-| `takeProjectOff(name, skip?)`     | Takes it off. If something would be lost, the next call asks again and names it              | yes  |
-| `keepProject(name)`               | Has a project that leaves its machine stay there                                             | no   |
-| `updateProject(name)`             | Runs the project's scripts now                                                               | no   |
-| `updatePersonal(id)`              | Runs the scripts in `personal/` on a machine now                                             | no   |
-| `updateTimes()`                   | After how many days `projects` and `personal` update themselves, or `"never"`                | no   |
-| `setUpdateTimes(times)`           | Changes one or both of them                                                                  | no   |
-| `setProjectUpdates(name, days)`   | Gives a project a time of its own, or the one for all projects with null                     | no   |
-| `projectOutput(name)`             | The end of what the project's last script has printed, also while it runs                    | no   |
-| `personalOutput(id)`              | The same for the scripts in `personal/` on a machine                                         | no   |
+| Function                                   | What it does                                                                                 | Asks |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------- | ---- |
+| `useMachines()`                            | The machines in a component, each with this app's connection to it. Null at first            | no   |
+| `machineProblem(machine)`                  | Why the app is not connected to one of them, in a sentence, or the empty text                | no   |
+| `listMachines()`                           | The machines, and how each is: connected, asleep, or what keeps it awake                     | no   |
+| `addMachine(name)`                         | Adds a machine, and returns the command that installs its runner and joins it                | yes  |
+| `renameMachine(id, name)`                  | Renames a machine                                                                            | no   |
+| `letReachOthers(id, allowed)`              | Lets the agents of a machine manage the others. Asks only if `allowed` is true               | yes  |
+| `newJoinCommand(id)`                       | Returns a new command for a machine, such as one that was set up anew                        | yes  |
+| `updateMachine(id)`                        | Has the runner try an update again that has failed                                           | no   |
+| `removeMachine(id)`                        | Removes a machine, which loses its connection                                                | yes  |
+| `createMachine(name, size)`                | Has the server create a machine, which joins by itself                                       | yes  |
+| `startMachine(id)`                         | Starts a machine that the server has created, or has the server try again what has failed    | no   |
+| `stopMachine(id)`                          | Shuts it down, whatever runs there                                                           | no   |
+| `deleteMachine(id)`                        | Deletes it with its disk. If something would be lost, the next call asks again and names it  | yes  |
+| `keepMachine(id)`                          | Gives up the deletion of a machine                                                           | no   |
+| `sleepAfter()`                             | After how many minutes without use machines go to sleep, or `"never"`                        | no   |
+| `setSleepAfter(after)`                     | Changes that time                                                                            | no   |
+| `setMachineSleepAfter(id, after)`          | Gives a machine a time of its own, or the one for all machines with null                     | no   |
+| `sshSetup()`                               | Whether programs on this computer reach the machines over SSH, and by which names            | no   |
+| `setUpSSH()`                               | Gives the machines these names, with a line in `~/.ssh/config`                               | yes  |
+| `undoSSH()`                                | Takes that line out again                                                                    | yes  |
+| `listApps()`                               | The signed-in apps. The field `self` marks this one                                          | no   |
+| `removeApp(id)`                            | Removes an app, which loses its connection and has to sign in again                          | yes  |
+| `usePlugins()`                             | The installed plugins, in a component. Null until the server has sent the list               | no   |
+| `linkPlugin(machine, folder)`              | Installs the plugin in this folder, whose name is the plugin's ID                            | yes  |
+| `movePlugin(id, machine, folder)`          | Links a plugin to another folder                                                             | yes  |
+| `unlinkPlugin(id)`                         | Ends the link. The plugin stops if its field `stays` is false                                | yes  |
+| `removePlugin(id)`                         | Removes a plugin from all apps and from your repo                                            | yes  |
+| `pluginHistory(id)`                        | The states that a plugin has had in your repo, the newest one first                          | no   |
+| `pluginChanges(id, commit)`                | What publishing the folder would change, or with a `commit`, going back to that state        | no   |
+| `publishPlugin(id, changes)`               | Commits the linked folder to your repo, if the changes are still the same                    | yes  |
+| `goBackWithPlugin(id, changes)`            | Takes a plugin back to an earlier state, and ends its link                                   | yes  |
+| `usePluginRequests()`                      | What waits for your answer, in a component: a branch or the link of a folder                 | no   |
+| `branchChanges(branch)`                    | What your yes to a branch would change                                                       | no   |
+| `acceptBranch(branch, changes)`            | Brings a branch to `main`, if the changes are still the same                                 | yes  |
+| `refuseBranch(branch, commit)`             | Says no to this commit of a branch                                                           | no   |
+| `answerLinkRequest(id, dir, yes)`          | Answers the request to link a folder of this machine. Asks only if `yes` is true             | yes  |
+| `repoRemote()`                             | The remote of your repo, or null                                                             | no   |
+| `setRepoRemote(address)`                   | Has the server push your repo to this address after each change                              | yes  |
+| `removeRepoRemote()`                       | Ends that. The remote keeps what it has                                                      | yes  |
+| `syncRepoRemote()`                         | Has the server fetch and push now, and returns the remote                                    | no   |
+| `turnPluginOff(id)`                        | Stops a plugin in all apps, on the server and on all machines                                | no   |
+| `turnPluginOn(id)`                         | Lets it run again                                                                            | yes  |
+| `allowServerPart(id)`                      | Lets the plugin's part for the server run                                                    | yes  |
+| `allowMachinePart(id)`                     | Lets the plugin's part for your machines run                                                 | yes  |
+| `allowAgentPart(id)`                       | Gives the agent the plugin's skills, extensions and prompts                                  | yes  |
+| `pluginLog(id, machine?)`                  | The end of what its part for the server has printed, or the one on this machine              | no   |
+| `useProjects()`                            | The projects in your repo, in a component, with the machine of each and how far its setup is | no   |
+| `useMachineSetup(id)`                      | How far a machine is with the scripts in `personal/`, in a component                         | no   |
+| `addProject(project, machine)`             | Commits a new project to your repo, and puts it on a machine, or with null on a new one      | yes  |
+| `placeProject(name, machine)`              | Puts a project that is on no machine on this one, or with null on a new one                  | yes  |
+| `useProjectRequests()`                     | The projects that agents ask you to put on a machine, in a component                         | no   |
+| `answerProjectRequest(name, machine, yes)` | Answers such a request. Only a yes opens the dialog                                          | yes  |
+| `takeProjectOff(name, skip?)`              | Takes it off. If something would be lost, the next call asks again and names it              | yes  |
+| `keepProject(name)`                        | Has a project that leaves its machine stay there                                             | no   |
+| `updateProject(name)`                      | Runs the project's scripts now                                                               | no   |
+| `updatePersonal(id)`                       | Runs the scripts in `personal/` on a machine now                                             | no   |
+| `updateTimes()`                            | After how many days `projects` and `personal` update themselves, or `"never"`                | no   |
+| `setUpdateTimes(times)`                    | Changes one or both of them                                                                  | no   |
+| `setProjectUpdates(name, days)`            | Gives a project a time of its own, or the one for all projects with null                     | no   |
+| `projectOutput(name)`                      | The end of what the project's last script has printed, also while it runs                    | no   |
+| `personalOutput(id)`                       | The same for the scripts in `personal/` on a machine                                         | no   |
 
 The components are `Card`, `Code`, `Diff`, `DiffCounts`, `Markdown`, `Output`, `SessionLink` and [`TerminalView`](#show-a-terminal), and the hook `useFullOutput` loads the whole output of a tool call.
 

@@ -392,7 +392,7 @@ func TestAppFollowsTheMachines(t *testing.T) {
 		defer cancel()
 		_, record, err := conn.Read(ctx)
 		check(t, err)
-		for range 3 { // the plugins, the projects and the requests
+		for range 4 { // the plugins, the projects, and the requests for both
 			_, _, err = conn.Read(ctx)
 			check(t, err)
 		}
