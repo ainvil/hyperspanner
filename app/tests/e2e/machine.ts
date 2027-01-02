@@ -127,9 +127,9 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     }).toPass();
   }
 
-  /** Pushes a branch with a plugin to the person's repo on the server, and says yes to it. */
-  async acceptPlugin(folder: string, files: Record<string, string>): Promise<void> {
-    const inRepo = Object.entries(files).map(([name, text]) => [`plugins/${folder}/${name}`, text]);
+  /** Pushes a branch with these files of a folder to the person's repo on the server, and says yes to it. */
+  async accept(folder: string, files: Record<string, string>): Promise<void> {
+    const inRepo = Object.entries(files).map(([name, text]) => [`${folder}/${name}`, text]);
     const commit = await this.pushBranch("change", Object.fromEntries(inRepo));
     const { server } = this;
     if (!server) throw new Error("The machine has no server");
@@ -154,7 +154,7 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
       writeFileSync(file, text);
     }
     this.git("repo", "add", ".");
-    this.git("repo", "commit", "--quiet", "--message=A plugin");
+    this.git("repo", "commit", "--quiet", "--message=A change");
     await online("-C", "repo", "push", "--quiet", "origin", `HEAD:${branch}`);
     return this.git("repo", "rev-parse", "HEAD");
   }

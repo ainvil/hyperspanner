@@ -28,6 +28,8 @@ import (
 	"github.com/coder/websocket"
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/oauth2"
+
+	"github.com/ainvil/hyperspanner/internal/dockertest"
 )
 
 // The tests run the real program against the fake login provider and a PostgreSQL in Docker.
@@ -119,16 +121,11 @@ func runTests(m *testing.M) (int, error) {
 
 func startPostgres() (stop func(), err error) {
 	password := rand.Text()
-	run := exec.Command("docker", "run", "--detach", "--rm", "--publish", "127.0.0.1::5432",
-		"--tmpfs", "/var/lib/postgresql/data", "--env", "POSTGRES_PASSWORD", "postgres:17-alpine", "-c", "fsync=off")
-	run.Env = append(os.Environ(), "POSTGRES_PASSWORD="+password)
-	run.Stderr = os.Stderr // Docker tells there that it downloads the image
-	id, err := run.Output()
+	container, stop, err := dockertest.Start([]string{"POSTGRES_PASSWORD=" + password},
+		[]string{"--publish", "127.0.0.1::5432", "--tmpfs", "/var/lib/postgresql/data", "--env", "POSTGRES_PASSWORD"}, "postgres:17-alpine", "postgres", "-c", "fsync=off")
 	if err != nil {
 		return nil, fmt.Errorf("the tests need Docker for a PostgreSQL: %w", err)
 	}
-	container := strings.TrimSpace(string(id))
-	stop = func() { exec.Command("docker", "rm", "--force", "--volumes", container).Run() }
 	address, err := exec.Command("docker", "port", container, "5432/tcp").Output()
 	if err != nil {
 		stop()
