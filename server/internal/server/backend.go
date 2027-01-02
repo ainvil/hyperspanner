@@ -17,6 +17,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
 // backendFields are those of a machine that the server has made. All are nil for a machine that joined with a command.
@@ -482,53 +484,57 @@ func (t *tail) Write(p []byte) (int, error) {
 func (t *tail) String() string { return string(t.b) }
 
 // createMachine makes an entry for a machine, which the backend then makes.
-func (s *server) createMachine(w http.ResponseWriter, r *http.Request, app App, name string, size Size) {
+func (s *server) createMachine(ctx context.Context, app App, name string, size Size) (Machine, error) {
+	if !wire.ValidName(name) {
+		return Machine{}, refusedName
+	}
 	size = size.filled()
 	if size.CPUs < 1 || size.MemoryMiB < 1 || size.DiskGiB < 1 {
-		fail(w, refusedSize)
-		return
+		return Machine{}, refusedSize
 	}
 	if s.backend == nil {
-		fail(w, refusedNoBackend)
-		return
+		return Machine{}, refusedNoBackend
 	}
-	m, err := s.store.createMachine(r.Context(), app.owner, name, s.backend.name, size, s.MaxMachines)
+	m, err := s.store.createMachine(ctx, app.owner, name, s.backend.name, size, s.MaxMachines)
 	if err != nil {
-		fail(w, err)
-		return
+		return m, err
 	}
 	s.backend.keep(m.ID)
 	s.changes.tell(app.owner)
 	slog.Info("machine is to be created", "machine", m.ID, "name", m.Name, "size", size, "by", app.ID)
-	answer(w, http.StatusOK, map[string]any{"machine": m})
+	return m, nil
 }
 
 // want returns the handler that has a machine started or stopped.
 func (s *server) want(state string) func(http.ResponseWriter, *http.Request, App) {
 	return func(w http.ResponseWriter, r *http.Request, app App) {
-		m, err := s.store.machine(r.Context(), app.owner, r.PathValue("id"))
-		if err == nil && !s.backend.has(m) {
-			err = refusedNoBackend
-		}
-		if err == nil && m.is(stateGone) {
-			err = refusedGone
-		}
-		if err == nil && m.Deletion.runs() {
-			err = refusedDeleting
-		}
-		if err == nil {
-			if state == stateRunning {
-				m, err = s.backend.wake(r.Context(), app.owner, m.ID)
-			} else {
-				m, err = s.backend.letSleep(r.Context(), app.owner, m.ID)
-			}
-		}
-		if err != nil {
-			fail(w, err)
-			return
-		}
-		s.describe(&m)
-		slog.Info("machine has a new wanted state", "machine", m.ID, "name", m.Name, "wanted", state, "by", app.ID)
-		answer(w, http.StatusOK, map[string]any{"machine": m})
+		m, err := s.order(r.Context(), app, r.PathValue("id"), state)
+		answerMachine(w, m, err)
 	}
+}
+
+// order has a machine started or stopped.
+func (s *server) order(ctx context.Context, app App, id, state string) (Machine, error) {
+	m, err := s.store.machine(ctx, app.owner, id)
+	switch {
+	case err != nil:
+		return m, err
+	case !s.backend.has(m):
+		return m, refusedNoBackend
+	case m.is(stateGone):
+		return m, refusedGone
+	case m.Deletion.runs():
+		return m, refusedDeleting
+	}
+	if state == stateRunning {
+		m, err = s.backend.wake(ctx, app.owner, m.ID)
+	} else {
+		m, err = s.backend.letSleep(ctx, app.owner, m.ID)
+	}
+	if err != nil {
+		return m, err
+	}
+	s.describe(&m)
+	slog.Info("machine has a new wanted state", "machine", m.ID, "name", m.Name, "wanted", state, "by", app.ID)
+	return m, nil
 }

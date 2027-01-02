@@ -474,12 +474,20 @@ func (s *server) changeSettings(w http.ResponseWriter, r *http.Request, app App)
 		err = refusedRequest
 	}
 	if err == nil {
-		err = s.store.setSleepAfter(r.Context(), app.owner, *q.SleepAfter)
+		err = s.setSleepAfter(r.Context(), app, *q.SleepAfter)
 	}
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	slog.Info("machines go to sleep after another time", "minutes", int(*q.SleepAfter), "by", app.ID)
 	answer(w, http.StatusOK, map[string]any{"sleepAfter": *q.SleepAfter})
+}
+
+// setSleepAfter is for all machines of the person that have no time of their own.
+func (s *server) setSleepAfter(ctx context.Context, app App, after sleepTime) error {
+	err := s.store.setSleepAfter(ctx, app.owner, after)
+	if err == nil {
+		slog.Info("machines go to sleep after another time", "minutes", int(after), "by", app.ID)
+	}
+	return err
 }

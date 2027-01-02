@@ -35,7 +35,9 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It stops one that nothing needs, and starts it again once something does (`sleep.go`).
   It deletes one only after it has archived its sessions, and asks the person before something gets lost (`deletion.go`).
   It also gives out the installers and what they download, from the folder `release` beside its program (`release.go`).
-  Its addresses are in `routes` in `internal/server/server.go`, and a test calls each of them without a token or key.
+  It has pages for a browser, on which the person manages their machines and apps (`pages.go`, `pages.tmpl`).
+  Its addresses are in `routes` in `internal/server/server.go`, and a test calls each of them without a token, a key or a cookie.
+  An address for the apps and a page call the same function for the same work.
   A change to the tables is a new file in `internal/server/schema/`: never change one that is on `main`.
   Each push to `main` that passes CI publishes it as a container image, which `build-image.sh` builds.
   The image holds the whole release: the server, the app, the runner and the chat host of one commit.
@@ -60,6 +62,7 @@ npm run typecheck
 npm test
 
 node node_modules/electron/install.js  # once: it downloads Electron
+npx playwright install chromium-headless-shell  # once: the browser for the tests of the server's pages
 xvfb-run -a npm run e2e                # builds the app, and drives it with Playwright
 ```
 
@@ -115,8 +118,9 @@ Never point one at `~/.local/state` or `~/.pi`: chats that the user has open liv
 ## Rules
 
 - **The runner and the chat host listen on 127.0.0.1 or a Unix socket only.** Anyone who reaches one could run commands on its machine.
-  The server may listen elsewhere, since it asks for a token or a key. Without one, it gives out nothing but the login, a health check and the installers.
-- **Logs and the database do not hold a token, a code or a key.** The database holds only the SHA-256 of each.
+  The server may listen elsewhere, since it asks for a token, a key or the cookie of a signed-in browser. Without one, it gives out nothing but the login, a health check and the installers.
+- **A page of the server takes a change only from the server's own pages.** Each page is a `page` in `routes`, which checks that and the cookie. The cookie's secret is never the token of an app.
+- **Logs and the database do not hold a token, a code, a key or the secret of a cookie.** The database holds only the SHA-256 of each.
 - **The app's token stays in its main process.** It opens all machines of the person, so neither the window nor a mod may get it, also not in the text of an error.
 - **The main process asks before a change that a mod must not make alone,** such as removing a machine or linking the folder of a mod (`management.ts`).
   It asks in a dialog of the system: mods can draw in the window, and call all that the window can.

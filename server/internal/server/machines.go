@@ -40,15 +40,20 @@ var (
 )
 
 func (s *server) listMachines(w http.ResponseWriter, r *http.Request, app App) {
-	machines, err := s.store.machines(r.Context(), app.owner)
+	machines, err := s.machinesOf(r.Context(), app)
 	if err != nil {
 		fail(w, err)
 		return
 	}
+	answer(w, http.StatusOK, map[string]any{"machines": machines})
+}
+
+func (s *server) machinesOf(ctx context.Context, app App) ([]Machine, error) {
+	machines, err := s.store.machines(ctx, app.owner)
 	for i := range machines {
 		s.describe(&machines[i])
 	}
-	answer(w, http.StatusOK, map[string]any{"machines": machines})
+	return machines, err
 }
 
 // addMachine adds a machine that joins with a command, or has the backend create one if the request has a size.
@@ -61,29 +66,56 @@ func (s *server) addMachine(w http.ResponseWriter, r *http.Request, app App) {
 		fail(w, refusedRequest)
 		return
 	}
-	if !wire.ValidName(q.Name) {
-		fail(w, refusedName)
-		return
-	}
 	if q.Size != nil {
-		s.createMachine(w, r, app, q.Name, *q.Size)
+		m, err := s.createMachine(r.Context(), app, q.Name, *q.Size)
+		answerMachine(w, m, err)
 		return
 	}
-	token := newSecret()
-	m, err := s.store.addMachine(r.Context(), app.owner, q.Name, token)
+	m, token, err := s.addJoining(r.Context(), app, q.Name)
+	answerToken(w, m, token, err)
+}
+
+// answerMachine answers with a machine, or with why there is none.
+func answerMachine(w http.ResponseWriter, m Machine, err error) {
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	s.changes.tell(app.owner)
-	slog.Info("machine added", "machine", m.ID, "name", m.Name, "by", app.ID)
+	answer(w, http.StatusOK, map[string]any{"machine": m})
+}
+
+func answerToken(w http.ResponseWriter, m Machine, token string, err error) {
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	answer(w, http.StatusOK, map[string]any{"machine": m, "token": token})
 }
 
-// renewToken is for a machine that was set up anew, or whose last token ended.
+// addJoining adds a machine that joins with the token that it returns.
+func (s *server) addJoining(ctx context.Context, app App, name string) (m Machine, token string, err error) {
+	if !wire.ValidName(name) {
+		return m, "", refusedName
+	}
+	token = newSecret()
+	m, err = s.store.addMachine(ctx, app.owner, name, token)
+	if err != nil {
+		return m, "", err
+	}
+	s.changes.tell(app.owner)
+	slog.Info("machine added", "machine", m.ID, "name", m.Name, "by", app.ID)
+	return m, token, nil
+}
+
 func (s *server) renewToken(w http.ResponseWriter, r *http.Request, app App) {
-	token := newSecret()
-	m, err := s.store.machine(r.Context(), app.owner, r.PathValue("id"))
+	m, token, err := s.renewMachineToken(r.Context(), app, r.PathValue("id"))
+	answerToken(w, m, token, err)
+}
+
+// renewMachineToken is for a machine that was set up anew, or whose last token ended.
+func (s *server) renewMachineToken(ctx context.Context, app App, id string) (m Machine, token string, err error) {
+	token = newSecret()
+	m, err = s.store.machine(ctx, app.owner, id)
 	// The backend gives a new machine its token, which another one would end.
 	if err == nil && m.is(stateCreating, stateJoining) {
 		err = refusedCreating
@@ -93,36 +125,41 @@ func (s *server) renewToken(w http.ResponseWriter, r *http.Request, app App) {
 		err = refusedDeleting
 	}
 	if err == nil {
-		m, err = s.store.renewToken(r.Context(), app.owner, m.ID, token)
+		m, err = s.store.renewToken(ctx, app.owner, m.ID, token)
 	}
 	if err != nil {
-		fail(w, err)
-		return
+		return m, "", err
 	}
 	s.describe(&m)
 	slog.Info("machine gets a new token", "machine", m.ID, "name", m.Name, "by", app.ID)
-	answer(w, http.StatusOK, map[string]any{"machine": m, "token": token})
+	return m, token, nil
 }
 
-// changeMachine renames a machine, or changes whether its runner can connect to the person's other machines, or after what time it goes to sleep.
+// machineChange has what a request changes about a machine. It leaves out the rest.
+type machineChange struct {
+	Name          *string
+	ReachesOthers *bool           // whether its runner can connect to the person's other machines
+	SleepAfter    json.RawMessage // after what time it goes to sleep
+}
+
 func (s *server) changeMachine(w http.ResponseWriter, r *http.Request, app App) {
-	var q struct {
-		Name          *string
-		ReachesOthers *bool
-		SleepAfter    json.RawMessage // empty if the request leaves it out
-	}
+	var q machineChange
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q); err != nil {
 		fail(w, refusedRequest)
 		return
 	}
+	m, err := s.applyMachineChange(r.Context(), app, r.PathValue("id"), q)
+	answerMachine(w, m, err)
+}
+
+func (s *server) applyMachineChange(ctx context.Context, app App, id string, q machineChange) (Machine, error) {
 	if q.Name == nil && q.ReachesOthers == nil && q.SleepAfter == nil || q.Name != nil && !wire.ValidName(*q.Name) {
-		fail(w, refusedName)
-		return
+		return Machine{}, refusedName
 	}
 	// If the caller goes away meanwhile, a machine without the permission still loses its connections.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	m, err := s.store.machine(ctx, app.owner, r.PathValue("id"))
+	m, err := s.store.machine(ctx, app.owner, id)
 	var after *sleepTime
 	if err == nil && q.SleepAfter != nil {
 		if !s.backend.has(m) {
@@ -138,8 +175,7 @@ func (s *server) changeMachine(w http.ResponseWriter, r *http.Request, app App) 
 		m, err = s.store.setSleepAfterOf(ctx, app.owner, m.ID, after)
 	}
 	if err != nil {
-		fail(w, err)
-		return
+		return m, err
 	}
 	if q.SleepAfter != nil {
 		slog.Info("machine goes to sleep after another time", "machine", m.ID, "name", m.Name, "minutes", string(q.SleepAfter), "by", app.ID)
@@ -155,7 +191,7 @@ func (s *server) changeMachine(w http.ResponseWriter, r *http.Request, app App) 
 		slog.Info("machine gets or loses the permission for the others", "machine", m.ID, "name", m.Name, "allowed", m.ReachesOthers, "by", app.ID)
 	}
 	s.describe(&m)
-	answer(w, http.StatusOK, map[string]any{"machine": m})
+	return m, nil
 }
 
 // toOthers is the key in conns of the connections that a machine has opened to others.
@@ -421,20 +457,22 @@ func (s *server) readRunner(c *runnerLink, m Machine) {
 	}
 }
 
-// updateMachine has the runner try an update again that has failed.
 func (s *server) updateMachine(w http.ResponseWriter, r *http.Request, app App) {
-	m, err := s.store.machine(r.Context(), app.owner, r.PathValue("id"))
+	answerDone(w, s.updateAgain(r.Context(), app, r.PathValue("id")))
+}
+
+// updateAgain has the runner try an update again that has failed.
+func (s *server) updateAgain(ctx context.Context, app App, id string) error {
+	m, err := s.store.machine(ctx, app.owner, id)
 	if err != nil {
-		fail(w, err)
-		return
+		return err
 	}
 	c := s.runners.get(m.ID)
 	if c == nil || c.conn.WriteRecord(map[string]any{"t": "update"}) != nil {
-		fail(w, s.notConnected(m))
-		return
+		return s.notConnected(m)
 	}
 	slog.Info("machine has to try its update again", "machine", m.ID, "name", m.Name, "by", app.ID)
-	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 // notConnected is the refusal for a machine whose runner is not there.

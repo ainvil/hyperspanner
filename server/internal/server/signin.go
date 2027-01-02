@@ -30,6 +30,7 @@ type attempt struct {
 	Verifier  string `json:"verifier"` // of the server's PKCE pair towards the provider
 	AppName   string `json:"name"`
 	Challenge string `json:"challenge"` // of the app's PKCE pair
+	Browser   bool   `json:"browser"`   // the sign-in is to the server's own pages, and the two before are empty
 }
 
 // login starts a sign-in, and sends the browser on to the login provider.
@@ -62,25 +63,31 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	s.toProvider(w, r, attempt{AppName: name, Challenge: q.Get("code_challenge")})
+}
+
+// loginBrowser starts a sign-in to the server's own pages.
+func (s *server) loginBrowser(w http.ResponseWriter, r *http.Request) {
+	s.toProvider(w, r, attempt{Browser: true})
+}
+
+func (s *server) toProvider(w http.ResponseWriter, r *http.Request, a attempt) {
 	p, err := s.oidcProvider(r.Context())
 	if err != nil {
 		s.showProviderError(w, err)
 		return
 	}
-	a := attempt{
-		State: newSecret(), Nonce: newSecret(), Verifier: oauth2.GenerateVerifier(),
-		AppName: name, Challenge: q.Get("code_challenge"),
-	}
+	a.State, a.Nonce, a.Verifier = newSecret(), newSecret(), oauth2.GenerateVerifier()
 	value, err := json.Marshal(a)
 	if err != nil {
 		panic(err) // it has only texts and a number
 	}
-	s.setCookie(w, base64.RawURLEncoding.EncodeToString(value), 600)
+	s.setCookie(w, signinCookie, base64.RawURLEncoding.EncodeToString(value), 600)
 	http.Redirect(w, r, p.oauth.AuthCodeURL(a.State, oidc.Nonce(a.Nonce), oauth2.S256ChallengeOption(a.Verifier)), http.StatusSeeOther)
 }
 
 // callback is where the login provider sends the browser back to.
-// It asks an allowed person whether to sign in the app.
+// It asks an allowed person whether to sign in the app. The browser itself needs no such question, since only it gets the cookie.
 func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	a, ok := s.attempt(r)
@@ -93,7 +100,7 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("refused a sign-in", "why", "the login provider refused", "error", q.Get("error"))
 		showPage(w, http.StatusForbidden, page{
 			Title: "You are not signed in",
-			Text:  "The login provider did not sign you in. Start the sign-in in the app again.",
+			Text:  "The login provider did not sign you in. Start the sign-in again.",
 		})
 		return
 	}
@@ -107,6 +114,12 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secret := newSecret()
+	if a.Browser {
+		if err := s.signInBrowser(w, r, sub, secret); err != nil {
+			showFault(w, err)
+		}
+		return
+	}
 	err = s.store.addSignin(r.Context(), signin{sub: sub, appName: a.AppName, challenge: a.Challenge}, secret, a.State)
 	if err != nil {
 		showFault(w, err)
@@ -124,12 +137,7 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 // confirm takes the person's yes, and hands the app its code.
 func (s *server) confirm(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
-	sameSite := http.NewCrossOriginProtection()
-	if err := sameSite.AddTrustedOrigin(s.Public.String()); err != nil {
-		showFault(w, err)
-		return
-	}
-	if err := sameSite.Check(r); err != nil {
+	if err := s.ownPages.Check(r); err != nil {
 		slog.Warn("refused a sign-in", "why", "the yes did not come from the server's own page", "error", err)
 		showPage(w, http.StatusForbidden, signinEnded)
 		return
@@ -151,7 +159,7 @@ func (s *server) confirm(w http.ResponseWriter, r *http.Request) {
 		showFault(w, err)
 		return
 	}
-	s.setCookie(w, "", -1)
+	s.setCookie(w, signinCookie, "", -1)
 	showPage(w, http.StatusOK, page{
 		Title: "Go on in the app",
 		Text:  "Your browser may ask whether to open Hyperspanner. Allow it, and then close this page.",
@@ -192,7 +200,7 @@ func (s *server) exchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := newSecret()
-	app, err := s.store.addApp(r.Context(), in.person, in.appName, token)
+	app, err := s.store.addApp(r.Context(), in.person, in.appName, token, false)
 	if err != nil {
 		fail(w, err)
 		return
@@ -256,25 +264,30 @@ func (s *server) identify(ctx context.Context, a attempt, code string) (string, 
 	return token.Subject, nil
 }
 
+const (
+	signinCookie  = "hyperspanner-signin"  // has an attempt
+	browserCookie = "hyperspanner-browser" // has the secret of a signed-in browser
+)
+
 // cookieName has the prefix with which a browser takes the cookie from this host alone, over HTTPS.
 // Only a server on loopback does without HTTPS.
-func (s *server) cookieName() string {
+func (s *server) cookieName(name string) string {
 	if s.Public.Scheme == "https" {
-		return "__Host-hyperspanner-signin"
+		return "__Host-" + name
 	}
-	return "hyperspanner-signin"
+	return name
 }
 
-func (s *server) setCookie(w http.ResponseWriter, value string, maxAge int) {
+func (s *server) setCookie(w http.ResponseWriter, name, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
-		Name: s.cookieName(), Value: value, Path: "/", MaxAge: maxAge,
+		Name: s.cookieName(name), Value: value, Path: "/", MaxAge: maxAge,
 		HttpOnly: true, Secure: s.Public.Scheme == "https",
 		SameSite: http.SameSiteLaxMode, // Strict would hide it from the callback, which the provider's page leads to
 	})
 }
 
 func (s *server) attempt(r *http.Request) (a attempt, ok bool) {
-	cookie, err := r.Cookie(s.cookieName())
+	cookie, err := r.Cookie(s.cookieName(signinCookie))
 	if err != nil {
 		return a, false
 	}
@@ -283,5 +296,5 @@ func (s *server) attempt(r *http.Request) (a attempt, ok bool) {
 		return a, false
 	}
 	// The browser could have changed the name since the login page checked it.
-	return a, a.State != "" && wire.ValidName(a.AppName)
+	return a, a.State != "" && (a.Browser || wire.ValidName(a.AppName))
 }
