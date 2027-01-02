@@ -730,8 +730,20 @@ The output of each script's last run is in `logs/<id>.<script>.out`, and the var
 Those of `start` are never in the state folder: while it runs, they are in a file in `$XDG_RUNTIME_DIR`.
 The runner's clone of the person's repo is in `repo/`.
 The output of each step that [sets up](projects.md) the machine or a project is in `setups/`, as in `setups/personal.setup.out` and `setups/projects/shop.clone.out`.
-The file `setups/ended.json` has the setups that have ended: in `done` the hash in Git of each folder whose `setup` has worked, and in `failed` the error of each other one with what it depended on.
-A setup has no entry while it runs.
+The file `setups/kept.json` has what the runner remembers about the scripts of each folder, such as `personal` or `projects/shop`:
+
+```jsonc
+{
+  "folder": "…", // the hash in Git with which `setup` has worked last. Missing while one runs, and after `teardown`
+  "shared": "…", // the same for the folders that projects can share
+  "ran": "2030-01-15T12:00:00Z", // when a `setup` or an `update` has worked last
+  "failed": { "attempt": "…", "at": "…", "setup": {} }, // if the last run has failed: what it depended on, when, and what the server hears about it
+  "asked": "…", // the person's last request for an update that is done
+  "waits": "…", // since when an automatic run waits for the agents
+  "tornDown": true // `teardown` has worked, and `setup` has not run since
+}
+```
+
 The chat host writes the [files of its own](../../host/docs/protocol.md#files-in-the-state-folder), which the runner reads twice a second while a program or its server is connected.
 The file `reports.json` has the messages that each session waits for, and the report that is on its way to it.
 For a message on another machine, it also has what that machine has said so far.

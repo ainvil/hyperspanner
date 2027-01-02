@@ -53,7 +53,10 @@ type Machine struct {
 	// Deletion is nil unless somebody has asked for it. Only a machine that the server has made has one.
 	Deletion *Deletion `json:"deletion"`
 	// Setup is nil until the runner has said how far it is with the person's repo and personal/.
-	Setup *wire.Setup `json:"setup"`
+	Setup *Setup `json:"setup"`
+
+	setup *wire.Setup // as the runner has said it
+	main  []string    // the hashes of the person's folder personal/ and of the shared ones, or nil without a repo
 
 	owner string
 	kept  bool // the person has said no to an agent that asked to delete it, and no agent has asked since
@@ -78,7 +81,7 @@ type signin struct {
 //go:embed schema/*.sql
 var schema embed.FS
 
-const schemaVersion = 21
+const schemaVersion = 22
 
 func openStore(ctx context.Context, url, issuer string) (*store, error) {
 	db, err := pgxpool.New(ctx, url)
@@ -258,17 +261,23 @@ func (s *store) removeApp(ctx context.Context, owner, id string) (App, error) {
 }
 
 const machineColumns = `machines.id, machines.name, machines.created, coalesce(machines.token_expires > now(), false), machines.reaches_others, machines.owner,
-	machines.backend, machines.size, machines.wanted, machines.state, machines.error, machines.sleep_after, machines.deletion, machines.kept, machines.setup->'machine'`
+	machines.backend, machines.size, machines.wanted, machines.state, machines.error, machines.sleep_after, machines.deletion, machines.kept, machines.setup->'machine',
+	(SELECT ARRAY[personal, coalesce(shared, '')] FROM repos WHERE repos.owner = machines.owner)`
 
 // columns is where machineColumns go.
 func (m *Machine) columns() []any {
 	return []any{&m.ID, &m.Name, &m.Created, &m.UnusedToken, &m.ReachesOthers, &m.owner,
-		&m.Backend, &m.Size, &m.Wanted, &m.State, &m.Error, &m.SleepAfter, &m.Deletion, &m.kept, &m.Setup}
+		&m.Backend, &m.Size, &m.Wanted, &m.State, &m.Error, &m.SleepAfter, &m.Deletion, &m.kept, &m.setup, &m.main}
 }
 
 func scanMachine(row pgx.CollectableRow) (Machine, error) {
 	var m Machine
 	err := row.Scan(m.columns()...)
+	if len(m.main) == 2 {
+		m.Setup = setupFor(m.setup, m.main[0], m.main[1])
+	} else {
+		m.Setup = setupFor(m.setup, "", "")
+	}
 	return m, err
 }
 
@@ -467,7 +476,7 @@ func (s *store) removeMachine(ctx context.Context, owner, id string, deleted boo
 		}
 		rows, _ := tx.Query(ctx, `
 			WITH ended AS (
-				UPDATE machines SET removed = coalesce(removed, now()), token_hash = NULL, token_expires = NULL, deletion = NULL, setup = NULL, sessions = $4::json
+				UPDATE machines SET removed = coalesce(removed, now()), token_hash = NULL, token_expires = NULL, deletion = NULL, setup = NULL, update_asked = '', sessions = $4::json
 				WHERE owner = $1 AND id::text = $2 AND (backend IS NULL OR state = 'gone' OR removed IS NOT NULL OR $3) RETURNING *
 			), unlinked AS (
 				DELETE FROM linked_folders USING ended WHERE linked_folders.machine = ended.id
@@ -888,6 +897,7 @@ func (s *store) ofPlugin(ctx context.Context, sql string, args ...any) (text str
 
 // querier is the database, or a transaction there.
 type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 

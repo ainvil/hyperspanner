@@ -94,6 +94,9 @@ func (r *Runner) inScope(pid int, id string) bool {
 // If that fails, nothing of the host is left running.
 func (r *Runner) startHost(s session) error {
 	id, folder := s.ID, s.Folder
+	if err := r.projects.checkStays(s.uses); err != nil {
+		return err
+	}
 	if err := checkFolder(folder); err != nil {
 		return err
 	}
