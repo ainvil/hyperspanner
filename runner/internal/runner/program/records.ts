@@ -4,6 +4,7 @@
 // From the plugin host, on file 3:
 //
 // - {"t":"call","id":"…","function":"…","args":[…]}: another part of the plugin calls a function.
+//   With a "by":{"machine":"…","session":"…"}, the agent of this session calls a tool, and "args" has one value.
 // - {"t":"answer","id":"…","value":…}, or with an "error" in place of the value: the answer to an `ask`.
 //
 // From this process, on file 4:
@@ -53,6 +54,13 @@ export type Callable = (...args: never[]) => unknown;
 /** The functions that the other parts can call, by their names. */
 export const functions = new Map<string, Callable>();
 
+/** The session whose agent calls a tool, and the ID of its machine. */
+export type Caller = { machine: string; session: string };
+export type Tool = (args: never, by: Caller) => unknown;
+
+/** The tools for agents, by their names. */
+export const tools = new Map<string, Tool>();
+
 type Waiting = { resolve(value: unknown): void; reject(error: Error): void };
 const waiting = new Map<string, Waiting>();
 let asked = 0;
@@ -67,24 +75,25 @@ export function ask(op: string, key?: string, json?: string): Promise<unknown> {
 }
 
 type FromHost =
-  | { t: "call"; id: string; function: string; args: never[] }
+  | { t: "call"; id: string; function: string; args: never[]; by?: Caller }
   | { t: "answer"; id: string; value?: unknown; error?: string };
 
-async function call(id: string, name: string, args: never[]): Promise<void> {
+async function call(id: string, name: string, args: never[], by?: Caller): Promise<void> {
+  const kind = by ? "tool" : "function";
   try {
-    const run = functions.get(name);
-    if (!run) throw new Error(`This part of the plugin has no function “${name}”.`);
-    const value = await run(...args);
+    const run = by ? tools.get(name) : functions.get(name);
+    if (!run) throw new Error(`This part of the plugin has no ${kind} “${name}”.`);
+    const value = await (by ? (run as Tool)(args[0] as never, by) : (run as Callable)(...args));
     tell({ t: "answer", id }, value === undefined ? undefined : jsonOf(value, MAX_VALUE, "The answer"));
   } catch (error) {
-    console.error(`The function “${name}” has failed:`, error);
+    console.error(`The ${kind} “${name}” has failed:`, error);
     const text = (error instanceof Error && error.message) || inspect(error);
     tell({ t: "answer", id, error: text.slice(0, MAX_ERROR) });
   }
 }
 
 function take(record: FromHost): void {
-  if (record.t === "call") void call(record.id, record.function, record.args);
+  if (record.t === "call") void call(record.id, record.function, record.args, record.by);
   if (record.t !== "answer") return;
   const one = waiting.get(record.id);
   waiting.delete(record.id);

@@ -38,6 +38,7 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `POST /api/machines/<id>/update`                        | an app's token          | Has the runner try a failed [update](#updates-of-a-runner) again. It answers 204                                                            |
 | `POST /api/machines/<id>/personal/update`               | an app's token          | Runs the scripts of `personal/` on a machine [now](#updating-a-project). It answers 204                                                     |
 | `GET /api/machines/<id>/connect`                        | an app's token          | Opens a [connection to the machine's runner](#connection-from-an-app-to-a-runner)                                                           |
+| `GET /api/machines/<id>/ssh?key=…`                      | an app's token          | Opens an [SSH connection to the machine](#ssh-connection-to-a-machine)                                                                      |
 | `GET /api/machines/<id>/sessions`                       | an app's token          | Gives out the last [list of the machine's sessions](#lists-of-sessions)                                                                     |
 | `GET /api/archived`                                     | an app's token          | Lists the archived sessions of [deleted machines](#deleting-a-machine)                                                                      |
 | `POST /api/plugins`                                     | an app's token          | Links a folder, which installs its [plugin](#plugins)                                                                                       |
@@ -57,9 +58,14 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `POST /api/plugins/<id>/machine`                        | an app's token          | Takes the person's yes to the [machine part](#machine-parts) of a plugin. It answers 204                                                    |
 | `GET /api/plugins/<id>/machines/<id>/log`               | an app's token          | Gives out the end of what the machine part has printed on this machine, as `{"log":"…"}`                                                    |
 | `POST /api/plugins/<id>/machines/<id>/call`             | an app's token          | [Calls a function](#calls-of-machine-parts) of the machine part on this machine                                                             |
+| `POST /api/plugins/<id>/agent`                          | an app's token          | Takes the person's yes to the [part for the agent](#parts-for-the-agent) of a plugin. It answers 204                                        |
 | `POST /api/repo/main`                                   | an app's token          | Takes the person's [yes](#the-yes) to a branch of their repo                                                                                |
 | `GET /api/repo/changes`                                 | an app's token          | Says what the [yes](#the-yes) to the branch in `?branch=` would change                                                                      |
 | `POST /api/repo/refuse`                                 | an app's token          | Takes the person's [no](#the-yes) to a branch. It answers 204                                                                               |
+| `GET /api/repo/remote`                                  | an app's token          | Says how the [remote](#the-remote) of the person's repo is                                                                                  |
+| `PUT /api/repo/remote`                                  | an app's token          | Sets the remote, which has the server push the repo there                                                                                   |
+| `DELETE /api/repo/remote`                               | an app's token          | Removes the remote. It answers 204                                                                                                          |
+| `POST /api/repo/remote/sync`                            | an app's token          | Fetches from the remote and pushes to it, and answers once that is done                                                                     |
 | `POST /api/link-requests/answer`                        | an app's token          | Takes the person's answer to a [request for a link](#requests-for-plugins). It answers 204                                                  |
 | `PUT /api/projects/<name>/machine`                      | an app's token          | Puts a [project](#projects) on a machine. It answers 204                                                                                    |
 | `PATCH /api/projects/<name>`                            | an app's token          | Changes how often a project [updates](#updating-a-project) itself. It answers 204                                                           |
@@ -82,6 +88,10 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `PUT /api/runner/setups`                                | a runner's key          | Takes how far the [setup](#setting-up-a-project) of the machine and its projects is. It answers 204                                         |
 | `GET /api/runner/parts`                                 | a runner's key          | Lists the [machine parts](#machine-parts) that can run, as `{"parts":[{"id":"…","hash":"…"}]}`                                              |
 | `GET /api/runner/parts/<id>/<hash>`                     | a runner's key          | Gives out the code of such a build                                                                                                          |
+| `GET /api/runner/agent-parts`                           | a runner's key          | Lists the [parts for the agent](#parts-for-the-agent), as `{"parts":[{"id":"…","hash":"…"}]}`                                               |
+| `GET /api/runner/agent-parts/<id>/<hash>`               | a runner's key          | Gives out the files of such a part, as a tar file                                                                                           |
+| `GET /api/runner/tools`                                 | a runner's key          | Lists the [tools of plugins](#tools-of-plugins) that the agents on the machine can use                                                      |
+| `POST /api/runner/tools/<id>/<tool>`                    | a runner's key          | Has a plugin answer the [call of a tool](#tools-of-plugins)                                                                                 |
 | `PUT /api/runner/logs/<id>`                             | a runner's key          | Takes the log that the server has asked for with this ID. It answers 204                                                                    |
 | `GET /api/runner/calls/<id>`                            | a runner's key          | Gives out the [call](#calls-of-machine-parts) with this ID                                                                                  |
 | `PUT /api/runner/calls/<id>`                            | a runner's key          | Takes the answer to this call. It answers 204                                                                                               |
@@ -157,11 +167,12 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 504    | `no_answer`          | The machine's runner or the plugin host did not answer within ten seconds                                             |
 | 409    | `same_key`           | Another runner with the same key is connected                                                                         |
 | 404    | `no_call`            | Nobody waits for a connection with this ID to this machine, for a log with this ID, or for the answer to this call    |
-| 403    | `no_permission`      | The person does not allow this machine to reach their others                                                          |
+| 403    | `no_permission`      | The person does not allow this machine to reach their others, or to use this tool                                     |
 | 400    | `own_machine`        | A machine asked for a connection to itself                                                                            |
-| 503    | `old_runner`         | The machine's runner is too old for another machine, machine parts, web addresses, or plugins that manage sessions    |
+| 503    | `old_runner`         | The machine's runner is too old for another machine, for a plugin's parts or sessions, for web addresses or for SSH   |
 | 502    | `no_port`            | Nothing listens on this port of the machine. Only a page of a [web address](#web-addresses) says so                   |
-| 502    | `no_connection`      | The machine could not connect to the port for another reason, which the text has. Only such a page says so            |
+| 502    | `no_connection`      | The machine could not connect to the port, or could not start an `sshd`. The text says why                            |
+| 400    | `bad_key`            | This is not the public part of a key for [SSH](#ssh-connection-to-a-machine)                                          |
 | 502    | `port_no_http`       | The web server there ended the connection, or does not speak HTTP. Only such a page says so                           |
 | 409    | `no_backend`         | The server has no backend that could create, start or stop this machine                                               |
 | 400    | `bad_size`           | A machine cannot have this size                                                                                       |
@@ -186,6 +197,8 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 404    | `no_state`           | The branch `main` has no such commit with this plugin                                                                 |
 | 409    | `no_server_part`     | The plugin has no server part, the person has not said yes to it, or the plugin is off                                |
 | 409    | `no_machine_part`    | The same for the machine part                                                                                         |
+| 404    | `no_tool`            | No plugin that runs has this tool, such as after a new version                                                        |
+| 400    | `bad_arguments`      | The arguments do not fit the tool. The text says why                                                                  |
 | 503    | `part_failed`        | The server part has ended, and starts again after a pause                                                             |
 | 504    | `call_timeout`       | The server part or the machine part did not answer the call within a minute                                           |
 | 429    | `too_many_calls`     | A hundred calls of this plugin wait for their answers                                                                 |
@@ -198,6 +211,8 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 409    | `other_commit`       | The branch has another commit than the one in the request                                                             |
 | 409    | `behind_main`        | The branch `main` has commits that this branch lacks                                                                  |
 | 409    | `other_main`         | The branch `main` has another commit than the one in the person's yes                                                 |
+| 400    | `bad_remote`         | The address of a remote is not valid                                                                                  |
+| 409    | `no_login`           | The server has no login of this person for the host of the remote. The text says what to do                           |
 | 404    | `no_request`         | No request for a link of this folder waits for the person                                                             |
 | 409    | `many_requests`      | The person has not answered the last 20 requests for links of this machine                                            |
 | 409    | `repo_changed`       | The repo has changed while the server worked on the request. The same request can work now                            |
@@ -456,7 +471,7 @@ A machine whose runner is not connected does not go to sleep, since nobody knows
 **Waking:** these set `wanted` to `running`:
 
 - The person's `POST /api/machines/<id>/start`.
-- A [connection](#connections) to the machine with `?wake=true` in its address, from an app or from another machine.
+- A [connection](#connections) to the machine with `wake=true` in the query of its address, from an app, also for SSH, or from another machine.
 - A new list of sessions of another machine, if it has news for a session that waits for a report: a `reports` that has changed, or a session that is gone.
   The machine to wake is the one whose own list names that session in `waitsFor`.
 
@@ -522,7 +537,7 @@ The steps are these:
 2. **`asking`:** something would be lost that the person has not confirmed, so the deletion has stopped.
    The machine goes on as before, until the person confirms the loss or gives up the deletion.
 3. **`archiving`:** nothing else would be lost.
-   The server has the runner end all agents and terminals and look again, and then archives each session.
+   The server has the runner end all agents, terminals and SSH connections and look again, and then archives each session.
    If the runner now finds something new or cannot archive a session, the next step is `asking`.
    The transcript of a session that could not be archived counts as lost.
 4. **`deleting`:** the server calls the backend's `delete`, until that has worked.
@@ -617,7 +632,7 @@ In both, an empty `machine` in `startedBy` is the machine that the list is of.
 The server builds the person's plugins, and each of their apps loads all of them.
 What runs comes from the branch `main` of the person's [Git repo](#the-git-repo) on the server.
 A folder that the person links runs in place of what `main` has for that plugin, until the link ends.
-A plugin can also have a part that runs [beside the server](#server-parts), and one that runs [on the machines](#machine-parts).
+A plugin can also have a part that runs [beside the server](#server-parts), one that runs [on the machines](#machine-parts), and one that [the agent](#parts-for-the-agent) loads.
 The [guide for the author of a plugin](../../app/docs/plugins.md) says what a plugin is.
 
 ```ts
@@ -640,6 +655,7 @@ type Plugin = {
   };
   // Whether its machine part can run. Null if it has none, or if the plugin is off.
   machinePart: null | "asks" | "allowed";
+  agentPart: null | "asks" | "allowed"; // the same for its part for the agent
 };
 ```
 
@@ -657,7 +673,7 @@ type Plugin = {
   Removing the machine also ends the links of its folders.
 - **Removing** a plugin ends its link too. If `main` has the plugin, the server adds a commit there that removes its folder.
 - **Turning a plugin off** stops all of its parts at once, in each app, in the plugin host and on each machine.
-  The plugin stays in the list without a `hash`, a `server` and a `machinePart`, so an app that does not know the field `off` stops it too.
+  The plugin stays in the list without a `hash`, a `server`, a `machinePart` and an `agentPart`, so an app that does not know the field `off` stops it too.
   The server does not give out its code either.
   A linked folder still sends its source, and the person can still publish it or go back.
   The plugin stays off until the person turns it on, also if it goes with its link and comes back later. Only removing it ends that.
@@ -679,7 +695,7 @@ type Plugin = {
    It repeats a request that fails, until the server has taken it.
    If the server does not take a source twice in a row, the runner also sends that as an error, so that the person sees it.
    After `bad_source`, it does so at once, and does not send the same source again.
-4. The server builds the plugin with esbuild, from nothing but the source, into one ES module for each part.
+4. The server builds the plugin with esbuild, from nothing but the source, into one ES module for each part. The [part for the agent](#parts-for-the-agent) is a folder instead.
    The one for the app imports `react`, `react/jsx-runtime` and `hyperspanner`, and the one for the server `hyperspanner/program` and the modules of Node.
    It keeps the builds and the source, which the person can [publish](#publishing-and-going-back), and sends each of the person's apps the new list.
 5. Each app gets the code from `GET /api/plugins/<id>/<hash>`.
@@ -725,6 +741,7 @@ The repo can have other folders, such as `personal/`, which mean nothing to the 
 - **The branch `main`** is what runs. Nobody can push it. The server moves it only when [the person says yes](#the-yes), [publishes a folder, goes back](#publishing-and-going-back) or removes a plugin.
   A new repo is empty, and the first yes makes `main`.
 - **Other branches** are open to each machine of the person, which can push, move and delete them.
+  The branch `remote/main` is the exception: the server keeps what the [remote](#the-remote) has there, and refuses a push of it.
   A branch's name has at most 100 characters. The server takes no tags.
   It keeps which machine pushed each branch last.
   Each commit that comes to a branch [asks the person for their yes](#requests-for-plugins), and git prints that after the push.
@@ -756,9 +773,9 @@ A push or a yes fetches packages and builds before its turn, for three minutes a
      main: string; // the commit that `main` has now, or empty before the first one
      author: string; // of the commit, as whoever made it wrote it, like the text
      text: string;
-     machineName: string; // the machine that pushed the branch
+     machineName: string; // the machine that pushed the branch, or the host of the remote for `remote/main`
      files: FileChange[]; // all that differ in the repo, also those that no build reads, such as `.env`
-     plugins: { id: string; change: FileChange["change"]; parts: ("app" | "server" | "machine")[]; packages: PackageChange[] }[]; // the packages are as for publishing
+     plugins: { id: string; change: FileChange["change"]; parts: ("app" | "server" | "machine" | "agent")[]; packages: PackageChange[] }[]; // the packages are as for publishing
      projects: { name: string; change: FileChange["change"]; repos: string[] | null }[]; // the repos after the change, or null if they stay
      problem: string; // why the person cannot say yes, or empty
    };
@@ -768,7 +785,7 @@ A push or a yes fetches packages and builds before its turn, for three minutes a
 2. The app shows this to the person, and asks for their yes in a dialog of the system.
 3. It sends the yes to `POST /api/repo/main`, as `{"branch":"<name>","commit":"…","main":"…"}` with both commits from these changes.
 
-The server builds the plugins that differ, moves `main` to the commit, lets their [server parts](#server-parts) and [machine parts](#machine-parts) run, deletes the branch, and sends each of the person's apps the new lists of plugins and projects.
+The server builds the plugins that differ, moves `main` to the commit, lets their [server parts](#server-parts), [machine parts](#machine-parts) and [parts for the agent](#parts-for-the-agent) run, deletes the branch, and sends each of the person's apps the new lists of plugins and projects.
 It answers with `{"main":"<commit>"}`.
 This can take some minutes, since the server fetches the packages of the plugins again.
 
@@ -778,6 +795,7 @@ The server refuses in these cases, and then changes nothing:
 - The branch `main` has another commit by now (`other_main`), so the yes would change something else than the person has seen.
 - The branch lacks a commit of `main` (`behind_main`), since `main` only goes forward.
   Then merge `main` into the branch and push it again. The person has to look at the result.
+  For the branch `remote/main`, which nobody can push, merge both into a new branch.
   A branch that began before the first yes shares no commit with `main`, so `git merge` needs `--allow-unrelated-histories`.
 - The branch `main` has all of the branch already (`no_change`).
 - A project is not valid (`bad_project`).
@@ -788,6 +806,53 @@ The server refuses in these cases, and then changes nothing:
 Nothing that runs changes, and the branch stays, so that an agent can go on with it.
 
 Only an app's token can answer, and never a machine's key.
+
+### The remote
+
+The person can name a second home for their repo, such as a private repo on GitHub.
+The server pushes `main` there, and takes what others push to `main` there as a request.
+It works with no other branch of the remote.
+
+- **The address** begins with `https://`. Only a remote on the server's own computer can have `http://`.
+  The server speaks version 0 of [Git's protocol over HTTP](https://git-scm.com/docs/http-protocol), and does not follow a redirect.
+- **The login** comes from the file that the server's variable `HYPERSPANNER_REMOTE_LOGINS_FILE` names, and is not in the database, in the log or in an answer.
+  The file is a JSON list with one login for each host and person:
+
+  ```json
+  [{ "sub": "<the person's sub>", "address": "https://github.com", "user": "<name>", "password": "<password or token>" }]
+  ```
+
+  The server sends a login only to its host, and only for the remote of the person with this `sub`.
+  It does not start with a file that it cannot read, and reads the file again for each try, so a new password counts at once.
+- **Setting it** takes `{"address":"https://github.com/example/plugins.git"}`, and answers as `GET` does.
+  Another address takes the place of the last one. The old remote keeps what it has.
+  Without a login for the host, the server refuses with `no_login`.
+- **When:** the server looks at the remote after each change of `main`, every five minutes, and at each `POST /api/repo/remote/sync`.
+  While the remote does not answer, it tries again every half minute.
+
+What it does depends on the `main` of both:
+
+1. **Both have the same commit:** nothing.
+2. **The remote's `main` lacks commits of ours, or does not exist:** the server pushes, and never with force.
+3. **The remote's `main` has all of ours and more:** the server fetches these commits into the branch `remote/main`, which [asks the person](#requests-for-plugins) for the [yes](#the-yes) as each branch does.
+   Nothing of it runs before that. An existing repo comes into an empty one in the same way.
+4. **Each has commits that the other lacks:** the server fetches them too, but pushes nothing, and `problem` says what to do.
+   Merge `remote/main` and `main` into a new branch, and push that one. After the yes to it, the server can push again.
+
+All addresses of the remote but `DELETE` answer with `{"remote":null}` or with this:
+
+```ts
+type Remote = {
+  address: string;
+  looked: string | null; // when the server last saw what the remote has
+  pushed: string | null; // when it last pushed there
+  current: boolean; // the remote had the same `main` at the last look
+  problem: string; // why the last try failed, or what the person has to do, or empty
+  request: "asks" | "refused" | ""; // the branch `remote/main` waits for the person, or has got a no, or does not exist
+};
+```
+
+The server does not build what it fetches, so a commit with a plugin that cannot be built asks too, and the `problem` of its [changes](#the-yes) says why the person cannot say yes.
 
 ### Requests for plugins
 
@@ -809,6 +874,7 @@ Nothing of what it asks for runs before the person's yes.
 The [control connection](#control-connection-of-an-app) brings each app the requests that wait, the oldest one first:
 
 ```ts
+// For the branch `remote/main`, `machine` is empty, and `machineName` is the host of the remote.
 type Request = { machine: string; machineName: string; asked: string } & (
   | { branch: string; commit: string }
   | { folder: string; session: string; title?: string } // the agent's session on that machine
@@ -856,7 +922,7 @@ Each is a new commit on `main` that changes the folder of this plugin only. The 
      state: null | State; // the earlier state
      files: { path: string; change: "added" | "removed" | "changed"; diff: string; hidden: boolean }[]; // as for a branch
      packages: { name: string; before: string; after: string }[]; // those from npm that differ in the lock file, with an empty version on the side that lacks it
-     parts: ("app" | "server" | "machine")[]; // that the plugin has after the change
+     parts: ("app" | "server" | "machine" | "agent")[]; // that the plugin has after the change
      problem: string; // why this cannot be done, or empty
    };
    ```
@@ -866,7 +932,7 @@ Each is a new commit on `main` that changes the folder of this plugin only. The 
    If `main` or the folder has changed since, the server refuses with `plugin_changed`, so the yes counts only for what the person has seen.
 4. The server builds the plugin, as for [a yes to a branch](#the-yes), and refuses in the same cases if it cannot.
    Then it adds the commit and sends each app the new list.
-   The yes also counts for the plugin's [server part](#server-parts) and its [machine part](#machine-parts).
+   The yes also counts for the plugin's [server part](#server-parts), its [machine part](#machine-parts) and its [part for the agent](#parts-for-the-agent).
 
 - **What it publishes** is the source of the last build, so what the folder runs. If the files cannot be built as they are now, it is the last version that could.
   After the person has linked another folder, the server refuses with `no_source` until that one has a build.
@@ -1009,6 +1075,40 @@ The machine stays awake until the call has its answer, or for a minute. A progra
 
 **An update** of a machine part goes to the apps as one of a server part does.
 The update names the machine, since the same part can run on several machines.
+
+### Parts for the agent
+
+The part of a plugin for the agent is a folder with skills, extensions and prompts for pi.
+Its build has a hash of its own, and is a tar file, in which each extension is one ES module.
+An extension imports the packages that pi itself brings, and the modules of Node.
+
+**The person's yes** follows the rules for a [server part](#server-parts), and does not count for another part.
+The app sends it to `POST /api/plugins/<id>/agent`, with the same fields.
+It counts for all machines of the person, also for those that join later.
+
+**How it gets to a session:** each time before pi starts, the runner reads `GET /api/runner/agent-parts`, and fetches each part in the list.
+So a new version, or the end of a plugin, reaches a session once pi starts again there.
+The server does not tell the runner about a change.
+
+### Tools of plugins
+
+The file `plugin.json` can list tools for the agents, which a function of the server part or of the machine part answers.
+
+1. When pi starts, the runner reads `GET /api/runner/tools`.
+   The answer is `{"tools":[{"plugin":"tickets","name":"search","description":"…","arguments":{…}}]}`, where `arguments` is a JSON schema.
+2. If the agent calls one, the runner sends `{"session":"<id>","arguments":{…}}` to `POST /api/runner/tools/tickets/search`.
+3. The server looks the tool up again, and checks the arguments against its schema.
+4. It passes the call on as one [of a server part](#calls-and-updates), or [of the machine part](#calls-of-machine-parts) on this same machine.
+   The call has the field `by` in addition, `{"machine":"<id>","session":"<id>"}`, which makes the program run the tool with this name, and not the function.
+   An app and the plugin host cannot send this field: the server refuses it with `bad_request`.
+5. It answers with what the program answers, as for other calls and with the same limits.
+
+- **Which tools there are:** those of a part that the person has said yes to.
+- **Permission:** a tool of a server part can reach more than the machine can.
+  So a machine gets it only if the person lets it [reach the others](#connection-from-a-machine-to-another-one), or if the plugin calls the tool `harmless`.
+  The server leaves any other one out of the list, and refuses its call with `no_permission`.
+- **The session** is what the runner says. The server checks only the machine.
+- **A change of the tools** changes the hash of their part, so the program starts anew.
 
 ### Sessions for the programs of plugins
 
@@ -1431,14 +1531,16 @@ An app does not send any records yet.
 The runner sends the first record, its hello, and the server answers with its `welcome`:
 
 ```jsonc
-{ "t": "hello", "v": 5, "version": "…" }   // from the runner: its version of these records, and its build
+{ "t": "hello", "v": 6, "version": "…" }   // from the runner: its version of these records, and its build
 { "t": "welcome", "v": 1, "version": "…", "sha256": "…", "machine": { "id": "…", "name": "devbox" }, "asleep": false } // from the server: its build, the archive with its runner, which machine this is, and whether it is about to be stopped
 { "t": "connect", "id": "…", "app": "Ada's Mac" } // from the server: this app wants to reach the runner
 { "t": "connect", "id": "…", "machine": { "id": "…", "name": "laptop" } } // the same for another machine of the person
 { "t": "connect", "id": "…", "server": true } // the same for the server itself, which deletes the machine
 { "t": "connect", "id": "…", "plugins": true } // the same for the plugin host, since a server part manages sessions
 { "t": "connect", "id": "…", "for": "port", "port": 5173 } // from the server: open a connection to this port of the machine
-{ "t": "connect", "id": "…" } // the runner's answer if nothing listens there, or with an "error" if it could not connect for another reason
+{ "t": "connect", "id": "…", "for": "ssh", "key": "ssh-ed25519 …" } // from the server: open a connection to an sshd that lets in this key
+{ "t": "connect", "id": "…" } // the runner's answer if nothing listens at the port, or with an "error" if it could not connect for another reason
+{ "t": "connect", "id": "…", "asleep": true, "error": "…" } // the runner's answer for SSH if the machine is about to be stopped, so that the app asks again
 { "t": "plugins" } // from the server, after the welcome and after each change: read the list of linked folders
 { "t": "projects" } // from the server, at the same times: read the list of projects
 { "t": "folder", "id": "…", "folder": "~/plugins/clock" } // from the server: does this folder exist?
@@ -1463,6 +1565,7 @@ One whose `v` is below 3 does not know the last four records. The server sends i
 One whose `v` is below 4 does not look at the `for` of a `connect`, and would take the connection for one of an app.
 So the server does not ask it for a port, and the page of a web address says that the runner is too old.
 One whose `v` is below 5 does not know the `plugins` of a `connect`, so the server refuses the plugin host with `old_runner`.
+One whose `v` is below 6 does not know the `for` with the value `ssh`. The server refuses the app with `old_runner`.
 
 The `for` of a `connect` says what the connection is for. Without it, the connection is one to the runner itself.
 A runner does not answer a `for` that it does not know.
@@ -1478,7 +1581,7 @@ Otherwise the new one takes its place, as after a network cut.
 The records are like those of a runner:
 
 ```jsonc
-{ "t": "hello", "v": 5, "version": "…" }   // from the plugin host
+{ "t": "hello", "v": 6, "version": "…" }   // from the plugin host
 { "t": "welcome", "v": 1, "version": "…" } // from the server, with the same fields as for an app
 { "t": "plugins" } // from the server, after the welcome and after each change: read the list of the server parts
 { "t": "program", "plugin": "…", "hash": "…", "state": "failed", "error": "…" } // from the plugin host, for each program after the welcome, and after each change
@@ -1520,6 +1623,32 @@ If the program at the port ends its connection, the runner sends a binary messag
 The server can then read the rest at its own pace, and ends the connection.
 If that connection breaks off instead, the runner ends this one with 1011.
 If the server ends the connection, the runner ends the one to the port.
+
+### SSH connection to a machine
+
+An app opens one for each connection of a program such as `ssh`, `scp` or an editor.
+It needs no open port on the machine.
+
+1. The app opens `GET /api/machines/<id>/ssh?key=<key>`, with `&wake=true` if a sleeping machine has to start.
+   The key is the public part of the app's own key, as in `ssh-ed25519 AAAA…`, without a comment.
+   It has to be encoded for an address, since it has a space and can have a `+`.
+2. The server sends the record `connect` with `"for": "ssh"` and the key to the machine's runner, with a random ID that works once.
+3. The runner starts an `sshd` for this connection alone, as its own user.
+   If that does not work, it says so with the record `connect`, and the server refuses the app.
+   On a machine without `sshd`, the text says what to install.
+4. The runner opens `GET /api/runner/connect/<that ID>`.
+   It first sends one line of JSON, and after that passes everything on between the two, unread:
+
+   ```jsonc
+   { "user": "ubuntu", "hostKey": "ssh-ed25519 AAAA…" }
+   ```
+
+   The `user` is the only one who can log in.
+   The `hostKey` is the key by which `ssh` knows this machine. It stays the same as long as the runner keeps its state folder.
+   The app gets it over the connection to the server, so nobody has to confirm it.
+
+The rest is as for a [connection from an app to a runner](#connection-from-an-app-to-a-runner).
+The [runner's protocol](../../runner/docs/protocol.md#ssh) says what the `sshd` allows, and what ends with the connection.
 
 ### Connection from a machine to another one
 
@@ -1587,6 +1716,7 @@ The titles of sessions are the person's text, so the server writes them only to 
 The same holds for the title beside a request of an agent, which a [request for a link](#requests-for-plugins) keeps until its answer, and for the paths, files and commits that a [deletion](#deleting-a-machine) or a project on its [way off a machine](#taking-a-project-off-its-machine) would lose, which the database has until that ends.
 The output of a [setup](#setting-up-a-project) that has failed is in the database until the next one, and not in the log.
 The [Git repos](#the-git-repo) are in the database too, and so in its backup.
+Of a [remote](#the-remote), the database has the address, but not the login.
 The row of a removed app or machine stays, so that the server can say why it refuses the token or key.
 
 Run one server for each database.

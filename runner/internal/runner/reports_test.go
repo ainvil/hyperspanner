@@ -149,8 +149,10 @@ func (s *service) kill(what string) {
 	kind, session, _ := strings.Cut(what, " ")
 	if kind == "runner" {
 		exec.Command("systemctl", "--user", "kill", "--signal=KILL", s.unit).Run()
-		s.eventually("the runner has ended", func() bool {
-			return exec.Command("systemctl", "--user", "is-active", "--quiet", s.unit).Run() != nil
+		// Systemd takes the unit's name again only once it has removed the unit, a moment after the runner has ended.
+		s.eventually("systemd has removed the runner's unit", func() bool {
+			out, _ := exec.Command("systemctl", "--user", "show", "--property=LoadState", "--value", s.unit).Output()
+			return strings.TrimSpace(string(out)) == "not-found"
 		})
 		return
 	}

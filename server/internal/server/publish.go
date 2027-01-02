@@ -42,7 +42,7 @@ type pluginChanges struct {
 	State    *pluginState    `json:"state"`
 	Files    []fileChange    `json:"files"`
 	Packages []packageChange `json:"packages"`
-	Parts    []string        `json:"parts"`   // that the plugin has after the change: "app", "server" and "machine"
+	Parts    []string        `json:"parts"`   // that the plugin has after the change: "app", "server", "machine" and "agent"
 	Problem  string          `json:"problem"` // why this cannot be done, or empty
 }
 
@@ -222,7 +222,7 @@ func (s *server) changesOf(ctx context.Context, owner, id, commit string) (*plug
 // partsIn names the parts that a plugin has.
 func partsIn(source *bundle.Source) []string {
 	m, parts := source.Manifest(), []string{}
-	for _, part := range []struct{ name, path string }{{"app", m.App}, {"server", m.Server}, {"machine", m.Machine}} {
+	for _, part := range []struct{ name, path string }{{"app", m.App}, {"server", m.Server}, {"machine", m.Machine}, {"agent", m.Agent}} {
 		if part.path != "" {
 			parts = append(parts, part.name)
 		}

@@ -33,20 +33,21 @@ type ServerPart struct {
 }
 
 const (
-	partAsks         = "asks"          // it waits for the person's yes, also for a machine part
+	partAsks         = "asks"          // it waits for the person's yes, also for the other kinds of parts
 	partNoHost       = "no_host"       // no plugin host has ever joined
 	partNotConnected = "not_connected" // the plugin host is away
 )
 
-// partAllowed is for a machine part: each machine can run it, and the server does not know whether one does.
+// partAllowed is for a machine part or a part for the agent: each machine can run it, and the server does not know whether one does.
 const partAllowed = "allowed"
 
-// partKind is a part of a plugin that runs as a program. It begins the names of its columns.
+// partKind is a part of a plugin that runs outside of the apps. It begins the names of its columns.
 type partKind string
 
 const (
 	ofServer  partKind = "server"  // it runs in the plugin host
 	ofMachine partKind = "machine" // it runs on the machines
+	ofAgent   partKind = "agent"   // pi loads it in each session (agentparts.go)
 )
 
 // describePlugins fills in what the database does not know.

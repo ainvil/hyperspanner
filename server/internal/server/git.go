@@ -247,6 +247,8 @@ func branchOf(ref string) (string, error) {
 		return "", refusedBranch("the server takes only branches")
 	case name == mainBranch || strings.HasPrefix(name, mainBranch+"/"): // git cannot have both
 		return "", refusedBranch("main moves only after the person’s yes, so push a branch with another name")
+	case name == remoteBranch:
+		return "", refusedBranch("the server itself keeps this branch, with what the remote of the repo has")
 	case name == "HEAD" || !wire.ValidName(name) || plumbing.ReferenceName(ref).Validate() != nil:
 		return "", refusedBranch("the server does not take a branch with this name, which can have at most 100 characters")
 	}

@@ -58,7 +58,7 @@ type awake struct {
 	used   map[string]time.Time // when the person used each session last
 	record time.Time            // when a client sent a host something last
 	typed  time.Time            // when the person typed in a terminal last
-	logins []need               // as seen at loginsAt
+	logins int                  // as seen at seenAt, or -1 if nothing says how many there are
 	seenAt time.Time
 }
 
@@ -92,8 +92,8 @@ func (r *Runner) beginFor(c *client, n need) (done func(), err error) {
 }
 
 // passive are the operations that do not keep a machine awake: they change nothing on it, and some last as long as their client.
-// For run_start, the host already says that it works, and it starts pi whatever the answer is.
-var passive = []string{"run_start", "hold", "await_message", "list_machines", "get_machine", "list_plugins", "saved_sessions", "close_saved_sessions", "archived_sessions", "join", "attach", "detach", "attach_terminal", "detach_terminal", "connect_machine"}
+// For run_start and agent_parts, the host already says that it works, and it starts pi whatever the answer is.
+var passive = []string{"run_start", "agent_parts", "list_tools", "hold", "await_message", "list_machines", "get_machine", "list_plugins", "saved_sessions", "close_saved_sessions", "archived_sessions", "join", "attach", "detach", "attach_terminal", "detach_terminal", "connect_machine"}
 
 // use notes that the person uses a session in an app.
 func (r *Runner) use(session string) error {
@@ -199,7 +199,11 @@ func (r *Runner) needs(now bool) []need {
 	asking.Wait()
 	needs = append(needs, answers...)
 	needs = append(needs, r.processes(hosts)...)
-	needs = append(needs, r.logins(now)...)
+	logins := r.logins(now)
+	if logins < 0 {
+		needs = append(needs, need{Kind: "unknown", Text: "loginctl does not say who is logged in"})
+		logins = 0
+	}
 	needs = append(needs, r.reportsDue(now)...)
 
 	r.projects.mu.Lock()
@@ -211,7 +215,14 @@ func (r *Runner) needs(now bool) []need {
 	a := &r.awake
 	a.mu.Lock()
 	for n := range a.doing {
+		if n.Kind == "ssh" { // one connection through the server (ssh.go)
+			logins++
+			continue
+		}
 		needs = append(needs, *n)
+	}
+	if logins > 0 {
+		needs = append(needs, need{Kind: "ssh", Text: strconv.Itoa(logins)})
 	}
 	lasts, err := time.ParseDuration(useLasts)
 	if err != nil {
@@ -296,6 +307,9 @@ func (r *Runner) processes(hosts map[string]int) (needs []need) {
 		if strings.HasSuffix(id, partSuffix) {
 			continue // it needs the machine only during a call (machineparts.go)
 		}
+		if strings.HasSuffix(id, sshScope("")) {
+			continue // the connection needs the machine, and what it has left running does not (ssh.go)
+		}
 		if id == projectsScope {
 			needs = append(needs, setupNeed)
 			continue
@@ -326,7 +340,7 @@ func (r *Runner) processes(hosts map[string]int) (needs []need) {
 	return needs
 }
 
-// scopes returns the processes in each scope of this runner, by the session's ID, its scriptScope or its startScope, the partScope of a plugin, the terminalScope of a terminal, or by projectsScope.
+// scopes returns the processes in each scope of this runner, by the session's ID, its scriptScope or its startScope, the partScope of a plugin, the terminalScope of a terminal, the sshScope of an sshd, or by projectsScope.
 func (r *Runner) scopes() map[string][]process {
 	found := map[string][]process{}
 	before, after, _ := strings.Cut(r.scope("\x00"), "\x00")
@@ -381,18 +395,16 @@ func processStat(pid int) (name string, rest []string) {
 	return strings.ToValidUTF8(string(b[start+1:end]), "?"), strings.Fields(string(b[end+1:]))
 }
 
-// logins returns one need if somebody is logged in over SSH.
-func (r *Runner) logins(now bool) []need {
+// logins returns how many people are logged in through the machine's own sshd, or -1 if nothing says so.
+func (r *Runner) logins(now bool) int {
 	a := &r.awake
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if now || time.Since(a.seenAt) >= loginInterval {
 		remote, err := remoteLogins()
-		a.logins, a.seenAt = nil, time.Now()
+		a.logins, a.seenAt = remote, time.Now()
 		if err != nil {
-			a.logins = []need{{Kind: "unknown", Text: "loginctl does not say who is logged in"}}
-		} else if remote > 0 {
-			a.logins = []need{{Kind: "ssh", Text: strconv.Itoa(remote)}}
+			a.logins = -1
 		}
 	}
 	return a.logins

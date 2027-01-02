@@ -32,6 +32,7 @@ export {
 } from "./machines.ts";
 export {
   acceptBranch,
+  allowAgentPart,
   allowMachinePart,
   allowServerPart,
   answerLinkRequest,
@@ -49,6 +50,10 @@ export {
   refuseBranch,
   removePlugin,
   removePlugin as removeMod,
+  removeRepoRemote,
+  repoRemote,
+  setRepoRemote,
+  syncRepoRemote,
   turnPluginOff,
   turnPluginOn,
   unlinkPlugin,

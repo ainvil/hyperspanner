@@ -1,6 +1,17 @@
 // The module `hyperspanner/program`, which the server part and the machine part of a plugin import from.
 
-import { ask, type Callable, functions, jsonOf, MAX_UPDATE, MAX_VALUE, tell } from "./records.ts";
+import {
+  ask,
+  type Callable,
+  type Caller,
+  functions,
+  jsonOf,
+  MAX_UPDATE,
+  MAX_VALUE,
+  type Tool,
+  tell,
+  tools,
+} from "./records.ts";
 
 /** The entry function of the part, which its file exports as the default. It runs once after each start. */
 export type Program = () => void | Promise<void>;
@@ -16,6 +27,24 @@ export function addFunction(name: string, run: Callable): void {
   if (typeof run !== "function") throw new TypeError(`“${name}” is not a function.`);
   if (functions.has(name)) throw new Error(`There are two functions “${name}”.`);
   functions.set(name, run);
+}
+
+export type { Caller };
+
+/**
+ * Adds a tool that an agent can call, under a name from the `tools` in plugin.json, for this part. Add it at the same
+ * time as a function. It gets the arguments, which fit the tool's JSON schema, and the session that calls it. The agent
+ * reads a text as it is, and any other answer as JSON. An error goes to the agent with its message. The limits are those
+ * of a function.
+ */
+export function addTool<Arguments = Record<string, unknown>>(
+  name: string,
+  run: (args: Arguments, by: Caller) => unknown,
+): void {
+  if (typeof name !== "string" || !name) throw new TypeError("The name of a tool is not a text.");
+  if (typeof run !== "function") throw new TypeError(`“${name}” is not a function.`);
+  if (tools.has(name)) throw new Error(`There are two tools “${name}”.`);
+  tools.set(name, run as Tool);
 }
 
 /**

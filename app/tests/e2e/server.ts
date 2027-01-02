@@ -1,6 +1,6 @@
 // A real server with a database of its own, behind two networks: one to the app and one to the runner.
 
-import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:net";
@@ -8,10 +8,11 @@ import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import type { Page } from "@playwright/test";
 import { codeIn, SignIn } from "../../src/main/signin.ts";
+import { startProgram } from "./program.ts";
 import { Network } from "./proxy.ts";
 
 export class TestServer {
-  private process: ChildProcess | null = null;
+  private program: { stop(): Promise<unknown> } | null = null;
   private env: Record<string, string>;
   private readonly database = `test_${randomUUID().replaceAll("-", "")}`;
   readonly toApp: Network;
@@ -79,7 +80,8 @@ export class TestServer {
   }
 
   async start(): Promise<void> {
-    this.process = spawn(join(process.env.PROGRAMS ?? "", "hyperspanner-server"), { env: this.env, stdio: "ignore" });
+    const program = join(process.env.PROGRAMS ?? "", "hyperspanner-server");
+    this.program = startProgram(program, [], { env: this.env, stderr: "ignore" });
     for (let tries = 0; ; tries++) {
       const healthy = await fetch(`http://${this.env.HYPERSPANNER_LISTEN}/health`).then(
         (res) => res.ok,
@@ -89,6 +91,13 @@ export class TestServer {
       if (tries === 100) throw new Error("The server does not start");
       await wait(100);
     }
+  }
+
+  /** Starts the server anew, with this variable too. */
+  async restartWith(name: string, value: string): Promise<void> {
+    await this.stop();
+    this.env[name] = value;
+    await this.start();
   }
 
   /** The address of a web server on this port of a machine with this short name. A browser finds such a name on its own computer. */
@@ -103,10 +112,9 @@ export class TestServer {
   }
 
   async stop(): Promise<void> {
-    const ended = this.process && once(this.process, "exit");
-    this.process?.kill();
-    this.process = null;
-    await ended;
+    const { program } = this;
+    this.program = null;
+    await program?.stop();
   }
 
   async end(): Promise<void> {

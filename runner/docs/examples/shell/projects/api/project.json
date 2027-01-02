@@ -1,0 +1,4 @@
+{
+  "description": "The API",
+  "repos": ["https://github.com/example/api.git"]
+}

@@ -5,6 +5,7 @@
 import { execFile } from "node:child_process";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { Minimatch } from "minimatch";
 import lockfile from "proper-lockfile";
 import { EXTENSION_SENDER, parseHcEnvelope } from "../../sender.ts";
@@ -14,6 +15,7 @@ import type {
   AdapterOptions,
   AgentCommand,
   AgentModel,
+  AgentPart,
   AskAnswer,
   AssistantBlock,
   Disposition,
@@ -31,7 +33,7 @@ import type {
 } from "../types.ts";
 import { AgentError } from "../types.ts";
 import { contentText, countImages, echoText, imageBlocks, resultImages, resultText, summaryText } from "./content.ts";
-import type { Oversized, PiRecord } from "./rpc.ts";
+import type { ExitInfo, Oversized, PiRecord } from "./rpc.ts";
 import { PiProcess } from "./rpc.ts";
 import { agentDir, sessionSource, tilde } from "./sessions.ts";
 import { expandSkills, PiSkillFiles, piSkillBlock, userText } from "./skill.ts";
@@ -310,6 +312,22 @@ function historyEvents(messages: Rec[]): NormalizedEvent[] {
 const isText = (u: { text: string; lead?: SkillLead }, text: string): boolean =>
   u.text === text || (!!u.lead && text.startsWith("<skill ") && text.endsWith(u.lead.rest));
 
+/**
+ * The parts without which Pi has to start again, each with the reason. Pi ends at its start if an extension fails to load,
+ * or has a tool or a flag of another extension, and then names both. If it names none, each part can be the cause.
+ */
+export function failedParts({ stderr }: Pick<ExitInfo, "stderr">, parts: AgentPart[]): Map<AgentPart, string> {
+  const failed = new Map<AgentPart, string>();
+  const partOf = (text: string) => parts.find((p) => text.startsWith(`${p.folder}/`));
+  const errors = [...stripVTControlCharacters(stderr).matchAll(/Failed to load extension "(.+?)": (.*)/g)];
+  for (const [, path, error] of errors) {
+    const part = partOf(path!) ?? partOf(/ conflicts with (.*)$/.exec(error!)?.[1] ?? "");
+    if (part && !failed.has(part)) failed.set(part, error!);
+  }
+  if (!errors.length) for (const part of parts) failed.set(part, "Pi ended at its start, and did not name the cause.");
+  return failed;
+}
+
 /** A message of the host that Pi hasn't echoed yet. */
 type Unechoed = {
   id: string;
@@ -382,8 +400,14 @@ export class PiAdapter {
    * `model`, `thinking_levels` and `thinking` events as they become known.
    * Resolves when Pi answers; rejects when it doesn't start (an `exited` event
    * follows if the process died). The `variables` are those that the person's script `start` has set for this Pi.
+   * If Pi can't start with one of the `agentParts`, it starts without it, and a notice says so.
    */
-  async start(session: string | null, host: AdapterHost, variables: Record<string, string>): Promise<StartInfo> {
+  async start(
+    session: string | null,
+    host: AdapterHost,
+    variables: Record<string, string>,
+    agentParts: AgentPart[] = [],
+  ): Promise<StartInfo> {
     this.host = host;
     this.unechoed = [];
     this.queued = { steer: 0, followUp: 0 };
@@ -417,15 +441,54 @@ export class PiAdapter {
       PI_CHAT_STATE_DIR: stateDir,
       ...(runner ? { HYPERSPANNER_RUNNER: runner, HYPERSPANNER_START_VARIABLES: Object.keys(variables).join() } : {}),
     };
-    host.log(`spawn ${this.opts.command} ${args.join(" ")}`);
-    const pi = new PiProcess({ command: this.opts.command, args, cwd: this.opts.cwd, env });
-    this.proc = pi;
+    let current: PiProcess;
+    let ready = false;
+    // The person hears of them once Pi has started without them. If it fails without them too, they can be innocent.
+    const left = new Map<AgentPart, string>();
+    const spawn = (parts: AgentPart[]) => {
+      // Ours come first, so that Pi names a plugin if it has a tool of ours. Pi loads those of the person after all of these.
+      const all = [...args, ...parts.flatMap((p) => ["-e", p.folder])];
+      host.log(`spawn ${this.opts.command} ${all.join(" ")}`);
+      const pi = new PiProcess({ command: this.opts.command, args: all, cwd: this.opts.cwd, env });
+      current = this.proc = pi;
+      this.listen(pi, host, (info) => {
+        const failed = ready || info.spawnError ? new Map<AgentPart, string>() : failedParts(info, parts);
+        if (!failed.size) return false;
+        for (const [part, why] of failed) left.set(part, why);
+        spawn(parts.filter((p) => !failed.has(p)));
+        return true;
+      });
+    };
+    spawn(agentParts);
+    this.probeVersion(host);
+    for (;;) {
+      const pi = current!;
+      try {
+        const { st } = await this.readState(0);
+        ready = true;
+        for (const [part, why] of left)
+          host.emit({
+            type: "notice",
+            level: "warning",
+            source: "host",
+            text: `Pi has started without the skills and extensions of the plugin “${part.plugin}”: ${why}`,
+          });
+        return { streaming: st.isStreaming === true, hasHistory: (st.messageCount ?? 0) > 0 };
+      } catch (e) {
+        if (current! === pi || this.proc !== current!) throw e; // else another Pi has started in its place
+      }
+    }
+  }
+
+  /** The callback `startsAgain` can have another Pi start in place of one that has exited. */
+  private listen(pi: PiProcess, host: AdapterHost, startsAgain: (info: ExitInfo) => boolean): void {
     pi.onEvent = (rec) => this.proc === pi && this.onRecord(rec);
     pi.onOversized = (o) => this.proc === pi && this.onOversized(o);
     pi.onBadLine = (line) => host.log(`pi stdout (not JSON): ${line.slice(0, 200)}`);
     pi.onExit = (info) => {
       if (this.proc !== pi) return;
       this.proc = null;
+      if (startsAgain(info)) return;
       host.emit({
         type: "exited",
         code: info.code,
@@ -435,9 +498,6 @@ export class PiAdapter {
         command: this.opts.command,
       });
     };
-    this.probeVersion(host);
-    const { st } = await this.readState(0);
-    return { streaming: st.isStreaming === true, hasHistory: (st.messageCount ?? 0) > 0 };
   }
 
   /** The core adopted the run Pi reported at start; settle it by probe if Pi never says so. */

@@ -17,7 +17,7 @@ The file `plugin.json` gives the plugin's name, the version of the API that it i
 { "name": "Changed files", "api": 2, "app": "index.tsx" }
 ```
 
-It can also have a `description`, a [part for the server](#a-part-for-the-server) and a [part for your machines](#a-part-for-your-machines). Any other field is an error.
+It can also have a `description`, a [part for the server](#a-part-for-the-server), a [part for your machines](#a-part-for-your-machines), and [skills, extensions and tools for the agent](#skills-extensions-and-tools-for-the-agent). Any other field is an error.
 
 The file `index.tsx` exports a function as its default, which adds the plugin's parts to the app:
 
@@ -93,7 +93,7 @@ It can only have the characters `a` to `z`, `0` to `9`, `-` and `_`.
 Your server has a Git repo for you, and its branch `main` is what runs in all your apps.
 A linked folder is for the time in which you write a plugin: it runs in place of what `main` has.
 Nobody can push `main`, neither you nor an agent.
-It moves after your yes, in one of two ways: you publish a linked folder, or a machine pushes another branch.
+It moves after your yes, in one of three ways: you publish a linked folder, a machine pushes another branch, or somebody pushes to the repo's [remote](#have-the-repo-in-another-place-too).
 
 ### Publish a linked folder
 
@@ -150,6 +150,32 @@ The dialog then shows the full path of the folder and the session that asks.
 
 **Packages from npm** come from the plugin's `package-lock.json`, so commit that file with the `package.json`.
 Leave `node_modules` out: the server ignores it, and fetches the packages itself.
+
+### Have the repo in another place too
+
+Your server can push your repo to a second place, its remote, such as a private repo on GitHub.
+There you have a copy, and can read and change the repo without a machine.
+
+1. Whoever runs the server adds a login for the place, as [its docs](../../server/docs/deploy/README.md#a-remote-for-the-repo) say.
+2. In the panel “Plugins”, enter the address, and choose “Set…”. A dialog of the system asks once more, since the whole repo with its history goes there.
+
+After that, the server pushes `main` there after each change.
+It looks every five minutes whether somebody has pushed to `main` there, and “Fetch and push now” does that at once.
+What it finds comes to you as a request, and nothing of it runs before your yes.
+If your repo is still empty, this is also the way to bring an existing repo into it.
+
+The panel shows the last push and what goes wrong.
+
+**If both sides have new commits,** the server overwrites nothing. Have an agent do this, or do it in a clone:
+
+```sh
+git fetch origin
+git switch --create both origin/main
+git merge origin/remote/main
+git push origin both
+```
+
+After your yes to the branch `both`, the server can push again.
 
 ## What a plugin can use
 
@@ -352,15 +378,20 @@ After a no, they return null or false.
 | `pluginChanges(id, commit)`       | What publishing the folder would change, or with a `commit`, going back to that state       | no   |
 | `publishPlugin(id, changes)`      | Commits the linked folder to your repo, if the changes are still the same                   | yes  |
 | `goBackWithPlugin(id, changes)`   | Takes a plugin back to an earlier state, and ends its link                                  | yes  |
-| `usePluginRequests()`             | What agents ask you for, in a component: a branch or the link of a folder                   | no   |
+| `usePluginRequests()`             | What waits for your answer, in a component: a branch or the link of a folder                | no   |
 | `branchChanges(branch)`           | What your yes to a branch would change                                                      | no   |
 | `acceptBranch(branch, changes)`   | Brings a branch to `main`, if the changes are still the same                                | yes  |
 | `refuseBranch(branch, commit)`    | Says no to this commit of a branch                                                          | no   |
 | `answerLinkRequest(id, dir, yes)` | Answers the request to link a folder of this machine. Asks only if `yes` is true            | yes  |
+| `repoRemote()`                    | The remote of your repo, or null                                                            | no   |
+| `setRepoRemote(address)`          | Has the server push your repo to this address after each change                             | yes  |
+| `removeRepoRemote()`              | Ends that. The remote keeps what it has                                                     | yes  |
+| `syncRepoRemote()`                | Has the server fetch and push now, and returns the remote                                   | no   |
 | `turnPluginOff(id)`               | Stops a plugin in all apps, on the server and on all machines                               | no   |
 | `turnPluginOn(id)`                | Lets it run again                                                                           | yes  |
 | `allowServerPart(id)`             | Lets the plugin's part for the server run                                                   | yes  |
 | `allowMachinePart(id)`            | Lets the plugin's part for your machines run                                                | yes  |
+| `allowAgentPart(id)`              | Gives the agent the plugin's skills, extensions and prompts                                 | yes  |
 | `pluginLog(id, machine?)`         | The end of what its part for the server has printed, or the one on this machine             | no   |
 
 The components are `Card`, `Code`, `Diff`, `DiffCounts`, `Markdown`, `Output`, `SessionLink` and [`TerminalView`](#show-a-terminal), and the hook `useFullOutput` loads the whole output of a tool call.
@@ -503,14 +534,17 @@ export default function statusPage(app: Hyperspanner) {
   function StatusPanel() {
     const [status, setStatus] = useState<Status>();
     const [problem, setProblem] = useState("");
+    // An answer can arrive after a newer update, so the latest check stays.
+    const show = (next?: Status) =>
+      setStatus((shown) => (!next || (shown && shown.checked > next.checked) ? shown : next));
     const ask = (name: string) => {
       setProblem("");
-      app.callServer<Status>(name).then(setStatus, (error) => setProblem(error.message));
+      app.callServer<Status | undefined>(name).then(show, (error) => setProblem(error.message));
     };
     useEffect(() => {
       ask("status");
       return app.onUpdate(
-        (value) => setStatus(value as Status),
+        (value) => show(value as Status),
         () => ask("status"),
       );
     }, []);
@@ -530,7 +564,7 @@ export default function statusPage(app: Hyperspanner) {
 
 **In the part for the app,** the object of the entry function has these:
 
-- **`callServer(name, …args)`** calls a function, and returns a promise of its answer. The promise fails with the message of the function's error, after a minute, or if the part for the server does not run. While that part is starting, as after a saved change, the call waits.
+- **`callServer(name, …args)`** calls a function, and returns a promise of its answer. The promise fails with the message of the function's error, after a minute, or if the part for the server does not run. While that part is starting, as after a saved change, the call waits. Answers and updates can arrive in another order than they were sent, so check which one is newer, as the example does.
 - **`onUpdate(listener, missed?)`** runs `listener` with each update, and returns a function that ends this. An app that is not connected to your server misses the updates, and nobody keeps them. So `missed` runs once the app reaches the part for the server again, also after that part has started again. Ask there for the current state.
 
 **In the part for the server,** the module `hyperspanner/program` has these:
@@ -631,6 +665,104 @@ Until you end the link, every program that runs as your user on the plugin's mac
 - **The function `identity`** returns a token with the identity of the machine.
 - **Its log** is in the panel “Plugins” under “Show the log of a machine”. It goes once the machine's runner starts again.
 - **Only a call keeps the machine awake,** for as long as it takes but at most a minute.
+
+## Skills, extensions and tools for the agent
+
+A plugin can bring two things for pi: a folder that pi loads, and tools that the plugin's other parts answer.
+
+### A part for the agent
+
+Name a folder in `plugin.json`, as in `"agent": "agent"`.
+It has the layout of a [package for pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md), with any of these folders:
+
+- The folder `skills/` has a folder for each skill, with its `SKILL.md`.
+- The folder `extensions/` has a `.ts` or `.js` file for each extension, or a folder with an `index.ts`.
+- The folder `prompts/` has a Markdown file for each prompt, which you call as `/<its name>`.
+
+Each session has all of it, on each of your machines, also on those that you add later.
+There is nothing to install there.
+
+The server bundles each extension into one file, as it does with the other parts.
+So an extension can import the plugin's other files and packages from npm.
+Packages of pi, such as `@earendil-works/pi-coding-agent`, and `typebox` come from pi itself.
+
+**It asks once more,** as the parts for the server and for your machines do, and a yes to one of them does not count for the others.
+An extension runs as your user, and a skill tells the agent what to do, so the yes counts for all your machines.
+Until you end the link, every program that runs as your user on the plugin's machine can change what runs on all of them.
+
+**What to know about it:**
+
+- **A session gets a new version once pi starts again,** such as with `/reload`.
+  A run that is going on is not disturbed.
+  The same holds if you turn the plugin off: an open session has its skills and extensions until then.
+- **If pi cannot load an extension,** it starts without this plugin, and the chat says why.
+  This also happens if the extension has a tool with the name of another extension's tool.
+  Of two plugins, the one whose ID comes first in the alphabet keeps the name.
+- **Files are not programs there,** whatever they are in your folder.
+  Have a skill run its script as `bash scripts/check.sh` or `node scripts/check.ts`.
+- **Do not write into the folder.** Each start of pi makes it anew.
+- **A `package.json` with a field `pi` is an error,** since the names of the three folders are fixed.
+
+### Tools for the agent
+
+With `addTool`, the part for the server and the part for your machines can answer a tool of the agent.
+List each tool in `plugin.json`, so that the agent can read about it while the part does not run:
+
+```json
+{
+  "name": "Tickets",
+  "api": 2,
+  "server": "server.ts",
+  "tools": [
+    {
+      "name": "search",
+      "part": "server",
+      "description": "Searches the person's tickets for a text, and returns their numbers and titles.",
+      "arguments": {
+        "type": "object",
+        "properties": { "text": { "type": "string", "description": "What the title has to contain" } },
+        "required": ["text"]
+      }
+    }
+  ]
+}
+```
+
+This `server.ts` answers it:
+
+```ts
+import { addTool, type Program, store } from "hyperspanner/program";
+
+type Ticket = { number: number; title: string };
+
+export default (() => {
+  addTool<{ text: string }>("search", async ({ text }) => {
+    const tickets = (await store.get<Ticket[]>("tickets")) ?? [];
+    return tickets.filter((ticket) => ticket.title.includes(text));
+  });
+}) satisfies Program;
+```
+
+- **`name`** has up to 40 letters, digits, `-` and `_`, but no `__`.
+  The agent sees the tool as `mcp__hyperspanner__<the plugin's ID>__<name>`.
+- **`part`** is `"server"` or `"machine"`.
+  The part for your machines answers on the machine of the agent that asks.
+- **`arguments`** is a JSON schema for an object, or missing if the tool takes none.
+  The server checks the arguments against it before your function runs.
+- **The answer** can be a text, which the agent reads as it is, or any other value, which it reads as JSON. If the function fails, the agent reads the error.
+- **The second argument** of the function is `{ machine, session }`, the IDs of the agent's machine and session.
+- **A tool has a minute,** and has the same limits as a [call](#call-the-part-for-the-server).
+
+**A tool runs only after your yes to its part.** The part for the agent does not count for it.
+
+**A tool of the part for the server can reach more than the agent's machine can,** such as your tickets.
+So only the agents on a machine that may [reach the others](../../server/docs/protocol.md#connection-from-a-machine-to-another-one) have it.
+If it can do no harm anywhere, such as one that only looks up a public holiday, set `"harmless": true`.
+Then the agents on all machines have it.
+
+**Its list is fixed when pi starts.**
+A new version of the plugin answers the next call at once, but the agent gets a new tool, or another description, once pi starts again.
+A tool that the plugin does not have any more answers with an error until then.
 
 ## Manage sessions
 

@@ -231,6 +231,8 @@ func (r *Runner) removeSessionFiles(id string) error {
 		filepath.Join("logs", id+".restore.out"),
 		filepath.Join("setup", id+".env"),
 		filepath.Join("archive", id),
+		agentPartsFolder(id),
+		agentPartsFolder(id) + ".new",
 		filepath.Join("chats", id+".lock"),
 	} {
 		errs = append(errs, os.RemoveAll(filepath.Join(r.StateDir, path)))

@@ -56,9 +56,11 @@ func (s *server) saveSessions(w http.ResponseWriter, r *http.Request, m Machine)
 		fail(w, err)
 		return
 	}
+	// Also if the request ends or the server stops: one that is about to go to sleep must not.
+	waking, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
 	for _, id := range waiting {
-		// Also if the request ends: one that is about to go to sleep must not.
-		if _, err := s.backend.wake(s.backend.ctx, m.owner, id); err != nil && !errors.Is(err, refusedNoMachine) {
+		if _, err := s.backend.wake(waking, m.owner, id); err != nil && !errors.Is(err, refusedNoMachine) {
 			slog.Error("could not wake a machine for a report", "machine", id, "error", err)
 		}
 	}

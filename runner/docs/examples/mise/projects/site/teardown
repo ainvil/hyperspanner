@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stops the service, also for the next start of the machine.
+set -eu
+
+if systemctl cat valkey-server >/dev/null 2>&1; then # the setup can have failed before it came to that
+  sudo systemctl disable --now valkey-server
+fi
