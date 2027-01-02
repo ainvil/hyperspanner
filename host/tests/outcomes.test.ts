@@ -1,5 +1,5 @@
-// Messages of other sessions, and what became of each message (protocol.md "Messages of other sessions" and "What became
-// of a message").
+// Messages of other sessions, and what became of each message (protocol.md "Messages of other sessions and plugins" and
+// "What became of a message").
 
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
@@ -32,7 +32,8 @@ const tool = (name: string, more: object) => [
 /** What a message makes the fake Pi do, by a word in it. */
 const SCENARIO = {
   prompts: [
-    { match: "work", steps: [...tool("work", { duration: 400 }), { assistant: { text: "Worked." } }] },
+    // The tool lasts long enough for a test on a busy computer to see it run.
+    { match: "work", steps: [...tool("work", { duration: 3000 }), { assistant: { text: "Worked." } }] },
     { match: "long", steps: tool("long", { until: "abort", every: 50 }) },
     { match: "fail", steps: [{ assistant: { text: "", stopReason: "error", errorMessage: "overloaded" } }] },
     {
