@@ -571,6 +571,8 @@ type Need = {
   A key counts for five seconds, and after that the server's time begins.
 - **SSH:** a connection through the server counts until it ends, also if nobody types.
   What it has left running does not count.
+- **The person's use of a page at a web address** is not in this list.
+  The runner does not know of it, and the [server](../../server/docs/protocol.md#sleep) adds it.
 - **Before the machine sleeps,** the runner asks each host and each machine that it waits for, and does not rely on what they said last.
   While it asks, nothing new begins.
 - **Once the machine is about to sleep,** the runner ends the connection of a program that asks for something new, without an answer, and passes nothing more on to a host.

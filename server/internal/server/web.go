@@ -85,15 +85,27 @@ func (s *server) webFormOf(m Machine) string {
 	return s.Web.Scheme + "://{port}--" + m.short + "." + s.Web.Host
 }
 
-// isNavigation says whether the request is for a page in a tab of its own, as after a click on a link. A browser from before 2023 does not say so itself.
-func isNavigation(r *http.Request) bool {
-	if r.Method != http.MethodGet {
-		return false
-	}
+// opensPage says whether the request is for a page, as after a click on a link or after sending a form. The page can be in a frame.
+// A browser from before 2023 does not say so itself.
+func opensPage(r *http.Request) bool {
 	if r.Header.Get("Sec-Fetch-Site") == "" {
 		return strings.Contains(r.Header.Get("Accept"), "text/html")
 	}
-	return r.Header.Get("Sec-Fetch-Mode") == "navigate" && r.Header.Get("Sec-Fetch-Dest") == "document"
+	return r.Header.Get("Sec-Fetch-Mode") == "navigate"
+}
+
+// fillsTab says whether the page is for a tab of its own.
+func fillsTab(r *http.Request) bool {
+	return opensPage(r) && (r.Header.Get("Sec-Fetch-Site") == "" || r.Header.Get("Sec-Fetch-Dest") == "document")
+}
+
+// isNavigation says whether the request only asks for such a page, and does not send a form.
+func isNavigation(r *http.Request) bool { return r.Method == http.MethodGet && fillsTab(r) }
+
+// isUse says whether the request counts as use of a page by the person, which keeps the machine awake.
+// The script of a forgotten tab asks for news, mostly with GET. Its POST counts, since the server cannot tell that from a change.
+func isUse(r *http.Request) bool {
+	return opensPage(r) || !slices.Contains([]string{http.MethodGet, http.MethodHead, http.MethodOptions}, r.Method)
 }
 
 // fromElsewhere says whether a page of another address sends the request. The other web addresses and the server itself count too, although they are the same site for a browser.
@@ -178,11 +190,23 @@ func (s *server) passOn(w http.ResponseWriter, r *http.Request, a webAddress, m 
 		control.SetReadDeadline(soon)
 		control.SetWriteDeadline(soon)
 	})()
-	err := s.reach(ctx, m, false, func() error {
-		if s.runners.get(m.ID) == nil {
-			return s.notConnected(m)
+	if m.is(stateGone) {
+		showWebError(w, r, a, m, refusedGone)
+		return
+	}
+	if s.backend.has(m) && isUse(r) {
+		s.backend.usePage(m.ID, a)
+	}
+	err := s.reach(ctx, m, opensPage(r), func() error {
+		if s.runners.get(m.ID) != nil {
+			return nil
 		}
-		return nil
+		err := s.notConnected(m)
+		// The page that waits looks again without waking the machine, and has to learn this too.
+		if errors.Is(err, refusedNotConnected) && s.backend.has(m) && s.backend.starts(ctx, m.ID) {
+			err = refusedWaking
+		}
+		return err
 	})
 	if err != nil {
 		showWebError(w, r, a, m, err)
@@ -201,6 +225,10 @@ func (s *server) passOn(w http.ResponseWriter, r *http.Request, a webAddress, m 
 			p.Out.URL.RawQuery = p.In.URL.RawQuery                                                  // also if Go could not parse it
 			p.Out.Header.Set("X-Forwarded-Proto", s.Web.Scheme)
 			dropCookies(p.Out.Header, s.cookieName(webCookie), s.cookieName(webStateCookie))
+		},
+		ModifyResponse: func(res *http.Response) error {
+			res.Header.Set(answerFrom, "machine")
+			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			slog.Debug("a request got no answer from a web server", "machine", m.ID, "port", a.port, "error", err)
@@ -295,22 +323,30 @@ func showWebError(w http.ResponseWriter, r *http.Request, a webAddress, m Machin
 		p = page{Title: "You are not signed in any more", Text: "Load the page again to sign in."}
 	case refusedNoPort:
 		p = page{Title: "Nothing listens on port " + strconv.Itoa(a.port), Text: "On “" + m.Name + "”, no web server uses this port."}
+	case refusedWaking:
+		p = page{Title: "The machine is waking up", Text: "“" + m.Name + "” is starting."}
+		if fillsTab(r) && !isNavigation(r) {
+			p.Text += " It did not get what you sent, so send it again in a moment."
+		}
+	case refusedAsleep:
+		p = page{Title: "The machine is asleep", Text: "Load the page again to wake “" + m.Name + "”."}
 	}
-	if status >= 500 && isNavigation(r) {
-		p.Text += " This page looks again every few seconds."
-		w.Header().Set("Refresh", refreshAfter)
-	}
+	p.Waits = status >= 500 && isNavigation(r)
 	showWebProblem(w, r, status, p)
 }
 
-// showWebProblem answers with a page, or with its text if the request is not for one.
+// answerFrom is the header that says whether an answer comes from the "server" or from the web server on the "machine". The script of a page that waits reads it.
+const answerFrom = "Hyperspanner-Answer"
+
+// showWebProblem answers with a page, or with its title and its text on two lines if the request is not for a page in a tab.
 func showWebProblem(w http.ResponseWriter, r *http.Request, status int, p page) {
 	noStore(w.Header())
-	if isNavigation(r) {
+	w.Header().Set(answerFrom, "server")
+	if fillsTab(r) {
 		showPage(w, status, p)
 		return
 	}
-	http.Error(w, p.Title+". "+p.Text, status)
+	http.Error(w, p.Title+"\n"+p.Text, status)
 }
 
 // webSignin is a login at a web address on its way through the server's own pages.
