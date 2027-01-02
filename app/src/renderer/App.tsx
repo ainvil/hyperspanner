@@ -1,6 +1,7 @@
 import type { Connection } from "../shared/api.ts";
 import { AppUpdate } from "./AppUpdate.tsx";
 import { ConnectionBar } from "./ConnectionBar.tsx";
+import { MachinesThatAsk } from "./MachinesThatAsk.tsx";
 import { ModProblems } from "./ModProblems.tsx";
 import { useThemeColors } from "./mods/theme.ts";
 import { NoMods } from "./NoMods.tsx";
@@ -46,6 +47,7 @@ export function App() {
       <main className="main">
         <ConnectionBar connection={connection} session={session} />
         <AppUpdate />
+        <MachinesThatAsk />
         <ModProblems />
         <NoMods />
         {session ? <SessionView key={session.id} session={session} /> : <Nothing />}

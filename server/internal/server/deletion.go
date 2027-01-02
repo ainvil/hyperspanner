@@ -25,21 +25,30 @@ type Deletion struct {
 	Loss *Loss `json:"loss"`
 	// Confirms is the ID of the deletion that had asked for it, if the person has confirmed a loss.
 	Confirms string `json:"confirms,omitempty"`
+	// By is the session whose agent has asked for the deletion, or nil if the person has begun it.
+	By *Agent `json:"by,omitempty"`
 }
 
 // The steps of a deletion. A server that restarts goes on with the step.
 const (
+	stepChecking  = "checking"  // an agent asks for the deletion, and the server looks for what would be lost, to ask the person
 	stepLooking   = "looking"   // the server wakes the machine, and looks for what would be lost
-	stepAsking    = "asking"    // something would be, so the machine goes on, and only a new request goes on with the deletion
+	stepAsking    = "asking"    // something would be, or an agent has asked, so the machine goes on, and only the person's yes goes on with the deletion
 	stepArchiving = "archiving" // the agents have ended, and the server archives each session
 	stepDeleting  = "deleting"  // nothing is left to look at, and the backend deletes the machine
 )
 
 // runs says whether the machine is being deleted now.
-func (d *Deletion) runs() bool { return d != nil && d.Step != stepAsking }
+func (d *Deletion) runs() bool { return d != nil && d.Step != stepAsking && d.Step != stepChecking }
+
+// waits says whether the server has nothing to do for it now.
+func (d *Deletion) waits() bool { return d == nil || d.Step == stepAsking }
+
+// allows says whether the deletion can go on with this loss. Without the person's yes, no request of an agent can.
+func (d *Deletion) allows(loss *Loss) bool { return d.Step != stepChecking && loss.within(d.Loss) }
 
 // deletionRuns is the same for the database.
-const deletionRuns = `coalesce(machines.deletion->>'step' <> 'asking', false)`
+const deletionRuns = `coalesce(machines.deletion->>'step' NOT IN ('asking', 'checking'), false)`
 
 // Loss is what would be lost with a machine.
 type Loss struct {
@@ -77,6 +86,11 @@ type LostWork struct {
 // unchecked is the loss if nobody can look at the machine.
 func unchecked(why string) *Loss {
 	return &Loss{Unchecked: why, Sessions: []LostSession{}, Repos: []LostRepo{}}
+}
+
+// IsEmpty is for the pages.
+func (l *Loss) IsEmpty() bool {
+	return l.Unchecked == "" && len(l.Sessions) == 0 && len(l.Repos) == 0
 }
 
 // work returns all places with work, by their paths.
@@ -180,12 +194,12 @@ func (s *server) requestDeletion(ctx context.Context, app App, id, confirm strin
 	case err != nil:
 	case m.Backend == nil:
 		err = refusedNoBackend
-	case m.is(stateGone):
+	case m.is(stateGone) && confirm == "": // a yes still takes it from the list
 		err = refusedGone
 	case s.backend.has(m):
 		m, err = s.beginDeletion(ctx, m, confirm)
 	default:
-		m, err = s.forgetMachine(ctx, m, confirm)
+		m, err = s.forgetMachine(ctx, m, confirm, nil)
 	}
 	if err != nil {
 		return m, err
@@ -195,6 +209,7 @@ func (s *server) requestDeletion(ctx context.Context, app App, id, confirm strin
 		slog.Info("machine removed, which this server cannot delete", "machine", m.ID, "name", m.Name, "by", app.ID)
 		return m, nil
 	}
+	s.changes.tell(m.owner)
 	s.describe(&m)
 	slog.Info("machine is to be deleted", "machine", m.ID, "name", m.Name, "step", m.Deletion.Step, "confirmed", m.Deletion.Confirms != "", "by", app.ID)
 	return m, nil
@@ -212,7 +227,7 @@ func (s *server) removed(m Machine) {
 }
 
 // forgetMachine removes a machine whose backend the server does not have. It returns the machine without a deletion once that is done.
-func (s *server) forgetMachine(ctx context.Context, m Machine, confirm string) (Machine, error) {
+func (s *server) forgetMachine(ctx context.Context, m Machine, confirm string, by *Agent) (Machine, error) {
 	if confirm != "" {
 		if d := m.Deletion; d == nil || d.ID != confirm || d.Step != stepAsking || !d.Loss.Forgets {
 			return m, refusedConfirm
@@ -223,7 +238,7 @@ func (s *server) forgetMachine(ctx context.Context, m Machine, confirm string) (
 	}
 	loss := unchecked(fmt.Sprintf("The server does not have the backend %q any more, which has made this machine. So it cannot delete the machine, and only removes it from the list. The machine can still exist.", *m.Backend))
 	loss.Forgets = true
-	return s.store.startDeletion(ctx, m, Deletion{ID: newSecret(), Step: stepAsking, Loss: loss})
+	return s.store.startDeletion(ctx, m, Deletion{ID: newSecret(), Step: stepAsking, Loss: loss, By: by})
 }
 
 // beginDeletion is for a machine of the backend. A repeat of the same request changes nothing.
@@ -234,13 +249,16 @@ func (s *server) beginDeletion(ctx context.Context, m Machine, confirm string) (
 			return m, err
 		}
 		next := Deletion{ID: newSecret(), Step: stepLooking}
+		if m.Deletion != nil {
+			next.By = m.Deletion.By // so that the agent can learn the person's answer
+		}
 		if d := m.Deletion; d.runs() {
 			if confirm == "" || confirm == d.Confirms {
 				return m, nil
 			}
 			return m, refusedConfirm
 		} else if confirm != "" {
-			if d == nil || d.ID != confirm || d.Loss.Forgets {
+			if d == nil || d.ID != confirm || d.Step != stepAsking || d.Loss.Forgets {
 				return m, refusedConfirm
 			}
 			next.Loss, next.Confirms = d.Loss, d.ID
@@ -264,6 +282,7 @@ func (s *server) giveUpDeletion(ctx context.Context, app App, id string) (Machin
 	if err != nil {
 		return m, err
 	}
+	s.changes.tell(m.owner)
 	s.describe(&m)
 	// What the runner still does for the deletion can take long, and its end gives the machine back.
 	s.conns.end(toDelete(m.ID), closeOther)
@@ -314,7 +333,7 @@ func (s *server) delete(id string) {
 		if errors.Is(err, refusedNoMachine) {
 			return
 		}
-		if err == nil && !m.Deletion.runs() {
+		if err == nil && m.Deletion.waits() {
 			return
 		}
 		if err == nil && m.Deletion.Step == stepDeleting {
@@ -326,7 +345,9 @@ func (s *server) delete(id string) {
 			s.holdRunner(m)
 			continue
 		}
-		if err == nil && m.is(stateGone) {
+		if err == nil && m.is(stateGone) && m.Deletion.Step == stepChecking {
+			err = s.ask(m, unchecked("The machine does not exist any more."))
+		} else if err == nil && m.is(stateGone) {
 			if m, err = s.store.removeMachine(b.ctx, m.owner, id, true); err == nil {
 				slog.Info("machine removed, since it does not exist any more", "machine", id, "name", m.Name)
 				s.removed(m)
@@ -385,6 +406,9 @@ func (b *backend) unreachable(m Machine, left time.Duration) string {
 		if m.Error != nil {
 			return "The machine could not be started: " + *m.Error
 		}
+		if *m.Wanted == stateStopped { // only the request of an agent lets it be stopped
+			return "The machine was shut down before the server could look at it."
+		}
 		return ""
 	}
 	if left > 0 || b.server.runners.updating(m.ID) || b.starts(b.ctx, m.ID) {
@@ -395,7 +419,7 @@ func (b *backend) unreachable(m Machine, left time.Duration) string {
 
 // decide goes on to delete a machine at which nobody can look, if the person has confirmed that, and else asks them.
 func (s *server) decide(m Machine, loss *Loss) error {
-	if loss.within(m.Deletion.Loss) {
+	if m.Deletion.allows(loss) {
 		return s.store.stepDeletion(s.backend.ctx, m, stepDeleting, m.Deletion.Loss, nil)
 	}
 	return s.ask(m, loss)
@@ -404,7 +428,8 @@ func (s *server) decide(m Machine, loss *Loss) error {
 func (s *server) ask(m Machine, loss *Loss) error {
 	err := s.store.stepDeletion(s.backend.ctx, m, stepAsking, loss, nil)
 	if err == nil {
-		slog.Info("machine is not deleted, since something would be lost", "machine", m.ID, "name", m.Name, "checked", loss.Unchecked == "", "sessions", len(loss.Sessions), "repos", len(loss.Repos))
+		s.changes.tell(m.owner)
+		slog.Info("machine is only deleted after the person's yes", "machine", m.ID, "name", m.Name, "checked", loss.Unchecked == "", "sessions", len(loss.Sessions), "repos", len(loss.Repos))
 	}
 	return err
 }
@@ -445,15 +470,18 @@ func (s *server) tryDeletion(m Machine, heard *time.Time) error {
 		if err := find(stop); err != nil {
 			return false, err
 		}
-		if found.Lost.within(confirmed) {
+		if m.Deletion.allows(found.Lost) {
 			return true, nil
 		}
 		return false, s.ask(m, found.Lost)
 	}
 	// An agent that works goes on until the server knows that nothing is in the way, and the second look finds what it has done since.
 	// A runner from before an update does not know this request. It updates itself now.
-	if err := c.ask(runnerRequest{Op: "hold"}, nil); err != nil {
-		return &lostRunner{err}
+	// The request of an agent does not get in the way of anything on the machine.
+	if m.Deletion.Step != stepChecking {
+		if err := c.ask(runnerRequest{Op: "hold"}, nil); err != nil {
+			return &lostRunner{err}
+		}
 	}
 	ok, err := look(false)
 	if ok {

@@ -39,7 +39,12 @@ type sleepBox struct {
 
 func (a testApp) newSleeper(f backendFiles, name string) *sleepBox {
 	a.s.t.Helper()
-	id := a.create(name)
+	return a.sleeperOf(f, a.create(name))
+}
+
+// sleeperOf has a machine boot that the server creates.
+func (a testApp) sleeperOf(f backendFiles, id string) *sleepBox {
+	a.s.t.Helper()
 	a.sleepsAfter(id, `"never"`)
 	a.reaches(id, stateJoining)
 	_, token, _ := strings.Cut(f.read(id+".token"), "\n")

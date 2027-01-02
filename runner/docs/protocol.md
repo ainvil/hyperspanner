@@ -101,6 +101,11 @@ The `error` of a failed one is a text for the person.
 | `saved_sessions`       | Lists all saved sessions of the agent, newest first, or searches them for the words of `query`                    |
 | `close_saved_sessions` | Ends the process that `saved_sessions` started                                                                    |
 | `list_machines`        | Lists the person's machines, see [Sessions on other machines](#sessions-on-other-machines)                        |
+| `create_machine`       | Has the server create a machine, see [Machines for agents](#machines-for-agents)                                  |
+| `get_machine`          | Asks the server how a machine is                                                                                  |
+| `start_machine`        | Has the server start a machine                                                                                    |
+| `stop_machine`         | Has the server stop a machine that nothing needs                                                                  |
+| `delete_machine`       | Has the server ask the person whether to delete a machine                                                         |
 | `connect_machine`      | Makes this connection one to another machine                                                                      |
 | `join`                 | Joins a server. The command `hyperspanner-runner join` sends it                                                   |
 | `hold`                 | Starts nothing new for anybody else, see [the end of the machine](#what-the-end-of-the-machine-would-lose)        |
@@ -491,6 +496,17 @@ Only a runner that has just started wakes it to ask once, because the other mach
 If the person takes the permission back or removes the other machine, the runner cannot learn any more about the messages there.
 The sender then gets one last report for each, which says that nobody knows what became of the message.
 
+### Machines for agents
+
+With the same permission, an agent can have the server [create, start and stop machines](../../server/docs/protocol.md#requests-of-agents), and ask the person to delete one.
+The operations `create_machine`, `get_machine`, `start_machine`, `stop_machine` and `delete_machine` work only for a program on the runner's own machine, and have a `by`.
+
+- **Arguments:** `create_machine` takes an `attempt`, a `name` and a `size`, and the others take the ID of the `machine`.
+  A repeat of `create_machine` with the same `attempt` does not create a second machine.
+- **Answer:** the `data` is the server's answer, `{"machine":{…},"kept":false}`.
+- **`unsure`** is true here too if the server may have done what was asked.
+- **The agent's own machine:** the server refuses to stop it, since the agent works there.
+
 ## The command `mcp`
 
 An agent gets the operations above as tools, from the MCP server `hyperspanner-runner mcp --session <id> --state-dir <dir>`.
@@ -503,6 +519,11 @@ A server with the name `hyperspanner` in the person's `mcp.json` takes its place
 | ----------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | `create_worktree` | `repo`, `branch`, `base?`                                      | `create_worktree`                                                                            |
 | `list_machines`   |                                                                | `list_machines`. It lists only the agent's own machine if the runner has not joined a server |
+| `create_machine`  | `name`, `cpus?`, `memory_mib?`, `disk_gib?`                    | `create_machine`                                                                             |
+| `get_machine`     | `machine`                                                      | `get_machine`                                                                                |
+| `start_machine`   | `machine`                                                      | `start_machine`                                                                              |
+| `stop_machine`    | `machine`                                                      | `stop_machine`                                                                               |
+| `delete_machine`  | `machine`                                                      | `delete_machine`                                                                             |
 | `list_sessions`   | `machine?`                                                     | The record `sessions`, open sessions first                                                   |
 | `read_session`    | `session`, `machine?`, `before?`                               | `attach`, and the host's `snapshot` and `history`                                            |
 | `start_session`   | `folder`, `message`, `machine?`, `title?`, `model?`, `report?` | `start`, the host's `models`, `set_model` and `set_name`, and `send_message`                 |
@@ -515,6 +536,8 @@ A server with the name `hyperspanner` in the person's `mcp.json` takes its place
   Without it, or with the ID of the agent's own machine, they work on this one.
   The IDs of sessions on two machines can be the same.
   The tool `create_worktree` does not take one, and makes worktrees only on the agent's own machine.
+- **Machines:** the five tools for [machines](#machines-for-agents) answer with a JSON object, which says in the field `state` how the machine is.
+  The field `ready` is there once the agent can start sessions on it, and `needs`, `error` and `deletion` if there is something to say.
 - **The new worktree:** the answer of `create_worktree` is a JSON object, `{"path":"<the worktree>","note":"…"}`.
   If `setup` fails, the answer is the error, with the end of the script's output.
 - **Time:** the answers of `create_worktree` and `archive_session` can take many minutes.

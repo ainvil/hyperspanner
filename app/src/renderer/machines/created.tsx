@@ -1,8 +1,10 @@
 // The part of the panel for machines that the server creates, and that sleep (server/docs/protocol.md).
 
 import {
+  type Deletion,
   deleteMachine,
   keepMachine,
+  type Loss,
   type Machine,
   type MachineSize,
   type Need,
@@ -14,16 +16,17 @@ import {
 } from "hyperspanner";
 import { type FormEvent, type ReactNode, useState } from "react";
 
-const DELETING = {
+/** The other steps wait for the person, or for what the server can tell them. The machine goes on as before in these. */
+const DELETING: Partial<Record<Deletion["step"], string>> = {
   looking: "Before the deletion, the server looks for what would be lost",
-  asking: "Waits for your answer",
   archiving: "Before the deletion, the server archives the sessions",
   deleting: "The server deletes the machine",
 };
 
 /** How the machine is, in a few words. */
 export function stateOf({ state, wanted, connected, deletion }: Machine): string {
-  if (deletion && deletion.step !== "asking") return DELETING[deletion.step];
+  const deletes = deletion && DELETING[deletion.step];
+  if (deletes) return deletes;
   if (state === "creating") return "Step 1 of 2: the server creates the machine";
   if (state === "joining") return "Step 2 of 2: the machine starts and installs its runner";
   if (state === "gone") return "Does not exist any more";
@@ -36,7 +39,7 @@ type Props = { machine: Machine; after: SleepAfter; run(action: () => Promise<un
 
 export function Created({ machine, after, run }: Props) {
   const { id, state, wanted, error, needs, deletion } = machine;
-  const asks = deletion?.step === "asking";
+  const asks = deletion !== null && !DELETING[deletion.step];
   const deleting = deletion !== null && !asks;
   const joined = state === "running" || state === "stopped";
   return (
@@ -61,21 +64,25 @@ export function Created({ machine, after, run }: Props) {
       {asks && (
         <div className="machines-failed">
           <p className="machines-warning">
-            {deletion.loss?.forgets
-              ? "The server cannot delete this machine."
-              : "The machine is not deleted yet, since something would be lost."}
+            <Request deletion={deletion} />
           </p>
           <div className="machines-buttons">
-            <button type="button" onClick={() => void run(() => deleteMachine(id))}>
-              {deletion.loss?.forgets ? "Take it from the list…" : "Show what, and delete…"}
-            </button>
+            {deletion.step === "asking" && (
+              <button type="button" onClick={() => void run(() => deleteMachine(id))}>
+                {deletion.loss?.forgets
+                  ? "Take it from the list…"
+                  : losesNothing(deletion.loss)
+                    ? "Delete…"
+                    : "Show what, and delete…"}
+              </button>
+            )}
             <button type="button" onClick={() => void run(() => keepMachine(id))}>
               Keep the machine
             </button>
           </div>
         </div>
       )}
-      {state === "running" && !deletion && needs && (
+      {state === "running" && !deleting && needs && (
         <p className="machines-quiet">{needs.length ? <Needs needs={needs} /> : "Nothing keeps it awake."}</p>
       )}
       {joined && !deleting && (
@@ -86,7 +93,7 @@ export function Created({ machine, after, run }: Props) {
           onChoose={(time) => void run(() => setMachineSleepAfter(id, time))}
         />
       )}
-      {state !== "gone" && !asks && deletion?.step !== "deleting" && (
+      {state !== "gone" && (!asks || deletion.by) && deletion?.step !== "deleting" && (
         <div className="machines-buttons machines-power">
           {deleting ? (
             <button type="button" onClick={() => void run(() => keepMachine(id))}>
@@ -104,13 +111,36 @@ export function Created({ machine, after, run }: Props) {
                   Shut down
                 </button>
               )}
-              <button type="button" onClick={() => void run(() => deleteMachine(id))}>
-                Delete…
-              </button>
+              {!asks && (
+                <button type="button" onClick={() => void run(() => deleteMachine(id))}>
+                  Delete…
+                </button>
+              )}
             </>
           )}
         </div>
       )}
+    </>
+  );
+}
+
+const losesNothing = (loss: Loss | null) =>
+  loss?.unchecked === "" && loss.sessions.length === 0 && loss.repos.length === 0;
+
+/** What the person has to answer, and who asks. */
+function Request({ deletion }: { deletion: Deletion }) {
+  const { step, by, loss } = deletion;
+  const forgets = loss?.forgets && "The server cannot delete this machine.";
+  if (!by) return forgets || "The machine is not deleted yet, since something would be lost.";
+  const found =
+    step === "checking"
+      ? "The server looks for what would be lost."
+      : forgets ||
+        (losesNothing(loss) ? "The server has not found anything that would be lost." : "Something would be lost.");
+  return (
+    <>
+      The session <SessionLink session={by.session} name={by.title || "New session"} /> on {by.machineName} asks you to
+      delete this machine. {found}
     </>
   );
 }

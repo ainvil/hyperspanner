@@ -100,8 +100,8 @@ export type MachineConnection =
       runnerInstallCommand: string;
     };
 
-/** One of the person's machines, and how the app is connected to it. */
-export type MachineStatus = { id: string; name: string; connection: MachineConnection };
+/** One of the person's machines, and how the app is connected to it. `asks`: its deletion waits for the person's answer. */
+export type MachineStatus = { id: string; name: string; asks: boolean; connection: MachineConnection };
 
 /**
  * A message that has no good answer yet. The app sends a `waiting` one by itself.
@@ -120,7 +120,7 @@ export type MessageState = { state: "waiting" } | { state: "unknown" } | { state
  * A machine on the server. `created`: when the person added it, as an ISO time.
  * `sameKey`: the server has just refused a second runner with the key of this one, as after a VM was cloned.
  * `unusedToken`: a runner can still join with the token that the person got last.
- * `reachesOthers`: its agents may manage the sessions on the person's other machines.
+ * `reachesOthers`: its agents may manage the person's other machines and the sessions there.
  * `update`: its runner updates itself to this version of the server, or could not, for the reason in `error`.
  */
 export type Machine = {
@@ -151,8 +151,19 @@ export type MachineSize = { cpus: number; memoryMiB: number; diskGiB: number };
 export type SleepAfter = number | "never";
 /** `session`: the `id` of a `Session`. The runner's protocol lists the kinds, and what the `text` says for each. */
 export type Need = { kind: string; session?: string; text?: string };
-/** How far the deletion of a machine is. While it is `asking`, the person has not confirmed the `loss` yet. */
-export type Deletion = { id: string; step: "looking" | "asking" | "archiving" | "deleting"; loss: Loss | null };
+/**
+ * How far the deletion of a machine is. While it is `asking`, the person has not confirmed the `loss` yet. `by`: the
+ * agent that asked for it. In the step `checking`, the server looks for what would be lost, before it asks the person
+ * for that agent. In these two steps, the machine goes on as before.
+ */
+export type Deletion = {
+  id: string;
+  step: "checking" | "looking" | "asking" | "archiving" | "deleting";
+  loss: Loss | null;
+  by?: Asker;
+};
+/** The `session` of an agent on a `machine`, with the names that they had as it asked. The `title` can be empty. */
+export type Asker = { machine: string; machineName: string; session: string; title: string };
 /** What would be lost with a machine (server/docs/protocol.md). */
 export type Loss = {
   /** Why nobody could look at the machine, or empty. */

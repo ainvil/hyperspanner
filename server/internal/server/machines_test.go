@@ -600,7 +600,7 @@ func TestUpdateOfARunner(t *testing.T) {
 	app := s.signIn("ada", "Mac")
 	r := app.addMachine("box").join().connect()
 	equal(t, r.welcome.Version, "dev")
-	equal(t, r.welcome.Machine, namedMachine{r.id, "box"})
+	equal(t, r.welcome.Machine, namedMachine{ID: r.id, Name: "box"})
 	equal(t, r.welcome.SHA256, fmt.Sprintf("%x", sha256.Sum256([]byte(releaseFiles[linuxArchive]))))
 	equal(t, app.machines()[0].Update, nil)
 	shows := func(what string, want Update) {

@@ -128,9 +128,9 @@
 <button>Save</button>
 </form>{{end}}
 <h2>Your other machines</h2>
-{{if .ReachesOthers}}<p>The agents of this machine may use all your other machines.</p>
+{{if .ReachesOthers}}<p>The agents of this machine may use all your other machines, create, start and stop machines, and ask you to delete one.</p>
 <form method="post"><input type="hidden" name="others" value="false"><button>Do not allow this any more</button></form>
-{{else}}<p>The agents of this machine may not use your other machines. If you allow it, they can start, read, message and stop sessions on all of them, also on those that you add later. This is not limited to agents: every program that runs as your user on “<bdi>{{.Name}}</bdi>” can then run any command on the others.</p>
+{{else}}<p>The agents of this machine may not use your other machines. If you allow it, they can start, read, message and stop sessions on all of them, also on those that you add later. They can also create machines, start them, stop those that nothing needs, and ask you to delete one. This is not limited to agents: every program that runs as your user on “<bdi>{{.Name}}</bdi>” can then run any command on the others.</p>
 <form method="post"><input type="hidden" name="others" value="true"><button>Allow it</button></form>{{end}}
 {{end}}
 
@@ -159,7 +159,7 @@
 {{with .Deletion}}<input type="hidden" name="confirm" value="{{.ID}}">{{end}}
 <label>To go on, type the name of the machine, “<bdi>{{.Name}}</bdi>”:
 <input name="name" required autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
-<button class="danger">{{if not .Deletion}}Delete{{else if .Deletion.Loss.Forgets}}Remove it from the list{{else}}Delete and lose this{{end}}</button>
+<button class="danger">{{if not .Deletion}}Delete{{else if .Deletion.Loss.Forgets}}Remove it from the list{{else if .Deletion.Loss.IsEmpty}}Delete{{else}}Delete and lose this{{end}}</button>
 </form>
 {{end}}
 
@@ -173,9 +173,14 @@
 
 {{define "unnamed"}}<p class="warning">These go with the disk too, and the server does not look for them: files that Git ignores, files outside of a repo, and repos outside the home folder that no session has used.</p>{{end}}
 
+{{define "asker"}}{{with .By}}<p>The session “<bdi>{{or .Title "New session"}}</bdi>” on “<bdi>{{.MachineName}}</bdi>” asks you to delete this machine.</p>{{end}}{{end}}
+
 {{define "deletion-runs"}}
-<h1>“<bdi>{{.Name}}</bdi>” is being deleted</h1>
-<p role="status">{{if eq .Deletion.Step "looking"}}The server looks for what would be lost. If the machine sleeps, the server wakes it first.
+{{if eq .Deletion.Step "checking"}}<h1>Delete “<bdi>{{.Name}}</bdi>”?</h1>
+{{template "asker" .Deletion}}
+{{else}}<h1>“<bdi>{{.Name}}</bdi>” is being deleted</h1>{{end}}
+<p role="status">{{if eq .Deletion.Step "checking"}}The server looks for what would be lost, and then shows it here. It deletes nothing without your yes.
+{{- else if eq .Deletion.Step "looking"}}The server looks for what would be lost. If the machine sleeps, the server wakes it first.
 {{- else if eq .Deletion.Step "archiving"}}The server archives the sessions.
 {{- else}}The server deletes the machine with its disk. It is too late to stop that.{{end}}</p>
 {{with .Error}}<p class="warning">The last action failed. The server tries again by itself.</p><pre>{{.}}</pre>{{end}}
@@ -192,7 +197,10 @@
 {{define "deletion-asks"}}
 {{with .Deletion.Loss}}
 {{if .Forgets}}<h1>Remove “<bdi>{{$.Name}}</bdi>” from the list?</h1>
+{{else if .IsEmpty}}<h1>Delete “<bdi>{{$.Name}}</bdi>”?</h1>
 {{else}}<h1>Delete “<bdi>{{$.Name}}</bdi>” and lose this?</h1>{{end}}
+{{template "asker" $.Deletion}}
+{{if .IsEmpty}}<p>The server found nothing that would be lost. It archives the sessions, and then deletes the machine with its whole disk. Nobody can bring that back.</p>{{end}}
 {{with .Unchecked}}<p class="warning">Nobody could look at what would be lost. <bdi>{{.}}</bdi></p>{{end}}
 {{range .Sessions}}<section><h2>Session “<bdi>{{or .Title "New session"}}</bdi>”</h2>
 {{if .Transcript}}<p>Its transcript is only on this machine.</p>{{end}}

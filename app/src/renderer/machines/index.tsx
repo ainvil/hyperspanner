@@ -236,7 +236,7 @@ function MachineRow(props: RowProps) {
       {machine.backend && <Created machine={machine} after={after} run={run} />}
       <label className="machines-others">
         <input type="checkbox" checked={machine.reachesOthers} onChange={(e) => onReachOthers(e.target.checked)} />
-        Its agents may use my other machines
+        Its agents may manage my machines
       </label>
       <div className="machines-buttons">
         <button type="button" onClick={() => setName(name === null ? machine.name : null)}>

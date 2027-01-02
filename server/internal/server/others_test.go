@@ -121,7 +121,7 @@ func TestPermissionForOtherMachines(t *testing.T) {
 
 	// The other runner hears from the server who asks.
 	here, there, q := a.reached(b)
-	equal(t, q.Machine, namedMachine{a.id, "a"})
+	equal(t, q.Machine, namedMachine{ID: a.id, Name: "a"})
 	equal(t, q.App, "")
 	for _, ends := range [][2]*wire.Conn{{here, there}, {there, here}} {
 		ends[0].Write([]byte("hello"))

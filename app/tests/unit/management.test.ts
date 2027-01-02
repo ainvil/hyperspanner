@@ -187,6 +187,50 @@ test("before something is lost with a machine, the person sees all of it, and co
   special = {};
 });
 
+test("an agent's request names its session, and waits for a yes also if nothing would be lost", async () => {
+  const by = { machine: "m2", machineName: "boss", session: "s", title: "Tidy\nup" };
+  const loss = { unchecked: "", forgets: false, sessions: [], repos: [] };
+  const all = management(server, confirm, null);
+  const asks = "The session “Tidy up” on “boss” asks you for this.\n\n";
+  const cases = [
+    {
+      loss,
+      yes: "Delete",
+      message: "Delete the machine “devbox” with its whole disk?",
+      says: "has not found anything",
+    },
+    { loss: { ...loss, repos: [loses("/a")] }, yes: "Delete and lose it", says: "/a\nNot committed:" },
+    { loss: { ...loss, unchecked: "It is off." }, yes: "Delete and lose it", says: "Nobody could look" },
+    { loss: { ...loss, unchecked: "x", forgets: true }, yes: "Take it from the list", says: "cannot delete it" },
+  ];
+  for (const { loss, yes, message = "“devbox”", says } of cases)
+    for (const sure of [false, true]) {
+      special = { backend: "fake", state: "running", deletion: { id: "d1", step: "asking", loss, by } };
+      requests = [];
+      questions.length = 0;
+      const done = all.deleteMachine("m1");
+      await expect.poll(() => questions).toHaveLength(1);
+      expect(questions[0]).toMatchObject({ yes, message: expect.stringContaining(message) });
+      expect(questions[0]?.detail.startsWith(asks)).toBe(true);
+      expect(questions[0]?.detail).toContain(says);
+      answer(sure);
+      expect(await done).toBe(sure);
+      expect(sent()).toEqual(sure ? ['POST /api/machines/m1/deletion {"confirm":"d1"}'] : []);
+    }
+  expect((await all.listMachines())[0]?.deletion?.by?.session).toBe("m2/s");
+
+  // While the server still looks, the person can start the deletion themself.
+  special = { ...special, deletion: { id: "d1", step: "checking", loss: null, by } };
+  requests = [];
+  questions.length = 0;
+  const own = all.deleteMachine("m1");
+  await expect.poll(() => questions).toMatchObject([{ message: "Delete the machine “devbox” with its whole disk?" }]);
+  answer(true);
+  await own;
+  expect(sent()).toEqual(["POST /api/machines/m1/deletion {}"]);
+  special = {};
+});
+
 test("random losses: the dialogs name each place and each change, and stay short", () => {
   for (let seed = 0; seed < 300; seed++) {
     const below = random(seed);

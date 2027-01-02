@@ -365,12 +365,69 @@ func (b *backend) unusedFor(id string, long time.Duration) bool {
 	if s.asking || s.asleep || s.unused.IsZero() || time.Since(s.unused) < long || b.server.runners.get(id) != s.c || b.server.runners.updating(id) {
 		return false
 	}
-	s.asking, s.woken, s.id, s.answer = true, false, newSecret(), make(chan []need, 1)
+	s.ask()
 	return true
 }
 
+// ask marks the machine as one that is asked. The caller holds the lock of the sleepers, and calls putToSleep next.
+func (s *sleeper) ask() {
+	s.asking, s.woken, s.id, s.answer = true, false, newSecret(), make(chan []need, 1)
+}
+
+// stopUnneeded has a machine stopped if nothing needs it. Otherwise, it refuses and names what does.
+func (b *backend) stopUnneeded(ctx context.Context, owner, id string) (Machine, error) {
+	for {
+		m, asks, err := b.askNow(ctx, owner, id)
+		if err != nil || *m.Wanted == stateStopped {
+			return m, err
+		}
+		if asks {
+			if err := b.putToSleep(id, owner); err != nil {
+				return m, err
+			}
+			return b.store.machine(ctx, owner, id)
+		}
+		select { // the server asks the runner already
+		case <-time.After(100 * time.Millisecond):
+		case <-ctx.Done():
+			return m, refusedNoAnswer
+		case <-b.ctx.Done():
+			return m, refusedStop
+		}
+	}
+}
+
+// askNow marks a machine as one that is asked, or says why nobody can ask it. It returns false if it is asked already, or stopped.
+func (b *backend) askNow(ctx context.Context, owner, id string) (m Machine, asks bool, err error) {
+	b.sleepers.mu.Lock()
+	defer b.sleepers.mu.Unlock()
+	if m, err = b.store.machine(ctx, owner, id); err != nil {
+		return m, false, err
+	}
+	s := b.sleepers.of(id)
+	switch {
+	case m.is(stateGone):
+		return m, false, refusedGone
+	case m.Deletion.runs():
+		return m, false, refusedDeleting
+	case *m.Wanted == stateStopped:
+		return m, false, nil
+	case m.is(stateCreating, stateJoining):
+		return m, false, refusedCreating
+	case s.asking:
+		return m, false, nil
+	case s.c == nil || b.server.runners.get(id) != s.c:
+		return m, false, b.server.notConnected(m)
+	case b.server.runners.updating(id):
+		return m, false, refusedUpdating
+	}
+	s.ask()
+	return m, true, nil
+}
+
 // putToSleep asks the runner of a machine whether something needs it, and has the machine stopped if nothing does.
-func (b *backend) putToSleep(id, owner string) {
+// Its error says why the machine stays awake.
+func (b *backend) putToSleep(id, owner string) error {
 	b.sleepers.mu.Lock()
 	s := b.sleepers.of(id)
 	c, answer := s.c, s.answer
@@ -394,23 +451,27 @@ func (b *backend) putToSleep(id, owner string) {
 	s.asking = false
 	if answered && len(needs) > 0 {
 		slog.Info("machine stays awake", "machine", id, "for", needs[0].Kind)
-		return // the runner goes on by itself, and tells what needs it
+		return refusedNeeded(needs) // the runner goes on by itself, and tells what needs it
 	}
 	if s.c != c {
-		return // the new connection's welcome has said how things stand
+		return refusedNotConnected // the new connection's welcome has said how things stand
 	}
 	s.asleep = true
 	if !answered || s.woken || b.ctx.Err() != nil {
 		s.rouse()
-		return
+		if !answered {
+			return refusedNoAnswer
+		}
+		return refusedWaking
 	}
 	if _, err := b.store.wantMachine(b.ctx, owner, id, stateStopped); err != nil {
 		slog.Error("could not put a machine to sleep", "machine", id, "error", err)
 		s.rouse()
-		return
+		return err
 	}
 	slog.Info("machine goes to sleep", "machine", id)
 	b.keep(id)
+	return nil
 }
 
 // waitingSession is what the server reads of a session in a runner's list, to find out who waits for news of whom.

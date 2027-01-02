@@ -17,8 +17,8 @@ export function renameMachine(machine: string, name: string): Promise<void> {
 }
 
 /**
- * Lets the agents of a machine manage the sessions on the person's other machines, or no longer. Before it lets them, it
- * asks the person in a dialog of the system. Returns false after a no.
+ * Lets the agents of a machine manage the person's other machines and the sessions there, or no longer. Before it lets
+ * them, it asks the person in a dialog of the system. Returns false after a no.
  */
 export function letReachOthers(machine: string, allowed: boolean): Promise<boolean> {
   return fromHere(() => window.hyperspanner.letReachOthers(machine, allowed));
@@ -62,13 +62,14 @@ export function stopMachine(machine: string): Promise<void> {
 
 /**
  * Deletes a machine that the server has created, with its disk. Asks the person in a dialog of the system. If something
- * would be lost, the deletion stops at the step `asking`, and the next call asks again, with all of that.
+ * would be lost, the deletion stops at the step `asking`, and the next call asks again, with all of that. If an agent has
+ * asked for the deletion, it stops there too, and the dialog names the agent's session.
  */
 export function deleteMachine(machine: string): Promise<boolean> {
   return fromHere(() => window.hyperspanner.deleteMachine(machine));
 }
 
-/** Gives up the deletion of a machine. */
+/** Gives up the deletion of a machine. An agent that has asked for it can then learn that the person said no. */
 export function keepMachine(machine: string): Promise<void> {
   return fromHere(() => window.hyperspanner.keepMachine(machine));
 }

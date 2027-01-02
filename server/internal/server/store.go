@@ -53,6 +53,7 @@ type Machine struct {
 	Deletion *Deletion `json:"deletion"`
 
 	owner string
+	kept  bool // the person has said no to an agent that asked to delete it, and no agent has asked since
 }
 
 // Update is how a runner stands that updates itself to the server's version.
@@ -74,7 +75,7 @@ type signin struct {
 //go:embed schema/*.sql
 var schema embed.FS
 
-const schemaVersion = 10
+const schemaVersion = 11
 
 func openStore(ctx context.Context, url, issuer string) (*store, error) {
 	db, err := pgxpool.New(ctx, url)
@@ -254,12 +255,12 @@ func (s *store) removeApp(ctx context.Context, owner, id string) (App, error) {
 }
 
 const machineColumns = `machines.id, machines.name, machines.created, coalesce(machines.token_expires > now(), false), machines.reaches_others, machines.owner,
-	machines.backend, machines.size, machines.wanted, machines.state, machines.error, machines.sleep_after, machines.deletion`
+	machines.backend, machines.size, machines.wanted, machines.state, machines.error, machines.sleep_after, machines.deletion, machines.kept`
 
 // columns is where machineColumns go.
 func (m *Machine) columns() []any {
 	return []any{&m.ID, &m.Name, &m.Created, &m.UnusedToken, &m.ReachesOthers, &m.owner,
-		&m.Backend, &m.Size, &m.Wanted, &m.State, &m.Error, &m.SleepAfter, &m.Deletion}
+		&m.Backend, &m.Size, &m.Wanted, &m.State, &m.Error, &m.SleepAfter, &m.Deletion, &m.kept}
 }
 
 func scanMachine(row pgx.CollectableRow) (Machine, error) {
@@ -285,11 +286,25 @@ func (s *store) addMachine(ctx context.Context, owner, name, token string) (Mach
 }
 
 // createMachine makes an entry for a machine of a backend, if the server has made fewer than max.
-func (s *store) createMachine(ctx context.Context, owner, name, backend string, size Size, max int) (m Machine, err error) {
+// The attempt is empty for a person's request. A repeat of an agent's gets the same machine again, which can be removed already.
+func (s *store) createMachine(ctx context.Context, owner, name, backend string, size Size, max int, attempt string) (m Machine, err error) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		// Two requests at the same time must not both take the last place. The number is an arbitrary one.
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(7203119)`); err != nil {
 			return err
+		}
+		if attempt != "" {
+			var id string
+			err := tx.QueryRow(ctx, `SELECT id FROM machines WHERE owner = $1 AND attempt = $2`, owner, attempt).Scan(&id)
+			if err == nil {
+				rows, _ := tx.Query(ctx, `SELECT `+machineColumns+` FROM machines WHERE id = $1 AND removed IS NULL`, id)
+				if m, err = pgx.CollectExactlyOneRow(rows, scanMachine); errors.Is(err, pgx.ErrNoRows) {
+					err = refusedNoMachine
+				}
+				return err
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
 		}
 		var made int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM machines WHERE backend IS NOT NULL AND removed IS NULL`).Scan(&made); err != nil {
@@ -299,8 +314,8 @@ func (s *store) createMachine(ctx context.Context, owner, name, backend string, 
 			return refusedTooMany(max)
 		}
 		rows, _ := tx.Query(ctx, `
-			INSERT INTO machines (owner, name, backend, size, wanted, state) VALUES ($1, $2, $3, $4, 'running', 'creating')
-			RETURNING `+machineColumns, owner, name, backend, size)
+			INSERT INTO machines (owner, name, backend, size, wanted, state, attempt) VALUES ($1, $2, $3, $4, 'running', 'creating', nullif($5, ''))
+			RETURNING `+machineColumns, owner, name, backend, size, attempt)
 		m, err = pgx.CollectExactlyOneRow(rows, scanMachine)
 		return err
 	})
@@ -342,7 +357,8 @@ func (s *store) sleepTimes(ctx context.Context, backend string) ([]awakeMachine,
 	rows, _ := s.db.Query(ctx, `
 		SELECT machines.id, owner, coalesce(machines.sleep_after, people.sleep_after)
 		FROM machines JOIN people ON people.id = owner
-		WHERE backend = $1 AND state = 'running' AND wanted = 'running' AND removed IS NULL AND NOT `+deletionRuns, backend)
+		WHERE backend = $1 AND state = 'running' AND wanted = 'running' AND removed IS NULL AND NOT `+deletionRuns+`
+			AND deletion->>'step' IS DISTINCT FROM 'checking'`, backend)
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[awakeMachine])
 }
 
@@ -481,17 +497,18 @@ func onlyArchived(list []byte) ([]byte, error) {
 
 var errNotAny = errors.New("the machine has no such deletion any more")
 
-// startDeletion begins a deletion. If it is to look at the machine, that has to run, and nobody else may join as it.
-// A machine that has never joined has no session, so there is nothing to look at.
+// startDeletion begins a deletion, or an agent's request for one. If the server is to look at the machine, that has to run.
+// During a deletion, nobody else may join as it. A machine that has never joined has no session, so there is nothing to look at.
 func (s *store) startDeletion(ctx context.Context, m Machine, d Deletion) (Machine, error) {
 	return s.oneMachine(ctx, `
 		UPDATE machines SET
 			deletion = CASE WHEN $3 AND state IN ('creating', 'joining') THEN jsonb_set($2::jsonb, '{step}', '"deleting"') ELSE $2::jsonb END,
-			wanted = CASE WHEN $3 THEN 'running' ELSE wanted END,
-			error = CASE WHEN $3 THEN NULL ELSE error END,
+			wanted = CASE WHEN $4 THEN 'running' ELSE wanted END,
+			error = CASE WHEN $4 THEN NULL ELSE error END,
+			kept = kept AND $2::jsonb->>'by' IS NULL,
 			token_hash = CASE WHEN $3 THEN NULL ELSE token_hash END,
 			token_expires = CASE WHEN $3 THEN NULL ELSE token_expires END
-		WHERE id = $1 AND removed IS NULL RETURNING `+machineColumns, m.ID, d, d.Step == stepLooking)
+		WHERE id = $1 AND removed IS NULL RETURNING `+machineColumns, m.ID, d, d.Step == stepLooking, d.Step == stepLooking || d.Step == stepChecking)
 }
 
 // stepDeletion takes the machine's deletion to another step, unless somebody has given it up. A list that is not nil replaces that of the sessions.
@@ -500,7 +517,7 @@ func (s *store) stepDeletion(ctx context.Context, m Machine, step string, loss *
 	d.Step, d.Loss = step, loss
 	changed, err := s.db.Exec(ctx, `
 		UPDATE machines SET deletion = $3, sessions = coalesce($4::json, sessions), error = NULL
-		WHERE id = $1 AND deletion->>'id' = $2 AND deletion->>'step' IN ('looking', 'archiving') AND removed IS NULL`, m.ID, d.ID, d, list)
+		WHERE id = $1 AND deletion->>'id' = $2 AND deletion->>'step' IN ('checking', 'looking', 'archiving') AND removed IS NULL`, m.ID, d.ID, d, list)
 	if err == nil && changed.RowsAffected() == 0 {
 		err = errNotAny
 	}
@@ -510,7 +527,7 @@ func (s *store) stepDeletion(ctx context.Context, m Machine, step string, loss *
 // cancelDeletion also takes a machine that has no deletion, as for a repeated request.
 func (s *store) cancelDeletion(ctx context.Context, owner, id string) (Machine, error) {
 	m, err := s.oneMachine(ctx, `
-		UPDATE machines SET deletion = NULL
+		UPDATE machines SET deletion = NULL, kept = kept OR deletion->>'by' IS NOT NULL
 		WHERE owner = $1 AND id::text = $2 AND removed IS NULL AND coalesce(deletion->>'step' <> 'deleting', true) RETURNING `+machineColumns, owner, id)
 	if errors.Is(err, refusedNoMachine) {
 		if _, err := s.machine(ctx, owner, id); err != nil {

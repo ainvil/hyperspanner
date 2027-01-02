@@ -116,11 +116,11 @@ func TestTools(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	if want := []string{"archive_session", "close_session", "create_worktree", "list_machines", "list_sessions", "read_session", "send_message", "start_session", "stop_run"}; !slices.Equal(names, want) {
+	if want := []string{"archive_session", "close_session", "create_machine", "create_worktree", "delete_machine", "get_machine", "list_machines", "list_sessions", "read_session", "send_message", "start_machine", "start_session", "stop_machine", "stop_run"}; !slices.Equal(names, want) {
 		t.Errorf("the tools are %q", names)
 	}
 	slices.Sort(readOnly)
-	if want := []string{"list_machines", "list_sessions", "read_session"}; !slices.Equal(readOnly, want) {
+	if want := []string{"get_machine", "list_machines", "list_sessions", "read_session"}; !slices.Equal(readOnly, want) {
 		t.Errorf("the tools that only read are %q", readOnly)
 	}
 
@@ -203,6 +203,7 @@ func TestToolsWithoutRunner(t *testing.T) {
 		"list_machines": nil, "list_sessions": nil, "read_session": {"session": "b"},
 		"start_session": {"folder": s.folder("project"), "message": "hi"}, "send_message": {"session": "b", "message": "hi"},
 		"stop_run": {"session": "b"}, "close_session": {"session": "b"},
+		"create_machine": {"name": "box"}, "delete_machine": {"machine": "m"},
 	} {
 		me.refused("could not reach the runner", tool, in)
 	}

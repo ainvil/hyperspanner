@@ -197,7 +197,7 @@ func (s *server) view(ctx context.Context, m Machine, all sleepTime) machineView
 		v.Moves = !gone && (fresh || *m.Wanted != *m.State || starts)
 	}
 	updates := m.Update != nil && m.Update.Error == ""
-	v.Moves = v.Moves || deleted || updates || m.UnusedToken
+	v.Moves = v.Moves || !m.Deletion.waits() || updates || m.UnusedToken
 	v.Standing = standing(m, starts, updates)
 	return v
 }
@@ -207,6 +207,8 @@ func standing(m Machine, starts, updates bool) string {
 	switch {
 	case m.Deletion.runs():
 		return "Is being deleted"
+	case m.Deletion != nil && m.Deletion.By != nil:
+		return "An agent asks you to delete it"
 	case m.Deletion != nil:
 		return "Would be deleted, but waits for your answer"
 	case updates:
@@ -376,7 +378,7 @@ func (s *server) createMachineOnPage(w http.ResponseWriter, r *http.Request, app
 		showRefusal(w, refusedSize, back)
 		return
 	}
-	m, err := s.createMachine(r.Context(), app, r.PostFormValue("name"), Size{cpus, memory * 1024, disk})
+	m, err := s.createMachine(r.Context(), app.owner, app.ID, "", r.PostFormValue("name"), Size{cpus, memory * 1024, disk})
 	done(w, r, err, "/machines/"+m.ID, back)
 }
 
@@ -433,7 +435,7 @@ func (s *server) machinePage(w http.ResponseWriter, r *http.Request, app App) {
 func (s *server) wantOnPage(state string) func(http.ResponseWriter, *http.Request, App) {
 	return func(w http.ResponseWriter, r *http.Request, app App) {
 		back := pathOf(r.PathValue("id"))
-		_, err := s.order(r.Context(), app, r.PathValue("id"), state)
+		_, err := s.order(r.Context(), app.owner, app.ID, r.PathValue("id"), state)
 		done(w, r, err, back, back)
 	}
 }
@@ -510,7 +512,7 @@ func (s *server) deletionPage(w http.ResponseWriter, r *http.Request, app App) {
 	case m.Unlisted:
 		http.Redirect(w, r, pathOf(m.ID)+"/remove", http.StatusSeeOther)
 		return
-	case m.Deletion.runs():
+	case !m.Deletion.waits():
 		name = "deletion-runs"
 		w.Header().Set("Refresh", refreshAfter)
 	case m.Deletion != nil:

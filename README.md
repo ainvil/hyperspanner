@@ -64,8 +64,11 @@ A message that you write meanwhile waits in the app until that machine is back.
 After you have opened the app again, it shows the sessions of a machine only once it has reached it.
 
 An agent can start other sessions on its own machine, send them messages and read their results.
-To let it do so on your other machines too, tick “Its agents may use my other machines” at its machine in the panel.
+To let it do so on your other machines too, tick “Its agents may manage my machines” at its machine in the panel.
 A dialog of the system asks first, since every program that runs as your user on that machine can then run commands on all the others.
+If your server creates machines, its agents can then also create one, start one, and stop one that nothing needs.
+An agent can only ask you to delete a machine.
+The panel and the server's pages show the request with the agent's session and with what would be lost, and the machine stays until you say yes.
 It is off for each new machine, and again after another “New command…” of this machine was used.
 
 ### Worktrees, and what happens with a finished session

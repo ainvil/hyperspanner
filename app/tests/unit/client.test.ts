@@ -611,8 +611,8 @@ test("a runner of another version gets nothing until it has updated itself, and 
   expect(events.findLast((e) => e.type === "machines")).toEqual({
     type: "machines",
     machines: [
-      { id: "m1", name: "m1", connection },
-      { id: "m2", name: "m2", connection: { state: "connected" } },
+      { id: "m1", name: "m1", asks: false, connection },
+      { id: "m2", name: "m2", asks: false, connection: { state: "connected" } },
     ],
   });
   expect([machine.got.one, second.got.one]).toEqual([[], ["hi"]]);

@@ -67,7 +67,7 @@ func (s *server) addMachine(w http.ResponseWriter, r *http.Request, app App) {
 		return
 	}
 	if q.Size != nil {
-		m, err := s.createMachine(r.Context(), app, q.Name, *q.Size)
+		m, err := s.createMachine(r.Context(), app.owner, app.ID, "", q.Name, *q.Size)
 		answerMachine(w, m, err)
 		return
 	}
@@ -398,7 +398,7 @@ func (s *server) runnerControl(w http.ResponseWriter, r *http.Request, m Machine
 	// Forget what the last connection said. A runner says again if its update runs or has failed.
 	s.runners.noteUpdate(m.ID, c, Update{})
 	welcome := s.welcome()
-	welcome["machine"] = namedMachine{m.ID, m.Name}
+	welcome["machine"] = namedMachine{ID: m.ID, Name: m.Name}
 	if s.runnerSHA256 != "" {
 		welcome["sha256"] = s.runnerSHA256
 	}
@@ -560,7 +560,7 @@ func (s *server) connectOther(w http.ResponseWriter, r *http.Request, from Machi
 		fail(w, refusedOldRunner)
 		return
 	}
-	s.connect(w, r, asker{key: toOthers(from.ID), check: check, record: map[string]any{"machine": namedMachine{from.ID, from.Name}}}, m)
+	s.connect(w, r, asker{key: toOthers(from.ID), check: check, record: map[string]any{"machine": namedMachine{ID: from.ID, Name: from.Name}}}, m)
 }
 
 // runnerMachines lists the machines of the person whose machine asks.
@@ -577,7 +577,7 @@ func (s *server) runnerMachines(w http.ResponseWriter, r *http.Request, m Machin
 	}
 	list := make([]other, len(machines))
 	for i, o := range machines {
-		list[i] = other{namedMachine{o.ID, o.Name}, s.runners.get(o.ID) != nil, s.backend.has(o) && *o.Wanted == stateStopped}
+		list[i] = other{namedMachine{ID: o.ID, Name: o.Name}, s.runners.get(o.ID) != nil, s.backend.has(o) && *o.Wanted == stateStopped}
 	}
 	answer(w, http.StatusOK, map[string]any{"machines": list, "self": m.ID, "allowed": m.ReachesOthers})
 }
