@@ -284,20 +284,23 @@ func (h *pluginHost) update(ctx context.Context, s savedServer) error {
 			continue
 		}
 		if p == nil {
-			p = h.newProgram(part.ID)
+			p = h.newProgram(part.ID, s)
 		}
 		p.replace(part.Hash, code)
 	}
 	return failed
 }
 
-func (h *pluginHost) newProgram(plugin string) *pluginProgram {
+func (h *pluginHost) newProgram(plugin string, s savedServer) *pluginProgram {
 	p := &pluginProgram{
 		node: h.Node,
 		// Another folder each time, since a removed program can still be ending in the last one.
 		dir:    filepath.Join(h.programsDir(), fmt.Sprintf("%s-%d", plugin, time.Now().UnixNano())),
 		state:  wire.Program{Plugin: plugin},
 		report: h.changed,
+		identity: func(ctx context.Context, audience string) (string, error) {
+			return askIdentity(ctx, s, "/api/plugin-host/identity", audience)
+		},
 	}
 	for _, variable := range os.Environ() {
 		if !strings.HasPrefix(variable, PluginHostToken+"=") {

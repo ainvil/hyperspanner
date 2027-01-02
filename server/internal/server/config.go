@@ -30,9 +30,11 @@ type Config struct {
 
 	Backend     string // the program that creates and controls machines, or empty
 	MaxMachines int    // that the server makes
+
+	Identity *identity // nil if the server gives out no signed identities
 }
 
-// ReadConfig reads the environment through lookup, and fails if a variable is missing, other than the two for the backend.
+// ReadConfig reads the environment through lookup, and fails if a variable is missing, other than those for the backend and the identity.
 func ReadConfig(lookup func(string) (string, bool)) (Config, error) {
 	var errs []error
 	get := func(name string) string {
@@ -97,6 +99,12 @@ func ReadConfig(lookup func(string) (string, bool)) (Config, error) {
 		var err error
 		if c.MaxMachines, err = strconv.Atoi(most); err != nil || c.MaxMachines < 0 {
 			errs = append(errs, errors.New("HYPERSPANNER_MAX_MACHINES has to be a number, and not below 0"))
+		}
+	}
+	if file, _ := lookup("HYPERSPANNER_IDENTITY_KEY_FILE"); file != "" && c.Public != nil {
+		var err error
+		if c.Identity, err = newIdentity(file, c.Public.String()); err != nil {
+			errs = append(errs, fmt.Errorf("HYPERSPANNER_IDENTITY_KEY_FILE: %w", err))
 		}
 	}
 	return c, errors.Join(errs...)

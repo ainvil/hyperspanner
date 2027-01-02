@@ -100,18 +100,21 @@ func TestWithoutToken(t *testing.T) {
 	app := s.signIn("ada", "Mac")
 	runner := app.addMachine("box").join()
 	s.sql(`INSERT INTO plugin_hosts (owner, key_hash) SELECT id, $1 FROM people`, hash("the-key-of-a-plugin-host"))
-	// What anybody gets. Add an address here only if it gives out nothing but the login, a health check or an installer.
+	// What anybody gets. Add an address here only if it gives out nothing but the login, a health check, an installer, or the public key for identities and where it is.
 	open := map[string]int{
 		"GET /health":                  http.StatusOK,
 		"GET /install.sh":              http.StatusOK,
 		"GET /install-runner.sh":       http.StatusOK,
 		"GET /release/" + linuxArchive: http.StatusOK,
 		"GET /release/" + macArchive:   http.StatusOK,
-		"GET /login":                   http.StatusBadRequest,
-		"GET /login/browser":           http.StatusSeeOther,
-		"GET /login/callback":          http.StatusForbidden,
-		"POST /login/confirm":          http.StatusForbidden,
-		"POST /login/token":            http.StatusBadRequest,
+		// This server has no key for signed identities.
+		"GET /.well-known/openid-configuration": http.StatusNotFound,
+		"GET " + keysPath:                       http.StatusNotFound,
+		"GET /login":                            http.StatusBadRequest,
+		"GET /login/browser":                    http.StatusSeeOther,
+		"GET /login/callback":                   http.StatusForbidden,
+		"POST /login/confirm":                   http.StatusForbidden,
+		"POST /login/token":                     http.StatusBadRequest,
 		// It gives out a key, but only for a token that an app got.
 		"POST /api/runner/join": http.StatusBadRequest,
 		// The same, for a token from the server's page.
@@ -573,6 +576,7 @@ func TestReadConfig(t *testing.T) {
 		{"HYPERSPANNER_BACKEND", "/no/such/program"},
 		{"HYPERSPANNER_MAX_MACHINES", "-1"},
 		{"HYPERSPANNER_MAX_MACHINES", "many"},
+		{"HYPERSPANNER_IDENTITY_KEY_FILE", "/no/such/file"},
 	} {
 		env := maps.Clone(good)
 		env[bad[0]] = bad[1]

@@ -28,6 +28,9 @@ hyperspanner-runner join <address> [--state-dir <dir>]
   Connects the running runner to the server at this address. It reads the machine's token, which the server gave out, from its input.
 hyperspanner-runner mcp --session <id> [--state-dir <dir>]
   Gives the agent of this session tools that manage other sessions. It is an MCP server over stdin and stdout, which the chat host hands to the agent.
+hyperspanner-runner identity --audience <receiver> [--state-dir <dir>]
+  Prints a token that proves to another service, such as OpenBao, which machine this is (server/docs/identity.md). It is valid for five minutes.
+  The receiver is the name that this service expects in a token for it, such as its address.
 hyperspanner-runner plugins --state-dir <dir> [--node <path>]
   Runs the server parts of a person's plugins, until it is stopped. This is the program of the container beside the server (server/docs/deploy/README.md).
   The variable HYPERSPANNER_PUBLIC_URL has the address of the server, and HYPERSPANNER_PLUGIN_HOST_TOKEN the token from its page.
@@ -89,6 +92,17 @@ func main() {
 		session := flags.String("session", "", "")
 		flags.Parse(os.Args[2:])
 		err = runner.ServeMCP(stateFolder(*stateDir), *session, version)
+	case "identity":
+		audience := flags.String("audience", "", "")
+		flags.Parse(os.Args[2:])
+		if *audience == "" || flags.NArg() > 0 {
+			flags.Usage()
+			os.Exit(2)
+		}
+		var token string
+		if token, err = runner.Identity(stateFolder(*stateDir), *audience); err == nil {
+			fmt.Println(token)
+		}
 	case "plugins":
 		c := runner.PluginHostConfig{Server: os.Getenv("HYPERSPANNER_PUBLIC_URL"), Token: os.Getenv(runner.PluginHostToken), Version: version}
 		flags.StringVar(&c.Node, "node", "node", "")

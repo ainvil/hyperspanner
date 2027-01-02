@@ -55,7 +55,7 @@ func (r *Runner) noteServer(change func(*serverState)) {
 	change(&r.server)
 }
 
-func (r *Runner) serverPath() string { return filepath.Join(r.StateDir, "server.json") }
+func serverPath(stateDir string) string { return filepath.Join(stateDir, "server.json") }
 
 // Join has the running runner of the state folder join the server, with the token in the first line of in.
 // It returns the machine's name on the server.
@@ -122,7 +122,7 @@ func (r *Runner) join(address, token string) (machine string, err error) {
 	if err != nil {
 		return "", err
 	}
-	if err := writeFile(r.serverPath(), append(b, '\n')); err != nil { // with mode 0600
+	if err := writeFile(serverPath(r.StateDir), append(b, '\n')); err != nil { // with mode 0600
 		return "", fmt.Errorf("could not save the key, so the token is used up: %w", err)
 	}
 	log.Printf("joined the server %s as %q", s.Address, machine)
@@ -155,21 +155,30 @@ func exchange(address, token string) (key, machine string, err error) {
 	return got.Key, got.Machine.Name, nil
 }
 
+// readServer returns the server that the runner of this state folder has joined. The error is os.ErrNotExist if there is none.
+func readServer(stateDir string) (s savedServer, err error) {
+	path := serverPath(stateDir)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return s, err
+	}
+	if err := json.Unmarshal(b, &s); err != nil || s.Key == "" {
+		return s, fmt.Errorf("%s is damaged", path) // without the error, which could quote the key
+	}
+	if _, err := wire.ParseAddress(s.Address); err != nil {
+		return s, fmt.Errorf("the address in %s: %w", path, err)
+	}
+	return s, nil
+}
+
 // reachSaved connects to the server that the runner has joined before, if there is one.
 func (r *Runner) reachSaved() error {
-	b, err := os.ReadFile(r.serverPath())
+	s, err := readServer(r.StateDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
-	}
-	var s savedServer
-	if err := json.Unmarshal(b, &s); err != nil || s.Key == "" {
-		return fmt.Errorf("%s is damaged", r.serverPath()) // without the error, which could quote the key
-	}
-	if _, err := wire.ParseAddress(s.Address); err != nil {
-		return fmt.Errorf("the address in %s: %w", r.serverPath(), err)
 	}
 	r.joining.Lock()
 	defer r.joining.Unlock()

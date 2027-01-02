@@ -49,10 +49,11 @@
 
 {{define "plugin-host"}}
 <h1>Plugin host</h1>
-<p role="status">{{.}}</p>
+<p role="status">{{.Standing}}</p>
 <p>The plugin host is a container beside the server. It runs the parts of your plugins that are for the server, and joins with a token.</p>
 <p>If one has joined already, it goes on until another one joins with the new token. That one then takes its place.</p>
 <form method="post"><button>Get a token</button></form>
+{{with .Identity}}<p>For other services, the server parts of all your plugins have the identity <code>{{.}}</code>.</p>{{end}}
 {{end}}
 
 {{define "plugin-host-token"}}
@@ -124,6 +125,7 @@
 <dt>Size</dt><dd>{{.Size.CPUs}} processors, {{.Size.MemoryMiB}} MiB of memory, {{.Size.DiskGiB}} GiB of disk</dd>
 {{if .Sleeps}}<dt>Sleep</dt><dd>{{after .After}}{{if not .SleepAfter}} That is your setting for all machines.{{end}}</dd>{{end}}
 </dl>{{end}}
+{{with .Identity}}<p>For other services, this machine has the identity <code>{{.}}</code>.</p>{{end}}
 <ul class="links">
 <li><a href="/machines/{{.ID}}/settings">Settings</a></li>
 {{if .CanRenew}}<li><a href="/machines/{{.ID}}/command">New command…</a></li>{{end}}
