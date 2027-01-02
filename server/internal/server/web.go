@@ -422,8 +422,8 @@ func (s *store) addWebLogin(ctx context.Context, browser App, a webAddress, stat
 func (s *store) endWebLogin(ctx context.Context, a webAddress, code, state, secret string) error {
 	changed, err := s.db.Exec(ctx, `
 		UPDATE web_logins SET secret_hash = $1, state_hash = NULL, expires = now() + interval '30 days' FROM machines
-		WHERE secret_hash = $2 AND state_hash = $3 AND expires > now() AND port = $4
-			AND machines.id = machine AND short_name = $5 AND removed IS NULL`, hash(secret), hash(code), hash(state), a.port, a.machine)
+		WHERE web_logins.secret_hash = $2 AND web_logins.state_hash = $3 AND web_logins.expires > now() AND web_logins.port = $4
+			AND machines.id = web_logins.machine AND short_name = $5 AND removed IS NULL`, hash(secret), hash(code), hash(state), a.port, a.machine)
 	if err == nil && changed.RowsAffected() == 0 {
 		err = errNoSignin
 	}
@@ -435,8 +435,8 @@ func (s *store) useWebLogin(ctx context.Context, secret string, a webAddress, al
 	var old bool
 	err = s.db.QueryRow(ctx, `
 		SELECT `+appColumns+`, apps.used < now() - interval '1 minute', `+machineColumns+`
-		FROM web_logins JOIN apps ON apps.id = browser JOIN people ON people.id = apps.owner JOIN machines ON machines.id = machine
-		WHERE secret_hash = $1 AND state_hash IS NULL AND expires > now() AND port = $2 AND short_name = $3
+		FROM web_logins JOIN apps ON apps.id = web_logins.browser JOIN people ON people.id = apps.owner JOIN machines ON machines.id = web_logins.machine
+		WHERE web_logins.secret_hash = $1 AND web_logins.state_hash IS NULL AND web_logins.expires > now() AND web_logins.port = $2 AND short_name = $3
 			AND machines.owner = apps.owner AND machines.removed IS NULL AND `+live+` AND issuer = $4 AND sub = ANY($5)`,
 		hash(secret), a.port, a.machine, s.issuer, allowed).
 		Scan(append([]any{&browser.ID, &browser.Name, &browser.Created, &browser.Used, &browser.owner, &old}, m.columns()...)...)
