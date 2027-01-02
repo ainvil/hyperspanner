@@ -387,7 +387,7 @@ func TestSleepWithoutFetch(t *testing.T) {
 	t.Cleanup(hangs.Close)
 	t.Cleanup(func() { close(end) })
 	config := filepath.Join(filepath.Dir(m.state), ".gitconfig")
-	check(t, os.WriteFile(config, fmt.Appendf(nil, "[url \"%s/\"]\n\tinsteadOf = %s/\n", hangs.URL, app.s.url), 0o600))
+	check(t, os.WriteFile(config, fmt.Appendf(nil, "[url \"%s/\"]\n\tinsteadOf = %s/\n", hangs.URL, m.network.url), 0o600))
 
 	g.scripts(map[string]string{"personal/setup": "echo personal >>~/ran\n"})
 	g.commit(nil)
