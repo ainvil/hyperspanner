@@ -131,7 +131,7 @@ The server then accepts it in addition to the authorities that it already knows.
 - **On Kubernetes,** run `kubectl create configmap hyperspanner-own-ca --namespace hyperspanner --from-file own-ca.pem`.
   In `kubernetes.yaml`, take away the `#` before the two places that name `own-ca`, and apply the file again.
 
-If you replace the file later, the server needs a restart: `docker compose restart server`, or `kubectl rollout restart deployment hyperspanner-server --namespace hyperspanner`.
+If the certificate changes later, replace the file or the config map, and restart the server: `docker compose restart server`, or `kubectl rollout restart deployment hyperspanner-server --namespace hyperspanner`.
 
 The server parts of plugins run in Node, which has a list of its own.
 If one of them has to reach such a service, mount the file in the plugin host too, and set the variable `NODE_EXTRA_CA_CERTS` there to its path.
