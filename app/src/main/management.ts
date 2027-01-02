@@ -1,13 +1,13 @@
-// The person's machines, signed-in apps and mods on the server, and archiving a session. Mods can call all of this, so
+// The person's machines, signed-in apps and plugins on the server, and archiving a session. Plugins can call all of this, so
 // the person has to say yes in a dialog of the system before:
 //
-// - a machine, an app or a mod is added, created, removed or deleted,
+// - a machine, an app or a plugin is added, created, removed or deleted,
 // - a machine gets a new command, which can replace its runner,
 // - the agents of a machine may manage the other machines,
 // - a folder is linked, whose code then runs in all of the person's apps,
 // - archiving a session loses work, or an archived one is deleted.
 //
-// A dialog names what the ID stands for on the server. A mod can have renamed a machine before, so the dialog also says
+// A dialog names what the ID stands for on the server. A plugin can have renamed a machine before, so the dialog also says
 // when it was added.
 
 import type {
@@ -20,7 +20,7 @@ import type {
   LostWork,
   Machine,
   MachineSize,
-  Mod,
+  Plugin,
   SignedInApp,
   SleepAfter,
 } from "../shared/api.ts";
@@ -52,10 +52,10 @@ type Management = Pick<
   | "deletedMachines"
   | "listApps"
   | "removeApp"
-  | "linkMod"
-  | "moveMod"
-  | "unlinkMod"
-  | "removeMod"
+  | "linkPlugin"
+  | "movePlugin"
+  | "unlinkPlugin"
+  | "removePlugin"
   | "archiveSession"
   | "deleteArchivedSession"
 >;
@@ -154,7 +154,7 @@ const sizeText = ({ cpus, memoryMiB, diskGiB }: MachineSize) =>
 
 /** `confirm`: asks the person. */
 export function management(
-  server: Pick<ServerLink, "server" | "request" | "mods"> | null,
+  server: Pick<ServerLink, "server" | "request" | "plugins"> | null,
   confirm: (question: Question) => Promise<boolean>,
   sessions: Pick<
     Machines,
@@ -162,7 +162,7 @@ export function management(
   > | null,
 ): Management {
   const need = () => {
-    if (!server) throw new Error("The app needs a server to manage machines, apps and mods.");
+    if (!server) throw new Error("The app needs a server to manage machines, apps and plugins.");
     return server;
   };
 
@@ -211,10 +211,16 @@ export function management(
     return { machine: machine.id, command: runnerInstallCommand(need().server, token) };
   };
 
-  const modWith = (id: string): Mod => one(need().mods ?? [], id, "mod");
-  const pathOfMod = (mod: string) => `/api/mods/${encodeURIComponent(mod)}`;
+  const pluginWith = (id: string): Plugin => one(need().plugins ?? [], id, "plugin");
+  const pathOfPlugin = (plugin: string) => `/api/plugins/${encodeURIComponent(plugin)}`;
   /** Asks whether to link a folder, and sends what the server needs for it. */
-  const link = async (method: string, path: string, machine: string, folder: string, mod?: Mod): Promise<boolean> => {
+  const link = async (
+    method: string,
+    path: string,
+    machine: string,
+    folder: string,
+    plugin?: Plugin,
+  ): Promise<boolean> => {
     if (!isFolder(folder))
       throw new Error(
         "The path of the folder has to have 1 to 1000 characters, no invisible ones, and no “.” or “..” as a part.",
@@ -222,8 +228,8 @@ export function management(
     const { id, name, created } = one(await listMachines(), machine, "machine");
     const yes = await ask({
       yes: "Link",
-      message: `Link ${mod ? `the mod “${mod.name}” to ` : ""}the folder “${folder}” on “${name}”?`,
-      detail: `You added this machine on ${day(created)}. All your apps then run the code in this folder, now and after each saved change. It can do there what you can do in the app, such as send messages to pi.`,
+      message: `Link ${plugin ? `the plugin “${plugin.name}” to ` : ""}the folder “${folder}” on “${name}”?`,
+      detail: `You added this machine on ${day(created)}. All your apps then run the code in this folder, now and after each saved change. It can do there what you can do in the app, such as send messages to pi. Until you end the link, every program that runs as your user on “${name}” can change that code, and so act in your apps and, through them, on all your machines.`,
     });
     if (yes) await need().request(method, path, { machine: id, folder });
     return yes;
@@ -423,7 +429,7 @@ export function management(
         detail:
           state === "gone"
             ? `You added it on ${day(created)}. It does not exist any more, and this takes it from the list. Its archived sessions stay in theirs.`
-            : `You added it on ${day(created)}. It loses its connection at once. Its sessions go on there, but the app cannot reach them any more. Mods from there stay as they were last built.`,
+            : `You added it on ${day(created)}. It loses its connection at once. Its sessions go on there, but the app cannot reach them any more. Plugins from there stay as they were last built.`,
       });
       if (yes) await need().request("DELETE", pathOf(id));
       return yes;
@@ -439,26 +445,26 @@ export function management(
       if (yes) await need().request("DELETE", `/api/apps/${encodeURIComponent(id)}`);
       return yes;
     },
-    linkMod: (machine, folder) => link("POST", "/api/mods", machine, folder),
-    moveMod: async (id, machine, folder) => link("PATCH", pathOfMod(id), machine, folder, modWith(id)),
-    unlinkMod: async (id) => {
-      const { name, folder } = modWith(id);
+    linkPlugin: (machine, folder) => link("POST", "/api/plugins", machine, folder),
+    movePlugin: async (id, machine, folder) => link("PATCH", pathOfPlugin(id), machine, folder, pluginWith(id)),
+    unlinkPlugin: async (id) => {
+      const { name, folder } = pluginWith(id);
       const yes = await ask({
         yes: "End the link",
-        message: `End the link of the mod “${name}”?`,
-        detail: `Your apps keep the mod as it was last built. They do not get later changes in the folder “${folder}”.`,
+        message: `End the link of the plugin “${name}”?`,
+        detail: `Your apps keep the plugin as it was last built. They do not get later changes in the folder “${folder}”.`,
       });
-      if (yes) await need().request("DELETE", `${pathOfMod(id)}/link`);
+      if (yes) await need().request("DELETE", `${pathOfPlugin(id)}/link`);
       return yes;
     },
-    removeMod: async (id) => {
-      const { name, folder } = modWith(id);
+    removePlugin: async (id) => {
+      const { name, folder } = pluginWith(id);
       const yes = await ask({
         yes: "Remove",
-        message: `Remove the mod “${name}”?`,
+        message: `Remove the plugin “${name}”?`,
         detail: `It goes from all your apps. The folder “${folder}” stays on its machine.`,
       });
-      if (yes) await need().request("DELETE", pathOfMod(id));
+      if (yes) await need().request("DELETE", pathOfPlugin(id));
       return yes;
     },
   };

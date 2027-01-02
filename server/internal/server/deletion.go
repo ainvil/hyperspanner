@@ -223,7 +223,7 @@ func (s *server) removed(m Machine) {
 		s.backend.keep(m.ID) // its loop ends
 		s.backend.sleepers.forget(m.ID)
 	}
-	s.changes.tell(m.owner) // also of its mods, which stay, and whose links have ended
+	s.changes.tell(m.owner) // also of its plugins, which stay, and whose links have ended
 }
 
 // forgetMachine removes a machine whose backend the server does not have. It returns the machine without a deletion once that is done.

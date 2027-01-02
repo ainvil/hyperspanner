@@ -36,11 +36,11 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `GET /api/machines/<id>/connect`          | an app's token          | Opens a [connection to the machine's runner](#connection-from-an-app-to-a-runner)                                                           |
 | `GET /api/machines/<id>/sessions`         | an app's token          | Gives out the last [list of the machine's sessions](#lists-of-sessions)                                                                     |
 | `GET /api/archived`                       | an app's token          | Lists the archived sessions of [deleted machines](#deleting-a-machine)                                                                      |
-| `POST /api/mods`                          | an app's token          | Links a folder, which installs its [mod](#mods)                                                                                             |
-| `PATCH /api/mods/<id>`                    | an app's token          | Links a mod to another folder                                                                                                               |
-| `DELETE /api/mods/<id>/link`              | an app's token          | Ends the link of a mod, which stays as it was last built. It answers 204                                                                    |
-| `DELETE /api/mods/<id>`                   | an app's token          | Removes a mod. It answers 204                                                                                                               |
-| `GET /api/mods/<id>/<hash>`               | an app's token          | Gives out the code of a mod's build                                                                                                         |
+| `POST /api/plugins`                       | an app's token          | Links a folder, which installs its [plugin](#plugins)                                                                                       |
+| `PATCH /api/plugins/<id>`                 | an app's token          | Links a plugin to another folder                                                                                                            |
+| `DELETE /api/plugins/<id>/link`           | an app's token          | Ends the link of a plugin, which stays as it was last built. It answers 204                                                                 |
+| `DELETE /api/plugins/<id>`                | an app's token          | Removes a plugin. It answers 204                                                                                                            |
+| `GET /api/plugins/<id>/<hash>`            | an app's token          | Gives out the code of a plugin's build                                                                                                      |
 | `POST /api/runner/join`                   | a machine's token       | Gives the runner its key                                                                                                                    |
 | `GET /api/runner/control`                 | a runner's key          | Opens the runner's [control connection](#control-connection-of-a-runner)                                                                    |
 | `GET /api/runner/connect/<id>`            | a runner's key          | Opens the runner's side of a connection that an app or another machine waits for                                                            |
@@ -52,9 +52,9 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `POST /api/runner/machines/<id>/deletion` | a runner's key          | Asks the person for an [agent](#requests-of-agents) whether to delete a machine                                                             |
 | `GET /api/runner/machines/<id>/connect`   | a runner's key          | Opens a [connection to another machine](#connection-from-a-machine-to-another-one) of the person                                            |
 | `PUT /api/runner/sessions`                | a runner's key          | Takes the [list of the machine's sessions](#lists-of-sessions). It answers 204                                                              |
-| `GET /api/runner/mods`                    | a runner's key          | Lists the folders that are [linked](#builds) on the machine                                                                                 |
-| `PUT /api/runner/mods/<id>/build`         | a runner's key          | Takes a [build of a mod](#builds). It answers 204                                                                                           |
-| `PUT /api/runner/mods/<id>/error`         | a runner's key          | Takes the reason for which a mod could not be built. It answers 204                                                                         |
+| `GET /api/runner/plugins`                 | a runner's key          | Lists the folders that are [linked](#sources-and-builds) on the machine                                                                     |
+| `PUT /api/runner/plugins/<id>/source`     | a runner's key          | Takes the [source of a plugin](#sources-and-builds), and builds it. It answers 204                                                          |
+| `PUT /api/runner/plugins/<id>/error`      | a runner's key          | Takes the reason for which a plugin could not be built. It answers 204                                                                      |
 
 An app sends its token in a header, as in `Authorization: Bearer <token>`, and a runner its key in the same way.
 The server does not look for them in an address, since logs often contain addresses.
@@ -81,48 +81,49 @@ The `self` is the ID of the app that asks:
 
 A refusal is JSON with a code for the program and a text for the person, as in `{"code":"removed","error":"This app was removed on the server. Sign in again."}`.
 
-| Status | Code             | Why                                                                                                                |
-| ------ | ---------------- | ------------------------------------------------------------------------------------------------------------------ |
-| 401    | `no_token`       | The header has no token                                                                                            |
-| 401    | `unknown_token`  | The server never gave out this token                                                                               |
-| 401    | `removed`        | The person removed this app or this machine                                                                        |
-| 401    | `expired`        | The app was not used for 90 days                                                                                   |
-| 403    | `not_allowed`    | The person is not on the server's list                                                                             |
-| 401    | `no_key`         | The header has no key                                                                                              |
-| 401    | `unknown_key`    | No machine has this key, or a runner has joined with a newer token                                                 |
-| 403    | `bad_code`       | The code was used already, is older than a minute, or has another verifier                                         |
-| 404    | `no_release`     | This server does not have a release, as one from the source                                                        |
-| 404    | `no_app`         | The person has no app with this ID                                                                                 |
-| 403    | `bad_token`      | The machine's token was used already, is too old, or was replaced by a newer one                                   |
-| 404    | `no_machine`     | The person has no machine with this ID                                                                             |
-| 404    | `no_sessions`    | The machine's runner has not sent a list of its sessions yet                                                       |
-| 503    | `not_connected`  | The machine's runner is not connected                                                                              |
-| 503    | `updating`       | The machine's runner restarts, since it [updates itself](#updates-of-a-runner)                                     |
-| 503    | `asleep`         | The machine [sleeps](#sleep), and the connection was not one that wakes it                                         |
-| 503    | `waking`         | The machine starts. The same request works once it has                                                             |
-| 504    | `no_answer`      | The machine's runner did not answer within ten seconds                                                             |
-| 409    | `same_key`       | Another runner with the same key is connected                                                                      |
-| 404    | `no_call`        | Nobody waits for a connection with this ID to this machine                                                         |
-| 403    | `no_permission`  | The person does not allow this machine to reach their others                                                       |
-| 400    | `own_machine`    | A machine asked for a connection to itself                                                                         |
-| 503    | `old_runner`     | The machine's runner is too old for a connection from another machine                                              |
-| 409    | `no_backend`     | The server has no backend that could create, start or stop this machine                                            |
-| 400    | `bad_size`       | A machine cannot have this size                                                                                    |
-| 409    | `too_many`       | The server has created as many machines as its setting allows                                                      |
-| 409    | `creating`       | The machine gets its token from the backend, so there is none for the person                                       |
-| 409    | `gone`           | The backend does not have this machine any more                                                                    |
-| 409    | `exists`         | The server has created this machine, so it has to be [deleted](#deleting-a-machine), and not removed               |
-| 409    | `deleting`       | The server is [deleting](#deleting-a-machine) this machine                                                         |
-| 409    | `needed`         | Something needs the machine, so an [agent](#requests-of-agents) cannot stop it. The text names it                  |
-| 409    | `other_loss`     | The person has confirmed another loss than the one that this machine's deletion names now                          |
-| 400    | `bad_sleep_time` | A machine cannot go to sleep after this time                                                                       |
-| 400    | `bad_name`       | The name of a machine is empty, too long or has invisible characters                                               |
-| 404    | `no_mod`         | The person has no mod with this ID, or it has another build. For a runner: the folder is not linked on its machine |
-| 400    | `bad_folder`     | The folder does not exist on the machine, or its path is not valid. The text says why                              |
-| 409    | `folder_taken`   | The folder is the one of another mod                                                                               |
-| 400    | `bad_request`    | The body of the request is not valid                                                                               |
-| 503    | `stopping`       | The server is stopping                                                                                             |
-| 500    | `failed`         | The server has a problem, such as a database that does not answer                                                  |
+| Status | Code             | Why                                                                                                                   |
+| ------ | ---------------- | --------------------------------------------------------------------------------------------------------------------- |
+| 401    | `no_token`       | The header has no token                                                                                               |
+| 401    | `unknown_token`  | The server never gave out this token                                                                                  |
+| 401    | `removed`        | The person removed this app or this machine                                                                           |
+| 401    | `expired`        | The app was not used for 90 days                                                                                      |
+| 403    | `not_allowed`    | The person is not on the server's list                                                                                |
+| 401    | `no_key`         | The header has no key                                                                                                 |
+| 401    | `unknown_key`    | No machine has this key, or a runner has joined with a newer token                                                    |
+| 403    | `bad_code`       | The code was used already, is older than a minute, or has another verifier                                            |
+| 404    | `no_release`     | This server does not have a release, as one from the source                                                           |
+| 404    | `no_app`         | The person has no app with this ID                                                                                    |
+| 403    | `bad_token`      | The machine's token was used already, is too old, or was replaced by a newer one                                      |
+| 404    | `no_machine`     | The person has no machine with this ID                                                                                |
+| 404    | `no_sessions`    | The machine's runner has not sent a list of its sessions yet                                                          |
+| 503    | `not_connected`  | The machine's runner is not connected                                                                                 |
+| 503    | `updating`       | The machine's runner restarts, since it [updates itself](#updates-of-a-runner)                                        |
+| 503    | `asleep`         | The machine [sleeps](#sleep), and the connection was not one that wakes it                                            |
+| 503    | `waking`         | The machine starts. The same request works once it has                                                                |
+| 504    | `no_answer`      | The machine's runner did not answer within ten seconds                                                                |
+| 409    | `same_key`       | Another runner with the same key is connected                                                                         |
+| 404    | `no_call`        | Nobody waits for a connection with this ID to this machine                                                            |
+| 403    | `no_permission`  | The person does not allow this machine to reach their others                                                          |
+| 400    | `own_machine`    | A machine asked for a connection to itself                                                                            |
+| 503    | `old_runner`     | The machine's runner is too old for a connection from another machine                                                 |
+| 409    | `no_backend`     | The server has no backend that could create, start or stop this machine                                               |
+| 400    | `bad_size`       | A machine cannot have this size                                                                                       |
+| 409    | `too_many`       | The server has created as many machines as its setting allows                                                         |
+| 409    | `creating`       | The machine gets its token from the backend, so there is none for the person                                          |
+| 409    | `gone`           | The backend does not have this machine any more                                                                       |
+| 409    | `exists`         | The server has created this machine, so it has to be [deleted](#deleting-a-machine), and not removed                  |
+| 409    | `deleting`       | The server is [deleting](#deleting-a-machine) this machine                                                            |
+| 409    | `needed`         | Something needs the machine, so an [agent](#requests-of-agents) cannot stop it. The text names it                     |
+| 409    | `other_loss`     | The person has confirmed another loss than the one that this machine's deletion names now                             |
+| 400    | `bad_sleep_time` | A machine cannot go to sleep after this time                                                                          |
+| 400    | `bad_name`       | The name of a machine is empty, too long or has invisible characters                                                  |
+| 404    | `no_plugin`      | The person has no plugin with this ID, or it has another build. For a runner: the folder is not linked on its machine |
+| 400    | `bad_folder`     | The folder does not exist on the machine, or its path is not valid. The text says why                                 |
+| 409    | `folder_taken`   | The folder is the one of another plugin                                                                               |
+| 400    | `bad_source`     | The server cannot build a plugin from this source. The text says why                                                  |
+| 400    | `bad_request`    | The body of the request is not valid                                                                                  |
+| 503    | `stopping`       | The server is stopping                                                                                                |
+| 500    | `failed`         | The server has a problem, such as a database that does not answer                                                     |
 
 Only the codes `unknown_token`, `removed` and `expired` mean that the token will never work again.
 After any other answer, the app keeps its token and tries again later.
@@ -148,7 +149,7 @@ After `same_key` it tries again once a minute, and after any other answer within
    It is used up even if the verifier is wrong.
 7. The answer is `{"token":"<token>","app":{…}}`, with the same fields for the app as in `GET /api/apps`.
 
-Anybody can open the login page with a PKCE pair of their own, such as a mod or a link in an answer, and the person cannot tell it from the app's.
+Anybody can open the login page with a PKCE pair of their own, such as a plugin or a link in an answer, and the person cannot tell it from the app's.
 So the code only goes to the app on the person's computer, which does not have the verifier of such a pair.
 The server does not offer a port on 127.0.0.1 in its place, since an editor can forward one from another machine.
 It refuses a `port` in the address of the login page, which an app from before this rule sends.
@@ -161,7 +162,7 @@ An app that does not wait for a code sends it to the server too, which uses it u
 
 The server has pages of its own, on which the person manages their machines and signed-in apps in a browser, such as on a phone.
 They offer what the app's panel “Machines and apps” offers, and use the same functions of the server as the addresses for the apps.
-They show neither a session nor a mod.
+They show neither a session nor a plugin.
 
 **The sign-in:**
 
@@ -463,59 +464,100 @@ In both, an empty `machine` in `startedBy` is the machine that the list is of.
 - **Removing the machine** deletes its list.
   For a machine that the server has created, the [archived sessions](#deleting-a-machine) stay.
 
-## Mods
+## Plugins
 
-The server holds the last build of each mod, and each app of the person loads all of them.
-The [guide for the author of a mod](../../app/docs/mods.md) says what a mod is.
+The server holds the source of each plugin and builds it, and each app of the person loads all of them.
+The [guide for the author of a plugin](../../app/docs/plugins.md) says what a plugin is.
 
 ```ts
-type Mod = {
+type Plugin = {
   id: string;
-  name: string; // from mod.json, or the folder's name before the first build
-  api: number; // the version of the mod API that the build is for
+  name: string; // from plugin.json, or the folder's name before the first build
+  api: number; // the version of the plugin API that the build is for, which is 1 for a mod
   hash: string | null; // names the last build that worked, or null if there is none
   changed: string | null; // when that build came
   error: string | null; // why the files as they are now cannot be built, for the person
-  created: string; // when the mod was installed
+  created: string; // when the plugin was installed
   machine: string; // the ID of the machine of the last link
   folder: string; // the full path of the folder there
   linked: boolean; // the link has not ended
 };
 ```
 
-- **Linking:** `POST /api/mods` and `PATCH /api/mods/<id>` take `{"machine":"<id>","folder":"<path>"}`, and answer with `{"mod":Mod}`.
+- **Linking:** `POST /api/plugins` and `PATCH /api/plugins/<id>` take `{"machine":"<id>","folder":"<path>"}`, and answer with `{"plugin":Plugin}`.
   The machine has to be connected, since its runner checks that the folder exists and answers with its full path.
-  The app asks the person before it sends one of these requests, since the mod's code then runs in all of their apps.
-- **One folder is one mod:** a mod keeps the machine and the folder of its last link, also after that link has ended.
-  Linking this folder again links the same mod again.
-  After the mod has moved to another folder or was removed, the folder gets a new mod.
-- **Order:** the list begins with the mod that was installed first.
-  Where only one of two mods can win, the later one does.
-- **The end of a link:** the mod stays as it was last built, until the person removes it.
+  The app asks the person before it sends one of these requests, since the plugin's code then runs in all of their apps.
+- **One folder is one plugin:** a plugin keeps the machine and the folder of its last link, also after that link has ended.
+  Linking this folder again links the same plugin again.
+  After the plugin has moved to another folder or was removed, the folder gets a new plugin.
+- **Order:** the list begins with the plugin that was installed first.
+  Where only one of two plugins can win, the later one does.
+- **The end of a link:** the plugin stays as it was last built, until the person removes it.
   Removing the machine also ends the links of its folders.
 
-### Builds
+### Sources and builds
 
 1. The server tells the runner after the welcome, and after each change, to read the list of the folders that are linked on its machine.
-   The answer of `GET /api/runner/mods` is `{"mods":[{"id":"…","folder":"/home/ada/mods/clock","hash":"…","error":""}]}`.
-   The `hash` and the `error` are what the server has of the mod, and empty if it has none.
+   The answer of `GET /api/runner/plugins` is `{"plugins":[{"id":"…","folder":"/home/ada/plugins/clock","source":"…","error":""}]}`.
+   The `source` is the hash of the source that the server has, and the `error` is what the runner said last. Both are empty if there is none.
 2. While the runner is connected to the server, it looks at the files in these folders four times a second.
-   Once a changed file stays the same for a quarter of a second, the runner builds the mod with esbuild, into one ES module that imports `react`, `react/jsx-runtime` and `hyperspanner`.
-   It also builds a mod whose files keep changing for two seconds.
-3. If the list has another hash or another error for the mod, the runner sends what it has.
+   Once a changed file stays the same for a quarter of a second, the runner packs the source.
+   It also packs a plugin whose files keep changing for two seconds.
+   If the code is still the same then, as when a program writes a log there, the runner sends nothing until the files rest.
+   To learn which files of `node_modules` the plugin uses, it builds the plugin with esbuild, and it keeps only the hash of that build.
+3. If the list has another source or another error for the plugin, the runner sends what it has.
    It repeats a request that fails, until the server has taken it.
-   If the server does not take a build twice in a row, the runner also sends that as an error, so that the person sees it.
-4. The server keeps the build, and sends each of the person's apps the new list.
-5. Each app gets the code from `GET /api/mods/<id>/<hash>`.
+   If the server does not take a source twice in a row, the runner also sends that as an error, so that the person sees it.
+   After `bad_source`, it does so at once, and does not send the same source again.
+4. The server builds the plugin with esbuild, from nothing but the source, into one ES module that imports `react`, `react/jsx-runtime` and `hyperspanner`.
+   It keeps both, and sends each of the person's apps the new list.
+5. Each app gets the code from `GET /api/plugins/<id>/<hash>`.
+   This hash has 16 hexadecimal digits, and changes with the code, the name and the API's version.
 
-A build is the body of `PUT /api/runner/mods/<id>/build?folder=…&name=…&api=…&hash=…`, with at most 16 MiB.
+**The source** is the body of `PUT /api/runner/plugins/<id>/source?folder=…`: a tar file without compression, with at most 16 MiB.
 It can take five minutes to arrive, as a list of sessions can, while every other request has 30 seconds.
-The hash has 16 hexadecimal digits, and changes with the code, the name and the API's version.
+It holds files only, by their paths in the folder:
 
-An error goes to `PUT /api/runner/mods/<id>/error`, as `{"folder":"…","name":"…","error":"…"}` with at most 8 KiB of text.
+- All files of the folder, without names that begin with a dot, links and `node_modules`.
+- The files of `node_modules` that the build uses, and each `package.json` in the packages that these files belong to or that the code imports.
+
+The hash of a source is the SHA-256 of its paths and contents, so it is the same for two archives with the same files.
+
+**What the server refuses** with `bad_source`:
+
+- An archive with something other than a file, with a path that leads out of the folder or has more than 1000 bytes, or with the same path twice.
+- A `plugin.json` that is not valid, has an `api` other than 2, or has a field or names a part that this server does not know.
+- An import that leads out of the source, a pattern of imports for more than the files below the folder of the code, native code, and any other error of the build.
+
+Esbuild runs no code of the plugin, and reads no `tsconfig.json`.
+For such a pattern, esbuild would list the folders of the server itself, so the server looks for patterns before.
+The server builds one plugin at a time, in a folder that it makes for this in the folder for temporary files.
+
+**An error** goes to `PUT /api/runner/plugins/<id>/error`, as `{"folder":"…","name":"…","error":"…"}` with at most 8 KiB of text.
 The last build that worked stays.
 
-The server takes both only if this folder is linked to this mod on the machine that the key belongs to, and otherwise refuses them with `no_mod`.
+The server takes both only if this folder is linked to this plugin on the machine that the key belongs to, and otherwise refuses them with `no_plugin`.
+
+### Versions
+
+A version has a number, its source with the hash, the time at which it came, and the machine that sent it.
+The server keeps the last ten of each plugin.
+
+- All sources that come during one link are one version: each replaces the one before. The version is final once the link ends, also if the plugin moves to another folder.
+- Two sources with the same hash are the same version. If a linked folder goes back to the content of an older version, that one is current again, and the version of the link goes.
+
+No request gives out the versions yet.
+
+### Mods
+
+Plugins used to be called mods, which the runners built.
+The server has kept their builds, without a source, and ended their links.
+An app loads such a build, whose `api` is 1, as it loads a plugin.
+
+An app or a runner from that time works with a newer server, apart from plugins, until it is updated:
+
+- It asks at addresses with `mods` in place of `plugins`, which do not exist any more, and ignores the record `plugins`.
+- So the old app shows no plugins, and the old runner sends none.
 
 ## The release
 
@@ -571,7 +613,7 @@ So these stay as they are, whatever else changes:
   If the command ends and the old runner still runs, the update has failed.
 - The size of a record to a runner, which is at most 32 KiB.
   A longer one ends the connection of an old runner, and with it the download of its update.
-  So the server only tells a runner that its list of mods has changed, and the runner reads the list with a request.
+  So the server only tells a runner that its list of plugins has changed, and the runner reads the list with a request.
 - The file `update.json` in `~/.local/state/hyperspanner`, as in `{"version":"<the build that failed>","error":"<a text for the person>"}`.
   The build that failed writes it, and the old runner reads it.
 
@@ -621,11 +663,11 @@ The server sends the first record:
 - The `version` is the server's build.
   If the app is of another one, it shows the command that installs the server's.
 
-Then it sends the lists of the person's [machines](#machines) and [mods](#mods), now and after each change:
+Then it sends the lists of the person's [machines](#machines) and [plugins](#plugins), now and after each change:
 
 ```jsonc
 { "t": "machines", "machines": [{ "id": "…", "name": "devbox", "asks": true }, …] } // in the order in which they were added
-{ "t": "mods", "mods": [Mod, …] }
+{ "t": "plugins", "plugins": [Plugin, …] }
 ```
 
 After the first lists, it names each machine that has a [list of sessions](#lists-of-sessions), and later each machine whose list is new:
@@ -653,10 +695,10 @@ The runner sends the first record, its hello, and the server answers with its `w
 { "t": "connect", "id": "…", "app": "Ada's Mac" } // from the server: this app wants to reach the runner
 { "t": "connect", "id": "…", "machine": { "id": "…", "name": "laptop" } } // the same for another machine of the person
 { "t": "connect", "id": "…", "server": true } // the same for the server itself, which deletes the machine
-{ "t": "mods" } // from the server, after the welcome and after each change: read the list of linked folders
-{ "t": "folder", "id": "…", "folder": "~/mods/clock" } // from the server: does this folder exist?
-{ "t": "folder", "id": "…", "folder": "/home/ada/mods/clock" } // the runner's answer, with the same ID
-{ "t": "folder", "id": "…", "error": "the folder /home/ada/mods/clock does not exist" } // or this one
+{ "t": "plugins" } // from the server, after the welcome and after each change: read the list of linked folders
+{ "t": "folder", "id": "…", "folder": "~/plugins/clock" } // from the server: does this folder exist?
+{ "t": "folder", "id": "…", "folder": "/home/ada/plugins/clock" } // the runner's answer, with the same ID
+{ "t": "folder", "id": "…", "error": "the folder /home/ada/plugins/clock does not exist" } // or this one
 { "t": "update", "version": "…" } // from the runner: it updates itself to this build
 { "t": "update", "version": "…", "error": "…" } // from the runner: it could not, and does not try again by itself
 { "t": "update" } // from the server: the person wants the runner to try again
@@ -669,7 +711,7 @@ The runner sends the first record, its hello, and the server answers with its `w
 A runner whose `v` is 1 does not know the `machine` of a `connect`, and would take the other machine for an app.
 So the server does not ask it, and refuses the other machine with `old_runner`.
 
-The path in the runner's answer does not contain a symbolic link, so that two ways to one folder give the same mod.
+The path in the runner's answer does not contain a symbolic link, so that two ways to one folder give the same plugin.
 
 **Two runners with one key,** as after a virtual machine was cloned: the server pings the one that is connected.
 If it answers within two seconds, the server refuses the new one with `same_key`.

@@ -1,11 +1,11 @@
 import { Tabs } from "@base-ui/react/tabs";
 import { useEffect } from "react";
-import { usePanels } from "../mods/registry.ts";
+import { usePanels } from "../plugins/registry.ts";
 import { useApp } from "../store.ts";
 import { ErrorBoundary } from "../timeline/ErrorBoundary.tsx";
 import { hidePanels, panelKey, setLayout, showNew, shownPanel, useLayout, usePanelKey, WIDTH } from "./layout.ts";
 
-/** The column to the right of the chat, with the panels that mods add. */
+/** The column to the right of the chat, with the panels that plugins add. */
 export function Panels() {
   const panels = usePanels();
   const session = useApp((s) => s.selected);
@@ -44,7 +44,7 @@ export function Panels() {
           </button>
         </header>
         <Tabs.Panel value={panelKey(shown)} className="panels-body" key={panelKey(shown)}>
-          <ErrorBoundary who={`The mod “${shown.mod}”`} of={[shown, session]}>
+          <ErrorBoundary who={`The plugin “${shown.plugin}”`} of={[shown, session]}>
             <shown.value.Panel />
           </ErrorBoundary>
         </Tabs.Panel>

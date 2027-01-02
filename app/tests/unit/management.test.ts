@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { Archiving } from "../../src/main/client.ts";
 import { lossPages, management, type Question } from "../../src/main/management.ts";
-import type { LostWork, Machine, Mod, Session } from "../../src/shared/api.ts";
+import type { LostWork, Machine, Plugin, Session } from "../../src/shared/api.ts";
 import { random } from "./random.ts";
 
 const created = "2027-01-01T12:00:00Z";
@@ -11,16 +11,16 @@ let requests: string[] = [];
 let special: Partial<Machine> = {};
 let answer: (yes: boolean) => void = () => {};
 
-const mod: Mod = {
+const plugin: Plugin = {
   ...{ id: "c1", name: "Clock", api: 1, hash: "12ab", changed: created, error: null, created },
   ...{ machine: "m1", folder: "/home/ada/clock", linked: true },
 };
 const server = {
-  mods: [mod],
+  plugins: [plugin],
   server: "https://hyperspanner.example",
   request: async (method: string, path: string, body?: object) => {
     requests.push(
-      `${method} ${path}${(method === "PATCH" || path.startsWith("/api/mods") || special.backend) && body ? ` ${JSON.stringify(body)}` : ""}`,
+      `${method} ${path}${(method === "PATCH" || path.startsWith("/api/plugins") || special.backend) && body ? ` ${JSON.stringify(body)}` : ""}`,
     );
     const machine = {
       id: "m1",
@@ -95,7 +95,7 @@ test("only a yes lets a machine reach the others, and taking that back needs no 
   requests = [];
   expect(await all.letReachOthers("m1", false)).toBe(true);
   expect(requests).toEqual(['PATCH /api/machines/m1 {"reachesOthers":false}']);
-  // A mod can pass anything. What is not false asks too.
+  // A plugin can pass anything. What is not false asks too.
   const odd = all.letReachOthers("m1", "false" as unknown as boolean);
   await expect.poll(() => questions).toHaveLength(1);
   answer(false);
@@ -280,27 +280,27 @@ test("without a server, nothing asks the person", async () => {
   expect(questions).toEqual([]);
 });
 
-test("each change of the mods asks the person first, and names the folder and the machine", async () => {
+test("each change of the plugins asks the person first, and names the folder and the machine", async () => {
   questions.length = 0;
   requests = [];
   const all = management(server, confirm, null);
   const changes = [
     {
-      call: () => all.linkMod("m1", "~/clock"),
+      call: () => all.linkPlugin("m1", "~/clock"),
       question: "Link the folder “~/clock” on “devbox”?",
-      request: 'POST /api/mods {"machine":"m1","folder":"~/clock"}',
+      request: 'POST /api/plugins {"machine":"m1","folder":"~/clock"}',
     },
     {
-      call: () => all.moveMod("c1", "m1", "/x"),
-      question: "Link the mod “Clock” to the folder “/x” on “devbox”?",
-      request: 'PATCH /api/mods/c1 {"machine":"m1","folder":"/x"}',
+      call: () => all.movePlugin("c1", "m1", "/x"),
+      question: "Link the plugin “Clock” to the folder “/x” on “devbox”?",
+      request: 'PATCH /api/plugins/c1 {"machine":"m1","folder":"/x"}',
     },
     {
-      call: () => all.unlinkMod("c1"),
-      question: "End the link of the mod “Clock”?",
-      request: "DELETE /api/mods/c1/link",
+      call: () => all.unlinkPlugin("c1"),
+      question: "End the link of the plugin “Clock”?",
+      request: "DELETE /api/plugins/c1/link",
     },
-    { call: () => all.removeMod("c1"), question: "Remove the mod “Clock”?", request: "DELETE /api/mods/c1" },
+    { call: () => all.removePlugin("c1"), question: "Remove the plugin “Clock”?", request: "DELETE /api/plugins/c1" },
   ];
   for (const { call, question, request } of changes)
     for (const yes of [false, true]) {
@@ -325,10 +325,10 @@ test("each change of the mods asks the person first, and names the folder and th
     "/b/..",
     ["/a"] as unknown as string,
   ])
-    await expect(all.linkMod("m1", folder)).rejects.toThrow("1 to 1000 characters");
-  await expect(all.linkMod("m2", "/a")).rejects.toThrow("no such machine");
-  for (const call of [all.unlinkMod, all.removeMod]) await expect(call("c2")).rejects.toThrow("no such mod");
-  await expect(all.moveMod("c2", "m1", "/a")).rejects.toThrow("no such mod");
+    await expect(all.linkPlugin("m1", folder)).rejects.toThrow("1 to 1000 characters");
+  await expect(all.linkPlugin("m2", "/a")).rejects.toThrow("no such machine");
+  for (const call of [all.unlinkPlugin, all.removePlugin]) await expect(call("c2")).rejects.toThrow("no such plugin");
+  await expect(all.movePlugin("c2", "m1", "/a")).rejects.toThrow("no such plugin");
   expect(questions).toEqual([]);
 });
 

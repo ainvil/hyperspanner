@@ -109,10 +109,10 @@ type testRunner struct {
 		Asleep             bool
 		Machine            namedMachine
 	}
-	v    int // the version in its hello, or 0 for the newest
-	apps chan connectRecord
-	lost chan error
-	mods atomic.Pointer[[]wire.LinkedMod] // the newest list
+	v       int // the version in its hello, or 0 for the newest
+	apps    chan connectRecord
+	lost    chan error
+	plugins atomic.Pointer[[]wire.LinkedPlugin] // the newest list
 }
 
 type connectRecord struct {
@@ -120,17 +120,17 @@ type connectRecord struct {
 	Machine    namedMachine
 }
 
-func (r *testRunner) readMods() {
-	req, _ := http.NewRequest("GET", r.s.url+"/api/runner/mods", nil)
+func (r *testRunner) readPlugins() {
+	req, _ := http.NewRequest("GET", r.s.url+"/api/runner/plugins", nil)
 	req.Header.Set("Authorization", "Bearer "+r.key)
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return
 	}
 	defer res.Body.Close()
-	var q struct{ Mods []wire.LinkedMod }
+	var q struct{ Plugins []wire.LinkedPlugin }
 	if json.NewDecoder(res.Body).Decode(&q) == nil && res.StatusCode == http.StatusOK {
-		r.mods.Store(&q.Mods)
+		r.plugins.Store(&q.Plugins)
 	}
 }
 
@@ -179,8 +179,8 @@ func (r *testRunner) tryConnect() error {
 				return
 			}
 			switch q.T {
-			case "mods":
-				r.readMods()
+			case "plugins":
+				r.readPlugins()
 			case "folder":
 				answer := findFolder(q.Folder)
 				answer["t"], answer["id"] = "folder", q.ID
@@ -377,7 +377,7 @@ func TestAppFollowsTheMachines(t *testing.T) {
 		defer cancel()
 		_, record, err := conn.Read(ctx)
 		check(t, err)
-		_, _, err = conn.Read(ctx) // the mods
+		_, _, err = conn.Read(ctx) // the plugins
 		check(t, err)
 		return string(record)
 	}

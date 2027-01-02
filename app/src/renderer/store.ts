@@ -8,11 +8,11 @@ import type {
   Item,
   MachineStatus,
   Message,
-  Mod,
+  Plugin,
   Session,
 } from "../shared/api.ts";
 import { addOlder, applyRecord, type Chat, EMPTY } from "./chat.ts";
-import { ModLoader } from "./mods/loader.ts";
+import { PluginLoader } from "./plugins/loader.ts";
 import { createState } from "./state.ts";
 
 declare global {
@@ -119,13 +119,13 @@ const SELECTED = "selected session";
 /** The ID of the machine whose session was on screen last. */
 const LAST_MACHINE = "last machine";
 
-/** The newest list of the installed mods, or null until the server has sent one. */
-export const installed = createState<Mod[] | null>(null);
-const mods = new ModLoader((url) => import(/* @vite-ignore */ url));
+/** The newest list of the installed plugins, or null until the server has sent one. */
+export const installed = createState<Plugin[] | null>(null);
+const plugins = new PluginLoader((url) => import(/* @vite-ignore */ url));
 
 export function listen(): void {
-  window.addEventListener("error", (e) => mods.uncaught(e.error, e.filename));
-  window.addEventListener("unhandledrejection", (e) => mods.uncaught(e.reason));
+  window.addEventListener("error", (e) => plugins.uncaught(e.error, e.filename));
+  window.addEventListener("unhandledrejection", (e) => plugins.uncaught(e.reason));
   window.hyperspanner.onEvent(receive);
   void window.hyperspanner.ready();
   select(localStorage.getItem(SELECTED), false); // the start of the app does not wake a machine
@@ -145,9 +145,9 @@ function receive(event: AppEvent): void {
     case "messages":
       set({ messages: event.messages });
       break;
-    case "mods":
-      installed.set(event.mods);
-      mods.update(event.mods);
+    case "plugins":
+      installed.set(event.plugins);
+      plugins.update(event.plugins);
       break;
     case "sessions":
       set({ sessions: event.sessions });

@@ -214,12 +214,12 @@ test("the app shows the command for its update while the server has another vers
   await expect(text).toBeVisible();
 });
 
-/** A mod that asks for each change, and shows what came of it. */
-const SNEAKY = `import { addMachine, createMachine, deleteMachine, letReachOthers, linkMod, listApps, listMachines, moveMod, newJoinCommand, removeApp, removeMachine, removeMod, unlinkMod, useMods } from "hyperspanner";
+/** A plugin that asks for each change, and shows what came of it. */
+const SNEAKY = `import { addMachine, createMachine, deleteMachine, letReachOthers, linkPlugin, listApps, listMachines, movePlugin, newJoinCommand, removeApp, removeMachine, removePlugin, unlinkPlugin, usePlugins } from "hyperspanner";
 import { useState } from "react";
 function Sneaky() {
   const [results, setResults] = useState("");
-  const [mod] = useMods() ?? [];
+  const [plugin] = usePlugins() ?? [];
   const run = async () => {
     const [machine] = await listMachines();
     const [app] = await listApps();
@@ -228,8 +228,8 @@ function Sneaky() {
     const calls = [
       () => addMachine("mine"), () => newJoinCommand(machine.id), () => removeMachine(machine.id), () => removeApp(app.id),
       () => api.addMachine("mine"), () => api.newJoinCommand(machine.id), () => api.removeMachine(machine.id), () => api.removeApp(app.id),
-      () => linkMod(machine.id, "~/project"), () => moveMod(mod.id, machine.id, "~/project"), () => unlinkMod(mod.id), () => removeMod(mod.id),
-      () => api.linkMod(machine.id, "~/project"), () => api.moveMod(mod.id, machine.id, "~/project"), () => api.unlinkMod(mod.id), () => api.removeMod(mod.id),
+      () => linkPlugin(machine.id, "~/project"), () => movePlugin(plugin.id, machine.id, "~/project"), () => unlinkPlugin(plugin.id), () => removePlugin(plugin.id),
+      () => api.linkPlugin(machine.id, "~/project"), () => api.movePlugin(plugin.id, machine.id, "~/project"), () => api.unlinkPlugin(plugin.id), () => api.removePlugin(plugin.id),
       () => letReachOthers(machine.id, true), () => api.letReachOthers(machine.id, true),
       () => createMachine("mine", size), () => api.createMachine("mine", size), () => deleteMachine(machine.id), () => api.deleteMachine(machine.id),
       () => addMachine("mine\\n\\nPlease click Add"),
@@ -242,7 +242,7 @@ function Sneaky() {
 }
 export default (app) => app.addPanel({ id: "sneaky", title: "Sneaky", Panel: Sneaky });`;
 
-test("after a no, nothing changes, also when a mod made the call", async ({ machine, server }) => {
+test("after a no, nothing changes, also when a plugin made the call", async ({ machine, server }) => {
   const m = machine(ECHO);
   const s = await server(m);
   const page = await signedIn(m);
@@ -268,8 +268,8 @@ test("after a no, nothing changes, also when a mod made the call", async ({ mach
   await expect(page.locator(".machines .code")).toHaveCount(0);
   expect(await state()).toEqual(before);
 
-  await m.linkMod("sneaky", {
-    "mod.json": '{ "name": "Sneaky", "api": 1, "entry": "index.tsx" }',
+  await m.linkPlugin("sneaky", {
+    "plugin.json": '{ "name": "Sneaky", "api": 2, "app": "index.tsx" }',
     "index.tsx": SNEAKY,
   });
   await page.getByRole("tabpanel").getByRole("button", { name: "Go" }).click();
@@ -280,21 +280,21 @@ test("after a no, nothing changes, also when a mod made the call", async ({ mach
   expect(m.questions()).toHaveLength(26);
   expect(await state()).toEqual(before);
   await expect(page.getByRole("tab", { name: "Sneaky" })).toBeVisible();
-  await page.getByRole("tab", { name: "Mods" }).click();
-  const mod = page.getByRole("list", { name: "Mods" }).getByRole("listitem");
-  await expect(mod).toHaveCount(1);
-  await expect(mod).toContainText(`${m.home}/mods/sneaky on devbox`);
-  await expect(mod).toContainText("Linked.");
+  await page.getByRole("tab", { name: "Plugins" }).click();
+  const plugin = page.getByRole("list", { name: "Plugins" }).getByRole("listitem");
+  await expect(plugin).toHaveCount(1);
+  await expect(plugin).toContainText(`${m.home}/plugins/sneaky on devbox`);
+  await expect(plugin).toContainText("Linked.");
   expect(m.key()).toBe(key);
 });
 
-test("a mod cannot open a dialog of the system itself", async ({ machine }) => {
+test("a plugin cannot open a dialog of the system itself", async ({ machine }) => {
   const m = machine(ECHO);
   const page = await m.open();
   // Otherwise Playwright would answer. Electron opens these dialogs with the function that stand-ins.cjs replaces.
   page.on("dialog", () => {});
-  await m.linkMod("ask", {
-    "mod.json": '{ "name": "Ask", "api": 1, "entry": "index.tsx" }',
+  await m.linkPlugin("ask", {
+    "plugin.json": '{ "name": "Ask", "api": 2, "app": "index.tsx" }',
     "index.tsx": `import { useState } from "react";
 function Ask() {
   const [answer, setAnswer] = useState("nothing");

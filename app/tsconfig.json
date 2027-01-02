@@ -11,7 +11,7 @@
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "skipLibCheck": true,
-    "paths": { "hyperspanner": ["./src/renderer/mods/hyperspanner.ts"] },
+    "paths": { "hyperspanner": ["./src/renderer/plugins/hyperspanner.ts"] },
     "types": ["node", "vite/client"]
   },
   "include": ["src", "tests", "docs/samples", "*.config.ts"]

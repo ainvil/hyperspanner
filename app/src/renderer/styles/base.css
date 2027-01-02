@@ -106,13 +106,13 @@ pre {
   white-space: nowrap;
 }
 
-.mod-problem,
+.plugin-problem,
 .app-update {
   padding: 6px 12px 6px 20px;
   border-bottom: 1px solid var(--line);
 }
 
-.mod-problem-head,
+.plugin-problem-head,
 .app-update-head {
   display: flex;
   gap: 8px;
@@ -120,18 +120,18 @@ pre {
   color: var(--amber);
 }
 
-.no-mods .mod-problem-head {
+.no-plugins .plugin-problem-head {
   color: var(--quiet);
 }
 
-.mod-problem-head p,
+.plugin-problem-head p,
 .app-update-head p {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.mod-problem .code,
+.plugin-problem .code,
 .app-update .code {
   max-height: 30vh;
   margin: 6px 8px 6px 0;

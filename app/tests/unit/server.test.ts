@@ -28,7 +28,7 @@ let wakes = false;
 let appUpdates: (AppUpdate | null)[];
 /** The address that the app opened in the browser. */
 let opened: URL | null;
-/** The hash in each list of mods that came. */
+/** The hash in each list of plugins that came. */
 let hashes: (string | null | undefined)[];
 
 /** Speaks as server/docs/protocol.md says, and sends the app what the test wants. */
@@ -43,7 +43,7 @@ class FakeServer {
   toApp: WebSocket[] = [];
   fromApp = "";
   control: WebSocket | undefined;
-  /** The hash of the one mod, whose code is `code of <hash>`. */
+  /** The hash of the one plugin, whose code is `code of <hash>`. */
   hash = "aa";
   challenge = "";
   private http: Server;
@@ -54,8 +54,9 @@ class FakeServer {
       const answer = (status: number, body: object) => res.writeHead(status).end(JSON.stringify(body));
       const refusal = this.refusalOf(req);
       if (refusal) res.writeHead(refusal.status, refusal.headers).end(refusal.body);
-      else if (req.url === `/api/mods/c1/${this.hash}`) res.end(`code of ${this.hash}`);
-      else if (req.url?.startsWith("/api/mods/")) answer(404, { code: "no_mod", error: "There is no such mod." });
+      else if (req.url === `/api/plugins/c1/${this.hash}`) res.end(`code of ${this.hash}`);
+      else if (req.url?.startsWith("/api/plugins/"))
+        answer(404, { code: "no_plugin", error: "There is no such plugin." });
       else if (req.url === "/login/token") {
         const { code, code_verifier } = JSON.parse(await text(req));
         const challenge = createHash("sha256").update(code_verifier).digest("base64url");
@@ -81,7 +82,7 @@ class FakeServer {
           ws.send(JSON.stringify({ t: "welcome", v: this.version, version: this.build }));
           this.control = ws;
           this.sendMachines();
-          return this.sendMods();
+          return this.sendPlugins();
         }
         this.toApp.push(ws);
         ws.on("message", (data) => {
@@ -100,8 +101,8 @@ class FakeServer {
     return this.requests.filter((r) => r.url === `/api/machines/${machine}/connect`).length;
   }
 
-  sendMods(): void {
-    this.control?.send(JSON.stringify({ t: "mods", mods: [{ id: "c1", hash: this.hash }] }));
+  sendPlugins(): void {
+    this.control?.send(JSON.stringify({ t: "plugins", plugins: [{ id: "c1", hash: this.hash }] }));
   }
 
   private refusalOf = (req: IncomingMessage) => (this.refusal?.only ?? req.url) === req.url && this.refusal;
@@ -147,7 +148,7 @@ function open(server: string): void {
       connection: (server: Connection) => events.push({ server }),
       appUpdate: (update) => appUpdates.push(update),
       sessionsChanged: (changed) => events.push({ changed }),
-      mods: (mods) => hashes.push(mods[0]?.hash),
+      plugins: (plugins) => hashes.push(plugins[0]?.hash),
       machines: (list) => {
         machines = list;
         for (const { id: machine } of list) {
@@ -417,26 +418,26 @@ test("records arrive whole, wherever the messages split them", async () => {
   await vi.waitFor(() => expect(fake.fromApp).toBe('{"t":"grün"}\n'));
 });
 
-test("the code of a mod comes after a failure too, unless the mod has another build by then", async () => {
+test("the code of a plugin comes after a failure too, unless the plugin has another build by then", async () => {
   save(address);
   open(address);
   await vi.waitFor(() => expect(hashes).toEqual(["aa"]));
-  expect(String(await link.modCode("c1", "aa"))).toBe("code of aa");
+  expect(String(await link.pluginCode("c1", "aa"))).toBe("code of aa");
   expect(fake.requests.at(-1)?.token).toBe(`Bearer ${TOKEN}`);
 
   // As while the server starts again: the connection ends, and requests fail.
   fake.refusal = { status: 502, body: "no" };
   fake.control?.terminate();
-  const late = link.modCode("c1", "aa");
+  const late = link.pluginCode("c1", "aa");
   await new Promise((r) => setTimeout(r, 700));
   fake.refusal = null;
   expect(String(await late)).toBe("code of aa");
 
-  fake.refusal = { status: 502, body: "no", only: "/api/mods/c1/aa" };
-  const old = link.modCode("c1", "aa");
+  fake.refusal = { status: 502, body: "no", only: "/api/plugins/c1/aa" };
+  const old = link.pluginCode("c1", "aa");
   fake.hash = "bb";
-  fake.sendMods();
+  fake.sendPlugins();
   await expect(old).rejects.toThrow("has changed");
   expect(hashes.at(-1)).toBe("bb");
-  expect(String(await link.modCode("c1", "bb"))).toBe("code of bb");
+  expect(String(await link.pluginCode("c1", "bb"))).toBe("code of bb");
 });
