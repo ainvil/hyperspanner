@@ -1,7 +1,7 @@
 // The machine that the app connects to: a real runner as a systemd user service, with the real chat host and the fake
 // pi of the host's tests. Each test has one with a home folder of its own, and never sees the user's sessions.
 
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as wait } from "node:timers/promises";
+import { promisify } from "node:util";
 import { test as base, type ElectronApplication, _electron as electron, expect, type Page } from "@playwright/test";
 import { piSession, text } from "../../../host/tests/pi-session.ts";
 import type { Network } from "./proxy.ts";
@@ -37,8 +38,6 @@ export class Machine {
   private apps: ElectronApplication[] = [];
   /** The machine's ID on the server, after `join`. */
   id = "";
-  /** The IDs of the plugins, by their folders. */
-  private plugins = new Map<string, string>();
   /** The folder of the fake backend, if the test's server creates machines. */
   readonly backend = join(this.home, "backend");
   private ended = false;
@@ -122,18 +121,33 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     // The runner may not have connected yet.
     await expect(async () => {
       const place = { machine: this.id, folder: `~/plugins/${folder}` };
-      const { plugin } = (await server.ask(this.token(), "POST", "/api/plugins", place)) as { plugin: { id: string } };
-      this.plugins.set(folder, plugin.id);
+      await server.ask(this.token(), "POST", "/api/plugins", place);
     }).toPass();
   }
 
-  /** The ID of a plugin that `linkPlugin` has linked. */
-  pluginId(folder: string): string {
-    return this.plugins.get(folder) ?? "";
+  /** Pushes a branch with the plugin to the person's repo on the server, as `docs/plugins.md` says, and says yes to it. */
+  async acceptPlugin(folder: string, files: Record<string, string>): Promise<void> {
+    const { address } = JSON.parse(readFileSync(join(this.state, "server.json"), "utf8")) as { address: string };
+    const helper = `credential.helper=!'${runnerProgram()}' credential --state-dir '${this.state}'`;
+    // Not with `git`, which would hold up the proxy before the server, since that runs in this process.
+    const online = (...args: string[]) =>
+      promisify(execFile)("git", ["-c", "credential.helper=", "-c", helper, ...args], {
+        cwd: this.home,
+        env: { ...process.env, HOME: this.home, GIT_CONFIG_NOSYSTEM: "1" },
+      });
+    await online("clone", "--quiet", `${address}/repo.git`, "repo");
+    const dir = join(this.home, "repo/plugins", folder);
+    mkdirSync(dir, { recursive: true });
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    this.git("repo", "add", ".");
+    this.git("repo", "commit", "--quiet", "--message=A plugin");
+    await online("-C", "repo", "push", "--quiet", "origin", "HEAD:change");
+    const commit = this.git("repo", "rev-parse", "HEAD");
+    await this.server?.ask(this.token(), "POST", "/api/repo/main", { branch: "change", commit });
   }
 
   async removePlugin(folder: string): Promise<void> {
-    await this.server?.ask(this.token(), "DELETE", `/api/plugins/${this.pluginId(folder)}`);
+    await this.server?.ask(this.token(), "DELETE", `/api/plugins/${folder}`);
   }
 
   private get appArgs(): string[] {

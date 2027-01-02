@@ -76,7 +76,7 @@ type signin struct {
 //go:embed schema/*.sql
 var schema embed.FS
 
-const schemaVersion = 13
+const schemaVersion = 14
 
 func openStore(ctx context.Context, url, issuer string) (*store, error) {
 	db, err := pgxpool.New(ctx, url)
@@ -451,7 +451,7 @@ func (s *store) changeMachine(ctx context.Context, owner, id string, name *strin
 // removeMachine also finds a machine that is removed already, as removeApp does.
 // It refuses one that the server has made and that may still exist, unless the backend has deleted it or the person gives it up.
 // Of such a machine, the list of archived sessions stays.
-// The plugins that were linked there stay, as after unlinkPlugin.
+// The links of its folders end, as after unlinkPlugin.
 func (s *store) removeMachine(ctx context.Context, owner, id string, deleted bool) (m Machine, err error) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var list []byte
@@ -467,7 +467,7 @@ func (s *store) removeMachine(ctx context.Context, owner, id string, deleted boo
 				UPDATE machines SET removed = coalesce(removed, now()), token_hash = NULL, token_expires = NULL, deletion = NULL, sessions = $4::json
 				WHERE owner = $1 AND id::text = $2 AND (backend IS NULL OR state = 'gone' OR removed IS NOT NULL OR $3) RETURNING *
 			), unlinked AS (
-				UPDATE plugins SET `+endLink+` FROM ended WHERE plugins.machine = ended.id)
+				DELETE FROM linked_folders USING ended WHERE linked_folders.machine = ended.id)
 			SELECT `+machineColumns+` FROM ended AS machines`, owner, id, deleted, list)
 		m, err = pgx.CollectExactlyOneRow(rows, scanMachine)
 		return err
@@ -688,175 +688,155 @@ func (s *store) sessionsVersions(ctx context.Context, owner string) ([]sessionsV
 type Plugin struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	// API, Hash and Changed are of the last build that worked. Without one, the last two are nil.
+	// API, Hash and Changed are of the build that runs: the last one of the linked folder, or else the one that stays. Without one, the last two are nil.
 	// Hash is also nil if the plugin has no part for the app.
 	API     int        `json:"api"`
 	Hash    *string    `json:"hash"`
 	Changed *time.Time `json:"changed"`
-	Error   *string    `json:"error"`
 	Created time.Time  `json:"created"`
-	// Machine and Folder are those of the last link, which has ended unless Linked.
-	Machine string `json:"machine"`
-	Folder  string `json:"folder"`
-	Linked  bool   `json:"linked"`
-	// Server is nil if the last build has no server part. The database knows only the next two (describePlugins).
+	// Machine, Folder and Error are of the linked folder. Without one, they are nil.
+	Machine *string `json:"machine"`
+	Folder  *string `json:"folder"`
+	Error   *string `json:"error"`
+	// Stays: without a linked folder, the plugin goes on with what main has, or with the last build of a mod.
+	Stays bool `json:"stays"`
+	// Server is nil if the build that runs has no server part. The database knows only the next two (describePlugins).
 	Server *ServerPart `json:"server"`
 
 	serverHash *string
 	serverYes  bool
 }
 
-const pluginColumns = `plugins.id, plugins.name, plugins.api, plugins.hash, plugins.changed, plugins.error, plugins.created, plugins.machine, plugins.folder, plugins.linked,
-	plugins.server_hash, plugins.server_yes IS NOT NULL`
-
-func scanPlugin(row pgx.CollectableRow) (Plugin, error) {
-	var p Plugin
-	err := row.Scan(&p.ID, &p.Name, &p.API, &p.Hash, &p.Changed, &p.Error, &p.Created, &p.Machine, &p.Folder, &p.Linked, &p.serverHash, &p.serverYes)
-	return p, err
-}
+// runningPlugins has what runs of each plugin of the person $1: the last build of its linked folder, or else the one that stays.
+// An old build that waits for the yes to its server part does not ask while a folder is linked, since the yes would then be one to that folder.
+const runningPlugins = `(
+	SELECT coalesce(p.id, l.plugin) AS id,
+		CASE WHEN l.changed IS NULL AND p.id IS NOT NULL THEN p.name ELSE l.name END AS name,
+		CASE WHEN l.changed IS NULL AND p.id IS NOT NULL THEN p.api ELSE l.api END AS api,
+		CASE WHEN l.changed IS NULL THEN p.hash ELSE l.hash END AS hash,
+		coalesce(l.changed, p.changed) AS changed, coalesce(p.created, l.created) AS created,
+		l.machine, l.folder, l.error, p.id IS NOT NULL AS stays,
+		CASE WHEN l.changed IS NOT NULL THEN l.server_hash WHEN l.plugin IS NULL OR p.server_yes IS NOT NULL THEN p.server_hash END AS server_hash,
+		CASE WHEN l.changed IS NULL THEN p.server_code ELSE l.server_code END AS server_code,
+		CASE WHEN l.changed IS NULL THEN p.server_yes ELSE l.server_yes END IS NOT NULL AS server_yes
+	FROM (SELECT * FROM plugins WHERE owner = $1) p
+	FULL JOIN (SELECT * FROM linked_folders WHERE owner = $1) l ON l.plugin = p.id
+) AS running`
 
 // plugins returns them in the order in which they were installed.
 func (s *store) plugins(ctx context.Context, owner string) ([]Plugin, error) {
-	rows, _ := s.db.Query(ctx, `SELECT `+pluginColumns+` FROM plugins WHERE owner = $1 ORDER BY created, id`, owner)
-	return pgx.CollectRows(rows, scanPlugin)
+	rows, _ := s.db.Query(ctx, `
+		SELECT id, name, api, hash, changed, created, machine, folder, error, stays, server_hash, server_yes
+		FROM `+runningPlugins+` ORDER BY created, id`, owner)
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (p Plugin, err error) {
+		err = row.Scan(&p.ID, &p.Name, &p.API, &p.Hash, &p.Changed, &p.Created, &p.Machine, &p.Folder, &p.Error, &p.Stays, &p.serverHash, &p.serverYes)
+		return p, err
+	})
 }
 
 // linkedPlugins returns those whose sources the machine's runner sends.
 func (s *store) linkedPlugins(ctx context.Context, machine string) ([]wire.LinkedPlugin, error) {
 	rows, _ := s.db.Query(ctx, `
-		SELECT id, folder, coalesce(versions.hash, ''), coalesce(error, '')
-		FROM plugins LEFT JOIN versions ON versions.plugin = plugins.id AND versions.number = plugins.version
-		WHERE plugins.machine = $1 AND linked ORDER BY plugins.created, id`, machine)
+		SELECT plugin, folder, coalesce(source, ''), coalesce(error, '')
+		FROM linked_folders WHERE machine = $1 ORDER BY created, plugin`, machine)
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[wire.LinkedPlugin])
 }
 
-// linkPlugin installs the plugin of a folder, or links it again if it is installed already.
-func (s *store) linkPlugin(ctx context.Context, owner, machine, folder, name string) (Plugin, error) {
-	rows, _ := s.db.Query(ctx, `
-		INSERT INTO plugins (owner, name, machine, folder)
-		SELECT owner, $4, id, $3 FROM machines WHERE owner = $1 AND id = $2 AND removed IS NULL
-		ON CONFLICT (machine, folder) DO UPDATE SET linked = true
-		RETURNING `+pluginColumns, owner, machine, folder, name)
-	plugin, err := pgx.CollectExactlyOneRow(rows, scanPlugin)
-	if errors.Is(err, pgx.ErrNoRows) {
-		err = refusedNoMachine
-	}
-	return plugin, err
+// linkPlugin links a folder to the plugin with this ID, which can be a new one. It refuses to end another link of it.
+func (s *store) linkPlugin(ctx context.Context, owner, id, machine, folder string) error {
+	return s.link(ctx, owner, machine, func(tx pgx.Tx) error {
+		done, err := tx.Exec(ctx, `
+			INSERT INTO linked_folders (owner, plugin, machine, folder, name) VALUES ($1, $2, $3, $4, $2)
+			ON CONFLICT (owner, plugin) DO UPDATE SET plugin = excluded.plugin
+				WHERE linked_folders.machine = excluded.machine AND linked_folders.folder = excluded.folder`, owner, id, machine, folder)
+		if err == nil && done.RowsAffected() == 0 {
+			err = refusedLinked
+		}
+		return err
+	})
 }
 
-// movePlugin also returns the machine of the link before.
-func (s *store) movePlugin(ctx context.Context, owner, id, machine, folder string) (plugin Plugin, before string, err error) {
-	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `SELECT machine FROM plugins WHERE owner = $1 AND id::text = $2 FOR UPDATE`, owner, id).Scan(&before)
+// movePlugin links an installed plugin to a folder, and returns the machine of the link before, or an empty text.
+// It ends the person's yes to what the folder before brings for the server. The last build keeps it.
+func (s *store) movePlugin(ctx context.Context, owner, id, machine, folder string) (before string, err error) {
+	err = s.link(ctx, owner, machine, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT machine FROM linked_folders WHERE owner = $1 AND plugin = $2 FOR UPDATE`, owner, id).Scan(&before)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return refusedNoPlugin
+			var stays bool
+			err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM plugins WHERE owner = $1 AND id = $2)`, owner, id).Scan(&stays)
+			if err == nil && !stays {
+				err = refusedNoPlugin
+			}
 		}
 		if err != nil {
 			return err
 		}
-		rows, _ := tx.Query(ctx, `
-			UPDATE plugins SET machine = machines.id, folder = $4, linked = true, draft = NULL, error = NULL, `+onlyBuild+` FROM machines
-			WHERE plugins.owner = $1 AND plugins.id::text = $2 AND machines.owner = $1 AND machines.id = $3 AND removed IS NULL
-			RETURNING `+pluginColumns, owner, id, machine, folder)
-		plugin, err = pgx.CollectExactlyOneRow(rows, scanPlugin)
-		var problem *pgconn.PgError
+		_, err = tx.Exec(ctx, `
+			INSERT INTO linked_folders (owner, plugin, machine, folder, name) VALUES ($1, $2, $3, $4, $2)
+			ON CONFLICT (owner, plugin) DO UPDATE SET machine = excluded.machine, folder = excluded.folder, error = NULL,
+				server_yes = CASE WHEN linked_folders.server_yes IS NOT NULL AND linked_folders.server_hash IS NOT NULL THEN 'build' END`, owner, id, machine, folder)
+		return err
+	})
+	return before, err
+}
+
+func (s *store) link(ctx context.Context, owner, machine string, change func(pgx.Tx) error) error {
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		// The machine cannot be removed meanwhile.
+		err := tx.QueryRow(ctx, `SELECT FROM machines WHERE owner = $1 AND id = $2 AND removed IS NULL FOR SHARE`, owner, machine).Scan()
 		if errors.Is(err, pgx.ErrNoRows) {
 			return refusedNoMachine
 		}
-		if errors.As(err, &problem) && problem.Code == uniqueViolation {
-			return refusedFolderTaken
+		if err != nil {
+			return err
 		}
-		return err
+		return change(tx)
 	})
-	return plugin, before, err
+	var problem *pgconn.PgError
+	if errors.As(err, &problem) && problem.Code == uniqueViolation {
+		err = refusedFolderTaken
+	}
+	return err
 }
 
 const uniqueViolation = "23505"
 
-// endLink also ends the person's yes to what the folder brings for the server. The last build keeps it.
-const endLink = `linked = false, draft = NULL, error = NULL, ` + onlyBuild
-
-const onlyBuild = `server_yes = CASE WHEN server_yes IS NOT NULL AND server_hash IS NOT NULL THEN 'build' END`
-
-// unlinkPlugin also forgets why the folder has no build, since nobody mends that there any more.
 func (s *store) unlinkPlugin(ctx context.Context, owner, id string) (machine string, err error) {
+	return s.ofPlugin(ctx, `DELETE FROM linked_folders WHERE owner = $1 AND plugin = $2 RETURNING machine`, owner, id)
+}
+
+// saveBuild keeps the build of a linked folder, if it is still linked on this machine.
+func (s *store) saveBuild(ctx context.Context, machine, id, folder string, source *bundle.Source, b *bundle.Build) (owner string, err error) {
+	m := source.Manifest()
 	return s.ofPlugin(ctx, `
-		UPDATE plugins SET `+endLink+` WHERE owner = $1 AND id::text = $2 RETURNING machine`, owner, id)
+		UPDATE linked_folders SET name = $4, api = $5, source = $6, hash = nullif($7, ''), code = $8, error = NULL,
+			server_hash = nullif($9, ''), server_code = $10,
+			server_yes = CASE WHEN server_yes = 'link' OR server_hash = $9 THEN server_yes END,
+			changed = CASE WHEN changed IS NULL OR (hash, server_hash) IS DISTINCT FROM (nullif($7, ''), nullif($9, '')) THEN now() ELSE changed END
+		WHERE machine = $1 AND plugin = $2 AND folder = $3 RETURNING owner`,
+		machine, id, folder, m.Name, m.API, source.Hash(), b.Hash, b.App, b.ServerHash, b.Server)
 }
 
-func (s *store) removePlugin(ctx context.Context, owner, id string) (machine string, err error) {
-	return s.ofPlugin(ctx, `DELETE FROM plugins WHERE owner = $1 AND id::text = $2 RETURNING machine`, owner, id)
-}
-
-// keptVersions is how many versions of a plugin the server keeps.
-const keptVersions = 10
-
-// saveVersion keeps a source and its build, if the plugin's folder is still linked on this machine.
-// All saves during one link are one version. So are two sources with the same content.
-func (s *store) saveVersion(ctx context.Context, machine, id, folder string, source *bundle.Source, b *bundle.Build) (owner string, version int, err error) {
-	hash := source.Hash()
-	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		var draft *int
-		err := tx.QueryRow(ctx, `
-			SELECT owner, draft FROM plugins WHERE machine = $1 AND id::text = $2 AND folder = $3 AND linked FOR UPDATE`,
-			machine, id, folder).Scan(&owner, &draft)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return refusedNoPlugin
-		}
-		if err != nil {
-			return err
-		}
-		err = tx.QueryRow(ctx, `SELECT number FROM versions WHERE plugin = $1 AND hash = $2`, id, hash).Scan(&version)
-		switch {
-		case err == nil:
-			if draft != nil && *draft != version { // the folder is back at an older version
-				_, err = tx.Exec(ctx, `DELETE FROM versions WHERE plugin = $1 AND number = $2`, id, *draft)
-				draft = nil
-			}
-		case !errors.Is(err, pgx.ErrNoRows):
-		case draft != nil:
-			version = *draft
-			_, err = tx.Exec(ctx, `UPDATE versions SET hash = $3, source = $4, machine = $5, created = now() WHERE plugin = $1 AND number = $2`,
-				id, version, hash, source.Archive(), machine)
-		default:
-			err = tx.QueryRow(ctx, `
-				INSERT INTO versions (plugin, number, hash, source, machine)
-				SELECT $1, coalesce(max(number), 0) + 1, $2, $3, $4 FROM versions WHERE plugin = $1 RETURNING number`,
-				id, hash, source.Archive(), machine).Scan(&version)
-			draft = &version
-		}
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `
-			DELETE FROM versions WHERE plugin = $1 AND number IN (
-				SELECT number FROM versions WHERE plugin = $1 ORDER BY number = $2 DESC, number DESC OFFSET $3)`,
-			id, version, keptVersions); err != nil {
-			return err
-		}
-		m := source.Manifest()
-		_, err = tx.Exec(ctx, `
-			UPDATE plugins SET name = $2, api = $3, hash = nullif($4, ''), code = $5, version = $6, draft = $7, error = NULL,
-				server_hash = nullif($8, ''), server_code = $9,
-				server_yes = CASE WHEN server_yes = 'link' OR server_hash = $8 THEN server_yes END,
-				changed = CASE WHEN (hash, server_hash) IS DISTINCT FROM (nullif($4, ''), nullif($8, '')) THEN now() ELSE changed END
-			WHERE id = $1`, id, m.Name, m.API, b.Hash, b.App, version, draft, b.ServerHash, b.Server)
-		return err
-	})
-	return owner, version, err
-}
-
-// saveError keeps the error of a plugin under the same condition. The plugin gets the name only if it has no build.
+// saveError keeps the error of a linked folder under the same condition. The plugin gets the name only if the folder has no build.
 func (s *store) saveError(ctx context.Context, machine, id, folder, name, problem string) (owner string, err error) {
 	return s.ofPlugin(ctx, `
-		UPDATE plugins SET error = $5, name = CASE WHEN changed IS NULL AND $4 <> '' THEN $4 ELSE name END
-		WHERE machine = $1 AND id::text = $2 AND folder = $3 AND linked RETURNING owner`,
+		UPDATE linked_folders SET error = $5, name = CASE WHEN changed IS NULL AND $4 <> '' THEN $4 ELSE name END
+		WHERE machine = $1 AND plugin = $2 AND folder = $3 RETURNING owner`,
 		machine, id, folder, name, problem)
 }
 
-// ofPlugin runs a query about one plugin, and returns the one text that it gives.
 func (s *store) ofPlugin(ctx context.Context, sql string, args ...any) (text string, err error) {
-	err = s.db.QueryRow(ctx, sql, args...).Scan(&text)
+	return ofPlugin(ctx, s.db, sql, args...)
+}
+
+// querier is the database, or a transaction there.
+type querier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// ofPlugin runs a query about one plugin, and returns the one text that it gives.
+func ofPlugin(ctx context.Context, db querier, sql string, args ...any) (text string, err error) {
+	err = db.QueryRow(ctx, sql, args...).Scan(&text)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = refusedNoPlugin
 	}
@@ -864,7 +844,9 @@ func (s *store) ofPlugin(ctx context.Context, sql string, args ...any) (text str
 }
 
 func (s *store) pluginCode(ctx context.Context, owner, id, hash string) (code []byte, err error) {
-	err = s.db.QueryRow(ctx, `SELECT code FROM plugins WHERE owner = $1 AND id::text = $2 AND hash = $3`, owner, id, hash).Scan(&code)
+	err = s.db.QueryRow(ctx, `
+		SELECT code FROM linked_folders WHERE owner = $1 AND plugin = $2 AND hash = $3
+		UNION ALL SELECT code FROM plugins WHERE owner = $1 AND id = $2 AND hash = $3 LIMIT 1`, owner, id, hash).Scan(&code)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = refusedNoPlugin
 	}

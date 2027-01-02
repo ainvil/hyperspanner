@@ -16,7 +16,7 @@ import (
 // Identity returns a token of the server that proves to the audience which machine this is.
 // It uses the key of the runner, which every program of this user can read, and does not need the runner to run.
 func Identity(stateDir, audience string) (token string, err error) {
-	s, err := readServer(stateDir)
+	s, err := readServer(serverPath(stateDir))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", errors.New("this machine has not joined a server")
 	}

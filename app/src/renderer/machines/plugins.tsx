@@ -127,12 +127,14 @@ function PluginRow({ plugin, machines, onLink, onUnlink, onRemove, onAllow }: Ro
   return (
     <li>
       <div className="machines-name">{plugin.name}</div>
-      <p className="plugins-folder">
-        {plugin.folder}
-        {machines && ` on ${machine}`}
-      </p>
+      {plugin.folder && (
+        <p className="plugins-folder">
+          {plugin.folder}
+          {machines && ` on ${machine}`}
+        </p>
+      )}
       <p className="machines-quiet">
-        {plugin.linked ? "Linked" : "Not linked"}.{" "}
+        {plugin.folder ? "Linked" : "Not linked"}.{" "}
         {plugin.changed ? `Last change: ${time(plugin.changed)}` : "No build yet"}
       </p>
       {plugin.error && <Code code={plugin.error} />}
@@ -162,9 +164,9 @@ function PluginRow({ plugin, machines, onLink, onUnlink, onRemove, onAllow }: Ro
           </button>
         )}
         <button type="button" onClick={() => setMoving(!moving)}>
-          {moving ? "Cancel" : plugin.linked ? "Change the folder" : "Link again"}
+          {moving ? "Cancel" : plugin.folder ? "Change the folder" : "Link a folder"}
         </button>
-        {plugin.linked && (
+        {plugin.folder && (
           <button type="button" onClick={onUnlink}>
             End the link…
           </button>

@@ -108,7 +108,7 @@ func (r *Runner) reachMachine(id string, wake bool) (*toolConn, error) {
 
 // listMachines returns what the server says about the person's machines, or an empty object if the runner has not joined one.
 func (r *Runner) listMachines() (json.RawMessage, error) {
-	if _, err := os.Stat(serverPath(r.StateDir)); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(r.serverPath()); errors.Is(err, os.ErrNotExist) {
 		return json.RawMessage("{}"), nil
 	}
 	at := r.place()

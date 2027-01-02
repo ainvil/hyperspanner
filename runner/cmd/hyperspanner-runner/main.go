@@ -31,6 +31,8 @@ hyperspanner-runner mcp --session <id> [--state-dir <dir>]
 hyperspanner-runner identity --audience <receiver> [--state-dir <dir>]
   Prints a token that proves to another service, such as OpenBao, which machine this is (server/docs/identity.md). It is valid for five minutes.
   The receiver is the name that this service expects in a token for it, such as its address.
+hyperspanner-runner credential [--state-dir <dir>] get
+  Gives git the login for the person's repo on the server. It is a credential helper, which git itself calls (server/docs/protocol.md).
 hyperspanner-runner plugins --state-dir <dir> [--node <path>]
   Runs the server parts of a person's plugins, until it is stopped. This is the program of the container beside the server (server/docs/deploy/README.md).
   The variable HYPERSPANNER_PUBLIC_URL has the address of the server, and HYPERSPANNER_PLUGIN_HOST_TOKEN the token from its page.
@@ -103,6 +105,9 @@ func main() {
 		if token, err = runner.Identity(stateFolder(*stateDir), *audience); err == nil {
 			fmt.Println(token)
 		}
+	case "credential":
+		flags.Parse(os.Args[2:])
+		err = runner.Credential(stateFolder(*stateDir), flags.Arg(0), os.Stdin, os.Stdout)
 	case "plugins":
 		c := runner.PluginHostConfig{Server: os.Getenv("HYPERSPANNER_PUBLIC_URL"), Token: os.Getenv(runner.PluginHostToken), Version: version}
 		flags.StringVar(&c.Node, "node", "node", "")

@@ -59,11 +59,14 @@ The server builds plugins in the folder `/tmp`, which has to be writable.
 The example mounts an `emptyDir` there, since the rest of the container's files are read-only.
 Add it if you have copied an older version of the example.
 
+For plugins with packages, the server has to reach the npm registry.
+The server unpacks a person's Git repo in its memory, so leave it at least 1 GiB if you set a limit.
+
 Traefik gives a request 60 seconds to arrive.
-A machine with a slow connection can need longer to send a large plugin, so raise the limit in the configuration of Traefik itself: `--entrypoints.websecure.transport.respondingtimeouts.readtimeout=5m`.
+A machine with a slow connection can need longer to send a large plugin or push, so raise the limit in the configuration of Traefik itself: `--entrypoints.websecure.transport.respondingtimeouts.readtimeout=5m`.
 
 With another ingress than Traefik, replace the `Middleware` and the annotations.
-Some ingresses refuse a request of 16 MiB unless a setting allows it, such as `nginx.ingress.kubernetes.io/proxy-body-size: 16m` for ingress-nginx.
+Some ingresses refuse a request of 64 MiB unless a setting allows it, such as `nginx.ingress.kubernetes.io/proxy-body-size: 65m` for ingress-nginx.
 Some also end a WebSocket that is quiet for a while, but the server sends a ping every five seconds.
 
 ## A signed identity
