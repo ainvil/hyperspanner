@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,9 +33,8 @@ func (a testApp) sleepsAfter(id, value string) {
 // sleepBox is a machine of the fake backend with a real runner, which loses its power and gets it back as the backend says.
 type sleepBox struct {
 	*box
-	a   testApp
-	f   backendFiles
-	off atomic.Bool // its programs have ended
+	a testApp
+	f backendFiles
 }
 
 func (a testApp) newSleeper(f backendFiles, name string) *sleepBox {
@@ -50,8 +48,9 @@ func (a testApp) sleeperOf(f backendFiles, id string) *sleepBox {
 	a.sleepsAfter(id, `"never"`)
 	a.reaches(id, stateJoining)
 	_, token, _ := strings.Cut(f.read(id+".token"), "\n")
-	s := &sleepBox{box: a.boxOf(id, token), a: a, f: f}
+	s := &sleepBox{a.boxOf(id, token), a, f}
 	s.login("")
+	f.write(id+".on", "") // the fake backend starts the machine again only once it is off
 	done, ended := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(ended)
@@ -65,16 +64,20 @@ func (a testApp) sleeperOf(f backendFiles, id string) *sleepBox {
 			if now := f.power(id) == stateRunning; now != on {
 				on = now
 				if on {
-					s.off.Store(false)
+					f.write(id+".on", "")
 					s.start()
 				} else {
 					s.powerOff()
-					s.off.Store(true)
+					f.remove(id + ".on")
 				}
 			}
 		}
 	}()
-	a.s.t.Cleanup(func() { close(done); <-ended })
+	a.s.t.Cleanup(func() {
+		close(done)
+		<-ended
+		os.Remove(filepath.Join(f.dir, id+".on"))
+	})
 	return s
 }
 
@@ -144,7 +147,10 @@ func (s *sleepBox) sleeps() {
 	s.t.Helper()
 	s.a.sleepsAfter(s.id, "1")
 	s.a.reaches(s.id, stateStopped)
-	eventually(s.t, 10*time.Second, "its programs have ended", s.off.Load) // else a quick start could find them running
+	eventually(s.t, 10*time.Second, "its programs have ended", func() bool {
+		_, err := os.Stat(filepath.Join(s.f.dir, s.id+".on"))
+		return err != nil
+	})
 	s.a.sleepsAfter(s.id, `"never"`)
 }
 
