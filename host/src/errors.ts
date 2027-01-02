@@ -2,7 +2,7 @@
 
 /** Why pi cannot use a login. "missing": it has none. "expired": it has one that does not work any more. */
 export type LoginProblem = "missing" | "expired";
-/** `raw`: the whole error, if `text` leaves something of it out. */
+/** The field `raw` holds the whole error, if `text` leaves something of it out. */
 export type Explained = { text: string; raw?: string; login?: LoginProblem };
 
 type Rec = Record<string, unknown>;
@@ -19,7 +19,7 @@ const STATUS = /^(?:(?:API |HTTP )?error:? )?(?:HTTP )?([45]\d\d)\b[:\s]*/i;
 /** What stands in the place of a message, and says nothing. */
 const NO_MESSAGE = /^(?:error|status code|\(no body\)|status code \(no body\))?[.:]?$/i;
 
-/** Returns an error of pi as it is, unless it is about a login, has the status of an HTTP answer, or holds JSON. */
+/** Returns an error of pi as it is, unless it is about a login, or the answer of a provider. */
 export function explainError(error: string): Explained {
   const all = error.trim();
   const missing = NO_LOGIN.exec(all);
@@ -63,7 +63,7 @@ function readAnswer(text: string): Answer {
   const found = STATUS.exec(text);
   const rest = found ? text.slice(found[0].length) : text;
   const status = found ? { status: Number(found[1]) } : {};
-  const json = jsonIn(rest);
+  const json = answerIn(rest);
   if (!json) return { ...status, names: "", message: isMessage(rest) ? rest.trim() : null, isJson: false };
 
   const inner = typeof json.error === "object" && json.error ? (json.error as Rec) : json;
@@ -75,7 +75,7 @@ function readAnswer(text: string): Answer {
     | string
     | undefined;
   // Some providers pass on the answer of another one as their message.
-  const nested = message && jsonIn(message) ? readAnswer(message) : null;
+  const nested = message && answerIn(message) ? readAnswer(message) : null;
   return {
     ...(typeof code === "number" ? { status: code } : {}),
     ...status,
@@ -88,13 +88,19 @@ function readAnswer(text: string): Answer {
 const isMessage = (text: string) =>
   !NO_MESSAGE.test(text.trim()) && !/^overloaded[.!]?$/i.test(text.trim()) && !/<(?:!doctype|html)\b/i.test(text);
 
-/** The object in the text, if there is one. */
-function jsonIn(text: string): Rec | null {
+/**
+ * The JSON of a provider's answer: an object with an error, or any that is the whole text. Another one in a text, such as
+ * the schema that a message quotes, is a part of what the text says.
+ */
+function answerIn(text: string): Rec | null {
   const at = text.indexOf("{");
   if (at < 0) return null;
   try {
     const value: unknown = JSON.parse(text.slice(at, text.lastIndexOf("}") + 1));
-    return typeof value === "object" ? (value as Rec) : null;
+    if (typeof value !== "object" || !value) return null;
+    return "error" in value || ("type" in value && value.type === "error") || at === text.search(/\S/)
+      ? (value as Rec)
+      : null;
   } catch {
     return null;
   }

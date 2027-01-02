@@ -1759,7 +1759,8 @@ export class Chat {
       opts.onRejected?.(answeredPending || exited(e));
       if (exited(e)) return;
       const { text, raw, login } = this.explain(errText(e));
-      if (!login) this.notice("error", `Pi rejected the message: ${text}`, "host", raw); // else the chat shows how to sign in
+      // Without any login, the steps to sign in say all.
+      if (login !== "missing") this.notice("error", `Pi rejected the message: ${text}`, "host", raw);
     });
     // A client that gave an ID keeps the message until it is answered, so it waits for the agent.
     if (args.message)

@@ -256,6 +256,13 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     return JSON.parse(readFileSync(join(this.state, "server.json"), "utf8")).key;
   }
 
+  /** The PID of the fake pi that started last. */
+  piPid(): number {
+    const pid = this.noted<{ type: string; pid: number }>("pi.jsonl").findLast((r) => r.type === "_start")?.pid;
+    if (!pid) throw new Error("No pi has started");
+    return pid;
+  }
+
   /** What stand-ins.cjs or the fake pi has written to this file. */
   private noted<T>(name: string): T[] {
     return jsonLines(join(this.home, name)) as T[];

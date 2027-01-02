@@ -1,6 +1,6 @@
 // What the chat offers if pi lacks a login, if its login or the provider fails, and if it does not answer a stop.
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { test } from "./machine.ts";
@@ -89,19 +89,23 @@ test("if pi does not answer a stop, the chat says so and restarts it", async ({ 
   await startSession(page);
   await send(page, "work");
   await expect(page.getByText("Working.")).toBeVisible();
-  const started = JSON.parse(
-    readFileSync(join(m.home, "pi.jsonl"), "utf8")
-      .trim()
-      .split("\n")
-      .find((l) => l.includes('"_start"')) ?? "",
-  );
-  process.kill(started.pid, "SIGSTOP");
+  process.kill(m.piPid(), "SIGSTOP");
   await page.getByRole("button", { name: "Stop" }).click();
   await expect(wayOut(page)).toContainText("Pi has not answered the stop for ten seconds.");
   await screenshots(page, "no-answer");
+
+  // The chat says why a restart failed, and no short message repeats it.
+  writeFileSync(join(m.home, "scenario.json"), JSON.stringify({ startup: [{ crash: 3 }] }));
   await page.getByRole("button", { name: "Restart pi" }).click();
+  await expect(page.locator(".chat-error")).toBeVisible();
   await expect(wayOut(page)).toHaveCount(0);
+  await page.waitForTimeout(500);
+  await expect(toast(page)).toHaveCount(0);
+
+  writeFileSync(join(m.home, "scenario.json"), "{}");
+  await send(page, "/reload");
   await expect(status(page)).toHaveText("Ready");
+  await expect(page.locator(".chat-error")).toHaveCount(0);
 });
 
 test("a short message covers no button, and the person can close it", async ({ machine }) => {

@@ -72,7 +72,10 @@ test("an expired login shows a sentence and how to sign in, until an answer come
 
     await assert.rejects(c.req("send", { text: "refused" }), /^Error: Pi could not use its login for anthropic\./);
     await c.waitFor((x) => x.state.signIn === "expired", 2000);
-    assert.deepEqual([notices(c), c.toasts], [[], []]);
+    const text =
+      "Pi rejected the message: Pi could not use its login for anthropic. It may have expired, or the machine has no network.";
+    assert.partialDeepStrictEqual(c.items.at(-1), { kind: "notice", text, raw: EXPIRED });
+    assert.deepEqual(c.toasts, []);
 
     // The history has the same words, and the new pi may have a new login.
     await c.req("resume");

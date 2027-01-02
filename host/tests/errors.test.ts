@@ -50,6 +50,7 @@ test("the answer of a provider becomes a sentence with its message, whatever its
     "Try again in 5 s",
     "Credit balance is too low.",
     'The field "model" {x} is wrong',
+    'tools.0: the schema {"items":"x"} is wrong',
     "Zu viele Anfragen…",
   ];
   // How the libraries of Anthropic, OpenAI and Google write it, a proxy's plain object, and an answer in an answer.
@@ -95,6 +96,7 @@ test("any other error stays as it is", () => {
     "Pi exited",
     "You have hit your ChatGPT usage limit (plus plan). Try again in ~12 min.",
     "Cannot read the template {name}",
+    'Invalid config: {"model":"x","message":"boom"}',
     "4096 tokens are too few",
     "fetch failed",
     "",
