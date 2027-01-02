@@ -134,7 +134,7 @@ The app also refuses all else for which a browser asks the person, such as the l
 
 ## What a plugin can add
 
-The entry function gets an object with one function for each place.
+The entry function gets an object with one function for each place, and with two for the plugin's [part for the server](#call-the-part-for-the-server).
 The [types of the API](../src/renderer/plugins/api.ts) describe each field.
 The [app's own cards](../src/renderer/cards/), its [own commands](../src/renderer/commands/) and its [panels for machines, apps and plugins](../src/renderer/machines/) are built with the same API.
 The four samples below are whole plugins in [`samples/`](samples/): to try one, copy its folder to a machine and link it.
@@ -343,7 +343,7 @@ export default (() => {
 
 It is a program in Node 24, with all modules of Node and the network.
 Packages work as in the part for the app.
-The two parts cannot talk to each other yet.
+The part for the app can [call it](#call-the-part-for-the-server).
 
 **It asks once more.** The yes to the link of the folder does not count for this part.
 The app shows above the chat that the plugin has a part for your server, and “Answer…” opens the dialog of the system.
@@ -362,11 +362,94 @@ It fails if your server has no identity set up.
 **What to know about it:**
 
 - **After a saved change,** the old version gets the signal `SIGTERM`, and has five seconds to end. Then the new version starts.
-- **If it ends by itself,** also after an error that nothing has caught, it starts again after a pause, which grows from one second to five minutes. So keep it busy, with a timer or a server.
+- **If it ends by itself,** also after an error that nothing has caught, it starts again after a pause, which grows from one second to five minutes. It does not end only because it has nothing to do.
 - **It can use 256 MiB of memory,** together with the programs that it starts. With more, it is ended. Do not start a program with `detached`, since nothing ends that one with yours.
 - **Its log** is what it prints, of which the last 64 KiB stay. The panel “Plugins” shows it with “Show the log”, and the last error.
 - **Its folder is empty after each start,** so it cannot keep files there.
 - **It shares its container with all other server parts.** They can read its variables and files, and all have the same identity, so a plugin that you do not trust should not run there.
+
+### Call the part for the server
+
+The part for the app can call functions of the part for the server, and hears its updates.
+This `server.ts` checks a page every minute, and keeps the last result:
+
+```ts
+import { addFunction, type Program, sendUpdate, store } from "hyperspanner/program";
+
+type Status = { code: number; checked: string };
+
+async function check(): Promise<Status> {
+  const res = await fetch("https://status.example.com");
+  const status = { code: res.status, checked: new Date().toISOString() };
+  await store.set("status", status);
+  sendUpdate(status);
+  return status;
+}
+
+export default (() => {
+  addFunction("status", () => store.get<Status>("status"));
+  addFunction("check", check);
+  setInterval(() => check().catch(console.error), 60_000);
+}) satisfies Program;
+```
+
+This `index.tsx` shows the result, and can ask for a new one:
+
+```tsx
+import type { Hyperspanner } from "hyperspanner";
+import { useEffect, useState } from "react";
+
+type Status = { code: number; checked: string };
+
+export default function statusPage(app: Hyperspanner) {
+  function StatusPanel() {
+    const [status, setStatus] = useState<Status>();
+    const [problem, setProblem] = useState("");
+    const ask = (name: string) => {
+      setProblem("");
+      app.callServer<Status>(name).then(setStatus, (error) => setProblem(error.message));
+    };
+    useEffect(() => {
+      ask("status");
+      return app.onUpdate(
+        (value) => setStatus(value as Status),
+        () => ask("status"),
+      );
+    }, []);
+    return (
+      <>
+        <p>{status ? `${status.code} at ${status.checked}` : "Not checked yet"}</p>
+        {problem && <p role="alert">{problem}</p>}
+        <button type="button" onClick={() => ask("check")}>
+          Check now
+        </button>
+      </>
+    );
+  }
+  app.addPanel({ id: "status", title: "Status", Panel: StatusPanel });
+}
+```
+
+**In the part for the app,** the object of the entry function has these:
+
+- **`callServer(name, …args)`** calls a function, and returns a promise of its answer. The promise fails with the message of the function's error, after a minute, or if the part for the server does not run. While that part is starting, as after a saved change, the call waits.
+- **`onUpdate(listener, missed?)`** runs `listener` with each update, and returns a function that ends this. An app that is not connected to your server misses the updates, and nobody keeps them. So `missed` runs once the app reaches the part for the server again, also after that part has started again. Ask there for the current state.
+
+**In the part for the server,** the module `hyperspanner/program` has these:
+
+- **`addFunction(name, run)`** adds a function that the part for the app can call. Add all of them before the entry function returns, or before its first `await`. An error goes to the caller with its message, and to the log with its stack. A function that takes longer than a minute goes on, but nobody gets its answer.
+- **`sendUpdate(value)`** sends a value to the plugin in all your apps that are open. It can have at most 16 KiB, so for more, send a short update and have the app call a function. With more than a hundred updates in a second, it waits.
+- **`store`** keeps a value for each key on your server: `get(key)`, `set(key, value)`, `delete(key)` and `keys()`, which all return promises. The function `get` gives `undefined` for a key that is not there. The store can have at most 1 MiB, with its keys. It goes once neither your repo's `main` nor a linked folder has the plugin. All four fail while your server cannot be reached.
+
+All values are JSON, so a `Date` arrives as a text.
+The arguments of a call can have at most 1 MiB together, and so can its answer.
+
+**The store is not for secrets.**
+It has no function that reaches another plugin's store, and `callServer` calls only the plugin's own part.
+This protects against a mistake, and not against a plugin that sets out to do harm:
+
+- All server parts share a container, so each can read the key with which the plugin host gets every store.
+- All parts for the app share the app's window, so each can call what the window can, also in the name of another plugin.
 
 ## What happens on each save
 

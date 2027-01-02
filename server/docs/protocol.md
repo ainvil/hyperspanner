@@ -45,6 +45,7 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `GET /api/plugins/<id>/<hash>`             | an app's token          | Gives out the code of a plugin's build                                                                                                      |
 | `POST /api/plugins/<id>/server`            | an app's token          | Takes the person's yes to the [server part](#server-parts) of a plugin. It answers 204                                                      |
 | `GET /api/plugins/<id>/server/log`         | an app's token          | Gives out the end of what the server part has printed, as `{"log":"…"}`                                                                     |
+| `POST /api/plugins/<id>/server/call`       | an app's token          | [Calls a function](#calls-and-updates) of the server part, and answers with what it returns                                                 |
 | `POST /api/repo/main`                      | an app's token          | Takes the person's [yes](#the-yes) to a branch of their repo                                                                                |
 | `PUT /api/projects/<name>/machine`         | an app's token          | Puts a [project](#projects) on a machine. It answers 204                                                                                    |
 | `DELETE /api/projects/<name>/machine`      | an app's token          | Takes a project off its machine. It answers 204                                                                                             |
@@ -71,6 +72,9 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `GET /api/plugin-host/plugins`             | the plugin host's key   | Lists the server parts to run, as `{"plugins":[{"id":"…","hash":"…"}]}`                                                                     |
 | `GET /api/plugin-host/plugins/<id>/<hash>` | the plugin host's key   | Gives out the code of such a build                                                                                                          |
 | `PUT /api/plugin-host/logs/<id>`           | the plugin host's key   | Takes the log that the server has asked for with this ID. It answers 204                                                                    |
+| `GET /api/plugin-host/calls/<id>`          | the plugin host's key   | Gives out the [call](#calls-and-updates) with this ID                                                                                       |
+| `PUT /api/plugin-host/calls/<id>`          | the plugin host's key   | Takes the answer to this call. It answers 204                                                                                               |
+| `… /api/plugin-host/plugins/<id>/store…`   | the plugin host's key   | Four addresses for the [store](#the-store) of a plugin                                                                                      |
 | `POST /api/plugin-host/identity`           | the plugin host's key   | Signs a token with the [identity](#identities) of the person's server parts                                                                 |
 
 An app sends its token in a header, as in `Authorization: Bearer <token>`, and a runner and the plugin host their keys in the same way.
@@ -121,7 +125,7 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 503    | `waking`         | The machine starts. The same request works once it has                                                                |
 | 504    | `no_answer`      | The machine's runner or the plugin host did not answer within ten seconds                                             |
 | 409    | `same_key`       | Another runner with the same key is connected                                                                         |
-| 404    | `no_call`        | Nobody waits for a connection with this ID to this machine, or for a log with this ID                                 |
+| 404    | `no_call`        | Nobody waits for a connection with this ID to this machine, for a log with this ID, or for the answer to this call    |
 | 403    | `no_permission`  | The person does not allow this machine to reach their others                                                          |
 | 400    | `own_machine`    | A machine asked for a connection to itself                                                                            |
 | 503    | `old_runner`     | The machine's runner is too old for a connection from another machine                                                 |
@@ -142,6 +146,12 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 409    | `linked`         | The plugin with this folder's name is linked to another folder                                                        |
 | 409    | `folder_taken`   | The folder is the one of another plugin                                                                               |
 | 409    | `plugin_changed` | The person has said yes to another link of this plugin than it has now, or it has no server part any more             |
+| 409    | `no_server_part` | The plugin has no server part, or the person has not said yes to it                                                   |
+| 503    | `part_failed`    | The server part has ended, and starts again after a pause                                                             |
+| 504    | `call_timeout`   | The server part did not answer the call within a minute                                                               |
+| 429    | `too_many_calls` | A hundred calls of this plugin wait for their answers                                                                 |
+| 413    | `too_long`       | The arguments of a call have more than 1 MiB                                                                          |
+| 409    | `store_full`     | The store of the plugin would have more than 1 MiB                                                                    |
 | 400    | `bad_source`     | The server cannot build a plugin from this source. The text says why                                                  |
 | 404    | `no_identity`    | The server has no key for [identities](#identities)                                                                   |
 | 400    | `bad_audience`   | The receiver of a token is empty, longer than 1000 characters, or has invisible ones                                  |
@@ -676,6 +686,48 @@ If the plugin has another link by now, or no server part, the server refuses it 
 **The log** stays with the plugin host, since it can hold the person's text.
 The server passes on the last 64 KiB when an app asks for them, and keeps nothing.
 
+### Calls and updates
+
+The app part of a plugin calls a function of its server part:
+
+1. The app sends `POST /api/plugins/<id>/server/call` with `{"function":"status","args":[1,"two"]}`.
+   The ID comes from the app, and not from the plugin's code.
+2. The server waits until the plugin host runs the newest build of the server part, since an app can have loaded the app part of a new build before that.
+   If the server part has failed or the plugin host is away, it refuses the call at once.
+3. It sends the record `call` with a random ID to the plugin host, which fetches the call from `GET /api/plugin-host/calls/<that ID>`.
+   The record does not have the call itself, which can be longer than a record.
+4. The plugin host has the program run the function, and sends the answer to `PUT /api/plugin-host/calls/<that ID>`.
+5. The server passes the answer on to the app, with the status 200.
+   It is `{"value":…}`, or `{}` if the function has returned nothing, or `{"error":"…"}` if it has failed.
+
+The arguments have at most 1 MiB, and so does the value of the answer.
+A minute after the app has asked, the server answers with `call_timeout`. The function goes on, but nobody takes its answer.
+
+**An update** goes the other way: the plugin host sends the record `update`, and the server sends it on to all apps of the person that are connected, as the record [`plugin_update`](#control-connection-of-an-app).
+Its value has at most 16 KiB.
+The server keeps no update for an app that is away.
+It ends the connection of an app that reads so slowly that a thousand updates wait for it, and the app connects again.
+An app that reaches a server part again tells the app part that it can have missed updates.
+It takes this from the `server` of the [plugin](#plugins), whose state has to be `running`.
+
+### The store
+
+The server keeps a JSON value for each key of a plugin that has a server part.
+Values and keys have at most 1 MiB together for each plugin, and a key has 1 to 1000 bytes.
+The store goes once neither `main` nor a linked folder has the plugin, since another plugin can get the same ID later.
+Every other change leaves it as it is, such as the end of a link while `main` has the plugin.
+
+| Address below `/api/plugin-host/plugins/<id>` | What it does                                                         |
+| --------------------------------------------- | -------------------------------------------------------------------- |
+| `GET /store`                                  | Lists the keys, as `{"value":["a","b"]}`                             |
+| `GET /store/value?key=…`                      | Gives out a value, as `{"value":…}`, or `{}` if there is no such key |
+| `PUT /store/value?key=…`                      | Keeps the value in the body. It answers 204                          |
+| `DELETE /store/value?key=…`                   | Deletes the key, also if there is none. It answers 204               |
+
+The plugin host takes the plugin's ID from the program that asks, so a program cannot name another plugin by mistake.
+The server cannot check this, since every server part can read the key of the plugin host, and so the store is not for secrets.
+What the server checks is that the plugin belongs to the person of this plugin host, and that its server part may run.
+
 ### The plugin host
 
 The plugin host is the runner's program in a mode of its own, `hyperspanner-runner plugins`, in a container beside the server.
@@ -699,8 +751,8 @@ While the plugin host cannot reach the server, its programs go on.
 - A program that has ended by itself starts again, after one second at first, and after twice the pause each time, up to five minutes. After a minute without an end, the pauses begin anew.
 - The plugin host adds up the memory of a program and of those that it has started, four times a second, and ends them all at more than 256 MiB.
   It knows them by their process group. One that leaves this group, such as with `detached` in Node, counts only for the limit of the container, and ends only with that.
-- A program cannot be kept from reading what the container holds, such as the key of the plugin host. This key only opens the addresses for the plugin host, which give out nothing but the server parts and their [identity](#identities).
-- A program asks the plugin host for an identity over its output, and gets the answer on its input. The function `identity` of `hyperspanner/program` does that.
+- A program cannot be kept from reading what the container holds, such as the key of the plugin host. This key only opens the addresses for the plugin host, which give out the server parts, their [stores](#the-store) and their [identity](#identities), and the calls that wait for an answer.
+- A program asks the plugin host for its store or for an identity over a file of its own, and gets the answer over another one. The module `hyperspanner/program` does that.
 
 ### Mods
 
@@ -897,6 +949,12 @@ After the first lists, it names each machine that has a [list of sessions](#list
 { "t": "sessions_changed", "machine": "…" } // the ID of the machine: fetch its list
 ```
 
+It also passes on each [update](#calls-and-updates) of a server part:
+
+```jsonc
+{ "t": "plugin_update", "plugin": "…", "value": … } // the value is any JSON
+```
+
 An app that connects again fetches these lists again, since they can have changed meanwhile.
 If a list changes several times before the app has read the record, the app can get one record for all of these changes.
 
@@ -948,6 +1006,8 @@ The records are like those of a runner:
 { "t": "plugins" } // from the server, after the welcome and after each change: read the list of the server parts
 { "t": "program", "plugin": "…", "hash": "…", "state": "failed", "error": "…" } // from the plugin host, for each program after the welcome, and after each change
 { "t": "log", "id": "…", "plugin": "…" } // from the server: send the log of this plugin to PUT /api/plugin-host/logs/<id>
+{ "t": "call", "id": "…", "plugin": "…" } // from the server: fetch this call, and have the plugin answer it
+{ "t": "update", "plugin": "…", "value": … } // from the plugin host: send this on to the apps
 ```
 
 An `error` has at most 4 KiB.

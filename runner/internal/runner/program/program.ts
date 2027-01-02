@@ -1,18 +1,76 @@
 // The module `hyperspanner/program`, which the server part of a plugin imports from.
 
-import { ask } from "./host.ts";
+import { ask, type Callable, functions, jsonOf, MAX_UPDATE, MAX_VALUE, tell } from "./records.ts";
 
 /** The entry function of the server part, which its file exports as the default. It runs once after each start. */
 export type Program = () => void | Promise<void>;
+
+/**
+ * Adds a function that the plugin's part in the app can call with `callServer`. Add it before the entry function returns,
+ * or before its first `await`. The arguments and the answer are JSON, each with at most 1 MiB. An error goes to the
+ * caller with its message, and to the log as a whole. After a minute, the caller gets an error, and the function goes on.
+ */
+export function addFunction(name: string, run: Callable): void {
+  if (typeof name !== "string" || !name) throw new TypeError("The name of a function is not a text.");
+  if (typeof run !== "function") throw new TypeError(`“${name}” is not a function.`);
+  if (functions.has(name)) throw new Error(`There are two functions “${name}”.`);
+  functions.set(name, run);
+}
+
+/**
+ * Sends a JSON value of at most 16 KiB to this plugin in all of the person's apps that are open. Nobody keeps it for an
+ * app that is not connected. With more than a hundred in a second, it waits.
+ */
+export function sendUpdate(value: unknown): void {
+  tell({ t: "update" }, jsonOf(value, MAX_UPDATE, "The update"));
+}
+
+let last: Promise<unknown> = Promise.resolve();
+
+/** Asks for one thing after the other, so that the last of two values for a key is the one that stays. */
+function inTurn(op: string, key?: string, json?: string): Promise<unknown> {
+  const next = last.then(() => ask(op, key, json));
+  last = next.catch(() => {});
+  return next;
+}
+
+function needKey(key: unknown): void {
+  if (typeof key !== "string" || !key || Buffer.byteLength(key) > 1000 || key.includes("\0"))
+    throw new TypeError("A key of the store is a text of 1 to 1000 bytes, without the character U+0000.");
+}
+
+/**
+ * The plugin's store on the server: a JSON value for each key, with at most 1 MiB together with the keys. It goes once
+ * neither the repo's `main` nor a linked folder has the plugin. It is not for secrets: the other server parts could read
+ * it. All functions fail while the server cannot be reached.
+ */
+export const store = {
+  /** Gives `undefined` if the store does not have the key. */
+  async get<T = unknown>(key: string): Promise<T | undefined> {
+    needKey(key);
+    return (await inTurn("store_get", key)) as T | undefined;
+  },
+  async set(key: string, value: unknown): Promise<void> {
+    needKey(key);
+    await inTurn("store_set", key, jsonOf(value, MAX_VALUE, "The value"));
+  },
+  async delete(key: string): Promise<void> {
+    needKey(key);
+    await inTurn("store_delete", key);
+  },
+  async keys(): Promise<string[]> {
+    return (await inTurn("store_keys")) as string[];
+  },
+};
 
 /**
  * Returns a token with which another service, such as OpenBao, can check that it speaks with a server part of this person's plugins.
  * The audience is the name that this service expects in a token for it, such as its address. The token is valid for five minutes.
  */
 export async function identity(audience: string): Promise<string> {
-  // The plugin host would not see another request as one, and never answer.
+  // The plugin host takes only a text, and would never answer another request.
   if (typeof audience !== "string" || audience.length > 1000) {
     throw new Error("The receiver of the token has to be a text of at most 1000 characters.");
   }
-  return ask({ t: "identity", audience });
+  return (await ask("identity", audience)) as string;
 }

@@ -1,0 +1,294 @@
+package runner
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/ainvil/hyperspanner/internal/wire"
+)
+
+// What the program of a server part and the rest of the plugin say to each other, which passes through here.
+// The records are those of program/records.ts, and server/docs/protocol.md says what the server gets.
+
+const (
+	// maxUpdate is for the value of an update, which has to fit into a record of the control connection.
+	maxUpdate = 16 << 10
+	// updatePause is the mean time between two updates of a program, after the first ones of updateBurst.
+	updatePause = 10 * time.Millisecond
+	updateBurst = time.Second
+)
+
+// programRecord is a line of a program.
+type programRecord struct {
+	T, ID, Error, Op, Key string
+	Value                 json.RawMessage
+}
+
+// toProgram is a record for a program, without the value or the arguments.
+type toProgram struct {
+	T        string `json:"t"`
+	ID       string `json:"id"`
+	Function string `json:"function,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
+// programRun is one run of a program.
+type programRun struct {
+	plugin string
+	host   *pluginHost
+	ctx    context.Context // ends with the run
+	out    chan []byte     // what write sends
+	asking sync.Mutex      // held while the server does what the program has asked for
+	paced  time.Time       // up to when the updates so far have used their time
+
+	mu      sync.Mutex
+	waiting map[string]chan programRecord // for the answers to calls, by their IDs
+}
+
+func newProgramRun(ctx context.Context, h *pluginHost, plugin string) *programRun {
+	return &programRun{plugin: plugin, host: h, ctx: ctx, out: make(chan []byte), waiting: map[string]chan programRecord{}}
+}
+
+// write sends the records to the program until its run ends.
+// If the program hangs, this waits for it, and so do the answers to what it has asked for. A call gives up after a minute.
+func (r *programRun) write(to *os.File) {
+	for {
+		select {
+		case line := <-r.out:
+			if _, err := to.Write(line); err != nil {
+				return
+			}
+		case <-r.ctx.Done():
+			return
+		}
+	}
+}
+
+// send has write send a record with this field, unless ctx or the run ends before.
+func (r *programRun) send(ctx context.Context, record toProgram, field string, value json.RawMessage) {
+	line, err := wire.JSONWith(record, field, value)
+	if err != nil {
+		log.Printf("could not write a record for the plugin %s: %v", r.plugin, err)
+		return
+	}
+	line = append(bytes.ReplaceAll(line, []byte("\n"), []byte(" ")), '\n') // one in JSON is only between its parts
+	select {
+	case r.out <- line:
+	case <-ctx.Done():
+	case <-r.ctx.Done():
+	}
+}
+
+// take does what a record of the program says. The program's next record waits for it, so nothing piles up here.
+func (r *programRun) take(record programRecord) {
+	switch record.T {
+	case "answer":
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if answer, ok := r.waiting[record.ID]; ok {
+			delete(r.waiting, record.ID)
+			answer <- record
+		}
+	case "update":
+		r.update(record.Value)
+	case "ask":
+		r.asking.Lock()
+		go func() {
+			answer := toProgram{T: "answer", ID: record.ID}
+			value, err := r.host.ask(r.ctx, r.plugin, record)
+			r.asking.Unlock() // before the program has read the answer, for which it may have to get rid of its next record
+			if err != nil {
+				answer.Error = err.Error()
+			}
+			r.send(r.ctx, answer, "value", value)
+		}()
+	}
+}
+
+// update passes on an update. A program that sends too many waits, and holds up no other one.
+func (r *programRun) update(value json.RawMessage) {
+	if len(value) == 0 || len(value) > maxUpdate {
+		return // not from the module hyperspanner/program
+	}
+	now := time.Now()
+	if early := now.Add(-updateBurst); r.paced.Before(early) {
+		r.paced = early
+	}
+	r.paced = r.paced.Add(updatePause)
+	if wait := r.paced.Sub(now); wait > 0 {
+		select {
+		case <-time.After(wait):
+		case <-r.ctx.Done():
+			return
+		}
+	}
+	r.host.sendUpdate(r.plugin, value)
+}
+
+// call calls a function of the program, whose answer has a Value or an Error. It returns nil if ctx has ended before.
+func (r *programRun) call(ctx context.Context, id string, q wire.Call) *programRecord {
+	answer := make(chan programRecord, 1)
+	r.mu.Lock()
+	r.waiting[id] = answer
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		delete(r.waiting, id)
+	}()
+	r.send(ctx, toProgram{T: "call", ID: id, Function: q.Function}, "args", q.Args)
+	select {
+	case a := <-answer:
+		return &a
+	case <-r.ctx.Done():
+		return &programRecord{Error: "The server part has ended before it answered."}
+	case <-ctx.Done():
+		return nil
+	}
+}
+
+// sendUpdate drops the update while the server is not reached, as nobody keeps one.
+func (h *pluginHost) sendUpdate(plugin string, value json.RawMessage) {
+	h.mu.Lock()
+	conn := h.conn
+	h.mu.Unlock()
+	if conn == nil {
+		return
+	}
+	// As long as this waits for the server, the program waits too.
+	if b, err := wire.JSONWith(map[string]string{"t": "update", "plugin": plugin}, "value", value); err == nil {
+		conn.WriteLongJSON(b)
+	}
+}
+
+// call fetches the call that the server has told of, has the program answer it, and sends the answer.
+func (h *pluginHost) call(ctx context.Context, s savedServer, id, plugin string) {
+	ctx, cancel := context.WithTimeout(ctx, wire.CallTimeout)
+	defer cancel()
+	path := "/api/plugin-host/calls/" + url.PathEscape(id)
+	b, err := fetch(ctx, s, http.MethodGet, path, nil)
+	var q wire.Call
+	if err == nil {
+		err = json.Unmarshal(b, &q)
+	}
+	h.mu.Lock()
+	p := h.programs[plugin]
+	h.mu.Unlock()
+	answer := &programRecord{Error: "The server part does not run."}
+	if err != nil {
+		log.Printf("could not get a call for the plugin %s: %v", plugin, err)
+		answer.Error = "The plugin host could not get the call from the server."
+	} else if p != nil {
+		if run := p.running(); run != nil {
+			answer = run.call(ctx, id, q)
+		}
+	}
+	if answer == nil {
+		return // the server has given up too
+	}
+	said := map[string]string{}
+	if answer.Error != "" {
+		said["error"] = answer.Error
+	}
+	if b, err = wire.JSONWith(said, "value", answer.Value); err == nil {
+		_, err = fetch(ctx, s, http.MethodPut, path, b)
+	}
+	if err != nil && ctx.Err() == nil && refusedWith(err) != "no_call" { // whoever has called can have gone away
+		log.Printf("could not send the answer of the plugin %s: %v", plugin, err)
+	}
+}
+
+// ask does what a program asks for, in the name of its plugin.
+func (h *pluginHost) ask(ctx context.Context, plugin string, q programRecord) (json.RawMessage, error) {
+	store := "/api/plugin-host/plugins/" + url.PathEscape(plugin) + "/store"
+	value := store + "/value?key=" + url.QueryEscape(q.Key)
+	var b []byte
+	var err error
+	switch q.Op {
+	case "store_get":
+		b, err = fetch(ctx, h.server, http.MethodGet, value, nil)
+	case "store_set":
+		_, err = fetch(ctx, h.server, http.MethodPut, value, q.Value)
+	case "store_delete":
+		_, err = fetch(ctx, h.server, http.MethodDelete, value, nil)
+	case "store_keys":
+		b, err = fetch(ctx, h.server, http.MethodGet, store, nil)
+	case "identity":
+		token, err := askIdentity(ctx, h.server, "/api/plugin-host/identity", q.Key)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(token)
+	default:
+		err = fmt.Errorf("the plugin host does not know %q", q.Op)
+	}
+	if err != nil || b == nil {
+		return nil, err
+	}
+	var answer struct{ Value json.RawMessage }
+	if json.Unmarshal(b, &answer) != nil {
+		return nil, errors.New("the server's answer is damaged")
+	}
+	return answer.Value, nil
+}
+
+// fetch returns the body of the answer, which is nil if the server has nothing to say.
+func fetch(ctx context.Context, s savedServer, method, path string, body []byte) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	kind := ""
+	if body != nil {
+		kind = "application/json"
+	}
+	res, err := ask(ctx, s, method, path, kind, body)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	switch res.StatusCode {
+	case http.StatusNoContent:
+		return nil, nil
+	case http.StatusOK:
+		return io.ReadAll(res.Body)
+	}
+	return nil, wire.ReadRefusal(res)
+}
+
+// records takes what a program writes apart into its lines. What is not a record goes to the log.
+type records struct {
+	log  *logTail
+	take func(programRecord)
+	line []byte
+}
+
+func (r *records) Write(p []byte) (int, error) {
+	r.line = append(r.line, p...)
+	for {
+		end := bytes.IndexByte(r.line, '\n')
+		if end < 0 {
+			break
+		}
+		var record programRecord
+		if json.Unmarshal(r.line[:end], &record) == nil && record.T != "" {
+			r.take(record)
+		} else {
+			r.log.Write(r.line[:end+1])
+		}
+		r.line = r.line[end+1:]
+	}
+	if len(r.line) > maxLine {
+		r.log.Write(r.line)
+		r.line = nil
+	}
+	return len(p), nil
+}

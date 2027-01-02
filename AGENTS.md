@@ -13,7 +13,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   Tests run the examples of these scripts in `runner/docs/examples/`.
   It also sends the server the source of each plugin whose folder is linked on its machine (`plugins.go`).
   Its command `credential` gives git the runner's key for the person's Git repo on the server (`credential.go`).
-  Its command `plugins` is the plugin host, which runs the server parts of plugins in a container beside the server (`pluginhost.go`, `program.go`).
+  Its command `plugins` is the plugin host, which runs the server parts of plugins in a container beside the server (`pluginhost.go`, `program.go`), and passes on their calls, updates and stores (`programcalls.go`).
   The folder `program/` has what runs in the Node process of a server part, and its module `hyperspanner/program`.
   Its command `mcp` is the MCP server that gives an agent the tools to manage other sessions and to get a worktree (`mcp.go`), and to manage the person's machines (`manage.go`).
 - [`host/`](host/) holds the chat host, in TypeScript, which Node runs without a build.
@@ -46,6 +46,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It does this for the agents of a machine that may reach the others too, but deletes nothing for them before the person's yes (`agents.go`).
   It also gives out the installers and what they download, from the folder `release` beside its program (`release.go`).
   It lists the server parts of plugins for the plugin host, once the person has said yes to each (`pluginhost.go`). It never runs one itself.
+  It passes calls from the apps to them and their updates to the apps, and holds a store for each (`plugincalls.go`).
   It signs tokens with which a machine or the server parts of plugins log in to another service (`identity.go`), as [`server/docs/identity.md`](server/docs/identity.md) says.
   It has pages for a browser, on which the person manages their machines and apps (`pages.go`, `pages.tmpl`).
   Its addresses are in `routes` in `internal/server/server.go`, and a test calls each of them without a token, a key or a cookie.

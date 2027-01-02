@@ -47,3 +47,17 @@ export function pluginOf(error: unknown, file = ""): { id: string; hash: string 
   const [url] = ADDRESS.exec(`${error instanceof Error ? error.stack : ""}\n${file}`) ?? [];
   return url ? parsePluginUrl(url) : null;
 }
+
+/**
+ * Gives an error the place of the call, since it comes from the main process. If the plugin does not catch it, the app
+ * finds the plugin by that place.
+ */
+export async function fromHere<T>(run: () => Promise<T>): Promise<T> {
+  const here = new Error();
+  try {
+    return await run();
+  } catch (e) {
+    const { message } = e as Error;
+    throw Object.assign(new Error(message, { cause: e }), { stack: here.stack?.replace("Error", `Error: ${message}`) });
+  }
+}

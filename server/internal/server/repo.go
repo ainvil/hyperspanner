@@ -138,10 +138,11 @@ func (s *store) changeRepo(ctx context.Context, owner string, read *savedRepo, c
 					changed = CASE WHEN (plugins.hash, plugins.server_hash) IS DISTINCT FROM (excluded.hash, excluded.server_hash) THEN now() ELSE plugins.changed END`,
 				owner, id, p.manifest.Name, p.manifest.API, p.build.Hash, p.build.App, p.build.ServerHash, p.build.Server)
 		}
-		batch.Queue(`DELETE FROM plugins WHERE owner = $1 AND id = ANY($2)`, owner, c.removed)
 		if c.projects != nil {
 			queueProjects(&batch, owner, c.projects)
 		}
+		// Last, since the end of a plugin locks the person's row (schema/16.sql). Every change takes that lock after all others, as removeMachine does.
+		batch.Queue(`DELETE FROM plugins WHERE owner = $1 AND id = ANY($2)`, owner, c.removed)
 		if err := tx.SendBatch(ctx, &batch).Close(); err != nil || c.also == nil {
 			return err
 		}
