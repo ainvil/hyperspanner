@@ -10,10 +10,8 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
-	"net/url"
-	"regexp"
 	"slices"
-	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -28,6 +26,8 @@ type Project struct {
 	projectFile
 	// Machine is the ID of the machine that the project is on, or nil.
 	Machine *string `json:"machine"`
+	// Setup is what the runner of that machine has said about the project, or nil.
+	Setup *wire.Setup `json:"setup"`
 }
 
 // projectFile is what a project.json says.
@@ -55,7 +55,7 @@ func readProject(text []byte) (p projectFile, err error) {
 	}
 	addresses := map[string]int{}
 	for i, address := range p.Repos {
-		folder, err := repoFolder(address)
+		folder, err := wire.RepoFolder(address)
 		if err != nil {
 			return p, fmt.Errorf(`number %d of the "repos" %w`, i+1, err) // without the address, which can have a password
 		}
@@ -89,64 +89,6 @@ func notRead(err error) error {
 		return fmt.Errorf("the %q cannot be a %s", other.Field, other.Value)
 	}
 	return err
-}
-
-var (
-	repoHost = regexp.MustCompile(`^[A-Za-z0-9\[][A-Za-z0-9._:\[\]-]*$`)
-	repoUser = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
-	// sshRepo is the short form of an address for SSH, as in git@github.com:example/shop.git.
-	// An address with two colons has git start a program.
-	sshRepo = regexp.MustCompile(`^(?:[A-Za-z0-9_][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*:([^:].*)$`)
-
-	errRepoAddress = errors.New("is not an address of a repo, such as https://github.com/example/shop.git or git@github.com:example/shop.git")
-	errRepoSecret  = errors.New("has a login in it, which every machine of yours could read. Leave it out: git asks for it on the machine")
-	errRepoFolder  = errors.New("does not end in a name that the repo's folder could have")
-)
-
-// repoFolder returns the name of the folder that a repo with this address gets, as git names it.
-func repoFolder(address string) (string, error) {
-	if !wire.ValidRepoAddress(address) {
-		return "", errRepoAddress
-	}
-	var path string
-	if strings.Contains(address, "://") {
-		u, err := url.Parse(address)
-		if err != nil {
-			return "", errRepoAddress // err has the address
-		}
-		_, password := u.User.Password()
-		switch u.Scheme {
-		case "https", "http":
-			if u.User != nil { // a token can stand in place of the name
-				return "", errRepoSecret
-			}
-		case "ssh":
-			if password {
-				return "", errRepoSecret
-			}
-			if u.User != nil && !repoUser.MatchString(u.User.Username()) {
-				return "", errRepoAddress
-			}
-		default:
-			return "", errRepoAddress
-		}
-		if !repoHost.MatchString(u.Host) || strings.ContainsAny(address, "?#") {
-			return "", errRepoAddress
-		}
-		_, path, _ = strings.Cut(address[strings.Index(address, "://")+3:], "/") // as written, since git does not decode it here
-	} else if short := sshRepo.FindStringSubmatch(address); short != nil {
-		if path = short[1]; strings.Contains(path, "@") { // as in name:password@host:path
-			return "", errRepoSecret
-		}
-	} else {
-		return "", errRepoAddress
-	}
-	name := strings.TrimSuffix(strings.TrimRight(path, "/"), ".git")
-	name = name[strings.LastIndex(name, "/")+1:]
-	if !wire.ValidName(name) || name == "." || name == ".." || strings.EqualFold(name, ".git") {
-		return "", errRepoFolder
-	}
-	return name, nil
 }
 
 // projectsOf reads the projects of a commit. The error is a refusal if one of them is not valid.
@@ -192,7 +134,7 @@ func (s *server) placeProject(w http.ResponseWriter, r *http.Request, app App) {
 		err = s.store.placeProject(ctx, app.owner, name, m.ID)
 	}
 	if err == nil {
-		s.changes.tell(app.owner)
+		s.changes.tell(app.owner, projectsKey(app.owner))
 		slog.Info("project put on a machine", "project", name, "machine", m.ID, "by", app.ID)
 	}
 	answerDone(w, err)
@@ -205,10 +147,61 @@ func (s *server) takeProjectOff(w http.ResponseWriter, r *http.Request, app App)
 	name := r.PathValue("name")
 	err := s.store.takeProjectOff(ctx, app.owner, name)
 	if err == nil {
-		s.changes.tell(app.owner)
+		s.changes.tell(app.owner, projectsKey(app.owner))
 		slog.Info("project taken off its machine", "project", name, "by", app.ID)
 	}
 	answerDone(w, err)
+}
+
+// projectsKey is the key in changes of what the runners of a person's machines have to set up.
+func projectsKey(owner string) string { return owner + " projects" }
+
+// tellProjects has the runner read the list of its projects, now and after each change of main and of what is on which machine.
+func (s *server) tellProjects(l *link, owner string) {
+	s.afterChanges(l, projectsKey(owner), func() error {
+		return l.conn.WriteRecord(map[string]any{"t": "projects"})
+	})
+}
+
+func (s *server) runnerProjects(w http.ResponseWriter, r *http.Request, m Machine) {
+	list, err := s.store.machineProjects(r.Context(), m)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	answer(w, http.StatusOK, list)
+}
+
+// maxSetupsBytes is for what a runner says about all projects that a person can have.
+const maxSetupsBytes = 8 << 20
+
+// saveSetups keeps how far a runner is with setting up its machine and the projects there.
+func (s *server) saveSetups(w http.ResponseWriter, r *http.Request, m Machine) {
+	// The server has a shorter limit for other requests.
+	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(wire.UploadTimeout)); err != nil {
+		fail(w, err)
+		return
+	}
+	var q wire.Setups
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSetupsBytes)).Decode(&q); err != nil || q.Machine.State == "" || q.Projects == nil {
+		fail(w, refusedRequest)
+		return
+	}
+	// PostgreSQL cannot look into JSON with the character U+0000, which the output of a script can have.
+	q.Machine.Error = wire.ErrorText(errors.New(q.Machine.Error))
+	for name, setup := range q.Projects {
+		setup.Error = wire.ErrorText(errors.New(setup.Error))
+		q.Projects[name] = setup
+	}
+	// This ends if the runner goes away, so that it does not replace something newer. The runner then sends it again.
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	if err := s.store.saveSetups(ctx, m.ID, secretOf(r), q); err != nil {
+		fail(w, err)
+		return
+	}
+	s.changes.tell(m.owner)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // queueProjects makes these the projects of the person. One that stays keeps its machine.
@@ -223,11 +216,42 @@ func queueProjects(batch *pgx.Batch, owner string, projects map[string]projectFi
 
 func (s *store) projects(ctx context.Context, owner string) ([]Project, error) {
 	rows, _ := s.db.Query(ctx, `
-		SELECT name, file, machine FROM projects LEFT JOIN project_machines USING (owner, name) WHERE owner = $1 ORDER BY name`, owner)
+		SELECT p.name, p.file, m.id, m.setup->'projects'->p.name
+		FROM projects p LEFT JOIN project_machines USING (owner, name) LEFT JOIN machines m ON m.id = project_machines.machine
+		WHERE p.owner = $1 ORDER BY p.name`, owner)
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (p Project, err error) {
-		err = row.Scan(&p.Name, &p.projectFile, &p.Machine)
+		err = row.Scan(&p.Name, &p.projectFile, &p.Machine, &p.Setup)
 		return p, err
 	})
+}
+
+// machineProjects returns the projects on a machine with the commit that they are of.
+func (s *store) machineProjects(ctx context.Context, m Machine) (list wire.MachineProjects, err error) {
+	// One statement, so that both are of the same yes.
+	var projects map[string]projectFile
+	err = s.db.QueryRow(ctx, `
+		SELECT coalesce((SELECT main FROM repos WHERE owner = $1), ''),
+			coalesce((SELECT json_object_agg(name, file) FROM projects JOIN project_machines USING (owner, name) WHERE owner = $1 AND machine = $2), '{}')`,
+		m.owner, m.ID).Scan(&list.Main, &projects)
+	list.Projects = []wire.MachineProject{}
+	for _, name := range slices.Sorted(maps.Keys(projects)) {
+		file := projects[name]
+		p := wire.MachineProject{Name: name, Repos: file.Repos}
+		if file.Timeout != nil {
+			p.Timeout = *file.Timeout
+		}
+		list.Projects = append(list.Projects, p)
+	}
+	return list, err
+}
+
+// saveSetups looks at the key again, as saveSessions does.
+func (s *store) saveSetups(ctx context.Context, machine, key string, setups wire.Setups) error {
+	done, err := s.db.Exec(ctx, `UPDATE machines SET setup = $3 WHERE id = $1 AND key_hash = $2 AND removed IS NULL`, machine, hash(key), setups)
+	if err == nil && done.RowsAffected() == 0 {
+		err = refusedUnknownKey
+	}
+	return err
 }
 
 // placeProject refuses to move a project that is on another machine.

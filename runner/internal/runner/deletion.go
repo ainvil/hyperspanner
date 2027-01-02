@@ -66,7 +66,7 @@ func (r *Runner) release(c *client) {
 	}
 }
 
-// stopAll ends the hosts of all sessions and what else works for them. The client holds the machine, so nothing starts again.
+// stopAll ends the setup of projects, the hosts of all sessions and what else works for them. The client holds the machine, so nothing starts again.
 // The sessions stay open, as when the machine sleeps.
 func (r *Runner) stopAll(c *client) error {
 	for {
@@ -75,6 +75,7 @@ func (r *Runner) stopAll(c *client) error {
 			return errLeft
 		default:
 		}
+		r.projects.end(errDeleting)
 		// What had begun before the hold can still make a session or start a host.
 		rest := r.awake.othersWork(c)
 		if err := r.stopHosts(); err != nil || !rest {
@@ -180,7 +181,7 @@ func (r *Runner) findLoss(c *client, stop bool) (any, error) {
 		}
 	}
 
-	repos, unread := findRepos(env, home, all)
+	repos, unread := findRepos(env, home, r.ownClone(home), all)
 	for _, checkout := range slices.Sorted(maps.Keys(repos)) {
 		for _, l := range look.repo(checkout, seen) {
 			lost.Repos = append(lost.Repos, lostRepo{l, repos[checkout]})
@@ -232,8 +233,9 @@ var notSearched = []string{"node_modules", ".cache", ".cargo"}
 // findRepos returns the main checkouts of the repos of all sessions, and of those in the home folder.
 // Each has the IDs of the sessions that began in it or have had a worktree of it.
 // A repo without a main checkout has its own folder, and is found through its worktrees and its clones.
+// It passes over those that are the runner's own.
 // The unread are the folders in which it could not look, each with the reason.
-func findRepos(env []string, home string, sessions []session) (repos map[string][]string, unread map[string]string) {
+func findRepos(env []string, home string, own func(path string) bool, sessions []session) (repos map[string][]string, unread map[string]string) {
 	repos, unread = map[string][]string{}, map[string]string{}
 	add := func(folder, session string) {
 		checkout := repoAt(env, folder)
@@ -272,7 +274,7 @@ func findRepos(env []string, home string, sessions []session) (repos map[string]
 			}
 			return nil
 		}
-		if slices.Contains(notSearched, d.Name()) {
+		if slices.Contains(notSearched, d.Name()) || own(path) {
 			return fs.SkipDir
 		}
 		if d.Name() == ".git" {
