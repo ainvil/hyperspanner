@@ -455,7 +455,7 @@ export default function shell(app: Hyperspanner) {
 - **The size:** the program in the terminal gets the size that fits into the element. If two apps show one terminal, it has the size of the app in which you typed last.
 - **In one window, a terminal shows in one place.** If two components show the same one, the last one has it.
 - **The end:** all terminals of a machine end when it goes to sleep. The component then still shows the last output, and what you type goes nowhere.
-- **Programs in the terminal** cannot read or set the clipboard. A link that they print opens only with your click, and shows its address while the mouse is on it. One to a port of `localhost` leads to that port of the terminal's machine.
+- **Programs in the terminal** cannot read or set the clipboard. A link or an address that they print opens only with your click, and shows its address while the mouse is on it. One to a port of `localhost` leads to that port of the terminal's machine.
 
 ## A part for the server
 

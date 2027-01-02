@@ -196,6 +196,42 @@ test("a program in the terminal gets one answer to a question, and neither the c
   await expect(screen(page)).toContainText("pasted");
 });
 
+test("a click on a plain address in a terminal opens it at the terminal's machine", async ({ machine, server }) => {
+  const m = machine(ECHO);
+  const s = await server(m);
+  const page = await signedIn(m);
+  await showTerminals(page);
+  await open(page, "devbox");
+  const at = s.webAddress("devbox", 5173);
+  const line = (text: string) => page.locator(".xterm-rows > div").filter({ hasText: text }).locator("span").first();
+  const click = async (text: string, shows: string, opens: string) => {
+    await line(text).hover({ force: true }); // xterm.js takes the mouse in a layer above the text
+    await expect(page.locator(".terminal-view")).toHaveAttribute("title", shows);
+    // The line under the address has split its text into other elements, so the mouse stays where it is.
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect.poll(() => m.links().at(-1)).toBe(opens);
+  };
+
+  await run(page, "clear; echo '(http://localhost:5173/a).'; echo fir''st", "first");
+  await click("5173/a", "http://localhost:5173/a", `${at}/a`);
+  await run(page, "clear; echo 'http://localhost:5173/b.'; echo sec''ond", "second");
+  await click("5173/b", "http://localhost:5173/b", `${at}/b`);
+
+  const long = `/${"long-".repeat(8)}end`;
+  await run(page, `clear; echo 'http://localhost:5173${long}'; echo thi''rd`, "third");
+  await expect(line("localhost")).not.toContainText("end");
+  await click("end", `http://localhost:5173${long}`, at + long);
+
+  // The text of a marked link can be another address than the one to which it leads.
+  await run(
+    page,
+    "clear; printf '\\033]8;;http://localhost:5173/c\\007http://exam''ple.com\\033]8;;\\007\\n'",
+    "example",
+  );
+  await click("example", "http://localhost:5173/c", `${at}/c`);
+});
+
 test("a terminal wakes its machine, and after a sleep a key opens a new one in its place", async ({
   machine,
   server,
