@@ -56,6 +56,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It also holds the backend for Proxmox (`cmd/hyperspanner-proxmox/`, `internal/proxmox/`).
   The folder [`server/docs/deploy/`](server/docs/deploy/README.md) has the examples of how to deploy it.
 - [`internal/wire/`](internal/wire/) holds what the server and the runner share: the WebSockets between them, with their pings, and the rules for a safe address, a name and a path.
+  It also has the name of the folder that a repo gets (`repo.go`).
 - [`internal/bundle/`](internal/bundle/) reads `plugin.json`, packs a plugin's source into an archive on its machine, and builds the plugin on the server, from that archive or from the person's Git repo.
   For the repo, it fetches packages from npm (`npm.go`).
 
