@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ainvil/hyperspanner/internal/programtest"
 	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
@@ -119,7 +120,7 @@ func (c *sshClient) command(program string, args ...string) *exec.Cmd {
 	} {
 		all = append(all, "-o", option)
 	}
-	cmd := exec.CommandContext(ctx, program, append(all, args...)...)
+	cmd := programtest.Bind(exec.CommandContext(ctx, program, append(all, args...)...))
 	cmd.Env = append(os.Environ(), sshProxyAddress+"="+c.address, sshProxyToken+"="+c.token, sshProxyFolder+"="+c.folder)
 	return cmd
 }

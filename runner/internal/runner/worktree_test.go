@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ainvil/hyperspanner/internal/programtest"
 )
 
 // git runs git as the test's person, who has no settings.
@@ -463,6 +465,7 @@ sleep 1000`)
 
 func TestSetupTakesTooLong(t *testing.T) {
 	r := &Runner{Config: Config{StateDir: t.TempDir()}, scriptTimeout: time.Second}
+	programtest.BindUnits(r.scope("*"), r.slice())
 	t.Cleanup(func() { exec.Command("systemctl", "--user", "stop", r.slice()).Run() })
 	folder := t.TempDir()
 	script := filepath.Join(folder, "setup")
