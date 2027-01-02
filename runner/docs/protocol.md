@@ -581,7 +581,7 @@ A server with the name `hyperspanner` in the person's `mcp.json` takes its place
 
 ## The command `identity`
 
-The command `hyperspanner-runner identity --audience <receiver>` prints a [signed token](../../server/docs/identity.md) that says which machine this is.
+The command `hyperspanner-runner identity --audience <receiver>` prints a [signed token](../../server/docs/identity.md) that says which machine this is, and which projects are on it.
 It asks the server itself, with the key in `server.json`, so the runner does not have to run.
 It fails if the machine has not joined a server or was removed there, and if the server has no identity set up.
 It is not a request of this protocol, since an app or another machine could then get the token too.
