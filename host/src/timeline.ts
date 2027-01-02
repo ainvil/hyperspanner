@@ -34,7 +34,7 @@ export type ToolDetail =
 /**
  * `skills`: the skills the message invokes, in order, and `text` is then what the person wrote after them.
  * `from`: who sent it, when not the person (sender.ts): the name that a `send` request or an envelope gives, or "an extension".
- * `fromSession`: the session that sent it, if one did.
+ * `fromSession`: the session that sent it, if one did. `fromPlugin`: the ID of the plugin that did.
  * `message`: the ID that its `send` request gave.
  */
 export type UserItem = {
@@ -47,6 +47,7 @@ export type UserItem = {
   source: UserSource;
   from?: string;
   fromSession?: SessionRef;
+  fromPlugin?: string;
   message?: string;
   skills?: SkillRef[];
 };
@@ -219,7 +220,7 @@ export class Timeline {
     skills?: SkillRef[],
   ): UserItem {
     this.carry = {};
-    const { text, from, fromSession } = senderOf(raw, source, sender);
+    const { text, from, fromSession, fromPlugin } = senderOf(raw, source, sender);
     const item = this.add<UserItem>({
       id: newId("u"),
       kind: "user",
@@ -229,6 +230,7 @@ export class Timeline {
       source,
       ...(from ? { from } : {}),
       ...(fromSession ? { fromSession } : {}),
+      ...(fromPlugin ? { fromPlugin } : {}),
       ...(skills?.length ? { skills } : {}),
     });
     this.attachImages(item, blocks);

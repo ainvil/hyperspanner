@@ -24,15 +24,8 @@ func (c *client) runStart(id string) (any, error) {
 	if !c.local {
 		return nil, errors.New("only the chat host of this session can run its script start")
 	}
-	ctx, cancel := context.WithCancelCause(context.Background())
-	defer cancel(nil)
-	go func() {
-		select {
-		case <-c.gone:
-			cancel(errors.New("the chat host does not wait for it any more"))
-		case <-ctx.Done():
-		}
-	}()
+	ctx, cancel := c.whileThere("the chat host does not wait for it any more")
+	defer cancel()
 	defer c.r.lock(id + "/start")()
 	s, ok := c.r.get(id)
 	if !ok {
@@ -47,6 +40,19 @@ func (c *client) runStart(id string) (any, error) {
 		return nil, err
 	}
 	return map[string]any{"variables": variables}, nil
+}
+
+// whileThere returns a context that ends with the client's connection, for the reason why.
+func (c *client) whileThere(why string) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	go func() {
+		select {
+		case <-c.gone:
+			cancel(errors.New(why))
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, func() { cancel(nil) }
 }
 
 // startVariables runs the script start, if there is one. The caller holds its lock.
