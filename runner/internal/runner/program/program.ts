@@ -163,6 +163,22 @@ export type Session = {
   startedBy: string | null;
   /** The ID of the plugin that started it. Both are null if the person did. */
   startedByPlugin: string | null;
+  /**
+   * How many runs have ended without and with an error, and how many questions the runs have asked the person, since the
+   * session was started. The counts only grow, so a plugin that keeps them finds out what it has missed. It is null if
+   * the session's chat host is from before the counts.
+   */
+  runs: { finished: number; failed: number; questions: number } | null;
+  /** The Git worktrees that were made for the session and are there, or null if the machine's runner is too old to say. */
+  worktrees: Worktree[] | null;
+};
+
+export type Worktree = {
+  /** The repo's main checkout. */
+  checkout: string;
+  path: string;
+  /** The one that it is on now, or empty if it is on none. */
+  branch: string;
 };
 
 /**

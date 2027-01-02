@@ -50,6 +50,9 @@ type pluginSession struct {
 	Created         time.Time `json:"created"`
 	StartedBy       *string   `json:"startedBy"`
 	StartedByPlugin *string   `json:"startedByPlugin"`
+	// These two are nil if the runner or the chat host of the session is too old to send them.
+	Runs      *runCounts       `json:"runs"`
+	Worktrees []listedWorktree `json:"worktrees"`
 }
 
 // pluginMachine is a machine as a program gets it.
@@ -61,7 +64,7 @@ type pluginMachine struct {
 }
 
 func (e entry) forPlugin(machine string) pluginSession {
-	s := pluginSession{ID: sessionID(machine, e.ID), Machine: machine, Folder: e.Folder, Project: e.Project, Open: e.Open, Running: e.Running, Title: e.Title, Phase: e.Phase, Asks: e.Asks, Created: e.Created}
+	s := pluginSession{ID: sessionID(machine, e.ID), Machine: machine, Folder: e.Folder, Project: e.Project, Open: e.Open, Running: e.Running, Title: e.Title, Phase: e.Phase, Asks: e.Asks, Created: e.Created, Runs: e.Runs, Worktrees: e.Worktrees}
 	if by := e.StartedBy; by != nil && by.Plugin != "" {
 		s.StartedByPlugin = &by.Plugin
 	} else if by != nil {

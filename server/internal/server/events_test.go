@@ -140,6 +140,12 @@ func TestSessionEventsWithoutCounts(t *testing.T) {
 	equal(t, lists(with(five), with("")), "")
 	equal(t, lists(with(five), with(`,"runs":{"finished":1,"failed":0,"questions":0}`)), "")
 	equal(t, strings.Count(lists(with(five), with(`,"runs":{"finished":1000000000,"failed":0,"questions":0}`)), "finished"), maxRepeats)
+	const worktrees = `"worktrees":[{"checkout":"/a","path":"/b","branch":"c"}]`
+	events, err := sessionEvents("m", []byte(`{"sessions":[],"archived":[]}`), []byte(with(","+worktrees)))
+	check(t, err)
+	said, err := json.Marshal(events[0].Session)
+	check(t, err)
+	equal(t, strings.Contains(string(said), worktrees), true)
 	if _, err := sessionEvents("m", []byte(`{"sessions":[{"id":"a"}],"archived":[]}`), []byte(`{"sessions":[{"id":1}],"archived":[]}`)); err == nil {
 		t.Error("nobody hears of a list that the server cannot read")
 	}
