@@ -2,7 +2,6 @@ package repo
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,18 +10,13 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 
 	"github.com/ainvil/hyperspanner/internal/bundle"
+	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
 // pluginsFolder holds a folder for each plugin.
 const pluginsFolder = "plugins"
 
-// The name of a folder is also a part of addresses, and has to differ from the others on a Mac too.
-var folderName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
-
-// ValidPluginID says whether a plugin's folder below `plugins/` can have this name.
-func ValidPluginID(id string) bool { return folderName.MatchString(id) }
-
-// PluginIDRule says which names these are, for the person.
+// PluginIDRule says which names a plugin's folder can have (wire.ValidRepoFolder), for the person.
 const PluginIDRule = "The name of a plugin's folder " + folderNameRule
 
 const folderNameRule = "has 1 to 64 characters: a to z, 0 to 9, - and _, and does not begin with - or _."
@@ -35,7 +29,7 @@ func (r *Repo) Plugins(commit Hash) (map[string]Hash, error) {
 	}
 	trees := map[string]Hash{}
 	for _, f := range folders {
-		if !ValidPluginID(f.name) {
+		if !wire.ValidRepoFolder(f.name) {
 			return nil, errorf("the repo has a folder %q. %s", pluginsFolder+"/"+f.name, PluginIDRule)
 		}
 		trees[f.name] = f.hash

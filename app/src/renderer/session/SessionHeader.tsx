@@ -1,7 +1,7 @@
 import type { Session } from "../../shared/api.ts";
 import { PanelButton } from "../panel/PanelButton.tsx";
 import { sessionTitle, useMachineLabel, useSessionStatus, worktreeName } from "../sessions/names.ts";
-import { SessionLink } from "../sessions/SessionLink.tsx";
+import { StartedBy } from "../sessions/StartedBy.tsx";
 import { SessionMenu } from "./SessionMenu.tsx";
 
 export function SessionHeader({ session }: { session: Session }) {
@@ -24,11 +24,7 @@ export function SessionHeader({ session }: { session: Session }) {
             ))}
           </ul>
         )}
-        {session.startedBy && (
-          <span className="started-by">
-            Started by <SessionLink session={session.startedBy} />
-          </span>
-        )}
+        <StartedBy session={session} />
       </div>
       <span className="chat-status" role="status">
         {status}

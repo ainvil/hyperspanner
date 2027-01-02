@@ -6,6 +6,8 @@ import (
 	"slices"
 
 	"github.com/go-git/go-git/v5/plumbing"
+
+	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
 // projectsFolder holds a folder for each project.
@@ -39,7 +41,7 @@ var ErrProjectExists = errorf("there is already a project with this name")
 // AddProject adds a commit to the repo that comes after the given one, and has one more project. Without a setup, the project has no such script.
 // The given commit can be zero.
 func (r *Repo) AddProject(commit Hash, name string, file, setup []byte) (Hash, error) {
-	if !folderName.MatchString(name) {
+	if !wire.ValidRepoFolder(name) {
 		return Hash{}, errorf("the name of a project %s", folderNameRule)
 	}
 	trees, err := r.ProjectTrees(commit)
@@ -72,7 +74,7 @@ func (r *Repo) Projects(commit Hash) (map[string][]byte, error) {
 	files, visits := map[string][]byte{}, 0
 	for _, f := range folders {
 		path := projectsFolder + "/" + f.name
-		if !folderName.MatchString(f.name) {
+		if !wire.ValidRepoFolder(f.name) {
 			return nil, errorf("the repo has a folder %q. The name of a project's folder %s", path, folderNameRule)
 		}
 		entries, err := r.tree(f.hash)

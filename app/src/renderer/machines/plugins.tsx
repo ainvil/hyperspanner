@@ -1,6 +1,7 @@
 // The app's own panel with the person's plugins, which the server holds.
 
 import {
+  allowAgentPart,
   allowMachinePart,
   allowServerPart,
   Code,
@@ -76,6 +77,7 @@ export function Plugins() {
                 onRemove={() => void run(() => removePlugin(plugin.id))}
                 onAllow={() => void run(() => allowServerPart(plugin.id))}
                 onAllowMachine={() => void run(() => allowMachinePart(plugin.id))}
+                onAllowAgent={() => void run(() => allowAgentPart(plugin.id))}
                 onTurn={() =>
                   void run(async () => {
                     if (plugin.off) return turnPluginOn(plugin.id);
@@ -103,6 +105,7 @@ type RowProps = {
   onRemove(): void;
   onAllow(): void;
   onAllowMachine(): void;
+  onAllowAgent(): void;
   /** Turns the plugin off or on. */
   onTurn(): void;
 };
@@ -117,13 +120,14 @@ const SERVER_PART: Record<ServerPart["state"], string> = {
   failed: "has ended, and starts again by itself",
 };
 
-function PluginRow({ plugin, machines, onLink, onUnlink, onRemove, onAllow, onAllowMachine, onTurn }: RowProps) {
+function PluginRow({ plugin, machines, onLink, onUnlink, onRemove, onTurn, ...allow }: RowProps) {
+  const { onAllow, onAllowMachine, onAllowAgent } = allow;
   const [moving, setMoving] = useState(false);
   const [withLog, setWithLog] = useState(false);
   const [shows, setShows] = useState<"publish" | "history" | null>(null);
   const toggle = (what: "publish" | "history") => setShows(shows === what ? null : what);
   const [withMachineLog, setWithMachineLog] = useState(false);
-  const { server, machinePart } = plugin;
+  const { server, machinePart, agentPart } = plugin;
   const machine = machines?.find((m) => m.id === plugin.machine)?.name ?? "a machine that is not in the list";
   return (
     <li>
@@ -149,6 +153,12 @@ function PluginRow({ plugin, machines, onLink, onUnlink, onRemove, onAllow, onAl
         </p>
       )}
       {machinePart === "allowed" && withMachineLog && <MachineLog plugin={plugin.id} machines={machines ?? []} />}
+      {agentPart && (
+        <p className="machines-quiet">
+          Its part for the agent{" "}
+          {agentPart === "asks" ? "waits for your yes" : "is in each session that starts on your machines"}.
+        </p>
+      )}
       {shows === "publish" && <Changes plugin={plugin.id} onDone={() => setShows(null)} />}
       {shows === "history" && <History plugin={plugin.id} />}
       {moving && (
@@ -176,6 +186,11 @@ function PluginRow({ plugin, machines, onLink, onUnlink, onRemove, onAllow, onAl
         {machinePart === "asks" && (
           <button type="button" onClick={onAllowMachine}>
             Allow the machine part…
+          </button>
+        )}
+        {agentPart === "asks" && (
+          <button type="button" onClick={onAllowAgent}>
+            Allow the part for the agent…
           </button>
         )}
         {machinePart === "allowed" && (

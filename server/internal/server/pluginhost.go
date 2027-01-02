@@ -33,20 +33,21 @@ type ServerPart struct {
 }
 
 const (
-	partAsks         = "asks"          // it waits for the person's yes, also for a machine part
+	partAsks         = "asks"          // it waits for the person's yes, also for the other kinds of parts
 	partNoHost       = "no_host"       // no plugin host has ever joined
 	partNotConnected = "not_connected" // the plugin host is away
 )
 
-// partAllowed is for a machine part: each machine can run it, and the server does not know whether one does.
+// partAllowed is for a machine part or a part for the agent: each machine can run it, and the server does not know whether one does.
 const partAllowed = "allowed"
 
-// partKind is a part of a plugin that runs as a program. It begins the names of its columns.
+// partKind is a part of a plugin that runs outside of the apps. It begins the names of its columns.
 type partKind string
 
 const (
 	ofServer  partKind = "server"  // it runs in the plugin host
 	ofMachine partKind = "machine" // it runs on the machines
+	ofAgent   partKind = "agent"   // pi loads it in each session (agentparts.go)
 )
 
 // describePlugins fills in what the database does not know.
@@ -395,4 +396,26 @@ func (s *store) allowPart(ctx context.Context, owner, id string, kind partKind, 
 		return err
 	}
 	return refusedOtherPart
+}
+
+// pluginHostMachines lists the person's machines for the server parts of plugins.
+func (s *server) pluginHostMachines(w http.ResponseWriter, r *http.Request, h pluginHost) {
+	list, err := s.otherMachines(r.Context(), h.owner)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	answer(w, http.StatusOK, map[string]any{"machines": list})
+}
+
+// connectPluginHost joins the plugin host to the runner of one of the person's machines, for a server part.
+// The runner lets it do only what a plugin may do with sessions.
+func (s *server) connectPluginHost(w http.ResponseWriter, r *http.Request, h pluginHost) {
+	m, err := s.store.machine(r.Context(), h.owner, r.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	check := func() error { _, err := s.authorizePluginHost(r); return err }
+	s.connect(w, r, asker{key: h.key(), check: check, record: map[string]any{"plugins": true}, needs: knowsPlugins}, m)
 }
