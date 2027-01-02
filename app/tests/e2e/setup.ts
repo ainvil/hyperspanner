@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as wait } from "node:timers/promises";
+import { startProgram } from "./program.ts";
 
 const docker = (...args: string[]) => execFileSync("docker", args, { encoding: "utf8" }).trim();
 
@@ -32,11 +33,11 @@ async function startContainer(options: string[], image: string, ...args: string[
  * Builds the Go programs once for all tests, and starts a PostgreSQL and the fake login provider for the servers.
  * The tests find them through PROGRAMS, POSTGRES_CONTAINER, POSTGRES_URL, OIDC_ISSUER and OIDC_SECRET.
  */
-export default async function setUp(): Promise<() => void> {
+export default async function setUp(): Promise<() => Promise<void>> {
   const dir = mkdtempSync(join(tmpdir(), "hs-programs-"));
-  const ends = [() => rmSync(dir, { recursive: true, force: true })];
-  const tearDown = () => {
-    for (const end of ends.toReversed()) end();
+  const ends: (() => unknown)[] = [() => rmSync(dir, { recursive: true, force: true })];
+  const tearDown = async () => {
+    for (const end of ends.toReversed()) await end();
   };
   try {
     const sources = [
@@ -59,8 +60,8 @@ export default async function setUp(): Promise<() => void> {
       stdio: "inherit",
     });
     const secret = randomBytes(16).toString("hex");
-    const login = spawn(join(dir, "fake-login"), ["--client-secret", secret], { stdio: ["ignore", "pipe", "inherit"] });
-    ends.push(() => login.kill());
+    const login = startProgram(join(dir, "fake-login"), ["--client-secret", secret]);
+    ends.push(login.stop);
     const [issuer] = await once(createInterface({ input: login.stdout }), "line");
 
     const password = randomBytes(16).toString("hex");
@@ -85,7 +86,7 @@ export default async function setUp(): Promise<() => void> {
       OIDC_SECRET: secret,
     });
   } catch (e) {
-    tearDown();
+    await tearDown();
     throw e;
   }
   return tearDown;

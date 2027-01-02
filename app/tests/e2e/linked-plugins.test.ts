@@ -1,10 +1,10 @@
-import { execFileSync, spawn } from "node:child_process";
-import { once } from "node:events";
+import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { GitHost } from "./git-host.ts";
 import { type Machine, signedIn, test } from "./machine.ts";
+import { startProgram } from "./program.ts";
 import { signInOnPage, type TestServer } from "./server.ts";
 import { screenshot } from "./window.ts";
 
@@ -518,19 +518,14 @@ function guideServerPart(address: string): string {
 }
 
 /** Starts a plugin host for the person, as its container does, and returns what stops it. */
-function startPluginHost(m: Machine, s: TestServer): () => Promise<void> {
+function startPluginHost(m: Machine, s: TestServer): () => Promise<unknown> {
   const token = "the-token-of-a-plugin-host";
   s.sql(`INSERT INTO plugin_hosts (owner, token_hash, token_expires)
     SELECT id, sha256('${token}'), now() + interval '1 hour' FROM people`);
   const program = join(process.env.PROGRAMS ?? "", "hyperspanner-runner");
   const args = ["plugins", "--state-dir", join(m.home, "plugin-host"), "--node", process.execPath];
   const env = { HYPERSPANNER_PUBLIC_URL: s.runnerAddress, HYPERSPANNER_PLUGIN_HOST_TOKEN: token };
-  const host = spawn(program, args, { env, stdio: "ignore" });
-  return async () => {
-    const ended = once(host, "exit");
-    host.kill();
-    await ended;
-  };
+  return startProgram(program, args, { env, stderr: "ignore" }).stop;
 }
 
 test("a server part runs only after a yes of its own, and the panel shows how it is, its error and its log", async ({
@@ -622,14 +617,32 @@ test("the app part calls the server part and gets its updates in every app, also
     const serverPart = code('import { addFunction, type Program, sendUpdate, store } from "hyperspanner/program"');
     const checks = (address: string) => serverPart.replace("https://status.example.com", address);
     const appPart = code('import type { Hyperspanner } from "hyperspanner";\nimport { useEffect, useState }');
-    await link("status", "Status", appPart, checks(`${s.runnerAddress}/health`));
+    // The first answer to `status` reaches the panel only once the test lets it.
+    const late = `import statusPage from "./guide.tsx";
+      let held = false;
+      export default (app) => statusPage({ ...app, callServer: async (name) => {
+        const answer = await app.callServer(name);
+        if (name === "status" && !held) {
+          held = true;
+          await new Promise((resolve) => { window.letAnswerArrive = resolve; });
+        }
+        return answer;
+      } });`;
+    m.writePlugin("status", { "guide.tsx": appPart });
+    await link("status", "Status", late, checks(`${s.runnerAddress}/health`));
     for (const each of both) {
       await tab(each, "Status").click();
       await expect(panel(each)).toContainText("Not checked yet");
+      await expect.poll(() => each.evaluate("'letAnswerArrive' in window")).toBe(true);
     }
 
     await page.getByRole("button", { name: "Check now" }).click();
     for (const each of both) await expect(panel(each)).toContainText(/200 at 20\d\d-/);
+    // The answer from before the check arrives now, and does not replace the result.
+    for (const each of both) {
+      await each.evaluate("letAnswerArrive(), new Promise((resolve) => setTimeout(resolve, 200))");
+      expect(await panel(each).textContent()).toMatch(/200 at 20\d\d-/);
+    }
     await expect(panel(page).getByRole("alert")).toHaveCount(0);
     await screenshot(page, "panel-with-a-server-part");
 
