@@ -516,8 +516,44 @@ test("the app part calls the server part and gets its updates in every app, also
     }).toPass();
 
     await tab(page, "Slow").click();
-    await expect(panel(page)).toContainText("The server part did not answer within a minute.", { timeout: 65_000 });
+    await expect(panel(page)).toContainText("This part of the plugin did not answer within a minute.", { timeout: 65_000 });
   } finally {
     await stop();
   }
+});
+
+test("the app part calls the machine part after a yes of its own, and the panel shows its log", async ({
+  machine,
+  server,
+}) => {
+  const m = machine(ECHO);
+  await server(m);
+  const page = await signedIn(m);
+  const text = readFileSync(join(import.meta.dirname, "../../docs/plugins.md"), "utf8");
+  const code = (begin: string) => text.slice(text.indexOf(begin)).split("```")[0] ?? "";
+  await m.linkPlugin("space", {
+    "plugin.json": '{ "name": "Space", "api": 2, "app": "index.tsx", "machine": "machine.ts" }',
+    "index.tsx": code('import { type Hyperspanner, listMachines } from "hyperspanner"'),
+    "machine.ts": `${code('import { statfs } from "node:fs/promises"')}console.log("it has started");`,
+  });
+  await tab(page, "Free space").click();
+  const look = page.getByRole("button", { name: "Look" });
+  await look.click();
+  await expect(panel(page)).toContainText("devbox: This plugin has no machine part, or you have not said yes to it yet.");
+
+  const asked = m.questions().length;
+  const row = page.getByText("The plugin “Space” has a part for your machines.");
+  await expect(row).toBeVisible();
+  m.answer("Allow");
+  await page.getByRole("button", { name: "Answer…" }).click();
+  await expect.poll(() => m.questions()).toHaveLength(asked + 1);
+  expect(m.questions().at(-1)?.message).toBe("Run the machine part of the plugin “Space” on all your machines?");
+  await expect(row).toBeHidden();
+  await look.click();
+  await expect(panel(page)).toContainText(/devbox: \d+ GB/);
+
+  await openPlugins(page);
+  await page.getByRole("button", { name: "Show the log of a machine" }).click();
+  await expect(page.getByLabel("Machine of the log")).toHaveValue(m.id);
+  await expect(page.getByRole("region", { name: "Log of the machine part" })).toContainText("it has started");
 });
