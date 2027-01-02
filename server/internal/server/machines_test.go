@@ -208,7 +208,11 @@ func (r *testRunner) joined(app testApp) (atApp, atRunner *wire.Conn) {
 	r.s.t.Helper()
 	opened := make(chan *wire.Conn, 1)
 	go func() {
-		conn, err := r.answer((<-r.apps).ID)
+		q := <-r.apps
+		for q.T == "sleep" { // the server can ask that at any time
+			q = <-r.apps
+		}
+		conn, err := r.answer(q.ID)
 		if err != nil {
 			r.s.t.Error(err)
 		}

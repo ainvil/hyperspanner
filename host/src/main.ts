@@ -15,10 +15,12 @@ import type { RegistryEntry } from "./registry.ts";
 import { readRegistry, writeRegistry } from "./registry.ts";
 import { serveSessions } from "./saved.ts";
 import { ChatServer, socketPath } from "./server.ts";
+import { runStartScript } from "./startscript.ts";
 
 const USAGE = `hyperspanner-host serve   --chat <id> --cwd <dir> [--state-dir <dir>] [--session <file>] [--pi <cmd>] [--runner <path>] [-- <pi args>]
   (--pi <cmd> or HYPERSPANNER_PI picks the pi binary; the default state folder is ~/.local/state/hyperspanner;
-  --runner names the runner's program, which gives pi the tools that manage other sessions)
+  --runner names the runner's program, which gives pi the tools that manage other sessions.
+  The runner of the state folder then also runs the script start before each start of pi)
 hyperspanner-host sessions
   (answers the runner's requests for the list of Pi's saved sessions, until its input ends)
 hyperspanner-host inspect --chat <id> [--state-dir <dir>] [--wait 'phase=idle,items>=3'] [--timeout <s>]
@@ -156,6 +158,7 @@ async function serve(a: Args): Promise<void> {
     },
     onNeeds: () => onNeeds(),
     onShutdown: () => void exit(0),
+    ...(runner ? { runStartScript: (signal: AbortSignal) => runStartScript(stateDir, chatId, signal) } : {}),
   });
   const server = new ChatServer(chat, socket, log);
   const saveChat = () => {

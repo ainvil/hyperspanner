@@ -3,7 +3,8 @@
 If a session changes code, the runner makes a Git [worktree](protocol.md#worktrees) for it.
 A worktree is often not enough: an R package also needs a library of its own, and a Python project a virtual environment.
 Your script `setup` makes these.
-Three more scripts run when you [archive](protocol.md#archiving) a session or restore it:
+Three more scripts run when you [archive](protocol.md#archiving) a session or restore it.
+The script `start` runs each time before pi starts, and can give the session a token that is not saved:
 
 | Script     | When it runs                                                          | What it is for                                                                   |
 | ---------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
@@ -11,6 +12,7 @@ Three more scripts run when you [archive](protocol.md#archiving) a session or re
 | `archive`  | When a session is archived, before anything is deleted                | Take the session's files somewhere, such as to S3                                |
 | `teardown` | When a session is archived, after `archive`, for each worktree        | Undo what `setup` has made outside the session's folder, such as a test database |
 | `restore`  | When a session is restored, before anything else                      | Bring back the files that `archive` has taken                                    |
+| `start`    | Each time before pi starts in a session, also after `/reload`         | Set variables that are not saved, such as a token from Vault                     |
 
 You need none of them.
 Without `archive`, the files of an archived session stay on the machine.
@@ -25,8 +27,10 @@ Without a script `setup`, the worktree is ready as Git made it.
 It finds `teardown` in the same way.
 The scripts `archive` and `restore` run once for the whole session, so the runner looks from the main checkout of the session's oldest worktree.
 For a session without a worktree, it looks from the folder in which the session was started.
+For `start`, it always looks from that folder, since pi runs there.
+So a repo's own `start` runs only for a session that was started in that repo.
 
-The runner does not look in the worktree.
+The runner does not look in the worktrees that it has made.
 An agent's change to a script in its branch therefore has no effect before it is in the main checkout.
 The runner also passes over a script that belongs to another user.
 
@@ -76,9 +80,44 @@ The folder holds these files when `archive` runs:
   Restoring does not bring those back.
 - If `archive` fails, nothing has been deleted, and the session can go on.
 
+## What the script start gets
+
+It runs in the folder in which the session was started, with the environment of your login shell and these variables:
+
+| Variable                   | What it holds                                                               |
+| -------------------------- | --------------------------------------------------------------------------- |
+| `HYPERSPANNER_SESSION_ID`  | The session's ID                                                            |
+| `HYPERSPANNER_SESSION_DIR` | The folder `.sessions/<session>/`. It is missing before the first worktree  |
+| `HYPERSPANNER_ENV_FILE`    | An empty file, in which the script writes variables for pi and its commands |
+
+This one gets a token from Vault, if you are logged in there:
+
+```sh
+#!/bin/sh
+set -eu
+token=$(vault token create -ttl=12h -field=token)
+echo "VAULT_TOKEN=$token" >"$HYPERSPANNER_ENV_FILE"
+```
+
+The file has the same form as [the one of `setup`](#variables-for-the-session).
+A variable of `start` replaces one of `setup` with the same name.
+
+- **The variables are not saved.**
+  The file is in `$XDG_RUNTIME_DIR`, which is in memory, and the runner deletes it once the script has ended.
+  The next start of pi gets only what the script sets then.
+- **Do not print a secret.**
+  The runner keeps the output of the script in a file, as for the other scripts, and the app shows its end if the script fails.
+- **Pi waits for the script, for a minute at most.**
+  If the script fails or takes longer, pi starts without its variables, and the chat shows why.
+  The agent does not get to know that.
+- **The script does not run again while pi runs.**
+  If a token expires before pi ends, the program that uses it has to renew it.
+  You can also get a new one with `/reload`.
+- **It can run at the same time as `setup`** of the same session.
+
 ## Variables for the session
 
-The script writes one `NAME=value` per line into the file that `HYPERSPANNER_ENV_FILE` names.
+The script `setup` writes one `NAME=value` per line into the file that `HYPERSPANNER_ENV_FILE` names.
 The value goes to the end of the line, without quotes around it.
 The runner keeps the variables with the session once the script has succeeded.
 If the script runs again for the session, its variables are added to the kept ones, or replace them.
@@ -103,7 +142,7 @@ The agent still has the tool.
 - **It can run again in the same folder:** for a second repo of the session, when a session is restored, after it has failed, and after the runner ended meanwhile.
   So it must cope with what an earlier run has left.
   A session can also be archived several times.
-- **It has ten minutes.**
+- **It has ten minutes,** and `start` has one.
   After that, the runner ends it, and it has failed.
 - **All that it starts ends with it.**
   To start a database that stays, use a service, such as one of `systemd-run --user` or Docker.
@@ -112,3 +151,4 @@ The agent still has the tool.
   If that is a program of the script, the whole script ends, and has failed.
 - **It fails with an exit code other than 0.**
   Whoever asked for it then gets the end of the output, and can try again.
+  After a `start` that failed, `/reload` tries again.

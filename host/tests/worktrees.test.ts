@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
-import { git, type Host, idle, sleep, tempDir } from "./harness.ts";
+import { fakeRunner, git, type Host, idle, sleep, tempDir } from "./harness.ts";
 import { PROCESSES, packageMissing, piMissing, SUBAGENTS, start } from "./real-pi.ts";
 
 const opts = { skip: piMissing(), timeout: 120_000 };
@@ -52,13 +52,15 @@ function repo(path: string): string {
   return path;
 }
 
-/** Starts a chat in the repo `x`, beside which the test can make others. */
-async function chat(t: TestContext, settings: object = {}) {
+/** Starts a chat in the repo `x`, beside which the test can make others. The `started` are the variables of the script `start`. */
+async function chat(t: TestContext, settings: object = {}, started: Record<string, string> = {}) {
   const root = realpathSync(tempDir("worktrees-"));
   const x = repo(join(root, "x"));
-  const open = async (dir?: string) => {
+  const home = realpathSync(tempDir("worktrees-"));
+  t.after(await fakeRunner(join(home, "state"), () => ({ ok: true, data: { variables: started } })));
+  const open = async (dir = home) => {
     const files = { "settings.json": JSON.stringify(settings) };
-    const h = await start("worktrees", files, { cwd: x, runner: "/bin/false", ...(dir ? { dir } : {}) });
+    const h = await start("worktrees", files, { cwd: x, runner: "/bin/false", dir });
     t.after(() => h.stop());
     return h;
   };
@@ -127,6 +129,15 @@ test("the newest worktree and the variables reach the commands, also after a res
   assert.match((await results(h, bash(show)))[0].output, new RegExp(`^${first} `));
   git(x, "worktree", "remove", first);
   assert.match((await results(h, bash(show)))[0].output, new RegExp(`^${x} `));
+});
+
+test("the variables of `start` replace those of `setup`", opts, async (t) => {
+  const { h, session } = await chat(t, {}, { BOTH: "start", START: "1" });
+  const show = bash(`echo "$BOTH $START <$SETUP>"`);
+  assert.equal((await results(h, show))[0].output.trim(), "start 1 <>");
+  // As after a `setup` that runs while Pi works.
+  session({ variables: { BOTH: "setup", SETUP: "2" } });
+  for (const item of await results(h, show, show)) assert.equal(item.output.trim(), "start 1 <2>");
 });
 
 test("the guard refuses a change of a file in a main checkout", opts, async (t) => {

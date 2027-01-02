@@ -96,8 +96,8 @@ If the reason has passed, such as a missing network, close the session and open 
 “Delete” deletes an archived session with its chat for good, after a dialog of the system has asked you.
 Copies that your script `archive` has made stay, and so do the branches of the worktrees.
 
-You can add four scripts of your own, for example to install the packages for each worktree, or to keep the archived chats in a bucket.
-All four are optional:
+You can add five scripts of your own, for example to install the packages for each worktree, or to keep the archived chats in a bucket.
+All five are optional:
 
 | Script     | When it runs                                                        |
 | ---------- | ------------------------------------------------------------------- |
@@ -105,6 +105,7 @@ All four are optional:
 | `archive`  | When you archive a session, before anything is deleted              |
 | `teardown` | When you archive a session, after `archive`, once for each worktree |
 | `restore`  | When you restore a session, before anything else                    |
+| `start`    | Each time before pi starts, to set variables that are not saved     |
 
 Put them on the machine into a folder `.hyperspanner/`, and make them executable.
 The folder can be in a repo's main checkout, or in any folder above it: the nearest one that has the script counts.

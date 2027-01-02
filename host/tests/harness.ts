@@ -5,6 +5,7 @@ import type { ChildProcess } from "node:child_process";
 import { execFileSync, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, type TestContext } from "node:test";
@@ -50,6 +51,39 @@ export type HostOptions = {
   chat?: string;
   runner?: string; // the runner's program
 };
+
+/**
+ * Stands in for the runner of a state folder, which a host with the option `runner` asks for the variables of the
+ * script `start`. The function `answer` gets the signal that the host has ended the connection. Returns what ends this runner.
+ */
+export async function fakeRunner(
+  stateDir: string,
+  answer: (gone: AbortSignal) => object | Promise<object>,
+): Promise<() => void> {
+  const path = join(stateDir, "sockets", "runner.sock");
+  mkdirSync(dirname(path), { recursive: true });
+  const sockets = new Set<Socket>();
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    const gone = new AbortController();
+    socket.on("close", () => gone.abort());
+    socket.on("error", () => {});
+    const send = (rec: object) => socket.write(`${JSON.stringify({ rec })}\n`);
+    send({ t: "welcome", v: 2 });
+    send({ t: "sessions", sessions: [] });
+    socket.on("data", async (d) => {
+      const { rec } = JSON.parse(String(d));
+      assert.deepEqual(rec, { t: "req", id: "1", op: "run_start", session: "c-test" });
+      send({ t: "res", id: rec.id, ...(await answer(gone.signal)) });
+    });
+  });
+  await new Promise<void>((done) => server.listen(path, done));
+  server.unref();
+  return () => {
+    server.close();
+    for (const s of sockets) s.destroy();
+  };
+}
 
 export function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));

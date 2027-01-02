@@ -194,7 +194,16 @@ func TestWhatKeepsAMachineAwake(t *testing.T) {
 		}
 		m.toSession(l, "one", says("/sh "+command))
 		m.stays("process")
-		equal(t, app.machine(m.id).Needs[0], need{"process", "one", "sleep"})
+		// The runner can have looked before the shell's child became the program.
+		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			needs := app.machine(m.id).Needs
+			if slices.Equal(needs, []need{{"process", "one", "sleep"}}) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the machine is needed for %v after %q", needs, command)
+			}
+		}
 		text, err := os.ReadFile(pid)
 		check(t, err)
 		kill, err := exec.Command("kill", strings.TrimSpace(string(text))).CombinedOutput()
