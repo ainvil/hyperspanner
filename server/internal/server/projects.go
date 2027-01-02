@@ -26,8 +26,49 @@ type Project struct {
 	projectFile
 	// Machine is the ID of the machine that the project is on, or nil.
 	Machine *string `json:"machine"`
-	// Setup is what the runner of that machine has said about the project, or nil.
-	Setup *wire.Setup `json:"setup"`
+	// Setup is how far the project is there, or nil if the runner of that machine has not said it.
+	Setup *Setup `json:"setup"`
+	// UpdateEvery is nil if the project follows the person's own setting.
+	UpdateEvery *updateEvery `json:"updateEvery"`
+	// Leaving is nil unless the person wants to take the project off its machine.
+	Leaving *Leaving `json:"leaving"`
+}
+
+// Setup is how far the scripts of a folder in the person's repo are on a machine.
+type Setup struct {
+	wire.Setup
+	// OutOfDate: main has changed in the folder, or in one that projects can share, since setup has worked there last.
+	OutOfDate bool `json:"outOfDate"`
+}
+
+// setupFor compares what a runner has said with the hashes of main. Without those, nothing is out of date.
+func setupFor(said *wire.Setup, folder, shared string) *Setup {
+	if said == nil {
+		return nil
+	}
+	s := &Setup{*said, said.Folder != "" && folder != "" && (said.Folder != folder || said.Shared != shared)}
+	s.Folder, s.Shared = "", "" // only for this
+	return s
+}
+
+// updateEvery is a number of days between the automatic updates of a project, or 0 if nothing runs by itself.
+type updateEvery int
+
+func (e updateEvery) MarshalJSON() ([]byte, error) { return orNever(int(e)), nil }
+
+func (e *updateEvery) UnmarshalJSON(b []byte) error {
+	days, ok := readOrNever(b, 365)
+	if !ok {
+		return refusedUpdates
+	}
+	*e = updateEvery(days)
+	return nil
+}
+
+// mainProject is a project of the branch main.
+type mainProject struct {
+	projectFile
+	folder string // its hash
 }
 
 // projectFile is what a project.json says.
@@ -92,22 +133,27 @@ func notRead(err error) error {
 }
 
 // projectsOf reads the projects of a commit. The error is a refusal if one of them is not valid.
-func projectsOf(r *repo.Repo, commit repo.Hash) (map[string]projectFile, error) {
+func projectsOf(r *repo.Repo, commit repo.Hash) (projects map[string]mainProject, folders repo.Folders, err error) {
 	files, err := r.Projects(commit)
 	var wrong *repo.Error
 	if errors.As(err, &wrong) {
-		return nil, refusedProject(wrong)
+		return nil, folders, refusedProject(wrong)
+	}
+	if err == nil {
+		folders, err = r.Folders(commit)
 	}
 	if err != nil {
-		return nil, err
+		return nil, folders, err
 	}
-	projects := map[string]projectFile{}
+	projects = map[string]mainProject{}
 	for _, name := range slices.Sorted(maps.Keys(files)) {
-		if projects[name], err = readProject(files[name]); err != nil {
-			return nil, refusedProject(fmt.Errorf("The project “%s” has a %s that is not valid:\n%w", name, repo.ProjectFile, err))
+		file, err := readProject(files[name])
+		if err != nil {
+			return nil, folders, refusedProject(fmt.Errorf("The project “%s” has a %s that is not valid:\n%w", name, repo.ProjectFile, err))
 		}
+		projects[name] = mainProject{file, folders.Projects[name]}
 	}
-	return projects, nil
+	return projects, folders, nil
 }
 
 func refusedProject(err error) error {
@@ -140,17 +186,77 @@ func (s *server) placeProject(w http.ResponseWriter, r *http.Request, app App) {
 	answerDone(w, err)
 }
 
-// takeProjectOff ends that the project is on a machine, if it is on one.
-func (s *server) takeProjectOff(w http.ResponseWriter, r *http.Request, app App) {
+// changeProject changes how often a project updates itself.
+func (s *server) changeProject(w http.ResponseWriter, r *http.Request, app App) {
+	var q struct{ UpdateEvery json.RawMessage }
+	var every *updateEvery
+	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q)
+	if err != nil || q.UpdateEvery == nil {
+		err = refusedRequest
+	} else {
+		err = json.Unmarshal(q.UpdateEvery, &every)
+	}
+	if err == nil {
+		err = s.store.ofProject(r.Context(), `UPDATE projects SET update_every = $3 WHERE owner = $1 AND name = $2 RETURNING 0`, app.owner, r.PathValue("name"), every)
+	}
+	if err == nil {
+		s.changes.tell(app.owner, projectsKey(app.owner))
+	}
+	answerDone(w, err)
+}
+
+// updateProject has the machine of a project update it now.
+func (s *server) updateProject(w http.ResponseWriter, r *http.Request, app App) {
 	ctx, cancel := changing(r)
 	defer cancel()
 	name := r.PathValue("name")
-	err := s.store.takeProjectOff(ctx, app.owner, name)
+	p, err := s.store.placed(ctx, app.owner, name)
+	if err == nil && p.machine == "" {
+		err = refusedNotPlaced
+	} else if err == nil && p.leaving.out() {
+		err = refusedLeaves
+	}
 	if err == nil {
-		s.changes.tell(app.owner, projectsKey(app.owner))
-		slog.Info("project taken off its machine", "project", name, "by", app.ID)
+		err = s.askUpdate(ctx, app, p.machine, `UPDATE project_machines SET update_asked = $4 WHERE owner = $1 AND machine = $2 AND name = $3`, name)
 	}
 	answerDone(w, err)
+}
+
+// updatePersonal does the same for the scripts in the folder personal/.
+func (s *server) updatePersonal(w http.ResponseWriter, r *http.Request, app App) {
+	ctx, cancel := changing(r)
+	defer cancel()
+	answerDone(w, s.askUpdate(ctx, app, r.PathValue("id"), `UPDATE machines SET update_asked = $4 WHERE owner = $1 AND id = $2 AND $3 = ''`, ""))
+}
+
+// askUpdate notes the person's request, which the runner finds in its list, and wakes the machine.
+func (s *server) askUpdate(ctx context.Context, app App, machine, sql, name string) error {
+	m, err := s.store.machine(ctx, app.owner, machine)
+	if err != nil {
+		return err
+	}
+	switch {
+	case m.is(stateGone):
+		return refusedGone
+	case m.Deletion.runs():
+		return refusedDeleting
+	case !s.backend.has(m) && s.runners.get(m.ID) == nil:
+		return s.notConnected(m) // nothing can wake it
+	}
+	if _, err := s.store.db.Exec(ctx, sql, app.owner, m.ID, name, newSecret()); err != nil {
+		return err
+	}
+	slog.Info("update asked for", "project", name, "machine", m.ID, "by", app.ID)
+	return s.wakeForProjects(ctx, m)
+}
+
+// wakeForProjects has the runner of a machine read its list of projects, and wakes the machine for that.
+func (s *server) wakeForProjects(ctx context.Context, m Machine) (err error) {
+	if s.backend.has(m) {
+		_, err = s.backend.wake(ctx, m.owner, m.ID)
+	}
+	s.changes.tell(m.owner, projectsKey(m.owner))
+	return err
 }
 
 // projectsKey is the key in changes of what the runners of a person's machines have to set up.
@@ -187,58 +293,135 @@ func (s *server) saveSetups(w http.ResponseWriter, r *http.Request, m Machine) {
 		fail(w, refusedRequest)
 		return
 	}
+	ended := map[string]*wire.Left{}
 	// PostgreSQL cannot look into JSON with the character U+0000, which the output of a script can have.
 	q.Machine.Error = wire.ErrorText(errors.New(q.Machine.Error))
 	for name, setup := range q.Projects {
 		setup.Error = wire.ErrorText(errors.New(setup.Error))
+		if setup.Left != nil {
+			ended[name], setup.Left = setup.Left, nil // what would be lost stays in the database only until the person has answered
+		}
 		q.Projects[name] = setup
 	}
 	// This ends if the runner goes away, so that it does not replace something newer. The runner then sends it again.
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	if err := s.store.saveSetups(ctx, m.ID, secretOf(r), q); err != nil {
-		fail(w, err)
+	err := s.store.saveSetups(ctx, m.ID, secretOf(r), q)
+	for name, left := range ended {
+		if err == nil {
+			err = s.goOnLeaving(ctx, m, name, *left)
+		}
+	}
+	if err != nil {
+		fail(w, err) // the runner then sends all of it again
 		return
 	}
 	s.changes.tell(m.owner)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// queueProjects makes these the projects of the person. One that stays keeps its machine.
-func queueProjects(batch *pgx.Batch, owner string, projects map[string]projectFile) {
+// readFolders reads the hashes of the folders on main that a server from before them did not keep.
+func (s *server) readFolders(ctx context.Context) error {
+	rows, _ := s.store.db.Query(ctx, `SELECT owner::text FROM repos WHERE main IS NOT NULL AND shared IS NULL`)
+	owners, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	for _, owner := range owners {
+		saved, err := s.store.repo(ctx, owner, true)
+		if err != nil {
+			return err
+		}
+		objects, err := repo.Open(saved.pack)
+		if err != nil {
+			return err
+		}
+		folders, err := objects.Folders(saved.main)
+		if err != nil {
+			return err
+		}
+		var batch pgx.Batch
+		batch.Queue(`UPDATE repos SET personal = $2, shared = $3 WHERE owner = $1`, owner, folders.Personal, folders.Shared)
+		for name, folder := range folders.Projects {
+			batch.Queue(`UPDATE projects SET folder = $3 WHERE owner = $1 AND name = $2`, owner, name, folder)
+		}
+		if err := s.store.db.SendBatch(ctx, &batch).Close(); err != nil {
+			return err
+		}
+	}
+	return err
+}
+
+// projectsStay refuses a new main without a project that is on a machine: its script teardown would be gone before it could run.
+func projectsStay(ctx context.Context, tx pgx.Tx, owner string, projects map[string]mainProject) error {
+	rows, _ := tx.Query(ctx, `SELECT name FROM project_machines WHERE owner = $1 AND name <> ALL($2) ORDER BY name`, owner, slices.AppendSeq([]string{}, maps.Keys(projects)))
+	gone, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err == nil && len(gone) > 0 {
+		err = &refusal{http.StatusConflict, "project_on_machine", fmt.Sprintf("The branch no longer has the project “%s”, which is on a machine. Take the project off its machine first.", gone[0])}
+	}
+	return err
+}
+
+// queueProjects makes these the projects of the person. One that stays keeps its machine and its setting.
+func queueProjects(batch *pgx.Batch, owner string, projects map[string]mainProject) {
 	names := slices.AppendSeq([]string{}, maps.Keys(projects)) // not nil, which would be NULL
 	batch.Queue(`DELETE FROM projects WHERE owner = $1 AND name <> ALL($2)`, owner, names)
-	for name, file := range projects {
-		batch.Queue(`INSERT INTO projects (owner, name, file) VALUES ($1, $2, $3)
-			ON CONFLICT (owner, name) DO UPDATE SET file = excluded.file`, owner, name, file)
+	for name, p := range projects {
+		batch.Queue(`INSERT INTO projects (owner, name, file, folder) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (owner, name) DO UPDATE SET file = excluded.file, folder = excluded.folder`, owner, name, p.projectFile, p.folder)
 	}
+}
+
+func (s *store) settings(ctx context.Context, person string) (now settings, err error) {
+	err = s.db.QueryRow(ctx, `SELECT sleep_after, update_every, personal_update_every FROM people WHERE id = $1`, person).
+		Scan(&now.SleepAfter, &now.UpdateEvery, &now.Personal)
+	return now, err
+}
+
+// setUpdates changes the person's setting if `every` is not nil, and that of personal/ if `ofPersonal` is true.
+func (s *store) setUpdates(ctx context.Context, person string, every *updateEvery, ofPersonal bool, personal *updateEvery) error {
+	_, err := s.db.Exec(ctx, `
+		UPDATE people SET update_every = coalesce($2, update_every), personal_update_every = CASE WHEN $3 THEN $4 ELSE personal_update_every END
+		WHERE id = $1`, person, every, ofPersonal, personal)
+	return err
 }
 
 func (s *store) projects(ctx context.Context, owner string) ([]Project, error) {
 	rows, _ := s.db.Query(ctx, `
-		SELECT p.name, p.file, m.id, m.setup->'projects'->p.name
-		FROM projects p LEFT JOIN project_machines USING (owner, name) LEFT JOIN machines m ON m.id = project_machines.machine
+		SELECT p.name, p.file, p.update_every, p.folder, coalesce(repos.shared, ''), m.id, project_machines.leaving, m.setup->'projects'->p.name
+		FROM projects p LEFT JOIN repos USING (owner) LEFT JOIN project_machines USING (owner, name) LEFT JOIN machines m ON m.id = project_machines.machine
 		WHERE p.owner = $1 ORDER BY p.name`, owner)
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (p Project, err error) {
-		err = row.Scan(&p.Name, &p.projectFile, &p.Machine, &p.Setup)
+		var folder, shared string
+		var said *wire.Setup
+		err = row.Scan(&p.Name, &p.projectFile, &p.UpdateEvery, &folder, &shared, &p.Machine, &p.Leaving, &said)
+		p.Setup = setupFor(said, folder, shared)
 		return p, err
 	})
 }
 
-// machineProjects returns the projects on a machine with the commit that they are of.
+// machineProjects returns the projects on a machine with the commit that they are of, and when their scripts run.
 func (s *store) machineProjects(ctx context.Context, m Machine) (list wire.MachineProjects, err error) {
-	// One statement, so that both are of the same yes.
-	var projects map[string]projectFile
+	// One statement, so that all is of the same yes.
+	type onMachine struct {
+		File    projectFile
+		Folder  string
+		Every   int
+		Asked   string
+		Leaving *wire.Leaving
+	}
+	var projects map[string]onMachine
 	err = s.db.QueryRow(ctx, `
-		SELECT coalesce((SELECT main FROM repos WHERE owner = $1), ''),
-			coalesce((SELECT json_object_agg(name, file) FROM projects JOIN project_machines USING (owner, name) WHERE owner = $1 AND machine = $2), '{}')`,
-		m.owner, m.ID).Scan(&list.Main, &projects)
+		SELECT coalesce(main, ''), coalesce(shared, ''), coalesce(personal, ''), coalesce(personal_update_every, update_every),
+			(SELECT update_asked FROM machines WHERE id = $2),
+			coalesce((SELECT json_object_agg(name, json_build_object('file', file, 'folder', folder, 'every', coalesce(p.update_every, people.update_every),
+					'asked', update_asked, 'leaving', leaving))
+				FROM projects p JOIN project_machines USING (owner, name) WHERE owner = $1 AND machine = $2), '{}')
+		FROM people LEFT JOIN repos ON owner = people.id WHERE people.id = $1`,
+		m.owner, m.ID).Scan(&list.Main, &list.Shared, &list.Personal.Folder, &list.Personal.Every, &list.Personal.Asked, &projects)
 	list.Projects = []wire.MachineProject{}
 	for _, name := range slices.Sorted(maps.Keys(projects)) {
-		file := projects[name]
-		p := wire.MachineProject{Name: name, Repos: file.Repos}
-		if file.Timeout != nil {
-			p.Timeout = *file.Timeout
+		at := projects[name]
+		p := wire.MachineProject{Name: name, Repos: at.File.Repos, ScriptFolder: wire.ScriptFolder{Folder: at.Folder, Every: at.Every, Asked: at.Asked}, Leaving: at.Leaving}
+		if at.File.Timeout != nil {
+			p.Timeout = *at.File.Timeout
 		}
 		list.Projects = append(list.Projects, p)
 	}
@@ -274,10 +457,9 @@ func (s *store) placeProject(ctx context.Context, owner, name, machine string) e
 
 const foreignKeyViolation = "23503"
 
-func (s *store) takeProjectOff(ctx context.Context, owner, name string) error {
-	err := s.db.QueryRow(ctx, `
-		WITH ended AS (DELETE FROM project_machines WHERE owner = $1 AND name = $2)
-		SELECT FROM projects WHERE owner = $1 AND name = $2`, owner, name).Scan()
+// ofProject changes something about a project of the person's with a statement that returns a row.
+func (s *store) ofProject(ctx context.Context, sql string, args ...any) error {
+	err := s.db.QueryRow(ctx, sql, args...).Scan(nil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = refusedNoProject
 	}

@@ -1,6 +1,8 @@
 package repo
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"slices"
 
 	"github.com/go-git/go-git/v5/plumbing"
@@ -57,4 +59,43 @@ func (r *Repo) Projects(commit Hash) (map[string][]byte, error) {
 		files[f.name] = text
 	}
 	return files, nil
+}
+
+// Folders has the hashes of the folders that the scripts of projects depend on.
+type Folders struct {
+	Personal string            // of the folder personal/, or empty
+	Projects map[string]string // by the project's name
+	Shared   string            // one for all folders that projects can share
+}
+
+// Folders returns those of a commit whose projects are valid.
+func (r *Repo) Folders(commit Hash) (f Folders, err error) {
+	f.Projects = map[string]string{}
+	projects, err := r.foldersBelow(commit, projectsFolder)
+	if err != nil {
+		return f, err
+	}
+	for _, p := range projects {
+		f.Projects[p.name] = p.hash.String()
+	}
+	root, _, err := r.commit(commit)
+	if err != nil {
+		return f, err
+	}
+	top, err := r.tree(root)
+	if err != nil {
+		return f, err
+	}
+	shared := sha256.New()
+	for _, e := range top {
+		switch {
+		case e.mode != modeFolder || e.name == projectsFolder || e.name == pluginsFolder:
+		case e.name == "personal":
+			f.Personal = e.hash.String()
+		default:
+			fmt.Fprintf(shared, "%s %q\n", e.hash, e.name)
+		}
+	}
+	f.Shared = fmt.Sprintf("%x", shared.Sum(nil))
+	return f, nil
 }

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
 func (a testApp) followProjects() func() []Project { return follow[Project](a, "projects") }
@@ -22,7 +24,28 @@ func (a testApp) place(project, machine string) reply {
 
 func (a testApp) takeOff(project string) reply {
 	a.s.t.Helper()
-	return a.call("DELETE", "/api/projects/"+project+"/machine")
+	return a.call("POST", "/api/projects/"+project+"/leaving", `{}`)
+}
+
+// leaving returns how far a project is on its way off its machine, or nil.
+func (a testApp) leaving(list func() []Project, project string) *Leaving {
+	for _, p := range list() {
+		if p.Name == project {
+			return p.Leaving
+		}
+	}
+	return nil
+}
+
+// forgoes takes a project off a machine whose runner is not connected, so that the person has to do without a look at what would be lost.
+func (a testApp) forgoes(list func() []Project, project string) {
+	t := a.s.t
+	t.Helper()
+	equal(t, a.takeOff(project).StatusCode, http.StatusNoContent)
+	var l *Leaving
+	eventually(t, 5*time.Second, "the server asks", func() bool { l = a.leaving(list, project); return l != nil && l.Step == wire.LeavingAsks })
+	equal(t, l.Loss.Unchecked != "", true)
+	equal(t, a.call("POST", "/api/projects/"+project+"/leaving", `{"confirm":"`+l.ID+`"}`).StatusCode, http.StatusNoContent)
 }
 
 // accepts has the person say yes to what the clone has now.
@@ -82,9 +105,9 @@ func TestProjectsOnMachines(t *testing.T) {
 	equal(t, ada.place("blog", box.id).StatusCode, http.StatusNoContent)
 	equal(t, ada.place("blog", second.id).refusedWith(), "on_machine")
 	both("both are on the box", map[string]string{"shop": box.id, "blog": box.id})
-	equal(t, ada.takeOff("blog").StatusCode, http.StatusNoContent)
-	equal(t, ada.takeOff("blog").StatusCode, http.StatusNoContent)
+	ada.forgoes(atAda, "blog")
 	both("one is off", map[string]string{"shop": box.id, "blog": ""})
+	equal(t, ada.takeOff("blog").StatusCode, http.StatusNoContent)
 	equal(t, ada.place("blog", second.id).StatusCode, http.StatusNoContent)
 
 	equal(t, ada.place("none", box.id).refusedWith(), "no_project")
@@ -96,9 +119,14 @@ func TestProjectsOnMachines(t *testing.T) {
 	equal(t, len(atAlan()), 0)
 	both("nothing has changed", map[string]string{"shop": box.id, "blog": second.id})
 
-	// A change of main keeps the machine of a project that stays. One that comes back is a new project.
+	// A change of main keeps the machine of a project that stays. One leaves main only after its machine, and is a new one if it comes back.
 	g.run("rm", "-r", "--quiet", "projects/blog")
 	g.commit(map[string]string{"projects/shop/project.json": `{"repos": ["https://github.com/example/new"]}`})
+	g.run("push", "origin", "HEAD:change")
+	equal(t, ada.says("change", g.run("rev-parse", "HEAD")).refusedWith(), "project_on_machine")
+	both("nothing has changed", map[string]string{"shop": box.id, "blog": second.id})
+	ada.forgoes(atAda, "blog")
+	both("it is off", map[string]string{"shop": box.id, "blog": ""})
 	g.accepts(ada)
 	both("one is gone", map[string]string{"shop": box.id})
 	equal(t, atAda()[0].Repos[0], "https://github.com/example/new")
@@ -130,8 +158,7 @@ func TestProjectsOfADeletedMachine(t *testing.T) {
 
 	f.write("fault", "delete begun fail always")
 	equal(t, app.deletes(first, "").Step, stepDeleting)
-	equal(t, app.takeOff("b").StatusCode, http.StatusNoContent)
-	equal(t, app.place("b", first).refusedWith(), "deleting")
+	equal(t, app.takeOff("b").refusedWith(), "deleting")
 	f.remove("fault")
 	app.deleted(f, first)
 	eventually(t, 2*time.Second, "the projects are on no machine", func() bool { return maps.Equal(placesOf(list()), map[string]string{"a": "", "b": ""}) })
@@ -256,10 +283,10 @@ func TestProjectsInAnyOrder(t *testing.T) {
 		switch action := r.IntN(10); {
 		case action < 3: // some projects change, come or go
 			for _, name := range names {
-				_, exists := places[name]
+				place, exists := places[name]
 				switch {
 				case r.IntN(2) == 0:
-				case exists && r.IntN(2) == 0:
+				case exists && place == "" && r.IntN(2) == 0:
 					g.run("rm", "-r", "--quiet", "projects/"+name)
 					delete(places, name)
 					delete(repos, name)
@@ -284,8 +311,10 @@ func TestProjectsInAnyOrder(t *testing.T) {
 				places[name] = machines[at]
 			}
 		case action == 7:
-			equal(t, app.takeOff(name).StatusCode == http.StatusNoContent, exists)
-			if exists {
+			if places[name] == "" {
+				equal(t, app.takeOff(name).StatusCode == http.StatusNoContent, exists)
+			} else {
+				app.forgoes(list, name)
 				places[name] = ""
 			}
 		default: // a machine goes, while a project comes to it

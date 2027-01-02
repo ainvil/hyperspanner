@@ -564,6 +564,9 @@ func (r *Runner) restore(id string) (warnings []string, err error) {
 	if s.Archive == nil {
 		return nil, nil // a repeat
 	}
+	if err := r.projects.checkStays(s.uses); err != nil {
+		return nil, err
+	}
 	if s.archived() {
 		if err := r.fromArchive(id); err != nil {
 			return nil, err
@@ -825,7 +828,7 @@ type inspector struct {
 	env      []string
 	remotes  map[string]remoteState // by the repo's main checkout, or by the folder of a submodule
 	warnings []string
-	// home is the home folder if it goes too, with the whole machine: a remote in it is then no copy. Else it is empty.
+	// home is the home folder if it goes too, with the whole machine, or that of a project: a remote in it is then no copy. Else it is empty.
 	home string
 }
 

@@ -19,8 +19,7 @@ func TestFetchKeepsClone(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &setup{r: r, server: savedServer{Address: "http://127.0.0.1:1"}, list: wire.MachineProjects{Main: "0123456789012345678901234567890123456789"}}
-	s.state.Projects = map[string]wire.Setup{}
-	if _, err := s.fetch(t.Context()); err == nil {
+	if err := s.fetch(t.Context()); err == nil {
 		t.Error("the fetch worked without a server")
 	}
 	if _, err := os.Stat(left); err != nil {

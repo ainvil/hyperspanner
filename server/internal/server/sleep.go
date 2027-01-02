@@ -32,20 +32,28 @@ const maxSleepAfter = 365 * 24 * 60
 // sleepTime is a number of minutes, or 0 for never.
 type sleepTime int
 
-func (t sleepTime) MarshalJSON() ([]byte, error) {
-	if t == 0 {
-		return []byte(`"never"`), nil
+func (t sleepTime) MarshalJSON() ([]byte, error) { return orNever(int(t)), nil }
+
+// orNever is the JSON for a number of minutes or days, or for 0, which stands for never.
+func orNever(n int) []byte {
+	if n == 0 {
+		return []byte(`"never"`)
 	}
-	return []byte(strconv.Itoa(int(t))), nil
+	return []byte(strconv.Itoa(n))
+}
+
+// readOrNever reads what orNever writes.
+func readOrNever(b []byte, most int) (n int, ok bool) {
+	if string(b) == `"never"` {
+		return 0, true
+	}
+	err := json.Unmarshal(b, &n)
+	return n, err == nil && n >= 1 && n <= most
 }
 
 func (t *sleepTime) UnmarshalJSON(b []byte) error {
-	if string(b) == `"never"` {
-		*t = 0
-		return nil
-	}
-	var minutes int
-	if err := json.Unmarshal(b, &minutes); err != nil || minutes < 1 || minutes > maxSleepAfter {
+	minutes, ok := readOrNever(b, maxSleepAfter)
+	if !ok {
 		return refusedSleepTime
 	}
 	*t = sleepTime(minutes)
@@ -519,29 +527,49 @@ func waitsFor(list []byte, machine string, sessions []string) bool {
 	return false
 }
 
+// settings are the person's own, for all that has none of its own.
+type settings struct {
+	SleepAfter  sleepTime    `json:"sleepAfter"`
+	UpdateEvery updateEvery  `json:"updateEvery"`
+	Personal    *updateEvery `json:"personalUpdateEvery"` // of the folder personal/, or nil if it follows UpdateEvery
+}
+
 func (s *server) settings(w http.ResponseWriter, r *http.Request, app App) {
-	after, err := s.store.sleepAfter(r.Context(), app.owner)
+	now, err := s.store.settings(r.Context(), app.owner)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	answer(w, http.StatusOK, map[string]any{"sleepAfter": after})
+	answer(w, http.StatusOK, now)
 }
 
 func (s *server) changeSettings(w http.ResponseWriter, r *http.Request, app App) {
-	var q struct{ SleepAfter *sleepTime }
+	var q struct {
+		SleepAfter          *sleepTime
+		UpdateEvery         *updateEvery
+		PersonalUpdateEvery json.RawMessage
+	}
 	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q)
-	if err != nil && !errors.Is(err, refusedSleepTime) || err == nil && q.SleepAfter == nil {
+	var personal *updateEvery
+	if err == nil && q.PersonalUpdateEvery != nil {
+		err = json.Unmarshal(q.PersonalUpdateEvery, &personal)
+	}
+	var wrong *refusal
+	if err != nil && !errors.As(err, &wrong) || err == nil && q.SleepAfter == nil && q.UpdateEvery == nil && q.PersonalUpdateEvery == nil {
 		err = refusedRequest
 	}
-	if err == nil {
+	if err == nil && q.SleepAfter != nil {
 		err = s.setSleepAfter(r.Context(), app, *q.SleepAfter)
+	}
+	if err == nil && (q.UpdateEvery != nil || q.PersonalUpdateEvery != nil) {
+		err = s.store.setUpdates(r.Context(), app.owner, q.UpdateEvery, q.PersonalUpdateEvery != nil, personal)
+		s.changes.tell(projectsKey(app.owner))
 	}
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	answer(w, http.StatusOK, map[string]any{"sleepAfter": *q.SleepAfter})
+	s.settings(w, r, app)
 }
 
 // setSleepAfter is for all machines of the person that have no time of their own.

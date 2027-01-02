@@ -125,8 +125,8 @@ func setupIs(t *testing.T, get func() *wire.Setup, state, step string, texts ...
 func (a testApp) setupOf(list func() []Project, name string) func() *wire.Setup {
 	return func() *wire.Setup {
 		for _, p := range list() {
-			if p.Name == name {
-				return p.Setup
+			if p.Name == name && p.Setup != nil {
+				return &p.Setup.Setup
 			}
 		}
 		return nil
@@ -134,7 +134,12 @@ func (a testApp) setupOf(list func() []Project, name string) func() *wire.Setup 
 }
 
 func (a testApp) setupOfMachine(id string) func() *wire.Setup {
-	return func() *wire.Setup { return a.machine(id).Setup }
+	return func() *wire.Setup {
+		if s := a.machine(id).Setup; s != nil {
+			return &s.Setup
+		}
+		return nil
+	}
 }
 
 func TestProjectOnNewMachines(t *testing.T) {

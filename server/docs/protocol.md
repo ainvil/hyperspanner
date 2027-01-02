@@ -23,7 +23,7 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `GET /api/apps`                            | an app's token          | Lists the person's signed-in apps and browsers                                                                                              |
 | `DELETE /api/apps/<id>`                    | an app's token          | Removes one of them, and ends its connections. It answers 204                                                                               |
 | `GET /api/app/control`                     | an app's token          | Opens the app's [control connection](#control-connection-of-an-app)                                                                         |
-| `GET /api/settings`                        | an app's token          | Gives out the person's settings, which so far is when machines go to [sleep](#sleep)                                                        |
+| `GET /api/settings`                        | an app's token          | Gives out the person's settings: when machines go to [sleep](#sleep), and how often projects [update](#updating-a-project)                |
 | `PATCH /api/settings`                      | an app's token          | Changes them                                                                                                                                |
 | `GET /api/machines`                        | an app's token          | Lists the person's [machines](#machines)                                                                                                    |
 | `POST /api/machines`                       | an app's token          | Adds a machine and answers with a token, or [creates one](#machines-that-the-server-creates)                                                |
@@ -34,7 +34,8 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `POST /api/machines/<id>/token`            | an app's token          | Answers with a new token for the machine's runner                                                                                           |
 | `POST /api/machines/<id>/start`            | an app's token          | Starts a machine that the server has created                                                                                                |
 | `POST /api/machines/<id>/stop`             | an app's token          | Shuts down a machine that the server has created                                                                                            |
-| `POST /api/machines/<id>/update`           | an app's token          | Has the runner try a failed [update](#updates-of-a-runner) again. It answers 204                                                            |
+| `POST /api/machines/<id>/update`           | an app's token          | Has the runner try a failed [update](#updates-of-a-runner) again. It answers 204                                                          |
+| `POST /api/machines/<id>/personal`         | an app's token          | Runs the scripts of `personal/` on a machine [now](#updating-a-project). It answers 204                                                   |
 | `GET /api/machines/<id>/connect`           | an app's token          | Opens a [connection to the machine's runner](#connection-from-an-app-to-a-runner)                                                           |
 | `GET /api/machines/<id>/sessions`          | an app's token          | Gives out the last [list of the machine's sessions](#lists-of-sessions)                                                                     |
 | `GET /api/archived`                        | an app's token          | Lists the archived sessions of [deleted machines](#deleting-a-machine)                                                                      |
@@ -54,7 +55,10 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `POST /api/plugins/<id>/server/call`       | an app's token          | [Calls a function](#calls-and-updates) of the server part, and answers with what it returns                                                 |
 | `POST /api/repo/main`                      | an app's token          | Takes the person's [yes](#the-yes) to a branch of their repo                                                                                |
 | `PUT /api/projects/<name>/machine`         | an app's token          | Puts a [project](#projects) on a machine. It answers 204                                                                                    |
-| `DELETE /api/projects/<name>/machine`      | an app's token          | Takes a project off its machine. It answers 204                                                                                             |
+| `PATCH /api/projects/<name>`               | an app's token          | Changes how often a project [updates](#updating-a-project) itself. It answers 204                                                         |
+| `POST /api/projects/<name>/update`         | an app's token          | [Updates](#updating-a-project) a project now. It answers 204                                                                              |
+| `POST /api/projects/<name>/leaving`        | an app's token          | Takes a project [off its machine](#taking-a-project-off-its-machine). It answers 204                                                      |
+| `DELETE /api/projects/<name>/leaving`      | an app's token          | Has it stay there after all. It answers 204                                                                                               |
 | `GET /repo.git/info/refs`                  | a runner's key          | Lists the branches of the person's [Git repo](#the-git-repo) for git                                                                        |
 | `POST /repo.git/git-upload-pack`           | a runner's key          | Answers a clone or a fetch                                                                                                                  |
 | `POST /repo.git/git-receive-pack`          | a runner's key          | Takes a push of branches other than `main`                                                                                                  |
@@ -145,8 +149,9 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 409    | `exists`         | The server has created this machine, so it has to be [deleted](#deleting-a-machine), and not removed                  |
 | 409    | `deleting`       | The server is [deleting](#deleting-a-machine) this machine                                                            |
 | 409    | `needed`         | Something needs the machine, so an [agent](#requests-of-agents) cannot stop it. The text names it                     |
-| 409    | `other_loss`     | The person has confirmed another loss than the one that this machine's deletion names now                             |
+| 409    | `other_loss`     | The person has confirmed another loss than the one that this deletion, or the project on its way off, names now       |
 | 400    | `bad_sleep_time` | A machine cannot go to sleep after this time                                                                          |
+| 400    | `bad_update_time` | A project cannot update itself after this time                                                                        |
 | 400    | `bad_name`       | The name of a machine is empty, too long or has invisible characters                                                  |
 | 404    | `no_plugin`      | The person has no plugin with this ID, or it has another build. For a runner: the folder is not linked on its machine |
 | 400    | `bad_folder`     | The folder does not exist on the machine, or its path is not valid. The text says why                                 |
@@ -174,6 +179,9 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 400    | `bad_project`    | A project on the branch is not valid. The text says why                                                               |
 | 404    | `no_project`     | The branch `main` has no project with this name                                                                       |
 | 409    | `on_machine`     | The project is on another machine                                                                                     |
+| 409    | `on_no_machine`  | The project is on no machine                                                                                          |
+| 409    | `leaving`        | The project is about to leave its machine, or a part of it is gone already                                            |
+| 409    | `project_on_machine` | The branch lacks a project that is still on a machine                                                                 |
 | 400    | `bad_request`    | The body of the request is not valid                                                                                  |
 | 503    | `stopping`       | The server is stopping                                                                                                |
 | 500    | `failed`         | The server has a problem, such as a database that does not answer                                                     |
@@ -345,7 +353,7 @@ One that is gone counts until the person removes it.
 A machine that the server has created shuts down once nothing has needed it for a while, and starts again once something does.
 One that joined with a command never does.
 
-**The time:** `GET /api/settings` answers with `{"sleepAfter":30}`, and `PATCH /api/settings` takes the same.
+**The time:** `GET /api/settings` answers with a `sleepAfter` such as `30`, and `PATCH /api/settings` takes a new one.
 The value is a whole number of minutes, from 1 up to a year, or `"never"`.
 It is for all machines of the person, and 30 at first.
 A machine can have a `sleepAfter` of its own, which `PATCH /api/machines/<id>` sets.
@@ -880,16 +888,18 @@ type Project = {
   timeout: number | null;
   machine: string | null; // the ID of the machine that the project is on
   setup: Setup | null; // how far it is set up there, or null if the machine's runner has not said it
+  updateEvery: number | "never" | null; // days, or null for the person's setting
+  leaving: Leaving | null; // how far it is on its way off the machine
 };
 ```
 
 - **On a machine:** `PUT /api/projects/<name>/machine` takes `{"machine":"<id>"}`.
   A machine can have several projects, and need not be connected.
   A project is on one machine at a time, so the server refuses with `on_machine` if it is on another one.
-- **Off it:** `DELETE /api/projects/<name>/machine` also works if the project is on no machine.
+- **Off it:** a project [leaves its machine](#taking-a-project-off-its-machine) in a few steps, since its `teardown` runs first.
 - **If the machine is deleted** or removed from the list, its projects are on no machine.
-- **If `main` no longer has the project,** the server forgets its machine.
-  A later project with the same name is on no machine.
+- **A project on a machine has to stay on `main`.**
+  The server refuses a branch without it with `project_on_machine`, since its `teardown` would be gone.
 
 ### Setting up a project
 
@@ -901,28 +911,113 @@ The [docs of the runner](../../runner/docs/projects.md) say how it sets up a mac
    ```jsonc
    {
      "main": "…", // the commit that the projects are of, or empty if there is none yet
-     "projects": [{ "name": "shop", "repos": ["https://github.com/example/shop.git"], "timeout": 0 }] // in the order of the names. A timeout of 0 is an hour
+     "shared": "…", // changes with the folders outside of projects/, personal/ and plugins/
+     "personal": { "folder": "…", "every": 7, "asked": "" },
+     "projects": [
+       // in the order of the names
+       {
+         "name": "shop",
+         "repos": ["https://github.com/example/shop.git"],
+         "timeout": 0, // in minutes, and 0 is an hour
+         "folder": "…", // the hash in Git of the project's folder, or empty if there is no such folder
+         "every": 7, // the days between two automatic updates, or 0 for none
+         "asked": "…", // a new one each time the person asks for an update
+         "leaving": { "id": "…", "step": "looking", "skip": true } // only if the project is to leave the machine
+       }
+     ]
    }
    ```
 
-3. It sets up what is missing, one step at a time.
+3. It runs what is due, one step at a time.
 4. After each change, and after it has connected, it sends how far everything is with `PUT /api/runner/setups`, as `{"machine":Setup,"projects":{"shop":Setup, …}}`.
    The server keeps the last one, and sends the apps the new lists.
 
 ```ts
 type Setup = {
   state: "waiting" | "running" | "failed" | "done";
-  step?: "fetch" | "clone" | "setup"; // the one that runs or has failed
+  step?: "fetch" | "clone" | "setup" | "update" | "teardown" | "looking" | "deleting"; // the one that runs or has failed
   error?: string; // why it has failed, with the end of its output, for the person
+  ran?: string; // when a setup or an update has worked last
+  waitsSince?: string; // since when an automatic run waits for the agents on the machine
+
+  outOfDate: boolean; // only for the apps
+
+  // Only from the runner:
+  folder?: string; // the hashes with which setup has worked last
+  shared?: string;
+  left?: { id: string; step: string; loss?: Loss; error?: string }; // how a step of leaving has ended
 };
 ```
 
-- **The steps:** a machine has `fetch`, for the person's repo, and then `setup`, for `personal/setup`.
-  A project has `clone`, for its repos, and then `setup`.
-- **Waiting:** a project waits until the `setup` of its machine is `done`, and then until the projects before it have ended.
-- **It can be out of date,** like the [list of sessions](#lists-of-sessions): a machine that is not connected has not seen what has changed since.
-  A project does not wake its machine, and is set up once the machine runs.
+- **The steps:** a machine has `fetch`, for the person's repo, and then `setup` or `update`, for the script in `personal/`.
+  A project has `clone`, for its repos, and then `setup`. An update of a project has the step `update` only.
+  The steps `looking`, `teardown` and `deleting` are of a project that [leaves](#taking-a-project-off-its-machine).
+- **Waiting:** a project waits until the `setup` of its machine has worked, and then until the projects before it have ended.
+- **The server's copy can be old,** like the [list of sessions](#lists-of-sessions): a machine that is not connected has not seen what has changed since.
+  A project that is new on a machine does not wake it, and is set up once the machine runs.
 - **An older runner** ignores the record, and the `setup` stays null.
+
+### Updating a project
+
+The runner decides when a script runs, by [these rules](../../runner/docs/projects.md#when-a-script-runs-again).
+The server gives it the person's settings and requests, and tells the apps how each project stands:
+
+| The project is                | In its `setup`                                            |
+| ----------------------------- | --------------------------------------------------------- |
+| up to date                    | the `state` is `done`, and `outOfDate` is false           |
+| out of date                   | `outOfDate` is true                                       |
+| being updated                 | the `state` is `running`                                  |
+| failed                        | the `state` is `failed`                                   |
+| waiting for the agents to end | `waitsSince` is there, with the state from before the run |
+
+- **Out of date:** the server compares the hashes of the runner's last report with those of `main`, so it also knows this of a machine that sleeps.
+  The project's own folder counts, and so does each folder outside of `projects/`, `personal/` and `plugins/`, since a script can use it.
+  The `setup` of a machine says the same about `personal/`.
+- **The setting** is in `GET /api/settings`, as `{"sleepAfter":30,"updateEvery":7,"personalUpdateEvery":null}`, and `PATCH /api/settings` takes each of them.
+  The `updateEvery` is a whole number of days, from 1 up to a year, or `"never"`. It is 7 at first.
+  The `personalUpdateEvery` is for `personal/`. With `null`, `personal/` follows the other one.
+  The request `PATCH /api/projects/<name>` with `{"updateEvery":1}` gives a project a time of its own, and `null` takes that back.
+- **Now:** `POST /api/projects/<name>/update` runs the scripts at once, also if the person has turned automatic updates off or if an agent works.
+  It wakes a machine that sleeps. If nothing can wake the machine, the server refuses with `not_connected`.
+  The request `POST /api/machines/<id>/personal` does the same for `personal/`.
+- **An automatic run never wakes a machine.** A machine that is awake does not go to sleep before a run that is due.
+
+### Taking a project off its machine
+
+The request `POST /api/projects/<name>/leaving` with the body `{}` takes a project off its machine, and wakes the machine for that.
+It also works if the project is on no machine.
+The answer comes at once, and the app then finds in the list of projects how far it is:
+
+```ts
+type Leaving = {
+  id: string; // a new one for each request
+  step: "looking" | "asking" | "teardown" | "deleting" | "failed";
+  skip?: boolean; // without teardown
+  loss: Loss | null; // what would be lost, or what the person has confirmed
+  confirms?: string; // the ID that the person has confirmed
+  error?: string; // why the last step has failed
+};
+```
+
+1. **`looking`:** the runner looks for what would be lost with the project's folder, as it does [before a machine is deleted](#deleting-a-machine).
+   It also names files that are in the folder beside the repos.
+   It looks only at the project's folder, and at the sessions that work there or have a worktree of a repo there.
+2. **`asking`:** if something would be lost, the server asks. The `loss` has the same form as that of a machine.
+   The project stays in use until the person sends `{"confirm":"<id>"}` with the `id` that the app has shown.
+3. **`teardown`:** the runner closes the project's sessions, runs the project's script `teardown`, and looks again.
+   If something would be lost that the person has not confirmed, the server asks again.
+   No session can start in the project's folder from now on.
+4. **`deleting`:** the runner archives the project's sessions, and deletes the folder.
+   Then the project is on no machine.
+
+- **If `teardown` fails,** or another step does, the step is `failed`, and the project stays.
+  A new request tries it again.
+  With `{"skip":true}`, also together with `confirm`, the project leaves without its `teardown`, and leaves behind what cannot be deleted.
+- **To have the project stay,** the person sends `DELETE /api/projects/<name>/leaving`.
+  After a `teardown`, the runner then sets the project up again. In the step `deleting`, the server refuses this with `leaving`.
+- **If nobody can reach the machine,** the `loss` has an `unchecked` that says why.
+  After the person's yes, the server takes the project off without the runner, and its folder stays there.
+- **If a machine is deleted,** the `teardown` of its projects does not run.
 
 ## Identities
 
@@ -1200,7 +1295,7 @@ The server keeps its data in PostgreSQL, and brings the tables up to date when i
 It does not start with the database of a newer server.
 Each token, code and secret has 32 random bytes, and the database holds only its SHA-256.
 The titles of sessions are the person's text, so the server writes them only to its database, and never to its log.
-The same holds for the title beside a request of an agent, and for the paths, files and commits that a [deletion](#deleting-a-machine) would lose, which the database has until the deletion ends.
+The same holds for the title beside a request of an agent, and for the paths, files and commits that a [deletion](#deleting-a-machine) or a project on its [way off a machine](#taking-a-project-off-its-machine) would lose, which the database has until that ends.
 The output of a [setup](#setting-up-a-project) that has failed is in the database until the next one, and not in the log.
 The [Git repos](#the-git-repo) are in the database too, and so in its backup.
 The row of a removed app or machine stays, so that the server can say why it refuses the token or key.

@@ -280,7 +280,7 @@ func (s *sleepBox) asks(session string) bool {
 func TestSleepTimes(t *testing.T) {
 	s, app, f := newBackendServer(t)
 	other := s.signIn("ada", "Another Mac")
-	equal(t, app.call("GET", "/api/settings").body, `{"sleepAfter":30}`+"\n")
+	equal(t, app.call("GET", "/api/settings").body, `{"sleepAfter":30,"updateEvery":7,"personalUpdateEvery":null}`+"\n")
 	quick, slow, never := app.created(f, "quick"), app.created(f, "slow"), app.created(f, "never")
 	joined := app.addMachine("joined").join()
 	equal(t, app.machine(quick.id).SleepAfter == nil && app.machine(quick.id).Needs == nil, true)
@@ -292,10 +292,10 @@ func TestSleepTimes(t *testing.T) {
 	equal(t, app.call("PATCH", "/api/settings", `{"sleepAfter":null}`).refusedWith(), "bad_request")
 	equal(t, app.call("PATCH", "/api/settings", `{}`).refusedWith(), "bad_request")
 	equal(t, app.call("PATCH", "/api/machines/"+joined.id, `{"sleepAfter":1}`).refusedWith(), "no_backend")
-	equal(t, app.call("GET", "/api/settings").body, `{"sleepAfter":30}`+"\n")
+	equal(t, app.call("GET", "/api/settings").body, `{"sleepAfter":30,"updateEvery":7,"personalUpdateEvery":null}`+"\n")
 
 	app.sleepsAfter("", `"never"`)
-	equal(t, other.call("GET", "/api/settings").body, `{"sleepAfter":"never"}`+"\n")
+	equal(t, other.call("GET", "/api/settings").body, `{"sleepAfter":"never","updateEvery":7,"personalUpdateEvery":null}`+"\n")
 	app.sleepsAfter(slow.id, "525600")
 	app.sleepsAfter(never.id, `"never"`)
 	runners := []*testRunner{quick, slow, never, joined}

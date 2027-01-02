@@ -144,9 +144,21 @@ func (r *Runner) findLoss(c *client, stop bool) (any, error) {
 		return nil, err
 	}
 	look := &inspector{r: r, env: env, remotes: map[string]remoteState{}, home: home}
-	lost := losses{[]lostSession{}, []lostRepo{}}
-	toArchive := []string{}
-	all := r.allSessions()
+	toArchive, lost, _ := look.lossIn(r.allSessions(), r.ownClone(home), nil)
+	return map[string]any{"sessions": toArchive, "lost": lost}, nil
+}
+
+// lossIn looks for what would be lost with the folder that goes, and with these sessions. It passes over the runner's own clones.
+// If only the folder of a project goes, `keep` says whether the work at a path counts, with the main checkout of its repo.
+// It also returns the IDs of the sessions that are not archived, and the main checkouts of the repos.
+func (i *inspector) lossIn(all []session, own func(path string) bool, keep func(repo, path string) bool) (toArchive []string, lost losses, checkouts []string) {
+	r, look := i.r, i
+	machine := keep == nil
+	if machine {
+		keep = func(string, string) bool { return true }
+	}
+	lost = losses{[]lostSession{}, []lostRepo{}}
+	toArchive = []string{}
 	seen := map[string]string{} // the commit of each worktree that a session has
 	for _, s := range all {
 		l := lostSession{ID: s.ID, Work: []lostWork{}}
@@ -169,7 +181,7 @@ func (r *Runner) findLoss(c *client, stop bool) (any, error) {
 			if err != nil {
 				l.Problem = err.Error()
 			}
-			if file := r.agentFile(s); script == "" && file != "" {
+			if file := r.agentFile(s); machine && script == "" && file != "" {
 				_, err := os.Stat(file)
 				l.Transcript = !errors.Is(err, fs.ErrNotExist)
 			}
@@ -181,22 +193,25 @@ func (r *Runner) findLoss(c *client, stop bool) (any, error) {
 		}
 	}
 
-	repos, unread := findRepos(env, home, r.ownClone(home), all)
-	for _, checkout := range slices.Sorted(maps.Keys(repos)) {
+	repos, unread := findRepos(i.env, i.home, own, all)
+	checkouts = slices.Sorted(maps.Keys(repos))
+	for _, checkout := range checkouts {
 		for _, l := range look.repo(checkout, seen) {
-			lost.Repos = append(lost.Repos, lostRepo{l, repos[checkout]})
+			if keep(checkout, l.Path) {
+				lost.Repos = append(lost.Repos, lostRepo{l, repos[checkout]})
+			}
 		}
 	}
 	// For archiving, it is enough to say that a remote did not answer: the repo stays. Here it goes too.
 	for _, repo := range slices.Sorted(maps.Keys(look.remotes)) {
-		if silent := look.remotes[repo].silent; silent != "" {
+		if silent := look.remotes[repo].silent; silent != "" && keep(repo, repo) {
 			lost.addProblem(repo, silent, repos[repo])
 		}
 	}
 	for _, folder := range slices.Sorted(maps.Keys(unread)) {
 		lost.addProblem(folder, unread[folder], nil)
 	}
-	return map[string]any{"sessions": toArchive, "lost": lost}, nil
+	return toArchive, lost, checkouts
 }
 
 // addProblem notes at a place outside of the sessions' worktrees that the runner could not look there.
