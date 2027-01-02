@@ -74,9 +74,14 @@ func openRelease(version, stateDir string) (*release, error) {
 	}
 	return &release{
 		version: version, stateDir: stateDir, root: root, unpacked: unpacked, lock: lock,
-		program: filepath.Join(home, ".local", "bin", "hyperspanner-runner"),
+		program: installedLink(home),
 		unit:    filepath.Join(home, ".config", "systemd", "user", unitName),
 	}, nil
+}
+
+// installedLink is the link to the program of the release that is installed.
+func installedLink(home string) string {
+	return filepath.Join(home, ".local", "bin", "hyperspanner-runner")
 }
 
 // installedIn returns ~/.local/share/hyperspanner and the folder there that has this program.

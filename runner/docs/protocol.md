@@ -43,6 +43,7 @@ The [protocol of the chat host](../../host/docs/protocol.md) says what it holds.
 type Session = {
   id: string;
   folder: string;
+  project?: string; // the name of the folder in `~/projects` that `folder` is or lies in, if it does. The server knows whether that is a project
   open: boolean; // the person wants it open
   running: boolean; // its chat host runs and can be reached
   title: string | null; // null until a host has known it
@@ -107,6 +108,8 @@ The `error` of a failed one is a text for the person.
 | `start_machine`        | Has the server start a machine                                                                                    |
 | `stop_machine`         | Has the server stop a machine that nothing needs                                                                  |
 | `delete_machine`       | Has the server ask the person whether to delete a machine                                                         |
+| `list_plugins`         | Lists the person's plugins and what waits for them, see [Plugins for agents](#plugins-for-agents)                 |
+| `link_plugin`          | Has the server ask the person whether to link a `folder`                                                          |
 | `connect_machine`      | Makes this connection one to another machine                                                                      |
 | `join`                 | Joins a server. The command `hyperspanner-runner join` sends it                                                   |
 | `hold`                 | Starts nothing new for anybody else, see [the end of the machine](#what-the-end-of-the-machine-would-lose)        |
@@ -528,6 +531,21 @@ The operations `create_machine`, `get_machine`, `start_machine`, `stop_machine` 
 - **`unsure`** is true here too if the server may have done what was asked.
 - **The agent's own machine:** the server refuses to stop it, since the agent works there.
 
+### Plugins for agents
+
+Every agent can see the person's plugins and [ask for changes to them](../../server/docs/protocol.md#requests-for-plugins), also without the permission above.
+These two operations work only for a program on the runner's own machine.
+
+- **`list_plugins`:** the `data` is `{"clone":"<command>","list":{…}}`.
+  The `list` is the server's answer.
+  The `clone` is a command for a shell that clones the person's repo.
+  It sets this program as the clone's only [credential helper](../../server/docs/protocol.md#the-git-repo), so git needs no login of the person, and the command does not have the key.
+  If the runner is installed, the command names the link `~/.local/bin/hyperspanner-runner`, so the clone goes on working after an update.
+- **`link_plugin`** takes a `folder` and a `by`.
+  The runner finds the full path without symbolic links, and looks for the folder's `plugin.json`.
+  It answers as soon as the server has the request: `{"folder":"<the full path>","linked":false}`.
+  The field `linked` is true if the folder is linked already.
+
 ## The command `mcp`
 
 An agent gets the operations above as tools, from the MCP server `hyperspanner-runner mcp --session <id> --state-dir <dir>`.
@@ -545,6 +563,8 @@ A server with the name `hyperspanner` in the person's `mcp.json` takes its place
 | `start_machine`   | `machine`                                                      | `start_machine`                                                                              |
 | `stop_machine`    | `machine`                                                      | `stop_machine`                                                                               |
 | `delete_machine`  | `machine`                                                      | `delete_machine`                                                                             |
+| `list_plugins`    |                                                                | `list_plugins`                                                                               |
+| `link_plugin`     | `folder`                                                       | `link_plugin`                                                                                |
 | `list_sessions`   | `machine?`                                                     | The record `sessions`, open sessions first                                                   |
 | `read_session`    | `session`, `machine?`, `before?`                               | `attach`, and the host's `snapshot` and `history`                                            |
 | `start_session`   | `folder`, `message`, `machine?`, `title?`, `model?`, `report?` | `start`, the host's `models`, `set_model` and `set_name`, and `send_message`                 |
@@ -553,6 +573,9 @@ A server with the name `hyperspanner` in the person's `mcp.json` takes its place
 | `close_session`   | `session`, `machine?`                                          | `close`                                                                                      |
 | `archive_session` | `session`, `machine?`                                          | `archive`, without `lose`                                                                    |
 
+- **Plugins:** `list_plugins` answers with a JSON object that has the command `clone`, the `plugins`, what is `waitingForThePerson`, and their `lastAnswers`.
+  Changes go through Git: the agent pushes a branch, and nothing of it runs before the person's yes.
+  The texts of both tools tell the agent not to ask again after a no, unless the person tells it to.
 - **Another machine:** with a `machine`, the tools work on the sessions of that one, as [above](#sessions-on-other-machines).
   Without it, or with the ID of the agent's own machine, they work on this one.
   The IDs of sessions on two machines can be the same.

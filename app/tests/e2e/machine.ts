@@ -15,6 +15,7 @@ import { promisify } from "node:util";
 import { test as base, type ElectronApplication, _electron as electron, expect, type Page } from "@playwright/test";
 import { jsonLines } from "../../../host/tests/json-lines.ts";
 import { piSession, text } from "../../../host/tests/pi-session.ts";
+import type { BranchChanges } from "../../src/shared/api.ts";
 import type { Network } from "./proxy.ts";
 import { TestServer } from "./server.ts";
 
@@ -126,8 +127,18 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     }).toPass();
   }
 
-  /** Pushes a branch with the plugin to the person's repo on the server, as `docs/plugins.md` says, and says yes to it. */
-  async acceptPlugin(folder: string, files: Record<string, string>): Promise<void> {
+  /** Pushes a branch with these files of a folder to the person's repo on the server, and says yes to it. */
+  async accept(folder: string, files: Record<string, string>): Promise<void> {
+    const inRepo = Object.entries(files).map(([name, text]) => [`${folder}/${name}`, text]);
+    const commit = await this.pushBranch("change", Object.fromEntries(inRepo));
+    const { server } = this;
+    if (!server) throw new Error("The machine has no server");
+    const { main } = (await server.ask(this.token(), "GET", "/api/repo/changes?branch=change")) as BranchChanges;
+    await server.ask(this.token(), "POST", "/api/repo/main", { branch: "change", commit, main });
+  }
+
+  /** Commits these files of the person's repo on top of the last ones, pushes them as `docs/plugins.md` says, and returns the commit. */
+  async pushBranch(branch: string, files: Record<string, string>): Promise<string> {
     const { address } = JSON.parse(readFileSync(join(this.state, "server.json"), "utf8")) as { address: string };
     const helper = `credential.helper=!'${runnerProgram()}' credential --state-dir '${this.state}'`;
     // Not with `git`, which would hold up the proxy before the server, since that runs in this process.
@@ -136,15 +147,16 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
         cwd: this.home,
         env: { ...process.env, HOME: this.home, GIT_CONFIG_NOSYSTEM: "1" },
       });
-    await online("clone", "--quiet", `${address}/repo.git`, "repo");
-    const dir = join(this.home, "repo/plugins", folder);
-    mkdirSync(dir, { recursive: true });
-    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    if (!existsSync(join(this.home, "repo"))) await online("clone", "--quiet", `${address}/repo.git`, "repo");
+    for (const [name, text] of Object.entries(files)) {
+      const file = join(this.home, "repo", name);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+    }
     this.git("repo", "add", ".");
-    this.git("repo", "commit", "--quiet", "--message=A plugin");
-    await online("-C", "repo", "push", "--quiet", "origin", "HEAD:change");
-    const commit = this.git("repo", "rev-parse", "HEAD");
-    await this.server?.ask(this.token(), "POST", "/api/repo/main", { branch: "change", commit });
+    this.git("repo", "commit", "--quiet", "--message=A change");
+    await online("-C", "repo", "push", "--quiet", "origin", `HEAD:${branch}`);
+    return this.git("repo", "rev-parse", "HEAD");
   }
 
   async removePlugin(folder: string): Promise<void> {

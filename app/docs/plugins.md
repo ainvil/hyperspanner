@@ -113,8 +113,8 @@ Your folder keeps its files: to work on, link it again, or start from a clone.
 
 ### Push a branch
 
-The app cannot ask you for the yes to a branch so far.
-Until it can, only [a request with the token of an app](../../server/docs/protocol.md#the-yes) says it.
+Agents change your plugins this way, and so can you.
+An agent gets the command for the clone from its tool `list_plugins`, which also says what you have answered.
 
 Clone the repo on a machine with a runner, with the address of your server:
 
@@ -131,7 +131,20 @@ The empty `credential.helper` keeps your other helpers from saving the key.
 2. Commit it, and push a branch: `git push origin HEAD:changed-files`.
    The server builds each plugin that the branch changes. If one cannot be built, the server does not take the branch, and git prints why.
 
-If `main` has moved meanwhile, merge `origin/main` into your branch, and push again.
+3. Your apps show the request above the chat and in the panel “Plugins”. Choose “Look at the changes” to read the whole difference.
+4. Choose “Accept these changes…” or “Say no”. A dialog of the system names what changes, and asks once more before a yes.
+
+Nothing of the branch runs before your yes, which counts only for the commits that you have seen.
+After a no, the branch stays, and the next push asks you again.
+
+If `main` has moved meanwhile, the app says so in place of the button for the yes.
+Merge `origin/main` into your branch, or have the agent do it, and push again.
+If the branch began before your repo had a `main`, `git merge` needs `--allow-unrelated-histories`.
+
+**While a plugin is linked,** its folder runs in place of what `main` has, also after your yes to a branch.
+
+**An agent can also ask you to link a folder** on its machine, with its tool `link_plugin`.
+The dialog then shows the full path of the folder and the session that asks.
 
 **Keep secrets out of the repo.** Each of your machines can read all of it, and its history keeps what you remove later.
 
@@ -287,6 +300,8 @@ The app's hosts and runners know the session by another ID, so do not take this 
 The field `machine` of a session is the ID of its machine, and `listMachines()` has the machine's name.
 The `machine` of `startSession` is such an ID too.
 Without it, the session starts on the machine of the session on screen, or else on the one that the person used last.
+The field `project` of a session is the name of the folder in `~/projects` that holds the session's folder.
+It is missing if the session's folder is somewhere else.
 
 Some fields name another session by its `id`:
 
@@ -333,6 +348,11 @@ After a no, they return null or false.
 | `pluginChanges(id, commit)`       | What publishing the folder would change, or with a `commit`, going back to that state       | no   |
 | `publishPlugin(id, changes)`      | Commits the linked folder to your repo, if the changes are still the same                   | yes  |
 | `goBackWithPlugin(id, changes)`   | Takes a plugin back to an earlier state, and ends its link                                  | yes  |
+| `usePluginRequests()`             | What agents ask you for, in a component: a branch or the link of a folder                   | no   |
+| `branchChanges(branch)`           | What your yes to a branch would change                                                      | no   |
+| `acceptBranch(branch, changes)`   | Brings a branch to `main`, if the changes are still the same                                | yes  |
+| `refuseBranch(branch, commit)`    | Says no to this commit of a branch                                                          | no   |
+| `answerLinkRequest(id, dir, yes)` | Answers the request to link a folder of this machine. Asks only if `yes` is true            | yes  |
 | `turnPluginOff(id)`               | Stops a plugin in all apps, on the server and on all machines                               | no   |
 | `turnPluginOn(id)`                | Lets it run again                                                                           | yes  |
 | `allowServerPart(id)`             | Lets the plugin's part for the server run                                                   | yes  |

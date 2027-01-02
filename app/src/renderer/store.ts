@@ -9,6 +9,8 @@ import type {
   MachineStatus,
   Message,
   Plugin,
+  PluginRequest,
+  Project,
   Session,
 } from "../shared/api.ts";
 import { addOlder, applyRecord, type Chat, EMPTY } from "./chat.ts";
@@ -30,6 +32,8 @@ export type State = {
   machines: MachineStatus[] | null;
   /** Those of all machines. Null until the first runner has sent its list. */
   sessions: Session[] | null;
+  /** Empty until the server has sent its list. */
+  projects: Project[];
   /** The command that installs the server's version of the app, or null if this is that version. */
   appUpdate: AppUpdate | null;
   messages: Message[];
@@ -50,6 +54,7 @@ const state = createState<State>({
   connection: { state: "connecting", error: null },
   machines: null,
   sessions: null,
+  projects: [],
   appUpdate: null,
   messages: [],
   chats: {},
@@ -122,6 +127,8 @@ const LAST_MACHINE = "last machine";
 
 /** The newest list of the installed plugins, or null until the server has sent one. */
 export const installed = createState<Plugin[] | null>(null);
+/** What the agents ask the person for, the oldest request first. */
+export const pluginRequests = createState<PluginRequest[]>([]);
 const plugins = new PluginLoader((url) => import(/* @vite-ignore */ url));
 
 export function listen(): void {
@@ -152,8 +159,14 @@ function receive(event: AppEvent): void {
       plugins.update(event.plugins);
       noteReached(event.plugins);
       break;
+    case "plugin-requests":
+      pluginRequests.set(event.requests);
+      break;
     case "plugin-update":
       deliverUpdate(event.plugin, event.value, event.machine);
+      break;
+    case "projects":
+      set({ projects: event.projects });
       break;
     case "sessions":
       set({ sessions: event.sessions });
