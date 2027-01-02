@@ -46,6 +46,7 @@ type origin struct {
 	local   bool   // it came over the Unix socket
 	app     string // its name on the server, if it is an app
 	machine named  // empty unless it is the runner of another machine
+	server  bool   // it is the server itself
 }
 
 // hostConn is a client's own connection to a session's host.
@@ -81,6 +82,7 @@ type request struct {
 	Report    *bool  `json:"report"`
 	Questions int    `json:"questions"`
 	Now       bool   `json:"now"`
+	Stop      bool   `json:"stop"`
 	Machine   string `json:"machine"` // the one to ask in place of this one
 	From      string `json:"from"`    // a name for `by`, if that is on another machine
 
@@ -172,6 +174,7 @@ func (r *Runner) serveClient(conn io.ReadWriteCloser, from origin) {
 	// The client sends no more.
 	// What it asked for is still done and answered, except that nobody waits for a message any more.
 	close(c.gone)
+	r.release(c) // not only after what it asked for, such as a script that takes long
 	requests.Wait()
 	c.closeSaved()
 	r.mu.Lock()
@@ -188,8 +191,8 @@ func (r *Runner) serveClient(conn io.ReadWriteCloser, from origin) {
 
 func (c *client) request(q request) {
 	if !slices.Contains(passive, q.Op) {
-		done, err := c.r.begin(need{"operation", q.Session, q.Op})
-		if err != nil && !c.local {
+		done, err := c.r.beginFor(c, need{"operation", q.Session, q.Op})
+		if errors.Is(err, errAsleep) && !c.local {
 			c.conn.Close() // without an answer, so that the program asks again once the machine is awake
 			return
 		}
@@ -232,6 +235,9 @@ func (o origin) by() string {
 }
 
 func (o origin) who() string {
+	if o.server {
+		return "the server"
+	}
 	if o.machine.ID != "" {
 		return fmt.Sprintf("the machine %q", o.machine.Name)
 	}
@@ -282,6 +288,14 @@ func (c *client) do(q request) (any, error) {
 		}
 		machine, err := c.r.join(q.Server, q.Token)
 		return map[string]any{"machine": machine}, err
+	case "hold", "find_loss":
+		if !c.local && !c.server {
+			return nil, errOnlyServer
+		}
+		if q.Op == "hold" {
+			return struct{}{}, c.hold()
+		}
+		return c.r.findLoss(c, q.Stop)
 	case "create_worktree":
 		return c.r.createWorktree(q)
 	case "open", "archive", "restore":
