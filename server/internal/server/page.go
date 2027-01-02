@@ -20,6 +20,8 @@ type page struct {
 
 	Secret string       // only on the page that asks the person
 	Open   template.URL // only on the last page: the address that opens the app
+
+	Waits bool // for a web server, whose page then takes the place of this one
 }
 
 var signinEnded = page{
@@ -56,6 +58,25 @@ input { font: inherit; }
 input:not([type=radio]) { box-sizing: border-box; display: block; width: 100%; margin: .25rem 0 .75rem; padding: .5rem; border: 1px solid light-dark(#8a98a6, #66768a); border-radius: 6px; color: inherit; background: transparent; }
 `
 
+// waitScript looks every three seconds whether the web server answers, and only then loads the page again.
+// Until then, it shows what the server says. It looks with fetch, since loading a page counts as use by the person and wakes a machine (web.go).
+// It goes on if the server itself does not answer. It has no comments, since the template would drop them and the hash would be wrong.
+const waitScript = `
+const look = async () => {
+  try {
+    const res = await fetch(location.href, { cache: "no-store", redirect: "manual" });
+    if (!res.headers.has("` + webProblem + `")) return location.reload();
+    const body = await res.text();
+    const end = body.indexOf("\n");
+    document.querySelector("h1").textContent = body.slice(0, end);
+    document.getElementById("text").textContent = body.slice(end);
+    if (res.status < 500) return document.getElementById("waits").remove();
+  } catch {}
+  setTimeout(look, 3000);
+};
+setTimeout(look, 3000);
+`
+
 var pageTemplate = template.Must(template.New("").Parse(`<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -64,7 +85,9 @@ var pageTemplate = template.Must(template.New("").Parse(`<!doctype html>
 <style>` + style + `</style>
 <main>
 <h1>{{.Title}}</h1>
-<p>{{.Text}}</p>
+<p id="text">{{.Text}}</p>
+{{if .Waits}}<p id="waits">This page looks again every few seconds.</p>
+<script>` + waitScript + `</script>{{end}}
 {{with .Command}}<pre>{{.}}</pre>{{end}}
 {{if or .App .Sub}}<dl>
 {{with .App}}<dt>App</dt><dd>{{.}}</dd>{{end}}
@@ -80,10 +103,13 @@ var pageTemplate = template.Must(template.New("").Parse(`<!doctype html>
 </html>
 `))
 
-var styleHash = func() string {
-	sum := sha256.Sum256([]byte(style))
+var styleHash, waitScriptHash = policyHash(style), policyHash(waitScript)
+
+// policyHash names a style or a script in a page's policy, which then lets only this one in.
+func policyHash(text string) string {
+	sum := sha256.Sum256([]byte(text))
 	return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
-}()
+}
 
 func showPage(w http.ResponseWriter, status int, p page) {
 	form := "'none'"
@@ -96,6 +122,9 @@ func showPage(w http.ResponseWriter, status int, p page) {
 		h.Set("Cache-Control", "no-store")
 	}
 	pageHeaders(h, form)
+	if p.Waits {
+		h.Set("Content-Security-Policy", h.Get("Content-Security-Policy")+"; connect-src 'self'; script-src "+waitScriptHash)
+	}
 	w.WriteHeader(status)
 	if err := pageTemplate.Execute(w, p); err != nil {
 		slog.Error("could not send a page", "error", err)

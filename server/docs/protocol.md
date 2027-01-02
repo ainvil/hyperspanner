@@ -327,9 +327,28 @@ So a page of another address cannot show this one in a frame.
 - A request and its answer have no limit for their size or their time. If one side reads slowly, the server stops reading from the other one.
 - The server keeps a connection for the next request, but only for three seconds.
 
-**If the web server does not answer,** the server's own page says why, and loads again every three seconds.
-A request that is not for a page in a tab gets the text with the same status: 502 if nothing listens or the answer is not HTTP, and the status of the [refusal](#refusals) if the machine cannot be reached.
-A web address does not wake a machine.
+**If the web server does not answer,** the server's own page says why.
+A request that is not for a page in a tab gets a title and a text, on two lines, with the same status: 502 if nothing listens or the answer is not HTTP, and the status of the [refusal](#refusals) if the machine cannot be reached.
+Both have the header `Hyperspanner-Problem`, which an answer of the web server lacks.
+The script of the page asks for the address again every three seconds, and shows the new title and text.
+Once an answer comes without that header, the script loads the page again.
+
+**Sleep:** whether a request wakes a machine that the server has created, or keeps it [awake](#sleep), depends on its headers and its method:
+
+| Request                                                                        | Wakes the machine | Keeps it awake |
+| ------------------------------------------------------------------------------ | ----------------- | -------------- |
+| For a page, also in a frame, or a sent form: it has `Sec-Fetch-Mode: navigate` | yes               | yes            |
+| Any other one whose method is not `GET`, `HEAD` or `OPTIONS`                   | no                | yes            |
+| All others, such as a script that asks for news, and a WebSocket               | no                | no             |
+
+- Without `Sec-Fetch-Site`, a request is for a page if its `Accept` has `text/html`.
+- While the machine starts, a page in a tab says so and then loads by itself, as above.
+  If the machine does not start, the page says why.
+- A form that wakes the machine does not get to the web server. The page says that the person has to send it again.
+- A request that does not wake a sleeping machine gets 503.
+- The server's own page looks again with requests of the last kind.
+  So a forgotten tab with it neither wakes a machine nor keeps it awake.
+- A script that asks for news with `POST` keeps the machine awake, since the server cannot tell that from a change.
 
 ## Machines
 
@@ -440,6 +459,10 @@ With `null`, the machine follows the person's setting again.
 The server starts to count the time when the list becomes empty, and starts over when the runner connects again.
 A machine whose runner is not connected does not go to sleep, since nobody knows what it does.
 
+**A page at a [web address](#web-addresses):** if the person uses one, the time starts over too.
+Until it is over, the server adds `{"kind":"web","text":"5173--dev-box"}` to the `needs`, and an [agent](#requests-of-agents) cannot stop the machine.
+Neither holds for a machine that never goes to sleep.
+
 **Going to sleep:**
 
 1. The server sends the runner the record `sleep`.
@@ -453,6 +476,7 @@ A machine whose runner is not connected does not go to sleep, since nobody knows
 
 - The person's `POST /api/machines/<id>/start`.
 - A [connection](#connections) to the machine with `?wake=true` in its address, from an app or from another machine.
+- A request for a page at a [web address](#web-addresses) of the machine, or a form that the person sends there.
 - A new list of sessions of another machine, if it has news for a session that waits for a report: a `reports` that has changed, or a session that is gone.
   The machine to wake is the one whose own list names that session in `waitsFor`.
 
