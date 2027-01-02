@@ -1,6 +1,7 @@
 // The screens of terminals, which xterm.js draws.
 
 import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
 import { type ITheme, Terminal as Xterm } from "@xterm/xterm";
 import type { TerminalInput, TerminalRecord } from "../../shared/api.ts";
 
@@ -72,23 +73,25 @@ export class Screen {
     this.terminal = terminal;
     this.box = box;
     const { fontFamily, fontSize } = getComputedStyle(box);
+    // The text of a link can say anything, so its address shows first. The main process opens it in the browser.
+    const links = {
+      hover: (_event: MouseEvent, address: string) => {
+        box.title = address;
+      },
+      leave: () => box.removeAttribute("title"),
+      activate: (event: MouseEvent, address: string) => {
+        if (event.button === 0) void window.hyperspanner.openTerminalLink(terminal, address);
+      },
+    };
     this.xterm = new Xterm({
       fontFamily,
       fontSize: Number.parseFloat(fontSize),
       scrollback: 5000,
       minimumContrastRatio: 4.5, // a program's own colours can be meant for the other mode
-      linkHandler: {
-        // The text of a link can say anything, so its address shows first. The main process opens it in the browser.
-        hover: (_event, address) => {
-          box.title = address;
-        },
-        leave: () => box.removeAttribute("title"),
-        activate: (event, address) => {
-          if (event.button === 0) void window.hyperspanner.openTerminalLink(terminal, address);
-        },
-      },
+      linkHandler: links, // for those that a program marks with the sequence OSC 8
     });
     this.xterm.loadAddon(this.fit);
+    this.xterm.loadAddon(new WebLinksAddon(links.activate, links)); // for addresses in plain text
     this.takeColors();
     this.xterm.open(box);
     this.xterm.onData((text) => {
