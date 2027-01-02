@@ -56,6 +56,9 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `GET /api/plugins/<id>/machines/<id>/log`               | an app's token          | Gives out the end of what the machine part has printed on this machine, as `{"log":"…"}`                                                    |
 | `POST /api/plugins/<id>/machines/<id>/call`             | an app's token          | [Calls a function](#calls-of-machine-parts) of the machine part on this machine                                                             |
 | `POST /api/repo/main`                                   | an app's token          | Takes the person's [yes](#the-yes) to a branch of their repo                                                                                |
+| `GET /api/repo/changes`                                 | an app's token          | Says what the [yes](#the-yes) to the branch in `?branch=` would change                                                                      |
+| `POST /api/repo/refuse`                                 | an app's token          | Takes the person's [no](#the-yes) to a branch. It answers 204                                                                               |
+| `POST /api/link-requests/answer`                        | an app's token          | Takes the person's answer to a [request for a link](#requests-for-plugins). It answers 204                                                  |
 | `PUT /api/projects/<name>/machine`                      | an app's token          | Puts a [project](#projects) on a machine. It answers 204                                                                                    |
 | `DELETE /api/projects/<name>/machine`                   | an app's token          | Takes a project off its machine. It answers 204                                                                                             |
 | `GET /repo.git/info/refs`                               | a runner's key          | Lists the branches of the person's [Git repo](#the-git-repo) for git                                                                        |
@@ -80,6 +83,8 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `GET /api/runner/machines/<id>/connect`                 | a runner's key          | Opens a [connection to another machine](#connection-from-a-machine-to-another-one) of the person                                            |
 | `PUT /api/runner/sessions`                              | a runner's key          | Takes the [list of the machine's sessions](#lists-of-sessions). It answers 204                                                              |
 | `GET /api/runner/plugins`                               | a runner's key          | Lists the folders that are [linked](#linked-folders) on the machine                                                                         |
+| `GET /api/runner/all-plugins`                           | a runner's key          | Lists the plugins, what waits for the person and their last answers, for an [agent](#requests-for-plugins)                                  |
+| `POST /api/runner/link-requests`                        | a runner's key          | Asks the person for an [agent](#requests-for-plugins) to link a folder                                                                      |
 | `PUT /api/runner/plugins/<id>/source`                   | a runner's key          | Takes the [source of a plugin](#linked-folders), and builds it. It answers 204                                                              |
 | `PUT /api/runner/plugins/<id>/error`                    | a runner's key          | Takes the reason for which a plugin could not be built. It answers 204                                                                      |
 | `POST /api/runner/identity`                             | a runner's key          | Signs a token with the [identity](#identities) of this machine                                                                              |
@@ -164,7 +169,7 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 409    | `folder_taken`    | The folder is the one of another plugin                                                                               |
 | 409    | `plugin_changed`  | The yes was for another link, other files or another commit of `main` than now, or the plugin lacks that part         |
 | 409    | `no_source`       | The plugin has no linked folder, or the server has not got its files yet                                              |
-| 409    | `no_change`       | The branch `main` has the plugin like this already                                                                    |
+| 409    | `no_change`       | The branch `main` has the plugin like this, or all of the branch, already                                             |
 | 404    | `no_state`        | The branch `main` has no such commit with this plugin                                                                 |
 | 409    | `no_server_part`  | The plugin has no server part, the person has not said yes to it, or the plugin is off                                |
 | 409    | `no_machine_part` | The same for the machine part                                                                                         |
@@ -179,6 +184,9 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 404    | `no_branch`       | The person's repo has no branch with this name                                                                        |
 | 409    | `other_commit`    | The branch has another commit than the one in the request                                                             |
 | 409    | `behind_main`     | The branch `main` has commits that this branch lacks                                                                  |
+| 409    | `other_main`      | The branch `main` has another commit than the one in the person's yes                                                 |
+| 404    | `no_request`      | No request for a link of this folder waits for the person                                                             |
+| 409    | `many_requests`   | The person has not answered the last 20 requests for links of this machine                                            |
 | 409    | `repo_changed`    | The repo has changed while the server worked on the request. The same request can work now                            |
 | 502    | `no_registry`     | The server could not reach the npm registry. The text says why                                                        |
 | 400    | `bad_project`     | A project on the branch is not valid. The text says why                                                               |
@@ -648,6 +656,7 @@ The repo can have other folders, such as `personal/`, which mean nothing to the 
 - **Other branches** are open to each machine of the person, which can push, move and delete them.
   A branch's name has at most 100 characters. The server takes no tags.
   It keeps which machine pushed each branch last.
+  Each commit that comes to a branch [asks the person for their yes](#requests-for-plugins), and git prints that after the push.
 - **A push** counts as a whole: the server takes all of its branches, at most 100, or none.
   Before that, it builds each plugin that differs from the one on `main`.
   If one cannot be built or a project is not valid, the server refuses the push, and git prints the reason.
@@ -660,7 +669,34 @@ A push or a yes fetches packages and builds before its turn, for three minutes a
 
 ### The yes
 
-The address `POST /api/repo/main` takes `{"branch":"<name>","commit":"<the commit that the person has seen>"}`.
+1. The address `GET /api/repo/changes?branch=<name>` says what the yes would change:
+
+   ```ts
+   type FileChange = {
+     path: string;
+     change: "added" | "removed" | "changed";
+     diff: string; // unified, or empty
+     hidden: boolean; // the content differs without a diff here, since it is no text or too long
+     kind: string; // empty for a plain file, and otherwise "program", "link" or "module", or what it was and is, as in "file → program"
+   };
+   type Changes = {
+     branch: string;
+     commit: string; // that the branch has now
+     main: string; // the commit that `main` has now, or empty before the first one
+     author: string; // of the commit, as whoever made it wrote it, like the text
+     text: string;
+     machineName: string; // the machine that pushed the branch
+     files: FileChange[]; // all that differ in the repo, also those that no build reads, such as `.env`
+     plugins: { id: string; change: FileChange["change"]; parts: ("app" | "server" | "machine")[]; packages: PackageChange[] }[]; // the packages are as for publishing
+     projects: { name: string; change: FileChange["change"]; repos: string[] | null }[]; // the repos after the change, or null if they stay
+     problem: string; // why the person cannot say yes, or empty
+   };
+   ```
+
+   All diffs together have at most 4 MiB. The app names the files that come without one.
+2. The app shows this to the person, and asks for their yes in a dialog of the system.
+3. It sends the yes to `POST /api/repo/main`, as `{"branch":"<name>","commit":"…","main":"…"}` with both commits from these changes.
+
 The server builds the plugins that differ, moves `main` to the commit, lets their [server parts](#server-parts) and [machine parts](#machine-parts) run, deletes the branch, and sends each of the person's apps the new lists of plugins and projects.
 It answers with `{"main":"<commit>"}`.
 This can take some minutes, since the server fetches the packages of the plugins again.
@@ -668,13 +704,70 @@ This can take some minutes, since the server fetches the packages of the plugins
 The server refuses in these cases, and then changes nothing:
 
 - The branch has another commit by now (`other_commit`), such as after another push.
+- The branch `main` has another commit by now (`other_main`), so the yes would change something else than the person has seen.
 - The branch lacks a commit of `main` (`behind_main`), since `main` only goes forward.
   Then merge `main` into the branch and push it again. The person has to look at the result.
+  A branch that began before the first yes shares no commit with `main`, so `git merge` needs `--allow-unrelated-histories`.
+- The branch `main` has all of the branch already (`no_change`).
 - A project is not valid (`bad_project`).
 - A plugin cannot be built (`bad_source`), or the npm registry does not answer (`no_registry`).
 
-Only an app's token can say this yes, and never a machine's key.
-The app's window has no function for it yet.
+**A no** goes to `POST /api/repo/refuse`, as `{"branch":"<name>","commit":"<the commit that the person has seen>"}`.
+Nothing that runs changes, and the branch stays, so that an agent can go on with it.
+
+Only an app's token can answer, and never a machine's key.
+
+### Requests for plugins
+
+Each machine can ask the person for a change of their plugins, also one that may not reach the others.
+Nothing of what it asks for runs before the person's yes.
+
+- **A branch:** a push asks for the [yes](#the-yes) to the branch's commit.
+  The request ends with the person's answer or with the branch, and a later push replaces it.
+- **A link:** `POST /api/runner/link-requests` asks the person to [link a folder](#linked-folders) of the machine.
+  It takes `{"by":{"session":"<id>","title":"<title>"},"folder":"<its full path>"}`, with the `by` of [every request of an agent](#requests-of-agents).
+  The runner finds the full path, without symbolic links, since the person decides by that path.
+  The answer is `{"linked":false}`, or `{"linked":true}` if the folder is linked already, so that there is nothing to ask.
+  The same folder does not ask twice at the same time, and a machine can have 20 such requests.
+- **The answer to a link** goes to `POST /api/link-requests/answer`, as `{"machine":"<id>","folder":"…","yes":true}`.
+  A yes links the folder at once, also while the machine is not connected.
+  Linking the folder in another way counts as a yes too.
+  If the plugin has a [part for the server](#server-parts), that part asks on its own, as in every linked folder.
+
+The [control connection](#control-connection-of-an-app) brings each app the requests that wait, the oldest one first:
+
+```ts
+type Request = { machine: string; machineName: string; asked: string } & (
+  | { branch: string; commit: string }
+  | { folder: string; session: string; title?: string } // the agent's session on that machine
+);
+```
+
+An agent learns the rest from `GET /api/runner/all-plugins`:
+
+```ts
+type ForAgents = {
+  plugins: {
+    id: string;
+    name: string;
+    main: boolean; // the branch `main` has it
+    linked: boolean; // a folder runs in place of what `main` has
+    folder?: string; // only if it is on the agent's machine, like the error
+    error?: string;
+    off?: boolean;
+  }[];
+  requests: {
+    asked: string;
+    branch?: string;
+    commit?: string;
+    state?: "ahead" | "behind" | "on_main"; // the person can say yes, the branch lacks commits of `main`, or `main` has all of it
+    folder?: string; // only of the agent's machine
+  }[];
+  answers: { branch?: string; commit?: string; folder?: string; yes: boolean; answered: string }[]; // the newest one first
+};
+```
+
+The server keeps the person's last 50 answers, and shows a folder only to the machine that it is on.
 
 ### Publishing and going back
 
@@ -689,9 +782,9 @@ Each is a new commit on `main` that changes the folder of this plugin only. The 
      main: string; // the commit that `main` has now, or empty before the first one
      to: string; // the hash of the linked folder's source, or the commit of the earlier state
      state: null | State; // the earlier state
-     files: { path: string; change: "added" | "removed" | "changed"; diff: string }[]; // the diff is unified, or empty for a file that is no text or too long
+     files: { path: string; change: "added" | "removed" | "changed"; diff: string; hidden: boolean }[]; // as for a branch
      packages: { name: string; before: string; after: string }[]; // those from npm that differ in the lock file, with an empty version on the side that lacks it
-     parts: ("app" | "server")[]; // that the plugin has after the change
+     parts: ("app" | "server" | "machine")[]; // that the plugin has after the change
      problem: string; // why this cannot be done, or empty
    };
    ```
@@ -1112,12 +1205,13 @@ The server sends the first record:
 - The `version` is the server's build.
   If the app is of another one, it shows the command that installs the server's.
 
-Then it sends the lists of the person's [machines](#machines), [plugins](#plugins) and [projects](#projects), now and after each change:
+Then it sends the lists of the person's [machines](#machines), [plugins](#plugins), [projects](#projects) and [requests for plugins](#requests-for-plugins), now and after each change:
 
 ```jsonc
 { "t": "machines", "machines": [{ "id": "…", "name": "devbox", "asks": true }, …] } // in the order in which they were added
 { "t": "plugins", "plugins": [Plugin, …] }
 { "t": "projects", "projects": [Project, …] }
+{ "t": "requests", "requests": [Request, …] } // what the agents ask the person for
 ```
 
 After the first lists, it names each machine that has a [list of sessions](#lists-of-sessions), and later each machine whose list is new:
@@ -1276,7 +1370,7 @@ The server keeps its data in PostgreSQL, and brings the tables up to date when i
 It does not start with the database of a newer server.
 Each token, code and secret has 32 random bytes, and the database holds only its SHA-256.
 The titles of sessions are the person's text, so the server writes them only to its database, and never to its log.
-The same holds for the title beside a request of an agent, and for the paths, files and commits that a [deletion](#deleting-a-machine) would lose, which the database has until the deletion ends.
+The same holds for the title beside a request of an agent, which a [request for a link](#requests-for-plugins) keeps until its answer, and for the paths, files and commits that a [deletion](#deleting-a-machine) would lose, which the database has until the deletion ends.
 The output of a [setup](#setting-up-a-project) that has failed is in the database until the next one, and not in the log.
 The [Git repos](#the-git-repo) are in the database too, and so in its backup.
 The row of a removed app or machine stays, so that the server can say why it refuses the token or key.

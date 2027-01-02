@@ -7,6 +7,7 @@
 // - a folder is linked, whose code then runs in all of the person's apps,
 // - the server part of a plugin runs beside the server, or its machine part on the machines,
 // - a linked folder is published, a plugin goes back to an earlier state, or one is turned on again,
+// - the branch of an agent comes to `main`, whose plugins then run,
 // - archiving a session loses work, or an archived one is deleted.
 //
 // A dialog names what the ID stands for on the server. A plugin can have renamed a machine before, so the dialog also says
@@ -15,6 +16,7 @@
 import type {
   Api,
   ArchivedSession,
+  BranchChanges,
   DeletedMachine,
   Deletion,
   JoinCommand,
@@ -22,6 +24,7 @@ import type {
   LostWork,
   Machine,
   MachineSize,
+  PackageChange,
   Plugin,
   PluginChanges,
   PluginState,
@@ -70,6 +73,10 @@ type Management = Pick<
   | "pluginChanges"
   | "publishPlugin"
   | "goBackWithPlugin"
+  | "branchChanges"
+  | "acceptBranch"
+  | "refuseBranch"
+  | "answerLinkRequest"
   | "turnPluginOff"
   | "turnPluginOn"
   | "callServerPart"
@@ -132,20 +139,76 @@ const BUILD_MS = 5 * 60_000;
 /** How many files and packages a dialog names. */
 const MAX_CHANGES = 8;
 
+const packageText = ({ name, before, after }: PackageChange) => {
+  if (!before || !after) return `${name} ${after || before}${after ? "" : " (removed)"}`;
+  return before === after ? `${name} ${after} (with other files)` : `${name} ${before} → ${after}`;
+};
+
+/** How a dialog names what differs: a plugin, a project or a file. */
+const changed = (name: string, change: string) => `${name}${change === "changed" ? "" : ` (${change})`}`;
+
 /** What a commit on `main` changes, as lines of a dialog. The panel shows the whole difference, but a plugin can draw over the panel, or ask without it. */
 function changedFiles({ files, packages }: PluginChanges): string {
-  const named = packages.map(({ name, before, after }) => {
-    if (!before || !after) return `${name} ${after || before}${after ? "" : " (removed)"}`;
-    return before === after ? `${name} ${after} (with other files)` : `${name} ${before} → ${after}`;
-  });
+  const named = packages.map(packageText);
   return [
     "These files change:",
     ...firstOnes(
-      files.map(({ path, change }) => `${path}${change === "changed" ? "" : ` (${change})`}`),
+      files.map(({ path, change }) => changed(path, change)),
       MAX_CHANGES,
     ),
     ...(named.length ? ["These packages from npm change:", ...firstOnes(named, MAX_CHANGES)] : []),
   ].join("\n");
+}
+
+/** Where the parts of a plugin run. */
+const RUNS = { app: "in your apps", server: "on your server", machine: "on your machines" };
+
+/** How many lines of each list a dialog about a branch has, of which there can be four. */
+const MAX_IN_BRANCH = 4;
+
+/** All that the yes to a branch changes, for the same reason. What runs on the machines comes first, and then what runs on the server, since a list can be cut. */
+function changedByBranch(changes: BranchChanges, linked: (plugin: string) => boolean): string[] {
+  const { files, projects } = changes;
+  const list = (title: string, all: string[]) =>
+    all.length ? [[title, ...firstOnes(all, MAX_IN_BRANCH)].join("\n")] : [];
+  /** How much a plugin can do outside of the apps. */
+  const reach = ({ parts }: BranchChanges["plugins"][number]) =>
+    2 * Number(parts.includes("machine")) + Number(parts.includes("server"));
+  const plugins = changes.plugins.toSorted((a, b) => reach(b) - reach(a));
+  const named = [...plugins.map((p) => `plugins/${p.id}/`), ...projects.map((p) => `projects/${p.name}/`)];
+  const ofAll = (path: string) => Number(path.startsWith("personal/"));
+  const other = files
+    .filter(({ path }) => !named.some((folder) => path.startsWith(folder)))
+    .toSorted((a, b) => ofAll(b.path) - ofAll(a.path)); // its script runs on every machine
+  const hidden = files.filter((file) => file.hidden);
+  const [first] = hidden;
+  return [
+    ...(first
+      ? [
+          `The app cannot show what changes in ${hidden.length} of the files, such as “${oneLine(first.path)}”, since they are no text or too long.`,
+        ]
+      : []),
+    ...list(
+      "These plugins change:",
+      plugins.map((p) => {
+        const parts = p.parts.map((part) => RUNS[part]);
+        const runs = parts.length ? `, runs ${parts.join(" and ")}` : "";
+        return `${changed(p.id, p.change)}${runs}${linked(p.id) ? ", but its linked folder runs in its place" : ""}`;
+      }),
+    ),
+    ...list(
+      "These packages from npm change:",
+      plugins.flatMap((p) => p.packages.map((change) => `${packageText(change)}, in ${p.id}`)),
+    ),
+    ...list(
+      "These projects change:",
+      projects.map((p) => `${changed(p.name, p.change)}${p.repos?.length ? `, with ${p.repos.join(", ")}` : ""}`),
+    ),
+    ...list(
+      "These other files of your repo change:",
+      other.map(({ path, change }) => changed(path, change)),
+    ),
+  ];
 }
 
 /** How many lines of a loss fit into one dialog, so that its buttons stay on the screen. */
@@ -198,7 +261,7 @@ const sizeText = ({ cpus, memoryMiB, diskGiB }: MachineSize) =>
 
 /** `confirm`: asks the person. */
 export function management(
-  server: Pick<ServerLink, "server" | "request" | "plugins"> | null,
+  server: Pick<ServerLink, "server" | "request" | "plugins" | "pluginRequests"> | null,
   confirm: (question: Question) => Promise<boolean>,
   sessions: Pick<
     Machines,
@@ -270,13 +333,18 @@ export function management(
     if (!changes.files.length) throw new Error("Your server already has the plugin like this.");
     return changes;
   };
-  /** Asks whether to link a folder, and sends what the server needs for it. */
+  const branchChanges = async (branch: string) =>
+    (await need().request(
+      "GET",
+      `/api/repo/changes?${new URLSearchParams({ branch: String(branch) })}`,
+    )) as BranchChanges;
+  /** Asks whether to link a folder, and then has `send` do it. `asks`: who wants this, if it is an agent. */
   const link = async (
-    method: string,
-    path: string,
     machine: string,
     folder: string,
+    send: (place: { machine: string; folder: string }) => Promise<unknown>,
     plugin?: Plugin,
+    asks = "",
   ): Promise<boolean> => {
     if (!isFolder(folder))
       throw new Error(
@@ -286,9 +354,9 @@ export function management(
     const yes = await ask({
       yes: "Link",
       message: `Link ${plugin ? `the plugin “${plugin.name}” to ` : ""}the folder “${folder}” on “${name}”?`,
-      detail: `You added this machine on ${day(created)}. All your apps then run the code in this folder, now and after each saved change. It can do there what you can do in the app, such as send messages to pi. Until you end the link, every program that runs as your user on “${name}” can change that code, and so act in your apps and, through them, on all your machines. If the plugin has a part for your server or your machines, the app asks you again before that part runs. After that yes, such a program can also change what runs there.`,
+      detail: `${asks}You added this machine on ${day(created)}. All your apps then run the code in this folder, now and after each saved change. It can do there what you can do in the app, such as send messages to pi. Until you end the link, every program that runs as your user on “${name}” can change that code, and so act in your apps and, through them, on all your machines. If the plugin has a part for your server or your machines, the app asks you again before that part runs. After that yes, such a program can also change what runs there.`,
     });
-    if (yes) await need().request(method, path, { machine: id, folder });
+    if (yes) await send({ machine: id, folder });
     return yes;
   };
 
@@ -533,8 +601,60 @@ export function management(
       if (yes) await need().request("DELETE", `/api/apps/${encodeURIComponent(id)}`);
       return yes;
     },
-    linkPlugin: (machine, folder) => link("POST", "/api/plugins", machine, folder),
-    movePlugin: async (id, machine, folder) => link("PATCH", pathOfPlugin(id), machine, folder, pluginWith(id)),
+    linkPlugin: (machine, folder) => link(machine, folder, (place) => need().request("POST", "/api/plugins", place)),
+    movePlugin: async (id, machine, folder) =>
+      link(machine, folder, (place) => need().request("PATCH", pathOfPlugin(id), place), pluginWith(id)),
+    answerLinkRequest: async (machine, folder, yes) => {
+      const answer = (place: { machine: string; folder: string }) =>
+        need().request("POST", "/api/link-requests/answer", { ...place, yes: Boolean(yes) });
+      if (!yes) {
+        await answer({ machine, folder });
+        return true;
+      }
+      const request = need().pluginRequests.find((q) => q.machine === machine && q.folder === folder);
+      if (request?.folder === undefined) throw new Error("This request does not wait for your answer any more.");
+      const session = `The session “${oneLine(request.title || "New session")}” on this machine asks you for this.`;
+      const installed = need().plugins?.find((p) => p.id === folder.split("/").at(-1));
+      const instead = installed && `The folder then runs in place of your plugin “${oneLine(installed.name)}”.`;
+      return link(machine, folder, answer, undefined, `${[session, instead].filter(Boolean).join(" ")}\n\n`);
+    },
+    branchChanges,
+    acceptBranch: async (branch, seen) => {
+      const changes = await branchChanges(branch);
+      if (changes.commit !== seen?.commit || changes.main !== seen.main)
+        throw new Error("The branch or your repo has changed since you looked at it. Look at the changes again.");
+      if (changes.problem) throw new Error(changes.problem);
+      const { commit, main, text, machineName, files } = changes;
+      const linked = (id: string) => need().plugins?.some((p) => p.id === id && p.folder !== null) ?? false;
+      const server = changes.plugins.some((p) => p.parts.includes("server"));
+      const onMachines = changes.plugins.filter((p) => p.parts.includes("machine")).length;
+      const yes = await ask({
+        yes: "Accept",
+        message: `Accept the branch “${oneLine(branch)}” from “${oneLine(machineName)}”?`,
+        detail: [
+          `Its last commit is “${oneLine(text)}”. The branch main of your repo on the server gets all that this branch has: ${files.length} ${files.length === 1 ? "file changes" : "files change"}. All your apps then run its plugins, which can do there what you can do in the app, such as send messages to pi.`,
+          files.some(({ path }) => !path.startsWith("plugins/")) &&
+            "Your machines also run the scripts “setup” that the branch has in “personal” and in the folders of your projects. They can do there what you can do.",
+          ...changedByBranch(changes, linked),
+          [
+            server &&
+              "Your yes counts for the parts on your server too. They run beside it all the time, and can use the network.",
+            onMachines > 0 &&
+              `Your yes counts for the part on your machines too, which ${onMachines} of these plugins ${onMachines === 1 ? "has" : "have"}. It runs as your user on each machine on which the plugin calls it, and can read and change all your files there.`,
+          ]
+            .filter(Boolean)
+            .join(" "),
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+      });
+      if (yes) await need().request("POST", "/api/repo/main", { branch, commit, main }, BUILD_MS);
+      return yes;
+    },
+    // Without a question, since a no changes nothing that runs.
+    refuseBranch: async (branch, commit) => {
+      await need().request("POST", "/api/repo/refuse", { branch, commit });
+    },
     unlinkPlugin: async (id) => {
       const { name, folder, stays } = pluginWith(id);
       const yes = await ask({

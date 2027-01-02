@@ -8,6 +8,7 @@ import { PluginsThatAsk } from "./PluginsThatAsk.tsx";
 import { PanelButton } from "./panel/PanelButton.tsx";
 import { Panels } from "./panel/Panels.tsx";
 import { useThemeColors } from "./plugins/theme.ts";
+import { RequestsThatAsk } from "./RequestsThatAsk.tsx";
 import { SessionView } from "./session/SessionView.tsx";
 import { Sidebar } from "./sessions/Sidebar.tsx";
 import { onScreen, useApp } from "./store.ts";
@@ -50,6 +51,7 @@ export function App() {
         <AppUpdate />
         <MachinesThatAsk />
         <PluginsThatAsk />
+        <RequestsThatAsk />
         <PluginProblems />
         <NoPlugins />
         {session ? <SessionView key={session.id} session={session} /> : <Nothing />}
