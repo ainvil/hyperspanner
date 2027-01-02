@@ -29,6 +29,7 @@ type server struct {
 	hosts    runners // the plugin hosts
 	calls    calls
 	changes  changes
+	updates  updates
 	repos    repoLocks
 	backend  *backend // nil if the server has none
 	// runnerSHA256 is that of the archive with the runner, or empty if there is no release.
@@ -171,8 +172,11 @@ func (s *server) routes() []route {
 		{pattern: "POST /api/plugins/{id}/off", app: s.turnPlugin(true)},
 		{pattern: "POST /api/plugins/{id}/on", app: s.turnPlugin(false)},
 		{pattern: "POST /api/repo/main", app: s.moveMain},
+		{pattern: "PUT /api/projects/{name}/machine", app: s.placeProject},
+		{pattern: "DELETE /api/projects/{name}/machine", app: s.takeProjectOff},
 		{pattern: "POST /api/plugins/{id}/server", app: s.allowServerPart},
 		{pattern: "GET /api/plugins/{id}/server/log", app: s.pluginLog},
+		{pattern: "POST /api/plugins/{id}/server/call", app: s.callServerPart},
 		{pattern: "POST /api/machines/{id}/update", app: s.updateMachine},
 		{pattern: "POST /api/runner/join", open: s.joinRunner},
 		{pattern: "GET /api/runner/control", runner: s.runnerControl},
@@ -197,6 +201,12 @@ func (s *server) routes() []route {
 		{pattern: "GET /api/plugin-host/plugins", host: s.serverParts},
 		{pattern: "GET /api/plugin-host/plugins/{id}/{hash}", host: s.serverCode},
 		{pattern: "PUT /api/plugin-host/logs/{id}", host: s.takeLog},
+		{pattern: "GET /api/plugin-host/calls/{id}", host: s.giveCall},
+		{pattern: "PUT /api/plugin-host/calls/{id}", host: s.takeAnswer},
+		{pattern: "GET /api/plugin-host/plugins/{id}/store", host: s.storedKeys},
+		{pattern: "GET /api/plugin-host/plugins/{id}/store/value", host: s.storedValue},
+		{pattern: "PUT /api/plugin-host/plugins/{id}/store/value", host: s.setStored},
+		{pattern: "DELETE /api/plugin-host/plugins/{id}/store/value", host: s.deleteStored},
 		{pattern: "POST /api/plugin-host/identity", host: s.pluginsIdentity},
 	}
 }
@@ -350,10 +360,19 @@ var (
 	refusedBehind   = &refusal{http.StatusConflict, "behind_main", "The branch main has commits that this branch lacks. Merge main into the branch, and push it again."}
 	refusedMoved    = &refusal{http.StatusConflict, "repo_changed", "Your repo has just changed. Try again."}
 
+	refusedNoProject = &refusal{http.StatusNotFound, "no_project", "There is no such project on the branch main of your repo."}
+	refusedPlaced    = &refusal{http.StatusConflict, "on_machine", "The project is on another machine. Take it off that one first."}
+
 	refusedUnknownHostKey = &refusal{http.StatusUnauthorized, "unknown_key", "The server does not know this key. Another plugin host may have joined."}
 	refusedHostToken      = &refusal{http.StatusForbidden, "bad_token", "This token does not work. A token works once, and only for an hour. Get a new one on the server's page for the plugin host."}
 	refusedNoPluginHost   = &refusal{http.StatusServiceUnavailable, "no_plugin_host", "The plugin host is not connected to the server."}
 	refusedHostSilent     = &refusal{http.StatusGatewayTimeout, "no_answer", "The plugin host did not answer."}
+	refusedNoServerPart   = &refusal{http.StatusConflict, "no_server_part", "No server part of this plugin runs: it has none, you have not said yes to it yet, or the plugin is turned off."}
+	refusedPartFailed     = &refusal{http.StatusServiceUnavailable, "part_failed", "The server part of this plugin has ended, and starts again by itself. The panel “Plugins” shows why."}
+	refusedCallTime       = &refusal{http.StatusGatewayTimeout, "call_timeout", "The server part did not answer within a minute."}
+	refusedTooManyCalls   = &refusal{http.StatusTooManyRequests, "too_many_calls", "The server part has not answered the last 100 calls yet."}
+	refusedTooLong        = &refusal{http.StatusRequestEntityTooLarge, "too_long", "The arguments of a call can have at most 1 MiB."}
+	refusedStoreFull      = &refusal{http.StatusConflict, "store_full", "The store of a plugin can have at most 1 MiB, with its keys."}
 
 	refusedNoIdentity = &refusal{http.StatusNotFound, "no_identity", "This server has no identity set up, so it signs no tokens. Whoever runs it has to set HYPERSPANNER_IDENTITY_KEY_FILE."}
 	refusedAudience   = &refusal{http.StatusBadRequest, "bad_audience", "The receiver of the token has to have 1 to 1000 characters, and no invisible ones."}

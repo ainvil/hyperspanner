@@ -1,9 +1,15 @@
--- The plugins that the person has turned off. One that goes and comes back is still off, unless the person has removed it.
-CREATE TABLE plugins_off (
-  owner  uuid NOT NULL REFERENCES people,
-  plugin text NOT NULL, -- the ID
-  PRIMARY KEY (owner, plugin)
+-- The projects on the branch main of a person's repo (projects.go), as of the last yes.
+CREATE TABLE projects (
+  owner uuid NOT NULL REFERENCES people,
+  name  text NOT NULL,
+  file  json NOT NULL, -- what its project.json says
+  PRIMARY KEY (owner, name)
 );
--- The source of the last build of a linked folder, which the person can publish. Each runner sends it again, since the server lacks it so far.
-ALTER TABLE linked_folders ADD archive bytea;
-UPDATE linked_folders SET source = NULL;
+-- The machine of each project that is on one.
+CREATE TABLE project_machines (
+  owner   uuid NOT NULL,
+  name    text NOT NULL,                     -- of the project
+  machine uuid NOT NULL REFERENCES machines,
+  PRIMARY KEY (owner, name),
+  FOREIGN KEY (owner, name) REFERENCES projects ON DELETE CASCADE
+);

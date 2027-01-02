@@ -25,25 +25,28 @@ import (
 	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
-// followPlugins returns the newest list of plugins that came over a control connection of the app, or nil.
-func (a testApp) followPlugins() func() []Plugin {
+func (a testApp) followPlugins() func() []Plugin { return follow[Plugin](a, "plugins") }
+
+// follow returns the newest list of this kind that came over a control connection of the app, or nil.
+func follow[T any](a testApp, kind string) func() []T {
 	a.s.t.Helper()
 	conn := a.welcomed(websocket.DialOptions{})
 	conn.SetReadLimit(-1)
-	var newest atomic.Pointer[[]Plugin]
+	var newest atomic.Pointer[[]T]
 	go func() {
 		for {
 			_, record, err := conn.Read(context.Background())
 			if err != nil {
 				return
 			}
-			var q struct{ Plugins []Plugin }
-			if json.Unmarshal(record, &q) == nil && q.Plugins != nil {
-				newest.Store(&q.Plugins)
+			var q map[string]json.RawMessage
+			var list []T
+			if json.Unmarshal(record, &q) == nil && json.Unmarshal(q[kind], &list) == nil && list != nil {
+				newest.Store(&list)
 			}
 		}
 	}()
-	return func() []Plugin {
+	return func() []T {
 		if list := newest.Load(); list != nil {
 			return *list
 		}

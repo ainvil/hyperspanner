@@ -381,8 +381,10 @@ func TestAppFollowsTheMachines(t *testing.T) {
 		defer cancel()
 		_, record, err := conn.Read(ctx)
 		check(t, err)
-		_, _, err = conn.Read(ctx) // the plugins
-		check(t, err)
+		for range 2 { // the plugins and the projects
+			_, _, err = conn.Read(ctx)
+			check(t, err)
+		}
 		return string(record)
 	}
 	named := func(machines ...string) string {

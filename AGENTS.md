@@ -13,7 +13,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   Tests run the examples of these scripts in `runner/docs/examples/`.
   It also sends the server the source of each plugin whose folder is linked on its machine (`plugins.go`).
   Its command `credential` gives git the runner's key for the person's Git repo on the server (`credential.go`).
-  Its command `plugins` is the plugin host, which runs the server parts of plugins in a container beside the server (`pluginhost.go`, `program.go`).
+  Its command `plugins` is the plugin host, which runs the server parts of plugins in a container beside the server (`pluginhost.go`, `program.go`), and passes on their calls, updates and stores (`programcalls.go`).
   The folder `program/` has what runs in the Node process of a server part, and its module `hyperspanner/program`.
   Its command `mcp` is the MCP server that gives an agent the tools to manage other sessions and to get a worktree (`mcp.go`), and to manage the person's machines (`manage.go`).
 - [`host/`](host/) holds the chat host, in TypeScript, which Node runs without a build.
@@ -34,11 +34,12 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   The file `github/install.sh` is the last installer at the old address on GitHub, and only says where the installer is now.
 - [`server/`](server/) holds the server, in Go, with its data in PostgreSQL.
   It signs in people and their apps, and joins the apps to the runners of their machines, as [`server/docs/protocol.md`](server/docs/protocol.md) says.
-  It holds a Git repo for each person, whose branch `main` has the plugins that run (`repo.go`).
+  It holds a Git repo for each person, whose branch `main` has the plugins that run and the person's projects (`repo.go`).
   Machines push other branches (`git.go`), and `main` moves only after the person's yes.
   The package `internal/repo/` reads and writes the objects of a repo.
   The person publishes a linked folder there, or takes a plugin back to an earlier state (`publish.go`).
   The server builds the plugins on `main`, and those in linked folders, which run in place of them (`plugins.go`).
+  It reads the projects on `main`, and knows on which machine each one is (`projects.go`).
   It holds the last list of each machine's sessions (`sessions.go`).
   It creates, starts and stops machines through a [backend](server/docs/backend.md), a program of its own (`backend.go`).
   It stops one that nothing needs, and starts it again once something does (`sleep.go`).
@@ -46,6 +47,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It does this for the agents of a machine that may reach the others too, but deletes nothing for them before the person's yes (`agents.go`).
   It also gives out the installers and what they download, from the folder `release` beside its program (`release.go`).
   It lists the server parts of plugins for the plugin host, once the person has said yes to each (`pluginhost.go`). It never runs one itself.
+  It passes calls from the apps to them and their updates to the apps, and holds a store for each (`plugincalls.go`).
   It signs tokens with which a machine or the server parts of plugins log in to another service (`identity.go`), as [`server/docs/identity.md`](server/docs/identity.md) says.
   It has pages for a browser, on which the person manages their machines and apps, and turns a plugin off (`pages.go`, `pages.tmpl`).
   Its addresses are in `routes` in `internal/server/server.go`, and a test calls each of them without a token, a key or a cookie.

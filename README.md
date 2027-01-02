@@ -44,7 +44,7 @@ The installer turns on lingering for your user, so that systemd does not end the
 The program's files are in `~/.local/share/hyperspanner`, in one folder for each version that is in use.
 
 All sessions of a machine together can use its memory except for 1 GB, and no swap.
-If they need more, Linux ends the largest of their programs, and the agent is told so.
+If they need more, Linux ends the largest program that an agent or a script has started, and the agent is told so.
 The runner and your login over SSH keep working.
 The limit includes your [scripts](runner/docs/scripts.md), but not what an agent starts outside its session, such as a container in Docker.
 There is no limit on a machine with less than 2 GB, or if its systemd cannot set one. The runner's log then says so:

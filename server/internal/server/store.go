@@ -76,7 +76,7 @@ type signin struct {
 //go:embed schema/*.sql
 var schema embed.FS
 
-const schemaVersion = 15
+const schemaVersion = 17
 
 func openStore(ctx context.Context, url, issuer string) (*store, error) {
 	db, err := pgxpool.New(ctx, url)
@@ -451,11 +451,12 @@ func (s *store) changeMachine(ctx context.Context, owner, id string, name *strin
 // removeMachine also finds a machine that is removed already, as removeApp does.
 // It refuses one that the server has made and that may still exist, unless the backend has deleted it or the person gives it up.
 // Of such a machine, the list of archived sessions stays.
-// The links of its folders end, as after unlinkPlugin.
+// The links of its folders end, as after unlinkPlugin, and its projects are on no machine.
 func (s *store) removeMachine(ctx context.Context, owner, id string, deleted bool) (m Machine, err error) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var list []byte
-		err := tx.QueryRow(ctx, `SELECT sessions FROM machines WHERE owner = $1 AND id::text = $2 AND backend IS NOT NULL FOR UPDATE`, owner, id).Scan(&list)
+		// The next statement sees only what was there when it began. So wait here for a folder or a project that comes to the machine just now.
+		err := tx.QueryRow(ctx, `SELECT CASE WHEN backend IS NOT NULL THEN sessions END FROM machines WHERE owner = $1 AND id::text = $2 FOR UPDATE`, owner, id).Scan(&list)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -467,7 +468,9 @@ func (s *store) removeMachine(ctx context.Context, owner, id string, deleted boo
 				UPDATE machines SET removed = coalesce(removed, now()), token_hash = NULL, token_expires = NULL, deletion = NULL, sessions = $4::json
 				WHERE owner = $1 AND id::text = $2 AND (backend IS NULL OR state = 'gone' OR removed IS NOT NULL OR $3) RETURNING *
 			), unlinked AS (
-				DELETE FROM linked_folders USING ended WHERE linked_folders.machine = ended.id)
+				DELETE FROM linked_folders USING ended WHERE linked_folders.machine = ended.id
+			), emptied AS (
+				DELETE FROM project_machines USING ended WHERE project_machines.machine = ended.id)
 			SELECT `+machineColumns+` FROM ended AS machines`, owner, id, deleted, list)
 		m, err = pgx.CollectExactlyOneRow(rows, scanMachine)
 		return err
@@ -752,7 +755,7 @@ func (s *store) linkedPlugins(ctx context.Context, machine string) ([]wire.Linke
 
 // linkPlugin links a folder to the plugin with this ID, which can be a new one. It refuses to end another link of it.
 func (s *store) linkPlugin(ctx context.Context, owner, id, machine, folder string) error {
-	return s.link(ctx, owner, machine, func(tx pgx.Tx) error {
+	return s.onMachine(ctx, owner, machine, func(tx pgx.Tx) error {
 		done, err := tx.Exec(ctx, `
 			INSERT INTO linked_folders (owner, plugin, machine, folder, name) VALUES ($1, $2, $3, $4, $2)
 			ON CONFLICT (owner, plugin) DO UPDATE SET plugin = excluded.plugin
@@ -768,7 +771,7 @@ func (s *store) linkPlugin(ctx context.Context, owner, id, machine, folder strin
 // It ends the person's yes to what the folder before brings for the server. The last build keeps it.
 // The server forgets the source of another folder, since the person could otherwise publish it as the one of this folder.
 func (s *store) movePlugin(ctx context.Context, owner, id, machine, folder string) (before string, err error) {
-	err = s.link(ctx, owner, machine, func(tx pgx.Tx) error {
+	err = s.onMachine(ctx, owner, machine, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT machine FROM linked_folders WHERE owner = $1 AND plugin = $2 FOR UPDATE`, owner, id).Scan(&before)
 		if errors.Is(err, pgx.ErrNoRows) {
 			var stays bool
@@ -791,7 +794,8 @@ func (s *store) movePlugin(ctx context.Context, owner, id, machine, folder strin
 	return before, err
 }
 
-func (s *store) link(ctx context.Context, owner, machine string, change func(pgx.Tx) error) error {
+// onMachine makes a change that needs the machine.
+func (s *store) onMachine(ctx context.Context, owner, machine string, change func(pgx.Tx) error) error {
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		// The machine cannot be removed meanwhile.
 		err := tx.QueryRow(ctx, `SELECT FROM machines WHERE owner = $1 AND id = $2 AND removed IS NULL FOR SHARE`, owner, machine).Scan()

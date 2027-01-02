@@ -687,6 +687,9 @@ func TestRepoInAnyOrder(t *testing.T) {
 			if at := branches["one"]; at != "" {
 				equal(t, app.says("one", at).refusedWith(), code)
 				change()
+				if code == "" {
+					accepted++
+				}
 			}
 			check(t, <-results)
 			check(t, <-results)

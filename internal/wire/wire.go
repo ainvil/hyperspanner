@@ -134,6 +134,11 @@ func (c *Conn) WriteLongRecord(record any) error {
 	if err != nil {
 		return err
 	}
+	return c.WriteLongJSON(rest)
+}
+
+// WriteLongJSON does the same for a record that is JSON already.
+func (c *Conn) WriteLongJSON(rest []byte) error {
 	w, err := c.ws.Writer(context.Background(), websocket.MessageText)
 	if err != nil {
 		return err
@@ -149,6 +154,21 @@ func (c *Conn) WriteLongRecord(record any) error {
 		rest = rest[n:]
 	}
 	return w.Close()
+}
+
+// JSONWith returns the record, which has to be an object, with one more field whose value is JSON already, or nil for none.
+// The value stays as it is: Go's own encoder writes some characters as escapes, and a value could then pass its limit.
+func JSONWith(record any, field string, value json.RawMessage) ([]byte, error) {
+	b, err := json.Marshal(record)
+	if err != nil || value == nil {
+		return b, err
+	}
+	b = b[:len(b)-1]
+	if len(b) > 1 {
+		b = append(b, ',')
+	}
+	b = append(fmt.Appendf(b, "%q:", field), value...)
+	return append(b, '}'), nil
 }
 
 func (c *Conn) ReadRecord(ctx context.Context, record any) error {
@@ -255,6 +275,11 @@ func ValidAudience(audience string) bool {
 	return validText(audience, 1000)
 }
 
+// ValidRepoAddress is the same for the address of a Git repo. It does not say whether git can use it.
+func ValidRepoAddress(address string) bool {
+	return validText(address, 1000)
+}
+
 func validText(text string, most int) bool {
 	return text != "" && utf8.ValidString(text) && utf8.RuneCountInString(text) <= most &&
 		!strings.ContainsFunc(text, func(r rune) bool { return !unicode.IsPrint(r) })
@@ -333,3 +358,15 @@ const MaxProgramError = 4 << 10
 
 // MaxLogBytes is how much of a program's log the plugin host keeps.
 const MaxLogBytes = 64 << 10
+
+// CallTimeout is how long a function of a plugin's part has to answer a call.
+const CallTimeout = time.Minute
+
+// MaxCallBytes is for the arguments of a call, for its answer, and for a plugin's store.
+const MaxCallBytes = 1 << 20
+
+// Call is a call of a function of a plugin's part.
+type Call struct {
+	Function string
+	Args     json.RawMessage // an array
+}

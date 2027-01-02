@@ -51,6 +51,8 @@ type Events = {
   sessionsChanged(machine: string): void;
   /** The same for the plugins. */
   plugins(plugins: Plugin[]): void;
+  /** The server part of a plugin has sent this value. */
+  pluginUpdate(plugin: string, value: unknown): void;
 };
 
 /**
@@ -105,11 +107,14 @@ export class ServerLink {
     return this.options.server;
   }
 
-  /** Sends one of the requests in server/docs/protocol.md. It goes on if the connections end, as after the app removed itself. */
-  async request(method: string, path: string, body?: object, ms?: number): Promise<unknown> {
+  /**
+   * Sends one of the requests in server/docs/protocol.md. It goes on if the connections end, as after the app removed
+   * itself. The server has `limit` milliseconds for its answer.
+   */
+  async request(method: string, path: string, body?: object, limit?: number): Promise<unknown> {
     if (!this.token) throw new Error("The app is not signed in.");
     const headers = { ...bearer(this.token), "Content-Type": "application/json" };
-    return ask(this.address("http", path), { method, headers, ...(body && { body: JSON.stringify(body) }) }, ms);
+    return ask(this.address("http", path), { method, headers, ...(body && { body: JSON.stringify(body) }) }, limit);
   }
 
   /**
@@ -212,6 +217,7 @@ export class ServerLink {
             this.plugins = rec.plugins as Plugin[];
             this.events.plugins(this.plugins);
           }
+          if (rec?.t === "plugin_update") this.events.pluginUpdate(String(rec.plugin), rec.value);
           if (rec?.t === "sessions_changed") this.events.sessionsChanged(String(rec.machine));
           if (rec?.t === "machines") this.events.machines(rec.machines as NamedMachine[]);
           if (rec?.t !== "welcome") return;
@@ -342,9 +348,9 @@ export class ServerLink {
   }
 }
 
-function parse(
-  text: string,
-): { t?: unknown; v?: unknown; version?: unknown; machine?: unknown; machines?: unknown; plugins?: unknown } | null {
+type Parsed = Partial<Record<"t" | "v" | "version" | "machine" | "machines" | "plugins" | "plugin" | "value", unknown>>;
+
+function parse(text: string): Parsed | null {
   try {
     return JSON.parse(text);
   } catch {

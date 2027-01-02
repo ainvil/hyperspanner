@@ -63,6 +63,7 @@ const api = {
   goBackWithPlugin: call("goBackWithPlugin"),
   turnPluginOff: call("turnPluginOff"),
   turnPluginOn: call("turnPluginOn"),
+  callServerPart: call("callServerPart"),
   removePlugin: call("removePlugin"),
 } as Api;
 

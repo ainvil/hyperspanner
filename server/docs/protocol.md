@@ -51,7 +51,10 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `POST /api/plugins/<id>/on`                | an app's token          | Turns it on again. It answers 204                                                                                                           |
 | `POST /api/plugins/<id>/server`            | an app's token          | Takes the person's yes to the [server part](#server-parts) of a plugin. It answers 204                                                      |
 | `GET /api/plugins/<id>/server/log`         | an app's token          | Gives out the end of what the server part has printed, as `{"log":"…"}`                                                                     |
+| `POST /api/plugins/<id>/server/call`       | an app's token          | [Calls a function](#calls-and-updates) of the server part, and answers with what it returns                                                 |
 | `POST /api/repo/main`                      | an app's token          | Takes the person's [yes](#the-yes) to a branch of their repo                                                                                |
+| `PUT /api/projects/<name>/machine`         | an app's token          | Puts a [project](#projects) on a machine. It answers 204                                                                                    |
+| `DELETE /api/projects/<name>/machine`      | an app's token          | Takes a project off its machine. It answers 204                                                                                             |
 | `GET /repo.git/info/refs`                  | a runner's key          | Lists the branches of the person's [Git repo](#the-git-repo) for git                                                                        |
 | `POST /repo.git/git-upload-pack`           | a runner's key          | Answers a clone or a fetch                                                                                                                  |
 | `POST /repo.git/git-receive-pack`          | a runner's key          | Takes a push of branches other than `main`                                                                                                  |
@@ -75,6 +78,9 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `GET /api/plugin-host/plugins`             | the plugin host's key   | Lists the server parts to run, as `{"plugins":[{"id":"…","hash":"…"}]}`                                                                     |
 | `GET /api/plugin-host/plugins/<id>/<hash>` | the plugin host's key   | Gives out the code of such a build                                                                                                          |
 | `PUT /api/plugin-host/logs/<id>`           | the plugin host's key   | Takes the log that the server has asked for with this ID. It answers 204                                                                    |
+| `GET /api/plugin-host/calls/<id>`          | the plugin host's key   | Gives out the [call](#calls-and-updates) with this ID                                                                                       |
+| `PUT /api/plugin-host/calls/<id>`          | the plugin host's key   | Takes the answer to this call. It answers 204                                                                                               |
+| `… /api/plugin-host/plugins/<id>/store…`   | the plugin host's key   | Four addresses for the [store](#the-store) of a plugin                                                                                      |
 | `POST /api/plugin-host/identity`           | the plugin host's key   | Signs a token with the [identity](#identities) of the person's server parts                                                                 |
 
 An app sends its token in a header, as in `Authorization: Bearer <token>`, and a runner and the plugin host their keys in the same way.
@@ -125,7 +131,7 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 503    | `waking`         | The machine starts. The same request works once it has                                                                |
 | 504    | `no_answer`      | The machine's runner or the plugin host did not answer within ten seconds                                             |
 | 409    | `same_key`       | Another runner with the same key is connected                                                                         |
-| 404    | `no_call`        | Nobody waits for a connection with this ID to this machine, or for a log with this ID                                 |
+| 404    | `no_call`        | Nobody waits for a connection with this ID to this machine, for a log with this ID, or for the answer to this call    |
 | 403    | `no_permission`  | The person does not allow this machine to reach their others                                                          |
 | 400    | `own_machine`    | A machine asked for a connection to itself                                                                            |
 | 503    | `old_runner`     | The machine's runner is too old for a connection from another machine                                                 |
@@ -149,6 +155,12 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 409    | `no_source`      | The plugin has no linked folder, or the server has not got its files yet                                              |
 | 409    | `no_change`      | The branch `main` has the plugin like this already                                                                    |
 | 404    | `no_state`       | The branch `main` has no such commit with this plugin                                                                 |
+| 409    | `no_server_part` | The plugin has no server part, the person has not said yes to it, or the plugin is off                                |
+| 503    | `part_failed`    | The server part has ended, and starts again after a pause                                                             |
+| 504    | `call_timeout`   | The server part did not answer the call within a minute                                                               |
+| 429    | `too_many_calls` | A hundred calls of this plugin wait for their answers                                                                 |
+| 413    | `too_long`       | The arguments of a call have more than 1 MiB                                                                          |
+| 409    | `store_full`     | The store of the plugin would have more than 1 MiB                                                                    |
 | 400    | `bad_source`     | The server cannot build a plugin from this source. The text says why                                                  |
 | 404    | `no_identity`    | The server has no key for [identities](#identities)                                                                   |
 | 400    | `bad_audience`   | The receiver of a token is empty, longer than 1000 characters, or has invisible ones                                  |
@@ -157,6 +169,9 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 409    | `behind_main`    | The branch `main` has commits that this branch lacks                                                                  |
 | 409    | `repo_changed`   | The repo has changed while the server worked on the request. The same request can work now                            |
 | 502    | `no_registry`    | The server could not reach the npm registry. The text says why                                                        |
+| 400    | `bad_project`    | A project on the branch is not valid. The text says why                                                               |
+| 404    | `no_project`     | The branch `main` has no project with this name                                                                       |
+| 409    | `on_machine`     | The project is on another machine                                                                                     |
 | 400    | `bad_request`    | The body of the request is not valid                                                                                  |
 | 503    | `stopping`       | The server is stopping                                                                                                |
 | 500    | `failed`         | The server has a problem, such as a database that does not answer                                                     |
@@ -601,7 +616,8 @@ The server takes both only if this folder is linked to this plugin on the machin
 
 The server holds one Git repo for each person, in its database.
 Each folder below `plugins/` is a plugin, and its name is the ID.
-The repo can have other folders, such as `projects/` and `personal/`, which mean nothing yet.
+Each folder below `projects/` is a [project](#projects).
+The repo can have other folders, such as `personal/`, which mean nothing to the server.
 
 - **The address** is `<the server>/repo.git`, for all of the person's machines.
   Git sends the key of the machine's runner as the password, and the server does not look at the user name.
@@ -616,7 +632,7 @@ The repo can have other folders, such as `projects/` and `personal/`, which mean
   It keeps which machine pushed each branch last.
 - **A push** counts as a whole: the server takes all of its branches, at most 100, or none.
   Before that, it builds each plugin that differs from the one on `main`.
-  If one cannot be built, the server refuses the push, and git prints the reason.
+  If one cannot be built or a project is not valid, the server refuses the push, and git prints the reason.
 - **Limits:** the repo has at most 64 MiB as Git packs it, 256 MiB unpacked, and 200,000 objects.
   The server drops what no branch needs any more.
 - **Secrets** do not belong in the repo: each machine of the person can read all of it, and the history keeps what a later commit removes.
@@ -627,7 +643,7 @@ A push or a yes fetches packages and builds before its turn, for three minutes a
 ### The yes
 
 The address `POST /api/repo/main` takes `{"branch":"<name>","commit":"<the commit that the person has seen>"}`.
-The server builds the plugins that differ, moves `main` to the commit, lets their [server parts](#server-parts) run, deletes the branch, and sends each of the person's apps the new list.
+The server builds the plugins that differ, moves `main` to the commit, lets their [server parts](#server-parts) run, deletes the branch, and sends each of the person's apps the new lists of plugins and projects.
 It answers with `{"main":"<commit>"}`.
 This can take some minutes, since the server fetches the packages of the plugins again.
 
@@ -636,6 +652,7 @@ The server refuses in these cases, and then changes nothing:
 - The branch has another commit by now (`other_commit`), such as after another push.
 - The branch lacks a commit of `main` (`behind_main`), since `main` only goes forward.
   Then merge `main` into the branch and push it again. The person has to look at the result.
+- A project is not valid (`bad_project`).
 - A plugin cannot be built (`bad_source`), or the npm registry does not answer (`no_registry`).
 
 Only an app's token can say this yes, and never a machine's key.
@@ -736,6 +753,49 @@ If the plugin has another link by now, or no server part, the server refuses it 
 **The log** stays with the plugin host, since it can hold the person's text.
 The server passes on the last 64 KiB when an app asks for them, and keeps nothing.
 
+### Calls and updates
+
+The app part of a plugin calls a function of its server part:
+
+1. The app sends `POST /api/plugins/<id>/server/call` with `{"function":"status","args":[1,"two"]}`.
+   The ID comes from the app, and not from the plugin's code.
+2. The server waits until the plugin host runs the newest build of the server part, since an app can have loaded the app part of a new build before that.
+   If the server part has failed or the plugin host is away, it refuses the call at once.
+3. It sends the record `call` with a random ID to the plugin host, which fetches the call from `GET /api/plugin-host/calls/<that ID>`.
+   The record does not have the call itself, which can be longer than a record.
+4. The plugin host has the program run the function, and sends the answer to `PUT /api/plugin-host/calls/<that ID>`.
+5. The server passes the answer on to the app, with the status 200.
+   It is `{"value":…}`, or `{}` if the function has returned nothing, or `{"error":"…"}` if it has failed.
+
+The arguments have at most 1 MiB, and so does the value of the answer.
+A minute after the app has asked, the server answers with `call_timeout`. The function goes on, but nobody takes its answer.
+
+**An update** goes the other way: the plugin host sends the record `update`, and the server sends it on to all apps of the person that are connected, as the record [`plugin_update`](#control-connection-of-an-app).
+Its value has at most 16 KiB.
+The server keeps no update for an app that is away.
+It ends the connection of an app that reads so slowly that a thousand updates wait for it, and the app connects again.
+An app that reaches a server part again tells the app part that it can have missed updates.
+It takes this from the `server` of the [plugin](#plugins), whose state has to be `running`.
+
+### The store
+
+The server keeps a JSON value for each key of a plugin that has a server part.
+Values and keys have at most 1 MiB together for each plugin, and a key has 1 to 1000 bytes.
+The store goes once neither `main` nor a linked folder has the plugin, since another plugin can get the same ID later.
+It stays while the plugin is off, and after the person goes back to an earlier state.
+Every other change leaves it as it is, such as the end of a link while `main` has the plugin.
+
+| Address below `/api/plugin-host/plugins/<id>` | What it does                                                         |
+| --------------------------------------------- | -------------------------------------------------------------------- |
+| `GET /store`                                  | Lists the keys, as `{"value":["a","b"]}`                             |
+| `GET /store/value?key=…`                      | Gives out a value, as `{"value":…}`, or `{}` if there is no such key |
+| `PUT /store/value?key=…`                      | Keeps the value in the body. It answers 204                          |
+| `DELETE /store/value?key=…`                   | Deletes the key, also if there is none. It answers 204               |
+
+The plugin host takes the plugin's ID from the program that asks, so a program cannot name another plugin by mistake.
+The server cannot check this, since every server part can read the key of the plugin host, and so the store is not for secrets.
+What the server checks is that the plugin belongs to the person of this plugin host, and that its server part may run.
+
 ### The plugin host
 
 The plugin host is the runner's program in a mode of its own, `hyperspanner-runner plugins`, in a container beside the server.
@@ -759,8 +819,8 @@ While the plugin host cannot reach the server, its programs go on.
 - A program that has ended by itself starts again, after one second at first, and after twice the pause each time, up to five minutes. After a minute without an end, the pauses begin anew.
 - The plugin host adds up the memory of a program and of those that it has started, four times a second, and ends them all at more than 256 MiB.
   It knows them by their process group. One that leaves this group, such as with `detached` in Node, counts only for the limit of the container, and ends only with that.
-- A program cannot be kept from reading what the container holds, such as the key of the plugin host. This key only opens the addresses for the plugin host, which give out nothing but the server parts and their [identity](#identities).
-- A program asks the plugin host for an identity over its output, and gets the answer on its input. The function `identity` of `hyperspanner/program` does that.
+- A program cannot be kept from reading what the container holds, such as the key of the plugin host. This key only opens the addresses for the plugin host, which give out the server parts, their [stores](#the-store) and their [identity](#identities), and the calls that wait for an answer.
+- A program asks the plugin host for its store or for an identity over a file of its own, and gets the answer over another one. The module `hyperspanner/program` does that.
 
 ### Mods
 
@@ -775,6 +835,55 @@ An app or a runner from that time works with a newer server, apart from plugins,
 
 - It asks at addresses with `mods` in place of `plugins`, which do not exist any more, and ignores the record `plugins`.
 - So the old app shows no plugins, and the old runner sends none.
+
+## Projects
+
+A project is a folder below `projects/` on the branch `main` of the person's [Git repo](#the-git-repo).
+The server reads the projects when `main` moves, and knows on which machine each one is.
+So far, it only keeps this: nothing is set up on the machine yet.
+
+The folder's name is the name of the project, with the same rules as the [ID of a plugin](#plugins).
+Its file `project.json` has at most 16 KiB, and says what the project needs:
+
+```jsonc
+{
+  "description": "The web shop and its API",
+  "repos": ["https://github.com/example/shop.git", "git@github.com:example/shop-api.git"], // at least one
+  "size": { "cpus": 4, "memoryMiB": 8192, "diskGiB": 60 }, // of a new machine for the project
+  "timeout": 90 // how many minutes each script of the project has, from 1 to 1440
+}
+```
+
+Only `repos` is required, and other fields are refused.
+What the `size` leaves out is as in `POST /api/machines`.
+
+- **The address of a repo** begins with `https://`, `http://` or `ssh://`, or is the short form for SSH, such as `git@github.com:example/shop.git`.
+- **A login in an address** is refused, since every machine of the person can read the file.
+  For `https://` and `http://`, this also holds for a name without a password, since a token can stand there.
+- **The folder of a repo** has the last part of the address as its name, without `.git`.
+  Two repos of a project cannot have the same one.
+- **A branch with an invalid project** is refused, at the push and at [the yes](#the-yes). It can have at most 500 projects.
+
+The apps get the list with their [control connection](#control-connection-of-an-app), in the order of the names:
+
+```ts
+type Project = {
+  name: string;
+  description: string; // empty if project.json has none
+  repos: string[];
+  size: null | { cpus: number; memoryMiB: number; diskGiB: number };
+  timeout: number | null;
+  machine: string | null; // the ID of the machine that the project is on
+};
+```
+
+- **On a machine:** `PUT /api/projects/<name>/machine` takes `{"machine":"<id>"}`.
+  A machine can have several projects, and need not be connected.
+  A project is on one machine at a time, so the server refuses with `on_machine` if it is on another one.
+- **Off it:** `DELETE /api/projects/<name>/machine` also works if the project is on no machine.
+- **If the machine is deleted** or removed from the list, its projects are on no machine.
+- **If `main` no longer has the project,** the server forgets its machine.
+  A later project with the same name is on no machine.
 
 ## Identities
 
@@ -894,17 +1003,24 @@ The server sends the first record:
 - The `version` is the server's build.
   If the app is of another one, it shows the command that installs the server's.
 
-Then it sends the lists of the person's [machines](#machines) and [plugins](#plugins), now and after each change:
+Then it sends the lists of the person's [machines](#machines), [plugins](#plugins) and [projects](#projects), now and after each change:
 
 ```jsonc
 { "t": "machines", "machines": [{ "id": "…", "name": "devbox", "asks": true }, …] } // in the order in which they were added
 { "t": "plugins", "plugins": [Plugin, …] }
+{ "t": "projects", "projects": [Project, …] }
 ```
 
 After the first lists, it names each machine that has a [list of sessions](#lists-of-sessions), and later each machine whose list is new:
 
 ```jsonc
 { "t": "sessions_changed", "machine": "…" } // the ID of the machine: fetch its list
+```
+
+It also passes on each [update](#calls-and-updates) of a server part:
+
+```jsonc
+{ "t": "plugin_update", "plugin": "…", "value": … } // the value is any JSON
 ```
 
 An app that connects again fetches these lists again, since they can have changed meanwhile.
@@ -958,6 +1074,8 @@ The records are like those of a runner:
 { "t": "plugins" } // from the server, after the welcome and after each change: read the list of the server parts
 { "t": "program", "plugin": "…", "hash": "…", "state": "failed", "error": "…" } // from the plugin host, for each program after the welcome, and after each change
 { "t": "log", "id": "…", "plugin": "…" } // from the server: send the log of this plugin to PUT /api/plugin-host/logs/<id>
+{ "t": "call", "id": "…", "plugin": "…" } // from the server: fetch this call, and have the plugin answer it
+{ "t": "update", "plugin": "…", "value": … } // from the plugin host: send this on to the apps
 ```
 
 An `error` has at most 4 KiB.

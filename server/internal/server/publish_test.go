@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -111,18 +112,30 @@ func TestPublishAndGoBack(t *testing.T) {
 	files := pluginFiles("notes", "note")
 	files["plugins/clock/.gitignore"] = "node_modules\n"
 	files["plugins/clock/lib/old.ts"] = "export const old = 1;"
-	files["README.md"] = "My plugins"
+	files["projects/shop/project.json"] = `{"repos": ["https://github.com/example/shop"]}`
 	before := app.changes("clock", "")
 	branch := g.commit(files)
 	g.run("push", "origin", "HEAD:change")
 	equal(t, app.says("change", branch).StatusCode, http.StatusOK)
 	runs("both run", map[string]string{"clock": "two", "notes": "note"})
+	equal(t, app.place("shop", box.id).StatusCode, http.StatusNoContent)
+	projects := app.followProjects()
+	stays := func(what string) {
+		t.Helper()
+		if got := placesOf(projects()); !maps.Equal(got, map[string]string{"shop": box.id}) {
+			t.Errorf("the projects %s: %v", what, got)
+		}
+	}
+	eventually(t, 2*time.Second, "the project is on its machine", func() bool { return placesOf(projects())["shop"] == box.id })
 	sends(sourceOf("Clock", "three"))
 	now := app.changes("clock", "")
 	equal(t, now.summary(), "changed index.ts, removed lib/old.ts")
 	before.To = now.To
 	equal(t, app.publishes("clock", before).refusedWith(), "plugin_changed") // main has moved
 	equal(t, app.publishes("clock", now).StatusCode, http.StatusNoContent)
+	projects = app.followProjects() // a new list from the server
+	eventually(t, 2*time.Second, "the project is still there", func() bool { return len(projects()) == 1 })
+	stays("after a publication")
 	g.run("fetch", "origin")
 	equal(t, g.run("ls-tree", "-r", "--name-only", "origin/main", "plugins/clock"), "plugins/clock/.gitignore\nplugins/clock/index.ts\nplugins/clock/plugin.json")
 
@@ -150,6 +163,9 @@ func TestPublishAndGoBack(t *testing.T) {
 	runs("the folder runs", map[string]string{"clock": "three", "notes": "note"})
 	equal(t, app.backTo("clock", old.Main, old.To).StatusCode, http.StatusNoContent)
 	runs("the earlier state runs", map[string]string{"clock": "two", "notes": "note"})
+	projects = app.followProjects()
+	eventually(t, 2*time.Second, "the project is there after going back", func() bool { return len(projects()) == 1 })
+	stays("after going back")
 	eventually(t, time.Second, "the runner hears that the link has ended", func() bool { return box.plugins.Load() != nil && len(*box.plugins.Load()) == 0 })
 	equal(t, box.sendsSource("clock", "/other-name", sourceOf("Clock", "four")).refusedWith(), "no_plugin")
 	equal(t, len(app.history("clock")), 4)
@@ -202,7 +218,7 @@ func TestTurnedOff(t *testing.T) {
 	equal(t, box.sendsSource("clock", "/clock", files).StatusCode, http.StatusNoContent)
 	equal(t, app.call("POST", "/api/plugins/clock/server", placeOf(box.id, "/clock")).StatusCode, http.StatusNoContent)
 	signs := newSigns(t)
-	newPluginHost(s, s.pluginHostToken("ada"), signs.env())
+	host := newPluginHost(s, s.pluginHostToken("ada"), signs.env())
 	isOff := func(what string, off bool) {
 		t.Helper()
 		for _, list := range lists {
@@ -222,6 +238,12 @@ func TestTurnedOff(t *testing.T) {
 		})
 	}
 	isOff("it runs", false)
+	const stored = "/plugins/clock/store/value?key=alarm"
+	equal(t, s.asPluginHost(host.pluginKeyOnceJoined(), "PUT", stored, `"7:30"`).StatusCode, http.StatusNoContent)
+	keepsStore := func() {
+		t.Helper()
+		equal(t, s.asPluginHost(host.pluginKey(), "GET", stored, "").body, `{"value":"7:30"}`)
+	}
 	shown := lists[0]()[0]
 	code := "/api/plugins/clock/" + *shown.Hash
 	equal(t, app.call("GET", code).StatusCode, http.StatusOK)
@@ -231,6 +253,7 @@ func TestTurnedOff(t *testing.T) {
 	equal(t, app.call("POST", "/api/plugins/clock/off").StatusCode, http.StatusNoContent)
 	isOff("it is off", true)
 	equal(t, app.call("GET", code).refusedWith(), "no_plugin")
+	equal(t, app.callsPart(shown, "echo", "[]"), "no_server_part")
 
 	// Neither a new build nor a publication turns it on.
 	files["index.ts"] = `export default "two"`
@@ -241,6 +264,19 @@ func TestTurnedOff(t *testing.T) {
 	isOff("it is off without the link too", true)
 	equal(t, app.call("POST", "/api/plugins/clock/on").StatusCode, http.StatusNoContent)
 	isOff("it runs again", false)
+	keepsStore()
+
+	// Going back ends the link, and the plugin keeps its store too.
+	app.link(box.id, "/clock")
+	files["index.ts"] = `export default "three"`
+	equal(t, box.sendsSource("clock", "/clock", files).StatusCode, http.StatusNoContent)
+	now := app.changes("clock", "")
+	equal(t, app.publishes("clock", now).StatusCode, http.StatusNoContent)
+	states := app.history("clock")
+	equal(t, app.backTo("clock", states[0].Commit, states[1].Commit).StatusCode, http.StatusNoContent)
+	isOff("the earlier state runs", false)
+	equal(t, lists[0]()[0].Folder == nil, true)
+	keepsStore()
 
 	// A page does the same.
 	pages := s.openPages("ada")
