@@ -288,8 +288,8 @@ func TestMachinePartsThatFail(t *testing.T) {
 		}
 	}
 	goesOn()
-	equal(t, app.callsOn(good, m.id, "leaves", "[]"), `{"value":null}`)
-	equal(t, <-stays, `{"value":null}`)
+	equal(t, app.callsOn(good, m.id, "leaves", "[]"), `{}`)
+	equal(t, <-stays, `{}`)
 }
 
 // A part that never returns from its entry function ends too once nobody calls it. The call takes the whole minute.
