@@ -156,8 +156,9 @@ Nothing is deleted, so you can also do the following afterwards:
 
    ```sql
    BEGIN;
-   -- Whoever has signed in since the change is there twice. This puts the new, empty one aside.
-   UPDATE people SET issuer = 'unused ' || now() WHERE issuer = 'https://new-login.example.com';
+   -- Whoever has signed in since the change is there twice. This puts the new one aside.
+   UPDATE people SET issuer = 'unused ' || now() WHERE issuer = 'https://new-login.example.com'
+     AND sub IN (SELECT sub FROM people WHERE issuer = 'https://login.example.com');
    UPDATE people SET issuer = 'https://new-login.example.com' WHERE issuer = 'https://login.example.com';
    COMMIT;
    ```
@@ -167,7 +168,8 @@ Nothing is deleted, so you can also do the following afterwards:
 The apps, the machines and the plugin host then connect again by themselves.
 
 The steps only work if the provider still has the same `sub` for each person, which the page after a refused sign-in shows.
-If yours has changed, as with another program as the provider, set it in `HYPERSPANNER_ALLOWED_SUBS`, and for your row too: `UPDATE people SET sub = '<new>' WHERE sub = '<old>';`.
+If yours has changed, as with another program as the provider, set the new one in `HYPERSPANNER_ALLOWED_SUBS`.
+Also run `UPDATE people SET sub = '<new>' WHERE sub = '<old>';` in the database, before the commands of step 4.
 
 ## A signed identity
 

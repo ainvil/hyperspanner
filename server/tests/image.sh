@@ -40,6 +40,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=hyperspanner.example
 chmod 644 "$dir/certificate.pem"
 # The server knows the certificate by the line of the example for an authority of one's own, which a person has to turn on.
 cp "$dir/certificate.pem" "$dir/own-ca.pem"
+chmod 644 "$dir/own-ca.pem" # whatever the umask is
 sed -e '/^    # volumes:$/s/# //' -e '/# .*own-ca\.pem/s/# //' compose.yaml >"$dir/compose.yaml"
 cat >"$dir/test.yaml" <<END
 services:

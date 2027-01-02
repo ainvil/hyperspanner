@@ -406,15 +406,18 @@ func TestGuideForNewAddressOfProvider(t *testing.T) {
 	if !ok {
 		t.Fatal("the guide has no SQL")
 	}
-	s := newServer(t, "ada, bob")
+	s := newServer(t, "ada, bob, eve")
 	ada, bob := s.signIn("ada", "Mac"), s.signIn("bob", "Mac")
 	// As if the server had another address of the provider until now.
 	s.sql(`UPDATE people SET issuer = 'https://login.example.com'`)
 	equal(t, ada.call("GET", "/api/apps").refusedWith(), "not_allowed")
-	s.signIn("ada", "New Mac") // is another person now
+	s.signIn("ada", "New Mac")        // is another person now
+	eve := s.signIn("eve", "New Mac") // was not there before
 
-	s.sql(strings.ReplaceAll(commands, "https://new-login.example.com", issuer))
-	for _, app := range []testApp{ada, bob} {
+	commands = strings.ReplaceAll(commands, "https://new-login.example.com", issuer)
+	s.sql(commands)
+	s.sql(commands) // a second time changes nothing
+	for _, app := range []testApp{ada, bob, eve} {
 		equal(t, app.call("GET", "/api/apps").StatusCode, http.StatusOK)
 	}
 	var list struct{ Apps []App }
