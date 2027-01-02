@@ -82,7 +82,8 @@ func (r *Runner) runInLimit(ctx context.Context, scope string, timeout time.Dura
 	// If the runner ends, systemd still ends the script, a little later than the runner would.
 	limit := int((timeout + 30*time.Second).Seconds())
 	// A script such as `tar … | upload` can succeed without one of its programs, and the runner then deletes the files.
-	args := append(r.runInScope(r.scope(scope), allEndAtOnce, fmt.Sprintf("RuntimeMaxSec=%d", limit)), path)
+	args := append(r.runInScope(r.scope(scope), allEndAtOnce, fmt.Sprintf("RuntimeMaxSec=%d", limit)), endFirst...)
+	args = append(args, path)
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = folder
 	cmd.Env = env
