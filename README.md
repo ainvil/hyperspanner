@@ -84,6 +84,9 @@ The [server's page](#run-the-server-from-the-source) of the machine shows that a
 Only you can open it. A browser that is not signed in to the server goes to the sign-in first.
 The web server can listen on 127.0.0.1 only, and the machine does not need an open port.
 
+If an agent writes a link such as `http://localhost:5173` in a chat, a click in the app opens this address instead.
+This holds for links to `localhost`, `127.0.0.1` and `[::1]` that name a port.
+
 Whoever runs the server has to [set up the second domain](server/docs/deploy/README.md#web-addresses) for this.
 
 Some web servers only answer to names that they know.
@@ -94,6 +97,9 @@ export default {
   server: { allowedHosts: [".apps.example.com"] },
 };
 ```
+
+An agent finds the form of the addresses of its machine in the variable `HYPERSPANNER_WEB_ADDRESS`, as in `https://{port}--dev-box.apps.example.com`.
+If a session was already open when the server got its second domain, close the session and open it again.
 
 ### Worktrees, and what happens with a finished session
 

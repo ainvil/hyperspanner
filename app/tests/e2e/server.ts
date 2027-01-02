@@ -96,6 +96,13 @@ export class TestServer {
     return `http://${port}--${machine}.apps.localhost:${new URL(this.address).port}`;
   }
 
+  /** Starts the server again without its second domain. */
+  async dropWebAddresses(): Promise<void> {
+    await this.stop();
+    delete this.env.HYPERSPANNER_WEB_URL;
+    await this.start();
+  }
+
   /** Changes the server's database. */
   sql(text: string): void {
     const psql = ["psql", "--username", "postgres", "--dbname", this.database, "--set", "ON_ERROR_STOP=1"];

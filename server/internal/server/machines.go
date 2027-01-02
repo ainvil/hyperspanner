@@ -405,7 +405,7 @@ func (s *server) runnerControl(w http.ResponseWriter, r *http.Request, m Machine
 	// Forget what the last connection said. A runner says again if its update runs or has failed.
 	s.runners.noteUpdate(m.ID, c, Update{})
 	welcome := s.welcome()
-	welcome["machine"] = namedMachine{ID: m.ID, Name: m.Name}
+	welcome["machine"] = namedMachine{ID: m.ID, Name: m.Name, Web: s.webFormOf(m)}
 	if s.runnerSHA256 != "" {
 		welcome["sha256"] = s.runnerSHA256
 	}

@@ -47,6 +47,7 @@ type serverState struct {
 	Reached bool   `json:"reached"`           // at least once since the runner's start
 	Error   string `json:"error,omitempty"`   // why the last try failed or the last connection ended
 	Machine string `json:"machine,omitempty"` // the ID that this machine had there last
+	Web     string `json:"web,omitempty"`     // the form of its web addresses, such as https://{port}--dev-box.apps.example.com, or empty if the server has none
 }
 
 func (r *Runner) noteServer(change func(*serverState)) {
@@ -292,7 +293,10 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 			Server                                            bool   // the server itself wants the connection
 			For                                               string // what the connection is for, or empty for the runner itself
 			Port                                              int
-			Machine                                           named // in the welcome this one, and in a connect the one that asks
+			Machine                                           struct { // in the welcome this one, and in a connect the one that asks
+				named
+				Web string // only in the welcome
+			}
 		}
 		if err := conn.ReadRecord(context.Background(), &q); err != nil {
 			return connected, err
@@ -301,7 +305,7 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 		case "welcome":
 			connected = true
 			log.Printf("connected to the server %s", s.Address)
-			r.noteServer(func(s *serverState) { *s = serverState{Reached: true, Machine: q.Machine.ID} })
+			r.noteServer(func(s *serverState) { *s = serverState{Reached: true, Machine: q.Machine.ID, Web: q.Machine.Web} })
 			defer r.setOnServer(&onServer{ctx, s})()
 			r.setAsleep(q.Asleep)
 			go r.keepListOnServer(whileOpen, s)
@@ -321,7 +325,7 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 		case "connect":
 			switch q.For {
 			case "":
-				go r.serveOther(ctx, s, q.ID, origin{app: q.App, machine: q.Machine, server: q.Server})
+				go r.serveOther(ctx, s, q.ID, origin{app: q.App, machine: q.Machine.named, server: q.Server})
 			case "port":
 				go servePort(ctx, s, conn, q.ID, q.Port)
 			}

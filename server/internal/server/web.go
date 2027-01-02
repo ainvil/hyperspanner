@@ -77,6 +77,14 @@ func (s *server) origin(a webAddress) string {
 	return s.Web.Scheme + "://" + a.String() + "." + s.Web.Host
 }
 
+// webFormOf returns the web addresses of a machine with {port} in place of the port, or the empty text without a second domain.
+func (s *server) webFormOf(m Machine) string {
+	if s.Web == nil || m.short == "" {
+		return ""
+	}
+	return s.Web.Scheme + "://{port}--" + m.short + "." + s.Web.Host
+}
+
 // isNavigation says whether the request is for a page in a tab of its own, as after a click on a link. A browser from before 2023 does not say so itself.
 func isNavigation(r *http.Request) bool {
 	if r.Method != http.MethodGet {

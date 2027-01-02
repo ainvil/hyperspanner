@@ -13,7 +13,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -663,6 +665,55 @@ func TestShortNames(t *testing.T) {
 		seen[short] = true
 	}
 	equal(t, len(seen), len(names)+300)
+}
+
+// The app and the agents get the form of a machine's addresses, or nothing without a second domain.
+func TestWebForm(t *testing.T) {
+	check := func(t *testing.T, s *testServer, want string) {
+		app := s.signIn("ada", "Mac")
+		r := app.webMachine("Dev box")
+		_, record, err := app.welcomed(websocket.DialOptions{}).Read(t.Context())
+		equal(t, err, nil)
+		var list struct{ Machines []namedMachine }
+		equal(t, json.Unmarshal(record, &list), nil)
+		equal(t, list.Machines[0].Web, want)
+		equal(t, strings.Contains(string(record), `"web"`), want != "")
+
+		l := app.lines(list.Machines[0].ID)
+		l.send(`{"rec":{"t":"req","id":"1","op":"start","session":"one","folder":"~"}}`)
+		l.until(`"id":"1"`, `"ok":true`)
+		var env []string
+		eventually(t, 20*time.Second, "pi runs", func() bool { env = r.piEnv("one"); return env != nil })
+		var got []string
+		for _, variable := range env {
+			if strings.HasPrefix(variable, "HYPERSPANNER_WEB_ADDRESS") {
+				got = append(got, variable)
+			}
+		}
+		if want == "" {
+			equal(t, len(got), 0)
+		} else {
+			equal(t, strings.Join(got, " "), "HYPERSPANNER_WEB_ADDRESS="+want)
+		}
+	}
+	t.Run("with", func(t *testing.T) {
+		s := newWebServer(t, "ada")
+		check(t, s, "http://{port}--dev-box.apps.localhost:"+s.port())
+	})
+	t.Run("without", func(t *testing.T) { check(t, newServer(t, "ada"), "") })
+}
+
+// piEnv returns the environment of the session's pi, which its commands inherit, or nil if pi does not run.
+func (r *realRunner) piEnv(session string) []string {
+	files, _ := filepath.Glob("/proc/[0-9]*/environ")
+	for _, file := range files {
+		b, _ := os.ReadFile(file)
+		env := strings.Split(string(b), "\x00")
+		if slices.Contains(env, "PI_CHAT_ID="+session) && slices.Contains(env, "PI_CHAT_STATE_DIR="+r.state) {
+			return env
+		}
+	}
+	return nil
 }
 
 func TestWithoutSecondDomain(t *testing.T) {

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { expect } from "@playwright/test";
 import { createServer as createVite } from "vite";
 import { test } from "./machine.ts";
+import { send, startSession } from "./window.ts";
 
 test("a page updates itself while its code changes", async ({ page, machine, server }) => {
   const m = machine({});
@@ -124,4 +125,49 @@ test("a page looks again until its web server listens, and a page at another add
     other.close();
     web.close();
   }
+});
+
+test("a link to localhost in a chat opens the web address of the session's machine", async ({ machine }) => {
+  const links = [
+    "http://localhost:5173",
+    "http://127.0.0.1:8080/a%20b/?x=1&y=2#part",
+    "http://[::1]:3000/one/two",
+    "http://localhost/",
+    "http://example.com:5173/localhost",
+    "mailto:ada@example.com",
+  ];
+  const m = machine({
+    default: [{ assistant: { text: `Look at ${links[0]}\n\n${links.map((l, i) => `[link ${i}](${l})`).join("\n")}` } }],
+  });
+  const page = await m.open();
+  await startSession(page);
+  await send(page, "Go");
+  const server = m.server;
+  if (!server) throw new Error("The machine has no server");
+  const at = (port: number) => server.webAddress("devbox", port);
+
+  const opened = [`${at(5173)}/`];
+  await page.getByRole("link", { name: links[0], exact: true }).click();
+  await expect.poll(() => m.links()).toEqual(opened);
+  const leadsTo = [`${at(5173)}/`, `${at(8080)}/a%20b/?x=1&y=2#part`, `${at(3000)}/one/two`, ...links.slice(3)];
+  for (const [i, address] of leadsTo.entries()) {
+    await page.getByRole("link", { name: `link ${i}`, exact: true }).click();
+    opened.push(address);
+    await expect.poll(() => m.links()).toEqual(opened);
+  }
+  expect(m.dialogs()).toEqual([]);
+
+  await server.dropWebAddresses();
+  // The app first has to connect again, and until then it knows the address from before.
+  await expect(async () => {
+    await page.getByRole("link", { name: "link 0", exact: true }).click();
+    await expect.poll(() => m.dialogs().length, { timeout: 1000 }).toBeGreaterThan(0);
+  }).toPass();
+  expect(m.dialogs()[0]).toEqual({
+    title: "The link did not open",
+    text: "It leads to port 5173 of the machine “devbox”. Your server has no web addresses, with which your browser could reach it.",
+  });
+  const before = m.links();
+  await page.getByRole("link", { name: "link 4", exact: true }).click();
+  await expect.poll(() => m.links()).toEqual([...before, links[4]]);
 });

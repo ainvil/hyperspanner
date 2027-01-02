@@ -39,8 +39,11 @@ type Options = {
   openBrowser(address: string): Promise<void>;
 };
 
-/** A machine as the server's list names it. `asks`: its deletion waits for the person's answer. */
-export type NamedMachine = { id: string; name: string; asks?: boolean };
+/**
+ * A machine as the server's list names it. `asks`: its deletion waits for the person's answer. `web`: the form of its web
+ * addresses, such as `https://{port}--dev-box.apps.example.com`, which is missing if the server has none.
+ */
+export type NamedMachine = { id: string; name: string; asks?: boolean; web?: string };
 
 type Events = {
   connection(connection: Connection): void;
