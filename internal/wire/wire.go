@@ -250,6 +250,11 @@ func ValidFolder(folder string) bool {
 	return validText(folder, 1000)
 }
 
+// ValidAudience is the same for the receiver of a token, which the server writes to its log.
+func ValidAudience(audience string) bool {
+	return validText(audience, 1000)
+}
+
 func validText(text string, most int) bool {
 	return text != "" && utf8.ValidString(text) && utf8.RuneCountInString(text) <= most &&
 		!strings.ContainsFunc(text, func(r rune) bool { return !unicode.IsPrint(r) })
