@@ -573,7 +573,7 @@ export function management(
         plugin,
         "server",
         `Run the server part of the plugin “${plugin.name}”?`,
-        "It runs beside your server all the time, also while your apps are closed and your machines are off. It can use the network, and can read what the other server parts hold.",
+        "It runs beside your server all the time, also while your apps are closed and your machines are off. It can use the network, can read what the other server parts hold, and can call the machine parts of your plugins on all your machines.",
         "what runs on your server",
       );
     },

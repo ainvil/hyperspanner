@@ -542,7 +542,7 @@ test("the app part calls the machine part after a yes of its own, and the panel 
   const look = page.getByRole("button", { name: "Look" });
   await look.click();
   await expect(panel(page)).toContainText(
-    "devbox: This plugin has no machine part, or you have not said yes to it yet.",
+    "devbox: No machine part of this plugin runs: it has none, you have not said yes to it yet, or",
   );
 
   const asked = m.questions().length;

@@ -213,7 +213,7 @@ func TestMachineParts(t *testing.T) {
 
 	// The yes to a commit on main counts for the machine part in it, also once the link has ended.
 	changes := app.changes(p.ID, "")
-	equal(t, strings.Join(changes.Parts, " "), "app server machine")
+	equal(t, strings.Join(changes.Parts, " "), "server machine")
 	equal(t, app.publishes(p.ID, changes).StatusCode, http.StatusNoContent)
 	equal(t, app.call("DELETE", "/api/plugins/"+p.ID+"/link").StatusCode, http.StatusNoContent)
 	equal(t, app.callsOn(p, two.id, "version", "[]"), `{"value":5}`)
@@ -240,13 +240,18 @@ func TestMachinePartsThatFail(t *testing.T) {
 		equal(t, app.allowMachine(p).StatusCode, http.StatusNoContent)
 		return p
 	}
-	good := installs("/good", onMachine(1, ""))
+	good := installs("/good", onMachine(1, `
+	let leave: () => void;
+	addFunction("stays", () => new Promise<void>((resolve) => { leave = resolve; }));
+	addFunction("leaves", () => leave());`))
 	bad := installs("/bad", onMachine(1, `
 	addFunction("exits", () => process.exit(3));
 	addFunction("throws", () => { setTimeout(() => { throw new Error("nobody catches this"); }); return new Promise(() => {}); });
 	addFunction("fills", () => { for (;;) keep.push(Buffer.alloc(8 << 20, 1)); });
 	addFunction("hangs", () => { console.log("it hangs"); process.on("SIGTERM", () => {}); for (;;); });`))
 	pid, runner := app.pidOn(good, m.id), m.proc.Process.Pid
+	stays := make(chan string, 1) // a call that runs all the time, so that this one does not end as unused
+	go func() { stays <- app.callsOn(good, m.id, "stays", "[]") }()
 	goesOn := func() {
 		t.Helper()
 		equal(t, app.pidOn(good, m.id), pid)
@@ -283,6 +288,24 @@ func TestMachinePartsThatFail(t *testing.T) {
 		}
 	}
 	goesOn()
+	equal(t, app.callsOn(good, m.id, "leaves", "[]"), `{"value":null}`)
+	equal(t, <-stays, `{"value":null}`)
+}
+
+// A part that never returns from its entry function ends too once nobody calls it. The call takes the whole minute.
+func TestMachinePartThatHangsAtItsStart(t *testing.T) {
+	s := newServer(t, "ada")
+	app := s.signIn("ada", "Mac")
+	author := app.addMachine("author").join().connect()
+	m := app.newBox("box")
+	p := app.link(author.id, "/hangs")
+	author.saves(p, map[string]string{"plugin.json": `{"name": "P", "api": 2, "machine": "machine.ts"}`,
+		"machine.ts": `import { writeFileSync } from "node:fs"; writeFileSync("pid", String(process.pid)); for (;;);`})
+	equal(t, app.allowMachine(p).StatusCode, http.StatusNoContent)
+	equal(t, app.callsOn(p, m.id, "version", "[]"), "call_timeout")
+	pid, err := os.ReadFile(filepath.Join(m.state, "plugins", p.ID, "pid"))
+	check(t, err)
+	hasEnded(t, string(pid))
 }
 
 func TestMachinePartsAndSleep(t *testing.T) {

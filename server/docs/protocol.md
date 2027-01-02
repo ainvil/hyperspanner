@@ -831,6 +831,9 @@ The app part and the server part of a plugin call a function of its machine part
    If that build does not run, the runner ends the one before and starts it.
 5. The runner has the program run the function, and sends the answer to `PUT /api/runner/calls/<that ID>`.
 
+As with the [store](#the-store), the server cannot check which server part calls.
+So each server part can call the machine parts of all plugins of the person, and the question for the yes to a server part says so.
+
 The machine stays awake until the call has its answer, or for a minute. A program that nobody calls does not keep it awake.
 
 **An update** of a machine part goes to the apps as one of a server part does.

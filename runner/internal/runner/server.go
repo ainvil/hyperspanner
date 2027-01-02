@@ -266,10 +266,10 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 	go sendPlugins(whileOpen, s, changed)
 	partsChanged := make(chan struct{}, 1)
 	go r.parts.follow(whileOpen, s, partsChanged)
-	defer r.parts.reach(conn)()
 	if err := conn.WriteRecord(map[string]any{"t": "hello", "v": controlVersion, "version": r.Version}); err != nil {
 		return false, err
 	}
+	defer r.parts.reach(conn)()
 	orders := make(chan func(), 16)
 	defer close(orders)
 	go func() {

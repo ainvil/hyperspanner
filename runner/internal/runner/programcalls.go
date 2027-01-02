@@ -211,7 +211,7 @@ func answerCall(ctx context.Context, s savedServer, below, id, plugin string, ca
 	if err == nil {
 		err = json.Unmarshal(b, &q)
 	}
-	answer := &programRecord{Error: "The call did not come from the server."}
+	answer := &programRecord{Error: "This part of the plugin could not get the call from the server."}
 	if err != nil {
 		log.Printf("could not get a call for the plugin %s: %v", plugin, err)
 	} else {
@@ -282,30 +282,23 @@ func (h *pluginHost) callMachine(ctx context.Context, plugin string, value json.
 		return nil, err
 	}
 	path := fmt.Sprintf("/api/plugin-host/plugins/%s/machines/%s/call?wake=%t", url.PathEscape(plugin), url.PathEscape(q.Machine), q.Wake)
-	for end := time.Now().Add(wakeTimeout); ; {
-		b, err := fetchWithin(ctx, wire.CallTimeout+10*time.Second, h.server, http.MethodPost, path, body)
-		if !q.Wake || refusedWith(err) != "waking" || time.Now().After(end) {
-			if err != nil {
-				return nil, err
-			}
-			var answer struct {
-				Value json.RawMessage
-				Error string
-			}
-			if err := json.Unmarshal(b, &answer); err != nil {
-				return nil, errors.New("the server's answer is damaged")
-			}
-			if answer.Error != "" {
-				return nil, errors.New(answer.Error)
-			}
-			return answer.Value, nil
-		}
-		select {
-		case <-time.After(time.Second):
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
+	b, err := onceAwake(ctx, func() ([]byte, error) {
+		return fetchWithin(ctx, wire.CallTimeout+10*time.Second, h.server, http.MethodPost, path, body)
+	})
+	if err != nil {
+		return nil, err
 	}
+	var answer struct {
+		Value json.RawMessage
+		Error string
+	}
+	if err := json.Unmarshal(b, &answer); err != nil {
+		return nil, errors.New("the server's answer is damaged")
+	}
+	if answer.Error != "" {
+		return nil, errors.New(answer.Error)
+	}
+	return answer.Value, nil
 }
 
 // fetch returns the body of the answer, which is nil if the server has nothing to say.

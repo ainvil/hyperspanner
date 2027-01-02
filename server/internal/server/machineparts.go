@@ -2,11 +2,7 @@ package server
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"log/slog"
 	"net/http"
-	"time"
 )
 
 // The machine part of a plugin runs on each machine that an app part or the server part calls it on (runner/internal/runner/machineparts.go).
@@ -67,29 +63,22 @@ func (s *server) callOnMachine(w http.ResponseWriter, r *http.Request, owner str
 	})
 }
 
-// runnerForParts returns the connection of a machine's runner. With wake, a machine that sleeps starts, and refusedWaking says to ask again.
-func (s *server) runnerForParts(ctx context.Context, owner, machine string, wake bool) (*runnerLink, error) {
+// runnerForParts returns the connection of a machine's runner. With wake, a machine that sleeps starts, as reach says.
+func (s *server) runnerForParts(ctx context.Context, owner, machine string, wake bool) (c *runnerLink, err error) {
 	m, err := s.store.machine(ctx, owner, machine)
 	if err != nil {
 		return nil, err
 	}
-	if s.backend.has(m) {
-		if err := s.backend.admit(ctx, m, wake); err != nil {
-			return nil, err
+	err = s.reach(ctx, m, wake, func() error {
+		if c = s.runners.get(m.ID); c == nil {
+			return s.notConnected(m)
 		}
-	}
-	c := s.runners.get(m.ID)
-	if c == nil {
-		err := s.notConnected(m)
-		if wake && s.backend.has(m) && errors.Is(err, refusedNotConnected) && s.backend.starts(ctx, m.ID) {
-			err = refusedWaking
+		if c.v < runsParts {
+			return refusedNoParts
 		}
-		return nil, err
-	}
-	if c.v < runsParts {
-		return nil, refusedNoParts
-	}
-	return c, nil
+		return nil
+	})
+	return c, err
 }
 
 // machinePartLog has the machine's runner send the log of a plugin's machine part. It does not wake a machine.
@@ -100,16 +89,4 @@ func (s *server) machinePartLog(w http.ResponseWriter, r *http.Request, app App)
 		return
 	}
 	c.sendLog(w, r, refusedNotConnected, refusedNoAnswer)
-}
-
-// updateFromMachine passes on an update of a machine part, if the plugin has one that can run.
-// Any program on the machine can use the key of its runner, so the app gets the machine with the update.
-func (s *server) updateFromMachine(m Machine, plugin string, value json.RawMessage) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, err := runningHash(ctx, s.store.db, m.owner, plugin, ofMachine); err != nil {
-		slog.Warn("an update of a plugin does not count", "plugin", plugin, "machine", m.ID, "error", err)
-		return
-	}
-	s.updates.send(m.owner, plugin, m.ID, value)
 }

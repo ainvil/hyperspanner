@@ -187,7 +187,8 @@ func (m *machineParts) end(p *machinePart) {
 	time.AfterFunc(idle, func() {
 		p.starting.Lock()
 		defer p.starting.Unlock()
-		if _, state := p.running(); p.calls == 0 && time.Since(p.last) >= idle && state.State == wire.ProgramRuns {
+		state := p.now() // one that starts can hang there
+		if p.calls == 0 && time.Since(p.last) >= idle && (state.State == wire.ProgramRuns || state.State == wire.ProgramStarts) {
 			log.Printf("the plugin %s ends, since nobody calls it", state.Plugin)
 			p.stop()
 		}

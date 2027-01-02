@@ -380,7 +380,7 @@ var (
 	refusedPartFailed     = &refusal{http.StatusServiceUnavailable, "part_failed", "The server part of this plugin has ended, and starts again by itself. The panel “Plugins” shows why."}
 	refusedCallTime       = &refusal{http.StatusGatewayTimeout, "call_timeout", "This part of the plugin did not answer within a minute."}
 	refusedTooManyCalls   = &refusal{http.StatusTooManyRequests, "too_many_calls", "This part of the plugin has not answered the last 100 calls yet."}
-	refusedNoMachinePart  = &refusal{http.StatusConflict, "no_machine_part", "This plugin has no machine part, or you have not said yes to it yet."}
+	refusedNoMachinePart  = &refusal{http.StatusConflict, "no_machine_part", "No machine part of this plugin runs: it has none, you have not said yes to it yet, or the plugin is turned off."}
 	refusedNoParts        = &refusal{http.StatusServiceUnavailable, "old_runner", "The runner of this machine is too old to run a part of a plugin."}
 	refusedTooLong        = &refusal{http.StatusRequestEntityTooLarge, "too_long", "The arguments of a call can have at most 1 MiB."}
 	refusedStoreFull      = &refusal{http.StatusConflict, "store_full", "The store of a plugin can have at most 1 MiB, with its keys."}

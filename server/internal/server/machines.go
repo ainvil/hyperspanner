@@ -450,7 +450,8 @@ func (s *server) readRunner(c *runnerLink, m Machine) {
 			}
 		}
 		if q.T == "plugin_update" {
-			s.updateFromMachine(m, q.Plugin, q.Value)
+			// Any program on the machine can use the key of its runner, so the app gets the machine with the update.
+			s.updates.send(m.owner, q.Plugin, m.ID, q.Value)
 		}
 		if s.backend.has(m) && q.T == "needs" {
 			s.backend.noteNeeds(m.ID, c, q.Needs)
@@ -602,6 +603,21 @@ type asker struct {
 	record map[string]any // what the runner gets to know about it
 }
 
+// reach calls do for a machine that may run. With wake, one that sleeps starts, and refusedWaking says to ask again.
+func (s *server) reach(ctx context.Context, m Machine, wake bool, do func() error) error {
+	if !s.backend.has(m) {
+		return do()
+	}
+	if err := s.backend.admit(ctx, m, wake); err != nil {
+		return err
+	}
+	err := do()
+	if wake && errors.Is(err, refusedNotConnected) && s.backend.starts(ctx, m.ID) {
+		return refusedWaking
+	}
+	return err
+}
+
 // connect joins the asker to the machine's runner, until one of them ends.
 func (s *server) connect(w http.ResponseWriter, r *http.Request, from asker, m Machine) {
 	l, err := s.newLink(from.key, from.check)
@@ -612,15 +628,10 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, from asker, m M
 	defer l.close()
 	wake := r.URL.Query().Get("wake") == "true"
 	var runner *link
-	if s.backend.has(m) {
-		err = s.backend.admit(r.Context(), m, wake)
-	}
-	if err == nil {
+	err = s.reach(r.Context(), m, wake, func() (err error) {
 		runner, err = s.callRunner(r.Context(), l, m, from)
-		if wake && s.backend.has(m) && errors.Is(err, refusedNotConnected) && s.backend.starts(r.Context(), m.ID) {
-			err = refusedWaking
-		}
-	}
+		return err
+	})
 	if err != nil {
 		fail(w, err)
 		return

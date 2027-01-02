@@ -478,7 +478,7 @@ The arguments of a call can have at most 1 MiB together, and so can its answer.
 It has no function that reaches another plugin's store, and `callServer` calls only the plugin's own part.
 This protects against a mistake, and not against a plugin that sets out to do harm:
 
-- All server parts share a container, so each can read the key with which the plugin host gets every store.
+- All server parts share a container, so each can read the key with which the plugin host gets every store. With this key, it can also call the machine parts of all your plugins.
 - All parts for the app share the app's window, so each can call what the window can, also in the name of another plugin.
 
 ## A part for your machines
