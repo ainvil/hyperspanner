@@ -26,6 +26,7 @@ const SCORE = "/proc/self/oom_score_adj";
  * A program inherits the value of the one that starts it, so Pi has this value while it starts one.
  * If Pi set the value of the new program instead, that could have started others by then.
  * A process may lower its value again as far as the one that it got.
+ * The runner's MCP server lowers its own, so that Linux ends it only after the commands (runner/internal/runner/memory.go).
  * Node tells of every new process, so this also covers subagents, background processes and MCP servers, which do not use Pi's tool `bash`.
  * It does not tell of a start that Pi waits for, such as with `spawnSync`.
  */
