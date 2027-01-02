@@ -51,6 +51,18 @@ export type Hyperspanner = {
   addTheme(theme: Theme): void;
   addTimelineItem(item: TimelineItem): void;
   addComposerButton(button: ComposerButton): void;
+  /**
+   * Calls a function that the plugin's server part has added with `addFunction`, and returns its answer. The arguments and
+   * the answer are JSON, each with at most 1 MiB. It fails with the error of the function, after a minute, or if the
+   * server part does not run. If that one is still starting, the call waits for it.
+   */
+  callServer<T = unknown>(name: string, ...args: unknown[]): Promise<T>;
+  /**
+   * Runs `listener` with each value that the plugin's server part sends with `sendUpdate`, and returns what ends this.
+   * Nobody keeps an update, so the app misses those that come while it is not connected. `missed` runs once the app
+   * reaches the server part again, also after a restart of that one: ask there for what the updates could have said.
+   */
+  onUpdate(listener: (value: unknown) => void, missed?: () => void): () => void;
 };
 
 /**

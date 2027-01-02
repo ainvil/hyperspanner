@@ -230,7 +230,7 @@ function startPluginHost(m: Machine, s: TestServer): () => Promise<void> {
     SELECT id, sha256('${token}'), now() + interval '1 hour' FROM people`);
   const program = join(process.env.PROGRAMS ?? "", "hyperspanner-runner");
   const args = ["plugins", "--state-dir", join(m.home, "plugin-host"), "--node", process.execPath];
-  const env = { HYPERSPANNER_PUBLIC_URL: s.address, HYPERSPANNER_PLUGIN_HOST_TOKEN: token };
+  const env = { HYPERSPANNER_PUBLIC_URL: s.runnerAddress, HYPERSPANNER_PLUGIN_HOST_TOKEN: token };
   const host = spawn(program, args, { env, stdio: "ignore" });
   return async () => {
     const ended = once(host, "exit");
@@ -301,4 +301,88 @@ test("a server part runs only after a yes of its own, and the panel shows how it
   // The part goes with its line in plugin.json.
   m.writePlugin("clock", says("Clock", "two"));
   await expect(rows(page)).not.toContainText("server part");
+});
+
+test("the app part calls the server part and gets its updates in every app, also after the app was cut off", async ({
+  machine,
+  server,
+}) => {
+  test.setTimeout(150_000); // one call takes the whole minute
+  const m = machine(ECHO);
+  const s = await server(m);
+  const page = await signedIn(m);
+  const both = [page, await another(machine(ECHO), s)];
+  const stop = startPluginHost(m, s);
+  try {
+    const link = async (folder: string, name: string, app: string, server: string) => {
+      const manifest = JSON.stringify({ name, api: 2, app: "index.tsx", server: "server.ts" });
+      await m.linkPlugin(folder, { "plugin.json": manifest, "index.tsx": app, "server.ts": server });
+      const place = { machine: m.id, folder: join(m.home, "plugins", folder), linked: true };
+      const allow = () => s.ask(m.token(), "POST", `/api/plugins/${m.pluginId(folder)}/server`, place);
+      await expect(allow).toPass(); // the server may not have built it yet
+    };
+
+    // The guide's example of the two parts. Its panel shows before the yes, and asks again after it.
+    const text = readFileSync(join(import.meta.dirname, "../../docs/plugins.md"), "utf8");
+    const code = (begin: string) => text.slice(text.indexOf(begin)).split("```")[0] ?? "";
+    const serverPart = code('import { addFunction, type Program, sendUpdate, store } from "hyperspanner/program"');
+    const checks = (address: string) => serverPart.replace("https://status.example.com", address);
+    const appPart = code('import type { Hyperspanner } from "hyperspanner";\nimport { useEffect, useState }');
+    await link("status", "Status", appPart, checks(`${s.runnerAddress}/health`));
+    for (const each of both) {
+      await tab(each, "Status").click();
+      await expect(panel(each)).toContainText("Not checked yet");
+    }
+
+    await page.getByRole("button", { name: "Check now" }).click();
+    for (const each of both) await expect(panel(each)).toContainText(/200 at 20\d\d-/);
+    await expect(panel(page).getByRole("alert")).toHaveCount(0);
+    await screenshot(page, "panel-with-a-server-part");
+
+    // An update comes while both apps are cut off. They ask for it once they are back.
+    s.toApp.breakOff();
+    const res = await fetch(`http://127.0.0.1:${s.port}/api/plugins/${m.pluginId("status")}/server/call`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${m.token()}` },
+      body: JSON.stringify({ function: "check", args: [] }),
+    });
+    const { value } = (await res.json()) as { value: { checked: string } };
+    await page.waitForTimeout(500);
+    for (const each of both) await expect(panel(each)).not.toContainText(value.checked);
+    s.toApp.restore();
+    for (const each of both) await expect(panel(each)).toContainText(value.checked, { timeout: 30_000 });
+
+    // The call goes on while the panel does not show.
+    const waits = `import { useEffect, useState } from "react";
+      export default (app) => {
+        let call;
+        const Panel = () => {
+          const [text, setText] = useState("It waits");
+          useEffect(() => void call?.then(setText), []);
+          const start = () => {
+            call = app.callServer("never").catch((e) => e.message);
+          };
+          return <><button onClick={start}>Start</button><p>{text}</p></>;
+        };
+        app.addPanel({ id: "p", title: "Slow", Panel });
+      };`;
+    const never = `import { addFunction } from "hyperspanner/program";
+      export default () => addFunction("never", () => new Promise(() => {}));`;
+    await link("slow", "Slow", waits, never);
+    for (const each of both) await expect(panel(each)).toContainText("It waits"); // a new panel comes to the front
+    await page.getByRole("button", { name: "Start" }).click();
+    for (const each of both) await tab(each, "Status").click();
+
+    // The error of a function shows.
+    m.writePlugin("status", { "server.ts": checks("http://127.0.0.1:1") });
+    await expect(async () => {
+      await page.getByRole("button", { name: "Check now" }).click();
+      await expect(panel(page).getByRole("alert")).toHaveText("fetch failed", { timeout: 1000 });
+    }).toPass();
+
+    await tab(page, "Slow").click();
+    await expect(panel(page)).toContainText("The server part did not answer within a minute.", { timeout: 65_000 });
+  } finally {
+    await stop();
+  }
 });

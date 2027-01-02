@@ -174,6 +174,7 @@ func (s *server) appControl(w http.ResponseWriter, r *http.Request, app App) {
 	if err := l.conn.WriteRecord(s.welcome()); err != nil {
 		l.end(err)
 	}
+	s.updates.follow(l, app.owner) // before the lists, which tell the app that it can ask the plugins for their state
 	go s.sendLists(l, app.owner)
 	l.ignoreRecords() // an app sends none yet
 	slog.Info("app lost", "app", app.ID, "name", app.Name, "why", context.Cause(l.ctx))

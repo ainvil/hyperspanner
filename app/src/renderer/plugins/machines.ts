@@ -1,7 +1,7 @@
 // What a plugin can do with the person's machines and signed-in apps on the server. Without a server in the settings, all of it fails.
 
 import type { JoinCommand, Machine, MachineSize, SignedInApp, SleepAfter } from "../../shared/api.ts";
-import { fromHere } from "./session.ts";
+import { fromHere } from "./problems.ts";
 
 export function listMachines(): Promise<Machine[]> {
   return fromHere(() => window.hyperspanner.listMachines());

@@ -38,6 +38,7 @@ type PluginHostConfig struct {
 // pluginHost has the programs of the server parts, by the IDs of their plugins.
 type pluginHost struct {
 	PluginHostConfig
+	server   savedServer
 	mu       sync.Mutex
 	programs map[string]*pluginProgram
 	conn     *wire.Conn // nil while the server is not reached
@@ -71,6 +72,7 @@ func ServePlugins(ctx context.Context, c PluginHostConfig) error {
 	if err != nil {
 		return err
 	}
+	h.server = s
 	h.stayConnected(ctx, s)
 	h.endAll()
 	return nil
@@ -199,6 +201,8 @@ func (h *pluginHost) control(ctx context.Context, s savedServer) (connected bool
 			}
 		case "log":
 			go h.sendLog(whileOpen, s, q.ID, q.Plugin)
+		case "call":
+			go h.call(whileOpen, s, q.ID, q.Plugin)
 		}
 	}
 }
@@ -293,6 +297,7 @@ func (h *pluginHost) update(ctx context.Context, s savedServer) error {
 
 func (h *pluginHost) newProgram(plugin string) *pluginProgram {
 	p := &pluginProgram{
+		host: h,
 		node: h.Node,
 		// Another folder each time, since a removed program can still be ending in the last one.
 		dir:    filepath.Join(h.programsDir(), fmt.Sprintf("%s-%d", plugin, time.Now().UnixNano())),

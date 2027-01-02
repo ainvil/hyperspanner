@@ -3,7 +3,7 @@
 
 import type { Plugin } from "../../shared/api.ts";
 import { installed } from "../store.ts";
-import { fromHere } from "./session.ts";
+import { fromHere } from "./problems.ts";
 
 /** The installed plugins, the last one at the end. Null until the server has sent the list. */
 export function usePlugins(): Plugin[] | null {

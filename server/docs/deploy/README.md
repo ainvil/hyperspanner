@@ -84,7 +84,7 @@ It belongs to the person who got the token. A server with several people needs o
 
 **What the server parts can reach:**
 
-- **Each variable of the container,** apart from the token. Set one there to give a server part a secret, but know that all server parts can read it. They can also read the key of the plugin host, which opens nothing but the server parts themselves.
+- **Each variable of the container,** apart from the token. Set one there to give a server part a secret, but know that all server parts can read it. They can also read the key of the plugin host, which opens the server parts themselves, and what each of them keeps in its store on the server.
 - **The internet,** and in Docker Compose also your own network, as every container can. Use the firewall of the computer if they should not.
 - **In Kubernetes, no private address,** apart from the ingress and the cluster's DNS, as the `NetworkPolicy` in the example says.
   Change these parts of it if your cluster differs:

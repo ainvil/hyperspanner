@@ -215,6 +215,8 @@ export type AppEvent =
   /** The command that installs the server's version of the app, or null if this is that version. */
   | { type: "app-update"; update: AppUpdate | null }
   | { type: "plugins"; plugins: Plugin[] }
+  /** The server part of this plugin has sent the `value`. */
+  | { type: "plugin-update"; plugin: string; value: unknown }
   | { type: "messages"; messages: Message[] }
   | { type: "unreachable"; session: string; error: string }
   | { type: "host"; session: string; rec: HostRecord };
@@ -324,4 +326,9 @@ export type Api = {
   allowServerPart(plugin: string): Promise<boolean>;
   /** The end of what the server part has printed. It needs no yes. */
   pluginLog(plugin: string): Promise<string>;
+  /**
+   * Calls a function of the plugin's server part, and returns its answer. It fails with the function's own error, or after
+   * a minute. It needs no yes.
+   */
+  callServerPart(plugin: string, name: string, args: unknown[]): Promise<unknown>;
 };
