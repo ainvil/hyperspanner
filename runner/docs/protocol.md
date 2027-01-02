@@ -281,6 +281,7 @@ A program sends `attach_terminal` with the ID of the `terminal`, and then gets a
   After a `detached` for a terminal that is still in the list, attach again.
   If the terminal's process was killed, that fails, and the list follows within a second.
   Archiving a session ends those that began in its worktrees, and deleting the machine ends all.
+  If a project [leaves the machine](projects.md#when-a-project-leaves-the-machine), those in its folder and in the worktrees of its repos end.
 - **Input that nobody reads:** the terminal keeps 1 MiB of it, and drops an `input` that does not fit any more.
 - **Secrets:** the runner and the terminal's process keep what is typed or shown in memory, and write it neither to a log nor to the disk.
   The shell can have a file with its history.

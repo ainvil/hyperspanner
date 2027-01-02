@@ -718,9 +718,25 @@ func (l *lines) typed(terminal, text, shows string) {
 	}
 }
 
-func (l *lines) openTerminal(id string) {
+// ended waits until the app has heard of the end of each of these terminals.
+func (l *lines) ended(terminals ...string) {
 	l.t.Helper()
-	l.send(`{"rec":{"t":"req","id":"open-` + id + `","op":"open_terminal","terminal":"` + id + `","folder":"~"}}`)
+	timeout := time.After(20 * time.Second)
+	for len(terminals) > 0 {
+		select {
+		case line := <-l.in:
+			terminals = slices.DeleteFunc(terminals, func(id string) bool {
+				return strings.Contains(line, `"t":"detached"`) && strings.Contains(line, `"terminal":"`+id+`"`)
+			})
+		case <-timeout:
+			l.t.Fatalf("the terminals %q go on", terminals)
+		}
+	}
+}
+
+func (l *lines) openTerminal(id, folder string) {
+	l.t.Helper()
+	l.send(`{"rec":{"t":"req","id":"open-` + id + `","op":"open_terminal","terminal":"` + id + `","folder":"` + folder + `"}}`)
 	l.until(`"id":"open-`+id+`"`, `"ok":true`)
 	l.send(`{"rec":{"t":"req","id":"attach-` + id + `","op":"attach_terminal","terminal":"` + id + `"}}`)
 	l.until(`"id":"attach-`+id+`"`, `"ok":true`)
@@ -743,7 +759,7 @@ func TestTerminalsAndSleep(t *testing.T) {
 	}
 
 	l := app.lines(m.id)
-	l.openTerminal("one")
+	l.openTerminal("one", "~")
 	m.needed()
 	l.typed("one", "echo re''ady\r", "ready")
 	m.needed("terminal")
@@ -784,6 +800,6 @@ func TestTerminalsAndSleep(t *testing.T) {
 		return err == nil
 	})
 	l.until(`"t":"terminals"`, `"terminals":[]`)
-	l.openTerminal("two")
+	l.openTerminal("two", "~")
 	l.typed("two", "echo aw''ake\r", "awake")
 }

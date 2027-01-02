@@ -127,6 +127,9 @@ func (r *Runner) openTerminal(q request) error {
 	if _, running := r.readTerminal(q.Terminal); running {
 		return nil
 	}
+	if err := r.projects.checkStays(func(project string) bool { return inFolder(project, folder) }); err != nil {
+		return err
+	}
 	if err := checkFolder(folder); err != nil {
 		return err
 	}
@@ -201,6 +204,21 @@ func (r *Runner) closeTerminals(which func(terminalFile) bool) error {
 func (r *Runner) closeTerminalsIn(s session) error {
 	return r.closeTerminals(func(t terminalFile) bool {
 		return s.Dir != "" && strings.HasPrefix(t.Folder+"/", s.Dir+"/")
+	})
+}
+
+// closeTerminalsOf ends those that began in a project's folder, or in a worktree that goes with it.
+func (r *Runner) closeTerminalsOf(dir string) error {
+	folders := []string{dir}
+	for _, s := range r.sessionsOf(dir) {
+		for _, w := range s.Worktrees {
+			if inFolder(dir, w.Checkout, w.Path) {
+				folders = append(folders, w.Path)
+			}
+		}
+	}
+	return r.closeTerminals(func(t terminalFile) bool {
+		return slices.ContainsFunc(folders, func(folder string) bool { return inFolder(folder, t.Folder) })
 	})
 }
 

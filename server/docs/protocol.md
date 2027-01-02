@@ -1171,9 +1171,9 @@ type Leaving = {
    It looks only at the project's folder, and at the sessions that work there or have a worktree of a repo there.
 2. **`asking`:** if something would be lost, the server asks. The `loss` has the same form as that of a machine.
    The project stays in use until the person sends `{"confirm":"<id>"}` with the `id` that the app has shown.
-3. **`teardown`:** the runner closes the project's sessions, runs the project's script `teardown`, and looks again.
+3. **`teardown`:** the runner closes the project's sessions and ends its [terminals](../../runner/docs/protocol.md#terminals), runs the project's script `teardown`, and looks again.
    If something would be lost that the person has not confirmed, the server asks again.
-   No session can start in the project's folder from now on.
+   No session and no terminal can start in the project's folder from now on.
 4. **`deleting`:** the runner deletes the folder, with the worktrees of the project's sessions. These sessions stay in the list, closed.
    Then the project is on no machine.
 
