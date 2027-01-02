@@ -298,6 +298,16 @@ func (s *signs) goesOnNot(t *testing.T, text string) {
 	equal(t, len(s.of(text, since)), 0)
 }
 
+// serverLog returns what the server part has printed.
+func (a testApp) serverLog(p Plugin) string {
+	a.s.t.Helper()
+	res := a.call("GET", "/api/plugins/"+p.ID+"/server/log")
+	equal(a.s.t, res.StatusCode, http.StatusOK)
+	var q struct{ Log string }
+	check(a.s.t, json.Unmarshal([]byte(res.body), &q))
+	return q.Log
+}
+
 func TestServerPartThatCrashes(t *testing.T) {
 	s := newServer(t, "ada")
 	app := s.signIn("ada", "Mac")
@@ -321,16 +331,9 @@ func TestServerPartThatCrashes(t *testing.T) {
 			t.Errorf("pause %d took %v", i+1, got)
 		}
 	}
-	log := func(p Plugin) string {
-		res := app.call("GET", "/api/plugins/"+p.ID+"/server/log")
-		equal(t, res.StatusCode, http.StatusOK)
-		var q struct{ Log string }
-		check(t, json.Unmarshal([]byte(res.body), &q))
-		return q.Log
-	}
 	for _, want := range []string{"has the person's own undefined\n", "this went wrong", "It starts again in 2s."} {
-		if !strings.Contains(log(crashes), want) {
-			t.Errorf("the log lacks %q:\n%s", want, log(crashes))
+		if !strings.Contains(app.serverLog(crashes), want) {
+			t.Errorf("the log lacks %q:\n%s", want, app.serverLog(crashes))
 		}
 	}
 
@@ -363,11 +366,11 @@ export default () => {
 	setInterval(() => {}, 1000);
 }`))
 	serverPart(t, list, talks.ID, wire.ProgramRuns)
-	eventually(t, 5*time.Second, "the log is there", func() bool { return strings.HasSuffix(log(talks), "line 99999\nthe end\n") })
-	if text := log(talks); len(text) > wire.MaxLogBytes || len(text) < wire.MaxLogBytes/2 || !strings.HasPrefix(text, "line ") {
+	eventually(t, 5*time.Second, "the log is there", func() bool { return strings.HasSuffix(app.serverLog(talks), "line 99999\nthe end\n") })
+	if text := app.serverLog(talks); len(text) > wire.MaxLogBytes || len(text) < wire.MaxLogBytes/2 || !strings.HasPrefix(text, "line ") {
 		t.Errorf("the log has %d bytes, and begins with %.50q", len(text), text)
 	}
-	equal(t, log(Plugin{ID: "none"}), "")
+	equal(t, app.serverLog(Plugin{ID: "none"}), "")
 }
 
 func TestServerPartsAreApart(t *testing.T) {

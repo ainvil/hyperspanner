@@ -578,6 +578,13 @@ A server with the name `hyperspanner` in the person's `mcp.json` takes its place
   If there is earlier text, the answer names the place for `before`, which can be in the middle of a long message.
   The place is valid until the session's host ends.
 
+## The command `identity`
+
+The command `hyperspanner-runner identity --audience <receiver>` prints a [signed token](../../server/docs/identity.md) that says which machine this is.
+It asks the server itself, with the key in `server.json`, so the runner does not have to run.
+It fails if the machine has not joined a server or was removed there, and if the server has no identity set up.
+It is not a request of this protocol, since an app or another machine could then get the token too.
+
 ## Files in the state folder
 
 The runner writes `sessions/<id>.json` with the session's ID, its folder, whether it is open, the saved session that it began with, and the session that started it.
@@ -636,7 +643,7 @@ For a message on another machine, it also has what that machine has said so far.
 A message is in it from before the runner sends it until pi has taken the report about its end.
 What a host prints goes to `logs/<id>.out`.
 The file `server.json` has the address of the server that the runner has joined, and the key for it.
-Whoever has this key can take the machine's place on the server, so only the user can read the file.
+Whoever has this key can take the machine's place on the server and get its identity, so only the user can read the file.
 
 The file `update.json` says which version the runner could not [update itself](../../server/docs/protocol.md#updates-of-a-runner) to, and why.
 
