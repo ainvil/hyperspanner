@@ -59,11 +59,15 @@ func (r *Runner) scriptOutput(id, script string) string {
 // What the script started ends with it.
 // The error has the end of its output, which is in logs/<id>.<name>.out.
 func (r *Runner) runScript(ctx context.Context, id, path, folder string, env []string) error {
+	return r.runInLimit(ctx, scriptScope(id), r.scriptTimeout, r.scriptOutput(id, path), path, folder, env)
+}
+
+// runInLimit does this for runScript and the script start: in a scope, and with a time limit.
+func (r *Runner) runInLimit(ctx context.Context, scope string, timeout time.Duration, outPath, path, folder string, env []string) error {
 	// A runner that ended can have left the last one behind.
-	if err := r.stopScope(scriptScope(id)); err != nil {
+	if err := r.stopScope(scope); err != nil {
 		return err
 	}
-	outPath := r.scriptOutput(id, path)
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o700); err != nil {
 		return err
 	}
@@ -73,12 +77,12 @@ func (r *Runner) runScript(ctx context.Context, id, path, folder string, env []s
 	}
 	defer out.Close()
 
-	ctx, cancel := context.WithTimeoutCause(ctx, r.scriptTimeout, fmt.Errorf("it took longer than %s", r.scriptTimeout))
+	ctx, cancel := context.WithTimeoutCause(ctx, timeout, fmt.Errorf("it took longer than %s", timeout))
 	defer cancel()
 	// If the runner ends, systemd still ends the script, a little later than the runner would.
-	limit := int((r.scriptTimeout + 30*time.Second).Seconds())
+	limit := int((timeout + 30*time.Second).Seconds())
 	// A script such as `tar … | upload` can succeed without one of its programs, and the runner then deletes the files.
-	args := append(r.runInScope(r.scope(scriptScope(id)), allEndAtOnce, fmt.Sprintf("RuntimeMaxSec=%d", limit)), path)
+	args := append(r.runInScope(r.scope(scope), allEndAtOnce, fmt.Sprintf("RuntimeMaxSec=%d", limit)), path)
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = folder
 	cmd.Env = env
@@ -95,11 +99,11 @@ func (r *Runner) runScript(ctx context.Context, id, path, folder string, env []s
 			err = fmt.Errorf("%w, probably since there was no memory left for the sessions", err)
 		}
 	case <-ctx.Done():
-		err = errors.Join(context.Cause(ctx), r.stopScope(scriptScope(id)))
+		err = errors.Join(context.Cause(ctx), r.stopScope(scope))
 		cmd.Process.Kill() // if it is still systemd-run, outside the scope
 		<-ended
 	}
-	stopErr := r.stopScope(scriptScope(id))
+	stopErr := r.stopScope(scope)
 	if err != nil {
 		err = fmt.Errorf("the script %s failed: %w\n%s", path, err, fileTail(outPath))
 	}
@@ -120,23 +124,47 @@ func fileTail(path string) string {
 	return tail(b)
 }
 
+// readVariables runs a script with an empty file, and returns the variables that the script has written there.
+// The file is gone afterwards.
+func readVariables(path, file string, run func() error) (map[string]string, error) {
+	if err := writeFile(file, nil); err != nil {
+		return nil, err
+	}
+	defer os.Remove(file)
+	if err := run(); err != nil {
+		return nil, err
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("the script %s failed: %w", path, err)
+	}
+	variables, err := parseVariables(b)
+	if err != nil {
+		return nil, fmt.Errorf("the script %s failed: %w", path, err)
+	}
+	return variables, nil
+}
+
 var validVariable = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // parseVariables reads what a script wrote for the session: one NAME=value per line.
 func parseVariables(b []byte) (map[string]string, error) {
 	variables := map[string]string{}
+	number := 0
 	for line := range strings.Lines(string(b)) {
+		number++
 		line = strings.TrimSuffix(line, "\n")
 		if line == "" {
 			continue
 		}
 		name, value, ok := strings.Cut(line, "=")
-		// The value can be a secret, so the error does not show it.
+		// The value can be a secret, and a secret with several lines can have a = in a later one.
+		// So the error shows nothing of the line.
 		if !ok {
-			return nil, errors.New("a line in HYPERSPANNER_ENV_FILE is not NAME=value")
+			return nil, fmt.Errorf("line %d of HYPERSPANNER_ENV_FILE is not NAME=value", number)
 		}
 		if !validVariable.MatchString(name) {
-			return nil, fmt.Errorf("%q in HYPERSPANNER_ENV_FILE is not a valid name of a variable", name)
+			return nil, fmt.Errorf("line %d of HYPERSPANNER_ENV_FILE has no valid name of a variable before its =", number)
 		}
 		// The host sets the others for pi (host/src/providers/pi/adapter.ts).
 		if strings.HasPrefix(name, "HYPERSPANNER_") || slices.Contains([]string{"HERDR_CHAT_HOST", "PI_CHAT_ID", "PI_CHAT_STATE_DIR"}, name) {

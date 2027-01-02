@@ -354,12 +354,12 @@ printf 'A=1 = "x"\n\nB=%s' "$HYPERSPANNER_BRANCH" >"$HYPERSPANNER_ENV_FILE"`)
 	s.script(projects, start+`echo C=3 >"$HYPERSPANNER_ENV_FILE"; echo "no compiler" >&2; exit 3`)
 	a.noWorktree("one", second, "b1", "", "no compiler")
 	for line, want := range map[string]string{
-		"1A=x":              "not a valid name",
+		"1A=x":              "no valid name",
 		"just text":         "not NAME=value",
 		"HYPERSPANNER_X=x":  "sets itself",
 		"PI_CHAT_ID=x":      "sets itself",
 		`C=\377`:            "not text in UTF-8",
-		"export LANGUAGE=x": "not a valid name",
+		"export LANGUAGE=x": "no valid name",
 	} {
 		s.script(projects, start+`printf 'C=3\n`+line+`\n' >"$HYPERSPANNER_ENV_FILE"`)
 		a.noWorktree("one", second, "b1", "", want)
