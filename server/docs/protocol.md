@@ -129,6 +129,7 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 404    | `no_plugin`      | The person has no plugin with this ID, or it has another build. For a runner: the folder is not linked on its machine |
 | 400    | `bad_folder`     | The folder does not exist on the machine, or its path is not valid. The text says why                                 |
 | 409    | `folder_taken`   | The folder is the one of another plugin                                                                               |
+| 409    | `plugin_changed` | The person has said yes to another link of this plugin than it has now, or it has no server part any more             |
 | 400    | `bad_source`     | The server cannot build a plugin from this source. The text says why                                                  |
 | 400    | `bad_request`    | The body of the request is not valid                                                                                  |
 | 503    | `stopping`       | The server is stopping                                                                                                |
@@ -562,7 +563,7 @@ Its build has a hash of its own, so a change to the app part alone does not star
 **The person's yes:** a server part runs only after a yes of its own.
 Until then, the plugin's `server` has the state `asks`, also if the person has linked the folder before the plugin had this part.
 The app asks in a dialog of the system, and then sends `POST /api/plugins/<id>/server` with the link that it has asked about: `{"machine":"<id>","folder":"<path>","linked":true}`.
-If the plugin has another link by now, or none, the server refuses it with `no_plugin`.
+If the plugin has another link by now, or no server part, the server refuses it with `plugin_changed`.
 
 - **If the plugin is linked,** the yes counts for all that this folder brings until the link ends, also if the plugin has no server part for a while.
 - **After the end of the link,** or for a plugin that was not linked, it counts for the build that the server has then.
@@ -603,6 +604,7 @@ While the plugin host cannot reach the server, its programs go on.
 - The next build starts once the one before has ended. A program has five seconds to end after the signal `SIGTERM`.
 - A program that has ended by itself starts again, after one second at first, and after twice the pause each time, up to five minutes. After a minute without an end, the pauses begin anew.
 - The plugin host adds up the memory of a program and of those that it has started, four times a second, and ends them all at more than 256 MiB.
+  It knows them by their process group. One that leaves this group, such as with `detached` in Node, counts only for the limit of the container, and ends only with that.
 - A program cannot be kept from reading what the container holds, such as the key of the plugin host. This key only opens the addresses for the plugin host, which give out nothing but the server parts.
 
 ### Versions

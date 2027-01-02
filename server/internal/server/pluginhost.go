@@ -338,5 +338,11 @@ func (s *store) allowServerPart(ctx context.Context, owner, id string, at place,
 		UPDATE plugins SET server_yes = CASE WHEN linked THEN 'link' ELSE 'build' END
 		WHERE owner = $1 AND id::text = $2 AND machine::text = $3 AND folder = $4 AND linked = $5 AND server_hash IS NOT NULL
 		RETURNING id`, owner, id, at.Machine, at.Folder, linked)
-	return err
+	if err != refusedNoPlugin {
+		return err
+	}
+	if _, err := s.ofPlugin(ctx, `SELECT id FROM plugins WHERE owner = $1 AND id::text = $2`, owner, id); err != nil {
+		return err
+	}
+	return refusedOtherPart
 }

@@ -24,7 +24,7 @@ import (
 // A pluginProgram runs the build of one part of a plugin in a Node process of its own, as program/run.ts says.
 
 const (
-	// programMemory is how much a program can use, with the programs that it has started.
+	// programMemory is how much a program can use, with those in its process group.
 	programMemory = 256 << 20
 	memoryEvery   = 250 * time.Millisecond
 	// After a program has ended, it waits from programPause up to programPauseMost before it starts again, twice as long each time.
@@ -147,7 +147,7 @@ func (p *pluginProgram) run(ctx context.Context, hash string, code []byte) (prob
 	cmd := exec.Command(p.node, "run.ts")
 	cmd.Dir, cmd.Env = p.dir, p.env
 	cmd.Stdout, cmd.Stderr = out, &p.log
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // so that what the program starts ends with it
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // so that what the program starts ends with it, unless that leaves the group
 	cmd.WaitDelay = time.Second                           // for those that keep its output open
 	input, err := cmd.StdinPipe()                         // ends with the plugin host
 	if err != nil {

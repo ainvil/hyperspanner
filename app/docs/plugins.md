@@ -322,7 +322,7 @@ If there is none, the panel “Plugins” says so. [Deploy the server](../../ser
 
 - **After a saved change,** the old version gets the signal `SIGTERM`, and has five seconds to end. Then the new version starts.
 - **If it ends by itself,** also after an error that nothing has caught, it starts again after a pause, which grows from one second to five minutes. So keep it busy, with a timer or a server.
-- **It can use 256 MiB of memory,** together with the programs that it starts. With more, it is ended.
+- **It can use 256 MiB of memory,** together with the programs that it starts. With more, it is ended. Do not start a program with `detached`, since nothing ends that one with yours.
 - **Its log** is what it prints, of which the last 64 KiB stay. The panel “Plugins” shows it with “Show the log”, and the last error.
 - **Its folder is empty after each start,** so it cannot keep files there.
 - **It shares its container with all other server parts.** They can read its variables and files, so a plugin that you do not trust should not run there.

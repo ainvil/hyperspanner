@@ -14,35 +14,40 @@ import {
   unlinkPlugin,
   usePlugins,
 } from "hyperspanner";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 /** The panel reads the machines again this often, so that their names and connections are right. */
 const AGAIN_MS = 2000;
 
-export function Plugins() {
-  const plugins = usePlugins();
-  const [machines, setMachines] = useState<Machine[] | null>(null);
-  const [unread, setUnread] = useState<string | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-
+/** What `read` returned last, and why it cannot be read now. It is read again as long as the component shows. */
+function useAgain<T>(read: () => Promise<T>): { value: T | null; problem: string | null } {
+  const [value, setValue] = useState<T | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     let current = true;
-    const read = async () => {
+    const again = async () => {
       try {
-        setMachines(await listMachines());
-        setUnread(null);
+        setValue(await read());
+        setProblem(null);
       } catch (e) {
-        setUnread((e as Error).message);
+        setProblem((e as Error).message);
       }
-      if (current) timer = setTimeout(read, AGAIN_MS);
+      if (current) timer = setTimeout(again, AGAIN_MS);
     };
-    void read();
+    void again();
     return () => {
       current = false;
       clearTimeout(timer);
     };
-  }, []);
+  }, [read]);
+  return { value, problem };
+}
+
+export function Plugins() {
+  const plugins = usePlugins();
+  const { value: machines, problem: unread } = useAgain(listMachines);
+  const [failed, setFailed] = useState<string | null>(null);
 
   /** Runs what the person asked for. Returns false after an error or a no. */
   const run = async (action: () => Promise<boolean>): Promise<boolean> => {
@@ -174,26 +179,7 @@ function PluginRow({ plugin, machines, onLink, onUnlink, onRemove, onAllow }: Ro
 
 /** What the server part has printed, read again while it shows. */
 function Log({ plugin }: { plugin: string }) {
-  const [log, setLog] = useState<string | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    let current = true;
-    const read = async () => {
-      try {
-        setLog(await pluginLog(plugin));
-        setProblem(null);
-      } catch (e) {
-        setProblem((e as Error).message);
-      }
-      if (current) timer = setTimeout(read, AGAIN_MS);
-    };
-    void read();
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [plugin]);
+  const { value: log, problem } = useAgain(useCallback(() => pluginLog(plugin), [plugin]));
   return (
     <section aria-label="Log of the server part">
       {problem && <p className="error">{problem}</p>}

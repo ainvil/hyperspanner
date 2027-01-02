@@ -216,10 +216,10 @@ func TestServerPart(t *testing.T) {
 
 	// Only the yes of the same person to this same link counts.
 	equal(t, s.signIn("alan", "Mac").allowServer(plugin, true).refusedWith(), "no_plugin")
-	equal(t, app.allowServer(plugin, false).refusedWith(), "no_plugin")
+	equal(t, app.allowServer(plugin, false).refusedWith(), "plugin_changed")
 	elsewhere := plugin
 	elsewhere.Folder = "/other"
-	equal(t, app.allowServer(elsewhere, true).refusedWith(), "no_plugin")
+	equal(t, app.allowServer(elsewhere, true).refusedWith(), "plugin_changed")
 	equal(t, app.allowServer(plugin, true).StatusCode, http.StatusNoContent)
 	serverPart(t, list, plugin.ID, wire.ProgramRuns)
 	seen.goesOn(t, "one")

@@ -43,6 +43,11 @@ export class PluginLoader {
         this.wanted.set(plugin.id, plugin.hash);
         void this.load(plugin, plugin.hash);
       }
+      // The plugin has lost its app part, and goes on with the one for the server.
+      if (plugin.hash === null && this.wanted.delete(plugin.id)) {
+        clearProblem(plugin.id, "run");
+        this.remove(plugin.id);
+      }
     }
   }
 

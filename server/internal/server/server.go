@@ -313,6 +313,7 @@ var (
 
 	refusedNoPlugin    = &refusal{http.StatusNotFound, "no_plugin", "There is no such plugin, or its folder is not linked, or it has another build."}
 	refusedFolder      = &refusal{http.StatusBadRequest, "bad_folder", "The path of the folder has to have 1 to 1000 characters, and no invisible ones."}
+	refusedOtherPart   = &refusal{http.StatusConflict, "plugin_changed", "The plugin has changed since the app asked you, so your yes does not count. Answer again."}
 	refusedFolderTaken = &refusal{http.StatusConflict, "folder_taken", "This folder is the one of another plugin. Remove that one first."}
 
 	refusedUnknownHostKey = &refusal{http.StatusUnauthorized, "unknown_key", "The server does not know this key. Another plugin host may have joined."}
