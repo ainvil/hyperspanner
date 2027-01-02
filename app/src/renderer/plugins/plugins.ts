@@ -28,3 +28,13 @@ export function unlinkPlugin(plugin: string): Promise<boolean> {
 export function removePlugin(plugin: string): Promise<boolean> {
   return fromHere(() => window.hyperspanner.removePlugin(plugin));
 }
+
+/** Lets the plugin's server part run: as it is now, and with each later change until the link ends. */
+export function allowServerPart(plugin: string): Promise<boolean> {
+  return fromHere(() => window.hyperspanner.allowServerPart(plugin));
+}
+
+/** The end of what the plugin's server part has printed. It fails while the plugin host is not connected. */
+export function pluginLog(plugin: string): Promise<string> {
+  return fromHere(() => window.hyperspanner.pluginLog(plugin));
+}

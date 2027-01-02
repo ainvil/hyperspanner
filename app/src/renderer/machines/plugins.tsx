@@ -1,13 +1,16 @@
 // The app's own panel with the person's plugins, which the server holds.
 
 import {
+  allowServerPart,
   Code,
   linkPlugin,
   listMachines,
   type Machine,
   movePlugin,
   type Plugin,
+  pluginLog,
   removePlugin,
+  type ServerPart,
   unlinkPlugin,
   usePlugins,
 } from "hyperspanner";
@@ -77,6 +80,7 @@ export function Plugins() {
                 onLink={(machine, folder) => run(() => movePlugin(plugin.id, machine, folder))}
                 onUnlink={() => void run(() => unlinkPlugin(plugin.id))}
                 onRemove={() => void run(() => removePlugin(plugin.id))}
+                onAllow={() => void run(() => allowServerPart(plugin.id))}
               />
             ))}
           </ul>
@@ -97,10 +101,23 @@ type RowProps = {
   onLink(machine: string, folder: string): Promise<boolean>;
   onUnlink(): void;
   onRemove(): void;
+  onAllow(): void;
 };
 
-function PluginRow({ plugin, machines, onLink, onUnlink, onRemove }: RowProps) {
+const SERVER_PART: Record<ServerPart["state"], string> = {
+  asks: "waits for your yes",
+  no_host:
+    "cannot run, since no plugin host has joined your server. Your server has a page “Plugin host” that says how to add one",
+  not_connected: "cannot be reached, since the plugin host is not connected to your server",
+  starting: "starts",
+  running: "runs",
+  failed: "has ended, and starts again by itself",
+};
+
+function PluginRow({ plugin, machines, onLink, onUnlink, onRemove, onAllow }: RowProps) {
   const [moving, setMoving] = useState(false);
+  const [withLog, setWithLog] = useState(false);
+  const { server } = plugin;
   const machine = machines?.find((m) => m.id === plugin.machine)?.name ?? "a machine that is not in the list";
   return (
     <li>
@@ -114,6 +131,9 @@ function PluginRow({ plugin, machines, onLink, onUnlink, onRemove }: RowProps) {
         {plugin.changed ? `Last change: ${time(plugin.changed)}` : "No build yet"}
       </p>
       {plugin.error && <Code code={plugin.error} />}
+      {server && <p className="machines-quiet">Its server part {SERVER_PART[server.state]}.</p>}
+      {server?.error && <Code code={server.error} />}
+      {server && withLog && <Log plugin={plugin.id} />}
       {moving && (
         <LinkForm
           machines={machines ?? []}
@@ -126,6 +146,16 @@ function PluginRow({ plugin, machines, onLink, onUnlink, onRemove }: RowProps) {
         />
       )}
       <div className="machines-buttons">
+        {server?.state === "asks" && (
+          <button type="button" onClick={onAllow}>
+            Allow the server part…
+          </button>
+        )}
+        {server && server.state !== "asks" && (
+          <button type="button" onClick={() => setWithLog(!withLog)}>
+            {withLog ? "Hide the log" : "Show the log"}
+          </button>
+        )}
         <button type="button" onClick={() => setMoving(!moving)}>
           {moving ? "Cancel" : plugin.linked ? "Change the folder" : "Link again"}
         </button>
@@ -139,6 +169,37 @@ function PluginRow({ plugin, machines, onLink, onUnlink, onRemove }: RowProps) {
         </button>
       </div>
     </li>
+  );
+}
+
+/** What the server part has printed, read again while it shows. */
+function Log({ plugin }: { plugin: string }) {
+  const [log, setLog] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    let current = true;
+    const read = async () => {
+      try {
+        setLog(await pluginLog(plugin));
+        setProblem(null);
+      } catch (e) {
+        setProblem((e as Error).message);
+      }
+      if (current) timer = setTimeout(read, AGAIN_MS);
+    };
+    void read();
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [plugin]);
+  return (
+    <section aria-label="Log of the server part">
+      {problem && <p className="error">{problem}</p>}
+      {log === "" && <p className="machines-quiet">It has not printed anything yet.</p>}
+      {log && <Code code={log} />}
+    </section>
   );
 }
 

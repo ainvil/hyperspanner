@@ -5,6 +5,7 @@
 // - a machine gets a new command, which can replace its runner,
 // - the agents of a machine may manage the other machines,
 // - a folder is linked, whose code then runs in all of the person's apps,
+// - the server part of a plugin runs beside the server,
 // - archiving a session loses work, or an archived one is deleted.
 //
 // A dialog names what the ID stands for on the server. A plugin can have renamed a machine before, so the dialog also says
@@ -56,6 +57,8 @@ type Management = Pick<
   | "movePlugin"
   | "unlinkPlugin"
   | "removePlugin"
+  | "allowServerPart"
+  | "pluginLog"
   | "archiveSession"
   | "deleteArchivedSession"
 >;
@@ -229,7 +232,7 @@ export function management(
     const yes = await ask({
       yes: "Link",
       message: `Link ${plugin ? `the plugin “${plugin.name}” to ` : ""}the folder “${folder}” on “${name}”?`,
-      detail: `You added this machine on ${day(created)}. All your apps then run the code in this folder, now and after each saved change. It can do there what you can do in the app, such as send messages to pi. Until you end the link, every program that runs as your user on “${name}” can change that code, and so act in your apps and, through them, on all your machines.`,
+      detail: `You added this machine on ${day(created)}. All your apps then run the code in this folder, now and after each saved change. It can do there what you can do in the app, such as send messages to pi. Until you end the link, every program that runs as your user on “${name}” can change that code, and so act in your apps and, through them, on all your machines. If the plugin has a part for your server, the app asks you again before that part runs. After that yes, such a program can also change what runs on your server.`,
     });
     if (yes) await need().request(method, path, { machine: id, folder });
     return yes;
@@ -467,5 +470,25 @@ export function management(
       if (yes) await need().request("DELETE", pathOfPlugin(id));
       return yes;
     },
+    allowServerPart: async (id) => {
+      const { name, machine, folder, linked, server } = pluginWith(id);
+      if (server?.state !== "asks") throw new Error("This plugin has no server part that waits for your yes.");
+      const from = (await listMachines()).find((m) => m.id === machine);
+      const where = from ? `“${from.name}”` : "a machine that is not in the list any more";
+      const yes = await ask({
+        yes: "Allow",
+        message: `Run the server part of the plugin “${name}”?`,
+        detail: [
+          `It comes from the folder “${folder}” on ${where}${from ? `, which you added on ${day(from.created)}` : ""}. It runs beside your server all the time, also while your apps are closed and your machines are off. It can use the network, and can read what the other server parts hold.`,
+          linked
+            ? `This counts for each later change in this folder too. Until you end the link, every program that runs as your user on ${where} can change what runs on your server.`
+            : "The plugin is not linked, so this counts only for the version that your server has now.",
+        ].join("\n\n"),
+      });
+      // The server refuses it if the plugin has another link by now than the one in the question.
+      if (yes) await need().request("POST", `${pathOfPlugin(id)}/server`, { machine, folder, linked });
+      return yes;
+    },
+    pluginLog: async (id) => ((await need().request("GET", `${pathOfPlugin(id)}/server/log`)) as { log: string }).log,
   };
 }
