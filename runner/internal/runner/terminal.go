@@ -228,7 +228,8 @@ func (a *awake) noteTyping(rec []byte) {
 // command returns the name of a program that runs in the terminal beside its shell, or the empty text.
 // All are the processes in the terminal's scope.
 func (t terminalFile) command(all []process) string {
-	if group, front := foreground(t.Shell); front > 0 && front != group {
+	group, front := foreground(t.Shell)
+	if front > 0 && front != group {
 		if p, ok := readProcess(front); ok {
 			return p.name
 		}
@@ -238,8 +239,14 @@ func (t terminalFile) command(all []process) string {
 		return "" // the person has not started anything yet
 	}
 	for _, p := range all {
+		_, rest := processStat(p.pid)
+		if len(rest) < 4 || slices.Contains(t.Started, p.pid) {
+			continue
+		}
+		// A shell gives each job a process group of its own. What the start files of bash and fish start stays in the shell's.
+		isJob := rest[2] != strconv.Itoa(group)
 		// A daemon that a command has started, such as an agent for keys, has left the shell's session, and can stay forever.
-		if _, rest := processStat(p.pid); len(rest) > 3 && rest[3] == strconv.Itoa(t.Shell) && !slices.Contains(t.Started, p.pid) {
+		if isJob && rest[3] == strconv.Itoa(t.Shell) {
 			return p.name
 		}
 	}

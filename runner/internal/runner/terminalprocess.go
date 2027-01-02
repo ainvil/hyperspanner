@@ -55,7 +55,8 @@ type terminalFile struct {
 	Created time.Time `json:"created"`
 	Pid     int       `json:"pid"`
 	Shell   int       `json:"shell"` // the shell's pid
-	// Started are the processes that were there when the person first pressed Enter: the shell's start files have started them.
+	// Started are the processes that were there when the person first pressed Enter.
+	// The start files have started them, and zsh makes them look like jobs of the person.
 	// Before that, it is missing.
 	Started []int `json:"started,omitempty"`
 }

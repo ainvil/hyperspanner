@@ -279,6 +279,7 @@ A program sends `attach_terminal` with the ID of the `terminal`, and then gets a
   All that still runs in it then ends too, also in the background.
   The program gets the list without the terminal, and then `detached`.
   After a `detached` for a terminal that is still in the list, attach again.
+  If the terminal's process was killed, that fails, and the list follows within a second.
   Archiving a session ends those that began in its worktrees, and deleting the machine ends all.
 - **Input that nobody reads:** the terminal keeps 1 MiB of it, and drops an `input` that does not fit any more.
 - **Secrets:** the runner and the terminal's process keep what is typed or shown in memory, and write it neither to a log nor to the disk.
@@ -509,7 +510,7 @@ type Need = {
 - **Use:** an app sends the operation `use` once a minute while the person uses a session.
   It counts for 90 seconds.
 - **Terminals:** one that only shows its shell's prompt does not count, and neither does what the shell's start files have started, such as an agent for SSH keys.
-  The runner takes that to be all that runs when the person first presses Enter.
+  The runner takes that to be all that runs when the person first presses Enter, and what is in the shell's own process group.
   A daemon that a command has started does not count either, since it has left the shell's session.
   A key counts for five seconds, and after that the server's time begins.
 - **Before the machine sleeps,** the runner asks each host and each machine that it waits for, and does not rely on what they said last.
@@ -517,7 +518,7 @@ type Need = {
 - **Once the machine is about to sleep,** the runner ends the connection of a program that asks for something new, without an answer, and passes nothing more on to a host.
   The program then sends the same request again, which wakes the machine.
 - **Hosts from before this version** do not say what they do, so they count as `unknown` until the person closes and opens the session.
-- **Not noticed:** what runs outside the session's own processes, such as a container that `docker run -d` has started, or a program that goes on after an SSH login has ended.
+- **Not noticed:** what runs outside the session's own processes, such as a container that `docker run -d` has started, a program in a `tmux` that nobody shows, or a program that goes on after an SSH login has ended.
   For such work, set the machine's time to `"never"`.
 
 ## What the end of the machine would lose

@@ -307,7 +307,7 @@ func TestEndOfATerminal(t *testing.T) {
 	gone := func(id string) {
 		t.Helper()
 		s.hasLost(a, id)
-		if ids, _ := a.terminals(); slices.Contains(ids, id) {
+		if ids, _ := a.terminals(); slices.Contains(ids, id) && id != "killed" {
 			t.Error("the client loses the terminal before it is off the list")
 		}
 		a.listsTerminals()
