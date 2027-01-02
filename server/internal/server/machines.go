@@ -227,6 +227,7 @@ type runnerLink struct {
 	asked sync.Map      // a chan found for each question about a folder, by its ID, or a chan []byte for one about a log
 	// programs has the last wire.Program of each plugin, by its ID, if this is a plugin host.
 	programs sync.Map
+	called   partCalls // the calls for its programs
 }
 
 // answers says whether the runner is there.
@@ -421,6 +422,7 @@ func (s *server) runnerControl(w http.ResponseWriter, r *http.Request, m Machine
 	close(c.ready)
 	slog.Info("machine connected", "machine", m.ID, "name", m.Name, "protocol", hello.V, "version", hello.Version)
 	go s.tellPlugins(l, m.ID)
+	go s.tellProjects(l, m.owner)
 	s.readRunner(c, m)
 	slog.Info("machine lost", "machine", m.ID, "name", m.Name, "why", context.Cause(l.ctx))
 }

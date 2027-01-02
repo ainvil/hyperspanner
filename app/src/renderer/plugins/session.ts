@@ -4,6 +4,7 @@ import type { Item, Session } from "../../shared/api.ts";
 import { EMPTY } from "../chat.ts";
 import * as store from "../store.ts";
 import type { SessionState } from "./api.ts";
+import { fromHere } from "./problems.ts";
 
 /** The session on screen. */
 export function useSession(): Session | null {
@@ -23,20 +24,6 @@ export function useTimeline(): Item[] {
 /** The same items, for a function that is not a component, such as a command. */
 export function timelineOf(session: string): Item[] {
   return store.chatOf(session).items;
-}
-
-/**
- * Gives an error the place of the call, since it comes from the main process. If the plugin does not catch it, the app
- * finds the plugin by that place.
- */
-export async function fromHere<T>(run: () => Promise<T>): Promise<T> {
-  const here = new Error();
-  try {
-    return await run();
-  } catch (e) {
-    const { message } = e as Error;
-    throw Object.assign(new Error(message, { cause: e }), { stack: here.stack?.replace("Error", `Error: ${message}`) });
-  }
 }
 
 /** Sends a message, as the text box does. It waits in the timeline until the chat host has it. */

@@ -47,6 +47,9 @@ var poll = time.Second
 // agentLimit is how long the guest agent of a machine that has just started may take.
 var agentLimit = 10 * time.Minute
 
+// lockLimit is how long something else may hold the lock of a machine.
+const lockLimit = time.Minute
+
 // Run answers the request on in, and returns false if the action failed.
 func Run(ctx context.Context, getenv func(string) string, in io.Reader, out, log io.Writer) bool {
 	c, err := readConfig(getenv)

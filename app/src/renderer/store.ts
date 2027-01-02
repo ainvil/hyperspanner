@@ -13,6 +13,7 @@ import type {
 } from "../shared/api.ts";
 import { addOlder, applyRecord, type Chat, EMPTY } from "./chat.ts";
 import { PluginLoader } from "./plugins/loader.ts";
+import { deliverUpdate, noteReached } from "./plugins/updates.ts";
 import { createState } from "./state.ts";
 
 declare global {
@@ -135,6 +136,7 @@ function receive(event: AppEvent): void {
   switch (event.type) {
     case "connection":
       set({ connection: event.connection });
+      if (event.connection.state !== "connected") noteReached([]);
       break;
     case "machines":
       set({ machines: event.machines });
@@ -148,6 +150,10 @@ function receive(event: AppEvent): void {
     case "plugins":
       installed.set(event.plugins);
       plugins.update(event.plugins);
+      noteReached(event.plugins);
+      break;
+    case "plugin-update":
+      deliverUpdate(event.plugin, event.value);
       break;
     case "sessions":
       set({ sessions: event.sessions });

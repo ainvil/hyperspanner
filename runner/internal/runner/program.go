@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"os"
@@ -34,34 +34,47 @@ const (
 	steadyAfter      = time.Minute
 	// programEnds is how long a program has to end by itself when it is replaced or removed.
 	programEnds = 5 * time.Second
-	// maxLine is for a record of a program. A longer line goes to its log.
-	maxLine = 64 << 10
+	// maxLine is for a record of a program, with the value of a call and room for the rest. A longer line goes to its log.
+	maxLine = wire.MaxCallBytes + 64<<10
 )
 
 // These files lie beside the build, which finds the module hyperspanner/program through the package.json.
 var (
 	//go:embed program/run.ts
 	runFile []byte
-	//go:embed program/host.ts
-	channelFile []byte
 	//go:embed program/program.ts
 	moduleFile []byte
+	//go:embed program/records.ts
+	recordsFile []byte
 	//go:embed program/package.json
 	packageFile []byte
 )
 
 type pluginProgram struct {
+	host   *pluginHost
 	node   string
 	dir    string               // its own, and its working directory
 	env    []string             // of the process
 	report func(*pluginProgram) // is called after each change of state
-	// identity gets a token for the program from the server.
-	identity func(ctx context.Context, audience string) (string, error)
-	log      logTail         // of all its builds
-	end      func()          // ends the build that runs
-	ended    <-chan struct{} // closed once that one has ended
-	mu       sync.Mutex      // for the next
-	state    wire.Program    // its Plugin never changes
+	log    logTail              // of all its builds
+	end    func()               // ends the build that runs
+	ended  <-chan struct{}      // closed once that one has ended
+	mu     sync.Mutex           // for the next
+	state  wire.Program         // its Plugin never changes
+	runs   *programRun          // takes calls, and is nil unless the state is wire.ProgramRuns
+}
+
+// running returns the run that takes calls, or nil.
+func (p *pluginProgram) running() *programRun {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.runs
+}
+
+func (p *pluginProgram) setRunning(r *programRun) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.runs = r
 }
 
 func (p *pluginProgram) now() wire.Program {
@@ -139,39 +152,51 @@ func (p *pluginProgram) run(ctx context.Context, hash string, code []byte) (prob
 	if err := p.lay(code); err != nil {
 		return err.Error()
 	}
-	cmd := exec.Command(p.node, "run.ts")
-	input, err := cmd.StdinPipe() // ends with the plugin host
+	// Of each pair of files, the program gets one.
+	fromHost, toProgram, err := os.Pipe()
 	if err != nil {
 		return err.Error()
 	}
-	defer input.Close()
+	defer fromHost.Close()
+	defer toProgram.Close() // it also ends with the plugin host, and the program with it
+	fromProgram, toHost, err := os.Pipe()
+	if err != nil {
+		return err.Error()
+	}
+	defer toHost.Close()
+	defer fromProgram.Close()
+	running, end := context.WithCancel(context.Background())
+	defer end()
+	run := newProgramRun(running, p.host, p.state.Plugin)
 	out := &records{log: &p.log, take: func(r programRecord) {
 		switch r.T {
 		case "running":
 			log.Printf("the plugin %s runs", p.state.Plugin)
+			p.setRunning(run)
 			p.set(hash, wire.ProgramRuns, "")
 		case "error":
 			problem = r.Error
-		case "identity":
-			go func() {
-				answer := programAnswer{ID: r.ID}
-				token, err := p.identity(ctx, r.Audience)
-				if answer.Value = token; err != nil {
-					answer.Error = err.Error()
-				}
-				if b, err := json.Marshal(answer); err == nil {
-					input.Write(append(b, '\n')) // fails only if the program has ended
-				}
-			}()
+		default:
+			run.take(r)
 		}
 	}}
+	cmd := exec.Command(p.node, "run.ts")
 	cmd.Dir, cmd.Env = p.dir, p.env
-	cmd.Stdout, cmd.Stderr = out, &p.log
+	cmd.Stdout, cmd.Stderr = &p.log, &p.log
+	cmd.ExtraFiles = []*os.File{fromHost, toHost}         // 3 and 4, as program/records.ts says
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // so that what the program starts ends with it, unless that leaves the group
 	cmd.WaitDelay = time.Second                           // for those that keep its output open
 	if err := cmd.Start(); err != nil {
 		return err.Error()
 	}
+	fromHost.Close()
+	toHost.Close()
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		io.Copy(out, fromProgram)
+	}()
+	go run.write(toProgram)
 	group := cmd.Process.Pid
 	// If the container runs out of memory, Linux then ends a program and not the plugin host.
 	os.WriteFile(fmt.Sprintf("/proc/%d/oom_score_adj", group), []byte("1000"), 0)
@@ -182,6 +207,11 @@ func (p *pluginProgram) run(ctx context.Context, hash string, code []byte) (prob
 	close(ended)
 	tooLarge := <-watched
 	endGroup(group)
+	p.setRunning(nil)
+	end()
+	fromProgram.SetReadDeadline(time.Now().Add(time.Second)) // for a program outside of the group that has the other end
+	<-read
+	p.setRunning(nil) // the last record can have been "running"
 	switch {
 	case tooLarge:
 		return fmt.Sprintf("It used more than %d MiB of memory, so the plugin host has ended it.", programMemory>>20)
@@ -201,7 +231,7 @@ func (p *pluginProgram) lay(code []byte) error {
 	if err := os.MkdirAll(p.dir, 0o700); err != nil {
 		return err
 	}
-	for name, text := range map[string][]byte{"plugin.mjs": code, "run.ts": runFile, "host.ts": channelFile, "program.ts": moduleFile, "package.json": packageFile} {
+	for name, text := range map[string][]byte{"plugin.mjs": code, "run.ts": runFile, "program.ts": moduleFile, "records.ts": recordsFile, "package.json": packageFile} {
 		if err := os.WriteFile(filepath.Join(p.dir, name), text, 0o600); err != nil {
 			return err
 		}
@@ -265,49 +295,6 @@ func endGroup(group int) {
 			time.Sleep(20 * time.Millisecond)
 		}
 	}
-}
-
-// programRecord is a line of program/run.ts.
-type programRecord struct {
-	T, Error string
-	ID       int    // of a request
-	Audience string // for identity
-}
-
-// programAnswer goes back to the program.
-type programAnswer struct {
-	ID    int    `json:"id"`
-	Value string `json:"value,omitempty"`
-	Error string `json:"error,omitempty"`
-}
-
-// records takes the output of a program apart into its records. All else goes to the log, such as the output of another program that it has started.
-type records struct {
-	log  *logTail
-	take func(programRecord)
-	line []byte
-}
-
-func (r *records) Write(p []byte) (int, error) {
-	r.line = append(r.line, p...)
-	for {
-		end := bytes.IndexByte(r.line, '\n')
-		if end < 0 {
-			break
-		}
-		var record programRecord
-		if json.Unmarshal(r.line[:end], &record) == nil && record.T != "" {
-			r.take(record)
-		} else {
-			r.log.Write(r.line[:end+1])
-		}
-		r.line = r.line[end+1:]
-	}
-	if len(r.line) > maxLine {
-		r.log.Write(r.line)
-		r.line = nil
-	}
-	return len(p), nil
 }
 
 // logTail is the end of a log, of at most wire.MaxLogBytes.

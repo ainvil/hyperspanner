@@ -139,14 +139,18 @@ func (s *server) pluginHostControl(w http.ResponseWriter, r *http.Request, h plu
 		var q struct {
 			T string
 			wire.Program
+			Value json.RawMessage
 		}
 		if err := l.conn.ReadRecord(context.Background(), &q); err != nil {
 			l.end(err)
 			break
 		}
-		if q.T == "program" {
+		switch q.T {
+		case "program":
 			c.programs.Store(q.Plugin, q.Program)
 			s.changes.tell(h.owner)
+		case "update":
+			s.updates.send(h.owner, q.Plugin, q.Value)
 		}
 	}
 	slog.Info("plugin host lost", "person", h.owner, "why", context.Cause(l.ctx))
@@ -346,7 +350,7 @@ func (s *store) allowServerPart(ctx context.Context, owner, id string, at place)
 	if _, err := s.ofPlugin(ctx, sql, args...); err != refusedNoPlugin {
 		return err
 	}
-	if _, err := s.ofPlugin(ctx, `SELECT id FROM `+runningPlugins+` WHERE id = $2`, owner, id); err != nil {
+	if err := s.hasPlugin(ctx, owner, id); err != nil {
 		return err
 	}
 	return refusedOtherPart

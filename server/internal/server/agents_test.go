@@ -524,10 +524,12 @@ func TestRandomRequestsToDelete(t *testing.T) {
 	d.mu.Unlock()
 	app.deletes(d.id, asked.ID)
 	eventually(t, 60*time.Second, "the machine is deleted after a yes", func() bool {
-		if !app.has(d.id) {
+		machines := app.machines()
+		at := slices.IndexFunc(machines, func(m Machine) bool { return m.ID == d.id })
+		if at < 0 {
 			return true
 		}
-		if now := app.machine(d.id).Deletion; now != nil && now.Step == stepAsking {
+		if now := machines[at].Deletion; now != nil && now.Step == stepAsking {
 			app.deletes(d.id, now.ID)
 		}
 		return false
