@@ -1,12 +1,13 @@
-// The module `hyperspanner/program`, which the server part of a plugin imports from.
+// The module `hyperspanner/program`, which the server part and the machine part of a plugin import from.
 
 import { ask, type Callable, functions, jsonOf, MAX_UPDATE, MAX_VALUE, tell } from "./records.ts";
 
-/** The entry function of the server part, which its file exports as the default. It runs once after each start. */
+/** The entry function of the part, which its file exports as the default. It runs once after each start. */
 export type Program = () => void | Promise<void>;
 
 /**
- * Adds a function that the plugin's part in the app can call with `callServer`. Add it before the entry function returns,
+ * Adds a function that the other parts of the plugin can call: one of the server part with `callServer`, and one of
+ * the machine part with `callMachine`. Add it before the entry function returns,
  * or before its first `await`. The arguments and the answer are JSON, each with at most 1 MiB. An error goes to the
  * caller with its message, and to the log as a whole. After a minute, the caller gets an error, and the function goes on.
  */
@@ -25,6 +26,24 @@ export function sendUpdate(value: unknown): void {
   tell({ t: "update" }, jsonOf(value, MAX_UPDATE, "The update"));
 }
 
+/**
+ * Only for the server part: calls a function of the plugin's machine part on the machine with this ID, and returns its
+ * answer. It fails with the function's own error, or after a minute. A machine that sleeps refuses the call, unless
+ * `wake` is true: the call then waits up to five minutes until the machine has started.
+ */
+export async function callMachine<T = unknown>(
+  on: { machine: string; wake?: boolean },
+  name: string,
+  ...args: unknown[]
+): Promise<T> {
+  // The plugin host would never answer a record that it cannot read.
+  if (typeof on?.machine !== "string" || !on.machine) throw new TypeError("The ID of the machine is missing.");
+  if (typeof name !== "string" || !name) throw new TypeError("The name of a function is not a text.");
+  const call = JSON.stringify({ machine: on.machine, wake: on.wake === true, function: name });
+  const json = `${call.slice(0, -1)},"args":${jsonOf(args, MAX_VALUE, "The list of arguments")}}`;
+  return (await ask("machine_call", undefined, json)) as T;
+}
+
 let last: Promise<unknown> = Promise.resolve();
 
 /** Asks for one thing after the other, so that the last of two values for a key is the one that stays. */
@@ -40,9 +59,11 @@ function needKey(key: unknown): void {
 }
 
 /**
- * The plugin's store on the server: a JSON value for each key, with at most 1 MiB together with the keys. It goes once
- * neither the repo's `main` nor a linked folder has the plugin. It is not for secrets: the other server parts could read
- * it. All functions fail while the server cannot be reached.
+ * The plugin's store on the server, with a JSON value for each key. Values and keys have at most 1 MiB together.
+ * Only the server part has it. A machine part can keep files in its working directory.
+ * The store goes once neither the repo's `main` nor a linked folder has the plugin.
+ * It is not for secrets, since the other server parts could read it.
+ * All functions fail while the server cannot be reached.
  */
 export const store = {
   /** Gives `undefined` if the store does not have the key. */
@@ -64,8 +85,10 @@ export const store = {
 };
 
 /**
- * Returns a token with which another service, such as OpenBao, can check that it speaks with a server part of this person's plugins.
- * The audience is the name that this service expects in a token for it, such as its address. The token is valid for five minutes.
+ * Returns a token with which another service, such as OpenBao, can check who asks.
+ * For the server part, that is a server part of this person's plugins, and for a machine part, this machine.
+ * The audience is the name that this service expects in a token for it, such as its address.
+ * The token is valid for five minutes.
  */
 export async function identity(audience: string): Promise<string> {
   // The plugin host takes only a text, and would never answer another request.

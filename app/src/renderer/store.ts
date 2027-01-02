@@ -153,7 +153,7 @@ function receive(event: AppEvent): void {
       noteReached(event.plugins);
       break;
     case "plugin-update":
-      deliverUpdate(event.plugin, event.value);
+      deliverUpdate(event.plugin, event.value, event.machine);
       break;
     case "sessions":
       set({ sessions: event.sessions });

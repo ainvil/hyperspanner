@@ -1,6 +1,7 @@
 // The app's own panel with the person's plugins, which the server holds.
 
 import {
+  allowMachinePart,
   allowServerPart,
   Code,
   Diff,
@@ -95,6 +96,7 @@ export function Plugins() {
                 onUnlink={() => void run(() => unlinkPlugin(plugin.id))}
                 onRemove={() => void run(() => removePlugin(plugin.id))}
                 onAllow={() => void run(() => allowServerPart(plugin.id))}
+                onAllowMachine={() => void run(() => allowMachinePart(plugin.id))}
                 onTurn={() =>
                   void run(async () => {
                     if (plugin.off) return turnPluginOn(plugin.id);
@@ -123,6 +125,7 @@ type RowProps = {
   onUnlink(): void;
   onRemove(): void;
   onAllow(): void;
+  onAllowMachine(): void;
   /** Turns the plugin off or on. */
   onTurn(): void;
 };
@@ -137,12 +140,13 @@ const SERVER_PART: Record<ServerPart["state"], string> = {
   failed: "has ended, and starts again by itself",
 };
 
-function PluginRow({ plugin, machines, onLink, onUnlink, onRemove, onAllow, onTurn }: RowProps) {
+function PluginRow({ plugin, machines, onLink, onUnlink, onRemove, onAllow, onAllowMachine, onTurn }: RowProps) {
   const [moving, setMoving] = useState(false);
   const [withLog, setWithLog] = useState(false);
   const [shows, setShows] = useState<"publish" | "history" | null>(null);
   const toggle = (what: "publish" | "history") => setShows(shows === what ? null : what);
-  const { server } = plugin;
+  const [withMachineLog, setWithMachineLog] = useState(false);
+  const { server, machinePart } = plugin;
   const machine = machines?.find((m) => m.id === plugin.machine)?.name ?? "a machine that is not in the list";
   return (
     <li>
@@ -162,6 +166,12 @@ function PluginRow({ plugin, machines, onLink, onUnlink, onRemove, onAllow, onTu
       {server && <p className="machines-quiet">Its server part {SERVER_PART[server.state]}.</p>}
       {server?.error && <Code code={server.error} />}
       {server && withLog && <Log plugin={plugin.id} />}
+      {machinePart && (
+        <p className="machines-quiet">
+          Its machine part {machinePart === "asks" ? "waits for your yes" : "runs on each machine where it is called"}.
+        </p>
+      )}
+      {machinePart === "allowed" && withMachineLog && <MachineLog plugin={plugin.id} machines={machines ?? []} />}
       {shows === "publish" && <Changes plugin={plugin.id} onDone={() => setShows(null)} />}
       {shows === "history" && <History plugin={plugin.id} />}
       {moving && (
@@ -184,6 +194,16 @@ function PluginRow({ plugin, machines, onLink, onUnlink, onRemove, onAllow, onTu
         {server && server.state !== "asks" && (
           <button type="button" onClick={() => setWithLog(!withLog)}>
             {withLog ? "Hide the log" : "Show the log"}
+          </button>
+        )}
+        {machinePart === "asks" && (
+          <button type="button" onClick={onAllowMachine}>
+            Allow the machine part…
+          </button>
+        )}
+        {machinePart === "allowed" && (
+          <button type="button" onClick={() => setWithMachineLog(!withMachineLog)}>
+            {withMachineLog ? "Hide the log of a machine" : "Show the log of a machine"}
           </button>
         )}
         {plugin.folder && plugin.changed && (
@@ -316,15 +336,42 @@ function History({ plugin }: { plugin: string }) {
   );
 }
 
-/** What the server part has printed, read again while it shows. */
-function Log({ plugin }: { plugin: string }) {
-  const { value: log, problem } = useAgain(useCallback(() => pluginLog(plugin), [plugin]));
+/** What the machine part has printed on one of the machines. */
+function MachineLog({ plugin, machines }: { plugin: string; machines: Machine[] }) {
+  const [chosen, setChosen] = useState<string>();
+  const machine = machines.find((m) => m.id === chosen) ?? machines.find((m) => m.connected) ?? machines[0];
+  if (!machine) return null;
   return (
-    <section aria-label="Log of the server part">
+    <>
+      <MachineSelect label="Machine of the log" machines={machines} value={machine.id} onChoose={setChosen} />
+      <Log key={machine.id} plugin={plugin} machine={machine.id} />
+    </>
+  );
+}
+
+/** What the server part has printed, or the machine part on this machine, read again while it shows. */
+function Log({ plugin, machine }: { plugin: string; machine?: string }) {
+  const { value: log, problem } = useAgain(useCallback(() => pluginLog(plugin, machine), [plugin, machine]));
+  return (
+    <section aria-label={machine ? "Log of the machine part" : "Log of the server part"}>
       {problem && <p className="error">{problem}</p>}
       {log === "" && <p className="machines-quiet">It has not printed anything yet.</p>}
       {log && <Code code={log} />}
     </section>
+  );
+}
+
+type SelectProps = { label: string; machines: Machine[]; value?: string; onChoose(machine: string): void };
+
+function MachineSelect({ label, machines, value, onChoose }: SelectProps) {
+  return (
+    <select aria-label={label} value={value} onChange={(e) => onChoose(e.target.value)}>
+      {machines.map((m) => (
+        <option key={m.id} value={m.id}>
+          {m.connected ? m.name : `${m.name} (not connected)`}
+        </option>
+      ))}
+    </select>
   );
 }
 
@@ -345,13 +392,7 @@ function LinkForm({ machines, from, onLink }: LinkFormProps) {
   };
   return (
     <form className="plugins-link" onSubmit={link}>
-      <select aria-label="Machine" value={machine?.id} onChange={(e) => setChosen(e.target.value)}>
-        {machines.map((m) => (
-          <option key={m.id} value={m.id}>
-            {m.connected ? m.name : `${m.name} (not connected)`}
-          </option>
-        ))}
-      </select>
+      <MachineSelect label="Machine" machines={machines} value={machine?.id} onChoose={setChosen} />
       <input
         aria-label="Folder of the plugin"
         placeholder="~/plugins/clock"

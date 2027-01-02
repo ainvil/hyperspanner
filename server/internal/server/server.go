@@ -182,9 +182,12 @@ func (s *server) routes() []route {
 		{pattern: "POST /api/projects/{name}/leaving", app: s.takeProjectOff},
 		{pattern: "DELETE /api/projects/{name}/leaving", app: s.keepProject},
 		{pattern: "POST /api/machines/{id}/personal", app: s.updatePersonal},
-		{pattern: "POST /api/plugins/{id}/server", app: s.allowServerPart},
+		{pattern: "POST /api/plugins/{id}/server", app: s.allowPart(ofServer)},
 		{pattern: "GET /api/plugins/{id}/server/log", app: s.pluginLog},
 		{pattern: "POST /api/plugins/{id}/server/call", app: s.callServerPart},
+		{pattern: "POST /api/plugins/{id}/machine", app: s.allowPart(ofMachine)},
+		{pattern: "GET /api/plugins/{id}/machines/{machine}/log", app: s.machinePartLog},
+		{pattern: "POST /api/plugins/{id}/machines/{machine}/call", app: s.callMachinePart},
 		{pattern: "POST /api/machines/{id}/update", app: s.updateMachine},
 		{pattern: "POST /api/runner/join", open: s.joinRunner},
 		{pattern: "GET /api/runner/control", runner: s.runnerControl},
@@ -202,6 +205,11 @@ func (s *server) routes() []route {
 		{pattern: "PUT /api/runner/setups", runner: s.saveSetups},
 		{pattern: "PUT /api/runner/plugins/{id}/source", runner: s.saveSource},
 		{pattern: "PUT /api/runner/plugins/{id}/error", runner: s.saveError},
+		{pattern: "GET /api/runner/parts", runner: s.machineParts},
+		{pattern: "GET /api/runner/parts/{id}/{hash}", runner: s.machineCode},
+		{pattern: "PUT /api/runner/logs/{id}", runner: s.takeMachineLog},
+		{pattern: "GET /api/runner/calls/{id}", runner: s.giveMachineCall},
+		{pattern: "PUT /api/runner/calls/{id}", runner: s.takeMachineAnswer},
 		{pattern: "POST /api/runner/identity", runner: s.machineIdentity},
 		{pattern: "GET /repo.git/info/refs", git: s.listBranches},
 		{pattern: "POST /repo.git/git-upload-pack", git: s.sendCommits},
@@ -213,6 +221,7 @@ func (s *server) routes() []route {
 		{pattern: "PUT /api/plugin-host/logs/{id}", host: s.takeLog},
 		{pattern: "GET /api/plugin-host/calls/{id}", host: s.giveCall},
 		{pattern: "PUT /api/plugin-host/calls/{id}", host: s.takeAnswer},
+		{pattern: "POST /api/plugin-host/plugins/{id}/machines/{machine}/call", host: s.callFromPluginHost},
 		{pattern: "GET /api/plugin-host/plugins/{id}/store", host: s.storedKeys},
 		{pattern: "GET /api/plugin-host/plugins/{id}/store/value", host: s.storedValue},
 		{pattern: "PUT /api/plugin-host/plugins/{id}/store/value", host: s.setStored},
@@ -384,8 +393,10 @@ var (
 	refusedHostSilent     = &refusal{http.StatusGatewayTimeout, "no_answer", "The plugin host did not answer."}
 	refusedNoServerPart   = &refusal{http.StatusConflict, "no_server_part", "No server part of this plugin runs: it has none, you have not said yes to it yet, or the plugin is turned off."}
 	refusedPartFailed     = &refusal{http.StatusServiceUnavailable, "part_failed", "The server part of this plugin has ended, and starts again by itself. The panel “Plugins” shows why."}
-	refusedCallTime       = &refusal{http.StatusGatewayTimeout, "call_timeout", "The server part did not answer within a minute."}
-	refusedTooManyCalls   = &refusal{http.StatusTooManyRequests, "too_many_calls", "The server part has not answered the last 100 calls yet."}
+	refusedCallTime       = &refusal{http.StatusGatewayTimeout, "call_timeout", "This part of the plugin did not answer within a minute."}
+	refusedTooManyCalls   = &refusal{http.StatusTooManyRequests, "too_many_calls", "This part of the plugin has not answered the last 100 calls yet."}
+	refusedNoMachinePart  = &refusal{http.StatusConflict, "no_machine_part", "No machine part of this plugin runs: it has none, you have not said yes to it yet, or the plugin is turned off."}
+	refusedNoParts        = &refusal{http.StatusServiceUnavailable, "old_runner", "The runner of this machine is too old to run a part of a plugin."}
 	refusedTooLong        = &refusal{http.StatusRequestEntityTooLarge, "too_long", "The arguments of a call can have at most 1 MiB."}
 	refusedStoreFull      = &refusal{http.StatusConflict, "store_full", "The store of a plugin can have at most 1 MiB, with its keys."}
 

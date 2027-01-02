@@ -64,6 +64,8 @@ const api = {
   turnPluginOff: call("turnPluginOff"),
   turnPluginOn: call("turnPluginOn"),
   callServerPart: call("callServerPart"),
+  allowMachinePart: call("allowMachinePart"),
+  callMachinePart: call("callMachinePart"),
   removePlugin: call("removePlugin"),
 } as Api;
 

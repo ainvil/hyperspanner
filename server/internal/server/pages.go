@@ -176,7 +176,7 @@ type machineView struct {
 	CanStart, CanRetry, CanStop, CanRenew bool
 	Unlisted                              bool   // deleting it only takes it from the list
 	Retries                               bool   // the person has just had the runner try its update again
-	Identity                              string // the `sub` of its tokens, or empty if the server signs none
+	Identity, Owner                       string // the `sub` and the `owner` of its tokens, or empty if the server signs none
 }
 
 func (s *server) view(ctx context.Context, m Machine, all sleepTime) machineView {
@@ -256,7 +256,7 @@ func needTexts(needs []need) (texts []string) {
 // words says what a need is. A newer runner can have kinds that are not here.
 func (n need) words() string {
 	words := map[string]string{
-		"agent": "An agent works", "subagent": "Subagents work", "process": "Processes run in the background", "script": "A script runs",
+		"agent": "An agent works", "subagent": "Subagents work", "process": "Processes run in the background", "script": "A script runs", "plugin": "A plugin works",
 		"operation": "The runner works on a request", "use": "You use a session in an app", "ssh": "Somebody is logged in over SSH",
 		"report": "A report is on its way", "update": "The runner updates itself", "unknown": "The runner cannot find out whether something needs it",
 	}[n.Kind]
@@ -435,7 +435,7 @@ func (s *server) machinePage(w http.ResponseWriter, r *http.Request, app App) {
 		w.Header().Set("Refresh", refreshAfter+"; url="+pathOf(m.ID))
 	}
 	if s.Identity != nil {
-		m.Identity = identityOfMachine(m.ID)
+		m.Identity, m.Owner = identityOfMachine(m.ID), m.owner
 	}
 	show(w, http.StatusOK, m.Name, "/", "machine", m)
 }

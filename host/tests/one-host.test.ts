@@ -3,12 +3,12 @@
 // before they touch the registry or start an agent on the session.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { claimDir } from "../src/claim.ts";
 import { lockPath, readLock, readRegistry } from "../src/registry.ts";
-import { ARTIFACTS, Host, idle, sleep } from "./harness.ts";
+import { ARTIFACTS, Host, idle, jsonLines, sleep } from "./harness.ts";
 
 const N = 6;
 const answered = (text: string) => (x: any) =>
@@ -25,11 +25,7 @@ function alive(pid: number): boolean {
 
 /** Every fake-pi the hosts started: its pid, the host that started it (ppid), and the session it opened (its --session). */
 function agents(log: string): { pid: number; ppid: number; session: string | null }[] {
-  if (!existsSync(log)) return [];
-  return readFileSync(log, "utf8")
-    .split("\n")
-    .filter(Boolean)
-    .map((l) => JSON.parse(l))
+  return jsonLines(log)
     .filter((r) => r.type === "_start")
     .map((r) => ({
       pid: r.pid,
