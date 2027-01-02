@@ -59,11 +59,12 @@ func (r *Runner) scriptOutput(id, script string) string {
 // What the script started ends with it.
 // The error has the end of its output, which is in logs/<id>.<name>.out.
 func (r *Runner) runScript(ctx context.Context, id, path, folder string, env []string) error {
-	return r.runInLimit(ctx, scriptScope(id), r.scriptTimeout, r.scriptOutput(id, path), path, folder, env)
+	return r.runInLimit(ctx, scriptScope(id), r.scriptTimeout, r.scriptOutput(id, path), folder, env, "the script "+path, path)
 }
 
-// runInLimit does this for runScript and the script start: in a scope, and with a time limit.
-func (r *Runner) runInLimit(ctx context.Context, scope string, timeout time.Duration, outPath, path, folder string, env []string) error {
+// runInLimit does this for each script of the person's: in a scope, and with a time limit.
+// The error calls the command by the name `what`.
+func (r *Runner) runInLimit(ctx context.Context, scope string, timeout time.Duration, outPath, folder string, env []string, what string, command ...string) error {
 	// A runner that ended can have left the last one behind.
 	if err := r.stopScope(scope); err != nil {
 		return err
@@ -83,7 +84,7 @@ func (r *Runner) runInLimit(ctx context.Context, scope string, timeout time.Dura
 	limit := int((timeout + 30*time.Second).Seconds())
 	// A script such as `tar … | upload` can succeed without one of its programs, and the runner then deletes the files.
 	args := append(r.runInScope(r.scope(scope), allEndAtOnce, fmt.Sprintf("RuntimeMaxSec=%d", limit)), endFirst...)
-	args = append(args, path)
+	args = append(args, command...)
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = folder
 	cmd.Env = env
@@ -106,7 +107,7 @@ func (r *Runner) runInLimit(ctx context.Context, scope string, timeout time.Dura
 	}
 	stopErr := r.stopScope(scope)
 	if err != nil {
-		err = fmt.Errorf("the script %s failed: %w\n%s", path, err, fileTail(outPath))
+		err = fmt.Errorf("%s failed: %w\n%s", what, err, fileTail(outPath))
 	}
 	return errors.Join(err, stopErr)
 }

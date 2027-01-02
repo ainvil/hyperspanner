@@ -421,6 +421,7 @@ func (s *server) runnerControl(w http.ResponseWriter, r *http.Request, m Machine
 	close(c.ready)
 	slog.Info("machine connected", "machine", m.ID, "name", m.Name, "protocol", hello.V, "version", hello.Version)
 	go s.tellPlugins(l, m.ID)
+	go s.tellProjects(l, m.owner)
 	s.readRunner(c, m)
 	slog.Info("machine lost", "machine", m.ID, "name", m.Name, "why", context.Cause(l.ctx))
 }

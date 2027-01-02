@@ -416,7 +416,7 @@ type Need = {
 | `agent`     | An agent works, or its host has a message that waits. An agent that only waits for the person's answer does not count                |                       |
 | `subagent`  | Subagents of the session work                                                                                                        | How many              |
 | `process`   | The session has processes in the background: those of pi's extension, and those that lost their parent, as after `nohup` or with `&` | How many, or its name |
-| `script`    | A [script](scripts.md) of the session runs                                                                                           |                       |
+| `script`    | A [script](scripts.md) of the session runs, or without a `session` the runner [sets up projects](projects.md)                        |                       |
 | `operation` | The runner works on a request, such as Git for a worktree                                                                            | The operation         |
 | `use`       | The person uses the session in an app                                                                                                |                       |
 | `ssh`       | Somebody is logged in over SSH                                                                                                       | How many logins       |
@@ -637,6 +637,10 @@ The session's files are in `archive/<id>/` then, unless the script `archive` has
 The host's own file `chats/<id>.json` stays, with the title and the path of pi's file.
 The output of each script's last run is in `logs/<id>.<script>.out`, and the variables that `setup` writes are in `setup/<id>.env` while it runs.
 Those of `start` are never in the state folder: while it runs, they are in a file in `$XDG_RUNTIME_DIR`.
+The runner's clone of the person's repo is in `repo/`.
+The output of each step that [sets up](projects.md) the machine or a project is in `setups/`, as in `setups/personal.setup.out` and `setups/projects/shop.clone.out`.
+The file `setups/done.json` has the hash in Git of each folder whose `setup` has worked, as in `{"personal":"…","projects/shop":"…"}`.
+An entry is missing while the `setup` runs, and after it has failed.
 The chat host writes the [files of its own](../../host/docs/protocol.md#files-in-the-state-folder), which the runner reads twice a second while a program or its server is connected.
 The file `reports.json` has the messages that each session waits for, and the report that is on its way to it.
 For a message on another machine, it also has what that machine has said so far.

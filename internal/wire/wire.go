@@ -307,6 +307,47 @@ type LinkedPlugin struct {
 	Error  string `json:"error"`  // what the runner said last about files that give no new version, or empty
 }
 
+// MachineProjects are the projects on a machine, as the server tells the machine's runner.
+type MachineProjects struct {
+	Main     string           `json:"main"` // the commit of the branch main that the projects are of, or empty if there is none yet
+	Projects []MachineProject `json:"projects"`
+}
+
+// MachineProject is what the runner needs to know of a project.
+type MachineProject struct {
+	Name    string   `json:"name"`
+	Repos   []string `json:"repos"`
+	Timeout int      `json:"timeout"` // in minutes, for each script, or 0 if project.json has none
+}
+
+// Setups say how far a runner is with setting up its machine and the projects on it.
+type Setups struct {
+	Machine  Setup            `json:"machine"`  // the person's repo, and the scripts that run on every machine
+	Projects map[string]Setup `json:"projects"` // by the project's name
+}
+
+// Setup is a part of that.
+type Setup struct {
+	State string `json:"state"`
+	Step  string `json:"step,omitempty"`  // the one that runs or has failed
+	Error string `json:"error,omitempty"` // why it has failed, with the end of its output
+}
+
+// The states of a Setup.
+const (
+	SetupWaits  = "waiting" // for a step before it
+	SetupRuns   = "running"
+	SetupFailed = "failed"
+	SetupDone   = "done"
+)
+
+// The steps of a Setup, in their order. The first one is of the machine only, and the second one of a project only.
+const (
+	StepFetch = "fetch" // of the person's repo
+	StepClone = "clone" // of the project's repos
+	StepSetup = "setup" // the script
+)
+
 // ServerPart is the server part of a plugin, as the server tells the plugin host.
 type ServerPart struct {
 	ID   string `json:"id"`   // the plugin's

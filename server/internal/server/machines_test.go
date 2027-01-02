@@ -181,6 +181,7 @@ func (r *testRunner) tryConnect() error {
 			switch q.T {
 			case "plugins":
 				r.readPlugins()
+			case "projects": // it sets up none
 			case "folder":
 				answer := findFolder(q.Folder)
 				answer["t"], answer["id"] = "folder", q.ID

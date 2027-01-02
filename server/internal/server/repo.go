@@ -302,7 +302,7 @@ func (s *server) acceptBranch(ctx context.Context, owner, branch string, commit 
 		return nil, s.store.changeRepo(ctx, owner, saved, repoChange{main: commit, deleted: []string{branch}, built: built, removed: removed, projects: projects})
 	})
 	if err == nil {
-		s.changes.tell(owner, pluginHost{owner}.key())
+		s.changes.tell(owner, pluginHost{owner}.key(), projectsKey(owner))
 	}
 	return err
 }
