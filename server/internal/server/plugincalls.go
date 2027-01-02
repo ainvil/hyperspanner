@@ -250,12 +250,13 @@ func answerJSON(w http.ResponseWriter, body []byte) {
 }
 
 // updates has what each app has yet to get, by the open control connections of each person's apps.
+// Under the key of a plugin host, it has the same for that one.
 type updates struct {
 	mu   sync.Mutex
 	apps map[string]map[*link]chan []byte
 }
 
-var errSlowApp = errors.New("the app does not read its updates")
+var errSlowApp = errors.New("the app or the plugin host does not read its updates")
 
 // follow sends the app each update of its person's plugins, until the link ends.
 func (u *updates) follow(l *link, owner string) {
@@ -292,7 +293,7 @@ func (u *updates) follow(l *link, owner string) {
 	}()
 }
 
-// send does not wait for an app. One that is too slow loses its connection, so that it knows that it has missed something.
+// send and queue do not wait for an app. One that is too slow loses its connection, so that it knows that it has missed something.
 // The machine is the one whose machine part has sent the update, or empty for the server part.
 func (u *updates) send(owner, plugin, machine string, value json.RawMessage) {
 	record := map[string]string{"t": "plugin_update", "plugin": plugin}
@@ -303,6 +304,11 @@ func (u *updates) send(owner, plugin, machine string, value json.RawMessage) {
 	if err != nil {
 		return // a text is always JSON
 	}
+	u.queue(owner, update)
+}
+
+// queue is for a record that is encoded already.
+func (u *updates) queue(owner string, update []byte) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	for l, next := range u.apps[owner] {

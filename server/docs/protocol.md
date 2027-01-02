@@ -647,12 +647,13 @@ In both, an empty `machine` in `startedBy` is the machine that the list is of.
 - **For the app:** `GET /api/machines/<id>/sessions` answers with the list as the runner sent it.
   The [control connection](#control-connection-of-an-app) tells the app when to fetch it.
 - **For the programs of plugins:** they get the lists [in a way of their own](#sessions-for-the-programs-of-plugins).
+- **For events:** the server compares each new list with the last one, and [tells the plugin host](#events-for-server-parts) what has happened.
 - **It can be out of date:** the list stays when the machine is not connected, and says how the sessions stood when the runner sent it.
   After a power cut, a session in it can still be `running`.
   While the machine is connected, the app gets its sessions from the runner.
 - **Size:** a list can have 8 MiB.
   The server refuses a longer one, and one without both fields, with `bad_request`.
-  It looks only at what it needs for [waking a machine](#sleep), so a newer runner can send more about each session.
+  It looks only at what it needs for [waking a machine](#sleep) and for the events, so a newer runner can send more about each session.
 - **A new runner:** after a runner has joined with a new token, the last list stays until that runner has sent its own.
   The server no longer takes one that comes with the old key.
 - **Older runners** never send a list.
@@ -1170,6 +1171,41 @@ The plugin host and the runner take the plugin's ID from the program that asks.
 The server cannot check this ID, as with the [store](#the-store).
 So each server part can manage the sessions on all machines of the person, and the question for the yes to a server part says so.
 
+### Events for server parts
+
+The server tells the plugin host what happens on all machines of the person, and the plugin host tells each program that runs.
+Machine parts do not get these events.
+
+```jsonc
+{ "t": "event", "event": { "type": "session_finished", "on": "<the machine's ID>", "session": { "id": "…", "title": "…", … } } }
+{ "t": "event", "event": { "type": "machine_created", "machine": { "id": "…", "name": "…", "connected": false, "asleep": false } } }
+```
+
+| `type`              | When the server sends it                                                                                             |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `session_started`   | A list has a session that the last one did not have                                                                  |
+| `session_finished`  | The session's count `finished` has grown. There is one event for each run                                            |
+| `session_failed`    | The same for `failed`                                                                                                |
+| `session_asks`      | The same for `questions`. The text of the question is not in the event                                               |
+| `session_archived`  | A session is now among the archived ones, or the server has archived it to [delete its machine](#deleting-a-machine) |
+| `machine_created`   | The person has added a machine, or it is to be created                                                               |
+| `machine_connected` | The runner has connected, and the server did not take the machine for connected                                      |
+| `machine_sleeps`    | The machine is to [sleep](#sleep)                                                                                    |
+| `machine_deleted`   | The machine was deleted or removed                                                                                   |
+
+- **The counts** are the `runs` of a [`Session`](../../runner/docs/protocol.md#records-of-the-runner), which its chat host keeps.
+  So the server learns of a run or a question that began and ended between two lists.
+  If one of the two lists has no `runs` for a session that is in both, the server sends none of these three events for it.
+- **Nothing is sent twice:** the server replaces a list and finds out what is new in one step, so a restart repeats nothing.
+  The first list of a machine brings no events.
+- **A list that the server cannot read** for the events brings `{"type":"events_missed"}` in their place.
+- **Nobody keeps an event.** One that comes while the plugin host is not connected is lost.
+  After a lost connection, the plugin host tells the programs that went on with the event `{"type":"events_missed"}`.
+  A program gets that too once 1000 events wait for it and it has missed the next ones.
+- **Nobody waits:** the server does not wait for the plugin host, and the plugin host does not wait for a program.
+- **A restart of the server** is no new connection of the machines.
+  The column `connected` of a machine stays as it was, and if its runner comes back within two minutes, there is no `machine_connected`.
+
 ### The store
 
 The server keeps a JSON value for each key of a plugin that has a server part.
@@ -1564,7 +1600,7 @@ The server sends the first record:
 Then it sends the lists of the person's [machines](#machines), [plugins](#plugins), [projects](#projects) and [requests for plugins](#requests-for-plugins), now and after each change:
 
 ```jsonc
-{ "t": "machines", "machines": [{ "id": "…", "name": "devbox", "asks": true, "setup": Setup, "web": "https://{port}--devbox.apps.example.com" }, …] } // in the order in which they were added
+{ "t": "machines", "machines": [{ "id": "…", "name": "devbox", "asks": true, "shortName": "devbox", "setup": Setup, "web": "https://{port}--devbox.apps.example.com" }, …] } // in the order in which they were added
 { "t": "plugins", "plugins": [Plugin, …] }
 { "t": "projects", "projects": [Project, …] }
 { "t": "requests", "requests": [Request, …] } // what the agents ask the person for
@@ -1588,6 +1624,8 @@ If a list changes several times before the app has read the record, the app can 
 
 The app opens a [connection to the runner](#connection-from-an-app-to-a-runner) of each machine in the list, and ends the one to a machine that is not in it any more.
 The list does not say whether a machine is connected, which `GET /api/machines` does.
+The `shortName` is the one in its [web addresses](#web-addresses), and is there without the second domain too.
+The app makes its name for [SSH](#ssh-connection-to-a-machine) from it.
 If a machine has `asks`, its [deletion](#deleting-a-machine) waits for the person's answer, so the app should show that wherever the person is.
 
 An app does not send any records yet.
@@ -1656,9 +1694,12 @@ The records are like those of a runner:
 { "t": "log", "id": "…", "plugin": "…" } // from the server: send the log of this plugin to PUT /api/plugin-host/logs/<id>
 { "t": "call", "id": "…", "plugin": "…" } // from the server: fetch this call, and have the plugin answer it
 { "t": "update", "plugin": "…", "value": … } // from the plugin host: send this on to the apps
+{ "t": "event", "event": { "type": "…", … } } // from the server: tell this to each program that runs
 ```
 
 An `error` has at most 4 KiB.
+The [events](#events-for-server-parts) begin after the welcome.
+A plugin host from before them ignores the record.
 For two plugin hosts with one key, the same holds as for two runners.
 
 ### Connection from an app to a runner
@@ -1716,6 +1757,12 @@ It needs no open port on the machine.
    The app gets it over the connection to the server, so nobody has to confirm it.
 
 The rest is as for a [connection from an app to a runner](#connection-from-an-app-to-a-runner).
+
+On the person's computer, `ssh` needs the `user` before it connects, but only this connection tells it.
+So before the first login to a machine, the settings of the app have `ssh` run a command, which opens a connection for that line alone.
+The app keeps the `user` and the `hostKey` in files that `ssh` reads, and renews them with each connection.
+If the `user` has changed, this one connection fails, and the next one works.
+
 The [runner's protocol](../../runner/docs/protocol.md#ssh) says what the `sshd` allows, and what ends with the connection.
 
 ### Connection from a machine to another one

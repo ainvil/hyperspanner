@@ -41,6 +41,7 @@ type pluginHost struct {
 	mu       sync.Mutex
 	programs map[string]*pluginProgram
 	conn     *wire.Conn // nil while the server is not reached
+	lost     bool       // a connection has ended since the plugin host began
 }
 
 // savedHost is what the plugin host keeps, in plugin-host.json.
@@ -184,7 +185,10 @@ func (h *pluginHost) control(ctx context.Context, s savedServer) (connected bool
 	}
 	defer h.reach(nil)
 	for {
-		var q struct{ T, ID, Plugin string }
+		var q struct {
+			T, ID, Plugin string
+			Event         json.RawMessage
+		}
 		if err := conn.ReadRecord(context.Background(), &q); err != nil {
 			return connected, err
 		}
@@ -198,6 +202,8 @@ func (h *pluginHost) control(ctx context.Context, s savedServer) (connected bool
 			case changed <- struct{}{}:
 			default: // follow has yet to take the last one, and then reads the newest list
 			}
+		case "event":
+			h.sendEvent(q.Event)
 		case "log":
 			go h.sendLog(whileOpen, s, q.ID, q.Plugin)
 		case "call":
@@ -211,8 +217,15 @@ func (h *pluginHost) reach(conn *wire.Conn) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.conn = conn
+	if conn == nil {
+		h.lost = true
+		return
+	}
 	for _, p := range h.programs {
 		h.tell(p)
+		if run, _ := p.running(); run != nil && h.lost {
+			run.event(eventsMissed)
+		}
 	}
 }
 

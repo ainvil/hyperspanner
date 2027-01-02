@@ -33,6 +33,11 @@ type hostFile struct {
 	TakesPlugins bool `json:"takesPlugins"`
 	// The open questions of a run, which the session's next host asks again.
 	Questions []json.RawMessage `json:"questions"`
+	// What the session's runs have come to, or nil from an older host. Active: a run goes on, or has left a question open.
+	Runs *struct {
+		runCounts
+		Active bool `json:"active"`
+	} `json:"runs"`
 	// What an end of the host would cut off. A host without Works is too old to say so.
 	Works     *bool `json:"works"`
 	Subagents int   `json:"subagents"`
@@ -45,6 +50,28 @@ type hostFile struct {
 // takesReports says whether the host can get messages of other sessions, as far as it can tell before one comes.
 func (h hostFile) takesReports() bool {
 	return h.RunsWithoutPerson != nil && (h.Phase == nil || *h.Phase != "conflict")
+}
+
+// runCounts is what the runs of a session have come to so far. The server finds out from two lists what is new.
+type runCounts struct {
+	Finished  int `json:"finished"`
+	Failed    int `json:"failed"`
+	Questions int `json:"questions"` // that runs have asked the person
+}
+
+// countRuns returns nil if nobody has counted them, as with an older host.
+func (r *Runner) countRuns(id string, h hostFile, running bool) *runCounts {
+	if h.Runs == nil {
+		if _, err := os.Stat(r.hostFilePath(id)); errors.Is(err, os.ErrNotExist) {
+			return &runCounts{} // its first host has yet to start
+		}
+		return nil
+	}
+	n := h.Runs.runCounts
+	if h.Runs.Active && !running && len(h.Questions) == 0 {
+		n.Failed++ // the host was killed, and the next one counts this run in the same way
+	}
+	return &n
 }
 
 func (r *Runner) hostFilePath(id string) string {

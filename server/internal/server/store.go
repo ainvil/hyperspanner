@@ -82,7 +82,7 @@ type signin struct {
 //go:embed schema/*.sql
 var schema embed.FS
 
-const schemaVersion = 25
+const schemaVersion = 26
 
 func openStore(ctx context.Context, url, issuer string) (*store, error) {
 	db, err := pgxpool.New(ctx, url)
@@ -300,7 +300,7 @@ func (s *store) addMachine(ctx context.Context, owner, name, token string) (Mach
 
 // createMachine makes an entry for a machine of a backend, if the server has made fewer than max.
 // The attempt is empty for a person's request. A repeat of an agent's gets the same machine again, which can be removed already.
-func (s *store) createMachine(ctx context.Context, owner, name, backend string, size Size, max int, attempt string) (m Machine, err error) {
+func (s *store) createMachine(ctx context.Context, owner, name, backend string, size Size, max int, attempt string) (m Machine, made bool, err error) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		// Two requests at the same time must not both take the last place. The number is an arbitrary one.
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(7203119)`); err != nil {
@@ -319,20 +319,21 @@ func (s *store) createMachine(ctx context.Context, owner, name, backend string, 
 				return err
 			}
 		}
-		var made int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM machines WHERE backend IS NOT NULL AND removed IS NULL`).Scan(&made); err != nil {
+		var all int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM machines WHERE backend IS NOT NULL AND removed IS NULL`).Scan(&all); err != nil {
 			return err
 		}
-		if made >= max {
+		if all >= max {
 			return refusedTooMany(max)
 		}
 		rows, _ := tx.Query(ctx, `
 			INSERT INTO machines (owner, name, short_name, backend, size, wanted, state, attempt) VALUES ($1, $2, new_short_name($2), $3, $4, 'running', 'creating', nullif($5, ''))
 			RETURNING `+machineColumns, owner, name, backend, size, attempt)
 		m, err = pgx.CollectExactlyOneRow(rows, scanMachine)
+		made = true
 		return err
 	})
-	return m, err
+	return m, made, err
 }
 
 // createdBy returns the machines of a backend, of all people.
@@ -460,15 +461,15 @@ func (s *store) changeMachine(ctx context.Context, owner, id string, name *strin
 		WHERE owner = $1 AND id::text = $2 AND removed IS NULL RETURNING `+machineColumns, owner, id, name, reachesOthers)
 }
 
-// removeMachine also finds a machine that is removed already, as removeApp does.
+// removeMachine also finds a machine that is removed already, as removeApp does. If it was still there, removed is true.
 // It refuses one that the server has made and that may still exist, unless the backend has deleted it or the person gives it up.
 // Of such a machine, the list of archived sessions stays.
 // The links of its folders and the requests for them end, as after unlinkPlugin, and its projects are on no machine.
-func (s *store) removeMachine(ctx context.Context, owner, id string, deleted bool) (m Machine, err error) {
+func (s *store) removeMachine(ctx context.Context, owner, id string, deleted bool) (m Machine, removed bool, err error) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var list []byte
 		// The next statement sees only what was there when it began. So wait here for a folder or a project that comes to the machine just now.
-		err := tx.QueryRow(ctx, `SELECT CASE WHEN backend IS NOT NULL THEN sessions END FROM machines WHERE owner = $1 AND id::text = $2 FOR UPDATE`, owner, id).Scan(&list)
+		err := tx.QueryRow(ctx, `SELECT CASE WHEN backend IS NOT NULL THEN sessions END, removed IS NULL FROM machines WHERE owner = $1 AND id::text = $2 FOR UPDATE`, owner, id).Scan(&list, &removed)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -491,11 +492,11 @@ func (s *store) removeMachine(ctx context.Context, owner, id string, deleted boo
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		if _, err := s.machine(ctx, owner, id); err != nil {
-			return Machine{}, err
+			return Machine{}, false, err
 		}
 		err = refusedExists
 	}
-	return m, err
+	return m, removed, err
 }
 
 // onlyArchived takes all but the archived sessions out of a machine's list, and returns nil if there are none.
@@ -530,16 +531,19 @@ func (s *store) startDeletion(ctx context.Context, m Machine, d Deletion) (Machi
 }
 
 // stepDeletion takes the machine's deletion to another step, unless somebody has given it up. A list that is not nil replaces that of the sessions.
-func (s *store) stepDeletion(ctx context.Context, m Machine, step string, loss *Loss, list []byte) error {
+// It returns the list before.
+func (s *store) stepDeletion(ctx context.Context, m Machine, step string, loss *Loss, list []byte) (before []byte, err error) {
 	d := *m.Deletion
 	d.Step, d.Loss = step, loss
-	changed, err := s.db.Exec(ctx, `
-		UPDATE machines SET deletion = $3, sessions = coalesce($4::json, sessions), error = NULL
-		WHERE id = $1 AND deletion->>'id' = $2 AND deletion->>'step' IN ('checking', 'looking', 'archiving') AND removed IS NULL`, m.ID, d.ID, d, list)
-	if err == nil && changed.RowsAffected() == 0 {
+	err = s.db.QueryRow(ctx, `
+		UPDATE machines SET deletion = $3, sessions = coalesce($4::json, machines.sessions), error = NULL
+		FROM (SELECT id, sessions FROM machines WHERE id = $1 FOR UPDATE) AS last
+		WHERE machines.id = last.id AND deletion->>'id' = $2 AND deletion->>'step' IN ('checking', 'looking', 'archiving') AND removed IS NULL
+		RETURNING last.sessions`, m.ID, d.ID, d, list).Scan(&before)
+	if errors.Is(err, pgx.ErrNoRows) {
 		err = errNotAny
 	}
-	return err
+	return before, err
 }
 
 // cancelDeletion also takes a machine that has no deletion, as for a repeated request.
@@ -623,11 +627,10 @@ func (s *store) useKey(ctx context.Context, key string, allowed []string) (Machi
 
 // saveSessions replaces the machine's list of sessions.
 // It looks at the key again: since the request began, another runner can have joined, or the person can have removed the machine.
-// It returns those of the person's machines of the backend with a session that waits for news of this list.
+// It returns the last list, and those of the person's machines of the backend with a session that waits for news of this list.
 // They are wanted to run with the same change, so that a server that ends here does not forget to wake them.
-func (s *store) saveSessions(ctx context.Context, machine, key string, list []byte, backend string) (waiting []string, err error) {
+func (s *store) saveSessions(ctx context.Context, machine, key string, list []byte, backend string) (waiting []string, before []byte, err error) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		var before []byte
 		var owner string
 		var deleting bool // the server has the last list already
 		err := tx.QueryRow(ctx, `
@@ -671,7 +674,7 @@ func (s *store) saveSessions(ctx context.Context, machine, key string, list []by
 		_, err = tx.Exec(ctx, `UPDATE machines SET wanted = 'running' WHERE id = ANY($1)`, waiting)
 		return err
 	})
-	return waiting, err
+	return waiting, before, err
 }
 
 // sessions returns the last list that the machine's runner sent, as it came.

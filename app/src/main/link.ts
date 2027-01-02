@@ -30,6 +30,9 @@ export const RETRY_MS = [500, 1000, 2000, 5000];
 /** The wait while the machine starts. */
 export const WAKING_MS = 1000;
 
+/** How long a request waits for a machine that starts. */
+export const STARTS_MS = 5 * 60_000;
+
 /** Splits what comes from the runner into its records. */
 export function recordFramer(record: (rec: unknown) => void): LineFramer {
   const framer = new LineFramer(MAX_RECORD_BYTES + 1024); // the runner wraps a host's record

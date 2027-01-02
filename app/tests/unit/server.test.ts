@@ -1,9 +1,10 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Duplex } from "node:stream";
 import { text } from "node:stream/consumers";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { type WebSocket, WebSocketServer } from "ws";
@@ -444,3 +445,56 @@ test("the code of a plugin comes after a failure too, unless the plugin has anot
   expect(hashes.at(-1)).toBe("bb");
   expect(String(await link.pluginCode("c1", "bb"))).toBe("code of bb");
 });
+
+test("a connection for SSH waits for its machine, and ends with the sign-in", async () => {
+  save(address);
+  const path = "/api/machines/m1/ssh?key=ssh-ed25519+AA%2BA&wake=true";
+  const refuse = (code: string) => {
+    fake.refusal = { status: 503, body: JSON.stringify({ code, error: `It is ${code}.` }), only: path };
+  };
+  const gone = new AbortController();
+  const streams: Duplex[] = [];
+  const openSSH = () => link.openSSH("m1", "ssh-ed25519 AA+A", gone.signal, (stream) => streams.push(stream));
+  open(address);
+  await vi.waitFor(() => expect(lastOf("server")).toEqual(server({ state: "connected" })));
+  const tries = () => fake.requests.filter((r) => r.url === path).length;
+
+  refuse("no_connection");
+  await expect(openSSH()).rejects.toThrow("It is no_connection.");
+  refuse("waking");
+  const before = fake.toApp.length;
+  const ended = openSSH();
+  await vi.waitFor(() => expect(tries()).toBe(3), { timeout: 5000 });
+  fake.refusal = null;
+  await vi.waitFor(() => expect(streams).toHaveLength(1), { timeout: 5000 });
+
+  // All bytes arrive, also if the reader is slow.
+  const sent = randomBytes(3_000_000);
+  for (let at = 0; at < sent.length; at += 30_000) fake.toApp[before]?.send(sent.subarray(at, at + 30_000));
+  const got: Buffer[] = [];
+  const [stream] = streams;
+  stream?.on("data", (piece: Buffer) => {
+    got.push(piece);
+    stream.pause();
+    setTimeout(() => stream.resume(), 1);
+  });
+  await vi.waitFor(() => expect(Buffer.concat(got).equals(sent)).toBe(true), { timeout: 10_000 });
+  link.stop();
+  await ended;
+  await vi.waitFor(() => expect(stream?.readableEnded).toBe(true));
+  await expect(openSSH()).rejects.toThrow("The app is not signed in.");
+
+  // The server now speaks another version.
+  fake.version = 2;
+  link.start();
+  await vi.waitFor(() => expect(lastOf("server")).toEqual(server({ state: "wrong-version" })));
+  await expect(openSSH()).rejects.toThrow("needs another version of the app");
+  fake.version = 1;
+
+  // Nobody waits any more for a machine that still starts.
+  link.start();
+  refuse("waking");
+  const waits = openSSH();
+  gone.abort();
+  await expect(waits).rejects.toThrow("aborted");
+}, 20_000);

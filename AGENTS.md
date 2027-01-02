@@ -29,6 +29,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
 - [`app/`](app/) holds the app, in TypeScript with Electron and React.
   Its main process (`src/main/`) holds the sign-in and the connections to the server (`server.ts`), and the messages that no host has answered yet.
   For each machine, it has a `Client` (`client.ts`), which speaks with that machine's runner through the server, and `machines.ts` brings them together.
+  It gives the machines their names for SSH on the person's computer (`ssh.ts`), and `ssh` runs a program of its own to reach one (`ssh-command.ts`), which asks the app.
   Outside of `Client`, the ID of a session names its machine too, since two machines can have sessions with the same IDs.
   The window (`src/renderer/`) runs in Electron's sandbox, and can only call the functions of `src/shared/api.ts`.
   The plugin API is in `src/renderer/plugins/`: its types are in `api.ts`, and `hyperspanner.ts` is the module that plugins import from.
@@ -60,6 +61,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It lists the server parts of plugins for the plugin host, once the person has said yes to each (`pluginhost.go`). It never runs one itself.
   It passes calls from the apps to them and their updates to the apps, and holds a store for each (`plugincalls.go`).
   It does the same for the machine parts, which it gives to the runners (`machineparts.go`).
+  It tells the server parts what happens to the sessions and machines (`events.go`).
   It gives the runners what plugins bring for the agent, and has the plugins answer the calls of their tools (`agentparts.go`).
   It signs tokens with which a machine or the server parts of plugins log in to another service (`identity.go`), as [`server/docs/identity.md`](server/docs/identity.md) says.
   It has pages for a browser, on which the person manages their machines and apps, and turns a plugin off (`pages.go`, `pages.tmpl`).
@@ -116,6 +118,7 @@ The tests of `server/` need Docker, in which they start a PostgreSQL, an OpenBao
 They sign in through [`server/tests/fake-login/`](server/tests/fake-login/main.go), a login provider that believes everybody.
 Some of them also start a real runner with its chat hosts, so they need what the tests of `runner/` need.
 The tests of SSH also need OpenSSH with its `sshd`, whose service need not run. They use keys and folders of their own, and never those in `~/.ssh`.
+The programs of OpenSSH look for `~/.ssh` without regard to `HOME`, so give each one a file with `-F`.
 
 The test of the server's image starts the example for Docker Compose, without the internet and without a port on your computer.
 Only a Mac can build the app's archive, so any other file can stand in for it here:

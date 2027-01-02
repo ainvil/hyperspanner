@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ainvil/hyperspanner/internal/wire"
@@ -28,7 +29,12 @@ const (
 	updateBurst = time.Second
 	// maxSlow is how many calls to machine parts and requests about sessions of a program can wait for their answers. One more fails.
 	maxSlow = 100
+	// waitingEvents is how many events can wait for a program that does not read.
+	waitingEvents = 1000
 )
+
+// eventsMissed tells a program to look for itself at how things are.
+var eventsMissed = json.RawMessage(`{"type":"events_missed"}`)
 
 // programRecord is a line of a program.
 type programRecord struct {
@@ -52,6 +58,8 @@ type programRun struct {
 	host   programHost
 	ctx    context.Context // ends with the run
 	out    chan []byte     // what write sends
+	events chan []byte     // the same for events, for which nobody waits
+	missed atomic.Bool     // events were dropped, and the program does not know yet
 	asking sync.Mutex      // held while the server does what the program has asked for
 	// slow has a value for each call to a machine part and each request about sessions, which can take minutes, and does not hold up the rest.
 	slow  chan struct{}
@@ -62,32 +70,58 @@ type programRun struct {
 }
 
 func newProgramRun(ctx context.Context, h programHost, plugin string) *programRun {
-	return &programRun{plugin: plugin, host: h, ctx: ctx, out: make(chan []byte), slow: make(chan struct{}, maxSlow), waiting: map[string]chan programRecord{}}
+	return &programRun{plugin: plugin, host: h, ctx: ctx, out: make(chan []byte), events: make(chan []byte, waitingEvents), slow: make(chan struct{}, maxSlow), waiting: map[string]chan programRecord{}}
 }
 
 // write sends the records to the program until its run ends.
 // If the program hangs, this waits for it, and so do the answers to what it has asked for. A call gives up after a minute.
 func (r *programRun) write(to *os.File) {
 	for {
+		var line []byte
 		select {
-		case line := <-r.out:
-			if _, err := to.Write(line); err != nil {
-				return
+		case line = <-r.out:
+		case line = <-r.events:
+			if len(r.events) == 0 && r.missed.Swap(false) { // after all that came before those
+				line = append(line, eventLine(eventsMissed)...)
 			}
 		case <-r.ctx.Done():
+			return
+		}
+		if _, err := to.Write(line); err != nil {
 			return
 		}
 	}
 }
 
+// event passes an event on. It waits for nothing: a program that does not read misses events, and hears of that once it reads again.
+func (r *programRun) event(event json.RawMessage) {
+	select {
+	case r.events <- eventLine(event):
+	default:
+		r.missed.Store(true)
+	}
+}
+
+func eventLine(event json.RawMessage) []byte {
+	line, err := lineWith(map[string]string{"t": "event"}, "event", event)
+	if err != nil {
+		panic(err) // a text is always JSON
+	}
+	return line
+}
+
+func lineWith(record any, field string, value json.RawMessage) ([]byte, error) {
+	line, err := wire.JSONWith(record, field, value)
+	return append(bytes.ReplaceAll(line, []byte("\n"), []byte(" ")), '\n'), err // one in JSON is only between its parts
+}
+
 // send has write send a record with this field, unless ctx or the run ends before.
 func (r *programRun) send(ctx context.Context, record toProgram, field string, value json.RawMessage) {
-	line, err := wire.JSONWith(record, field, value)
+	line, err := lineWith(record, field, value)
 	if err != nil {
 		log.Printf("could not write a record for the plugin %s: %v", r.plugin, err)
 		return
 	}
-	line = append(bytes.ReplaceAll(line, []byte("\n"), []byte(" ")), '\n') // one in JSON is only between its parts
 	select {
 	case r.out <- line:
 	case <-ctx.Done():

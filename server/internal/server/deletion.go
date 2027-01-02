@@ -160,7 +160,7 @@ func (s *server) unlist(ctx context.Context, app App, id string) error {
 	// If the caller goes away meanwhile, the removed machine still loses its connections.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	m, err := s.store.removeMachine(ctx, app.owner, id, false)
+	m, err := s.takeOff(ctx, app.owner, id, false)
 	if err != nil {
 		return err
 	}
@@ -215,6 +215,15 @@ func (s *server) requestDeletion(ctx context.Context, app App, id, confirm strin
 	return m, nil
 }
 
+// takeOff removes a machine in the database, and tells the plugins if it was still there.
+func (s *server) takeOff(ctx context.Context, owner, id string, deleted bool) (Machine, error) {
+	m, removed, err := s.store.removeMachine(ctx, owner, id, deleted)
+	if err == nil && removed {
+		s.tellMachineEvent(machineDeleted, m)
+	}
+	return m, err
+}
+
 // removed is for after the removal of a machine from the list.
 func (s *server) removed(m Machine) {
 	s.conns.end(m.ID, closeRemoved)
@@ -232,7 +241,7 @@ func (s *server) forgetMachine(ctx context.Context, m Machine, confirm string, b
 		if d := m.Deletion; d == nil || d.ID != confirm || d.Step != stepAsking || !d.Loss.Forgets {
 			return m, refusedConfirm
 		}
-		m, err := s.store.removeMachine(ctx, m.owner, m.ID, true)
+		m, err := s.takeOff(ctx, m.owner, m.ID, true)
 		m.Deletion = nil
 		return m, err
 	}
@@ -352,7 +361,7 @@ func (s *server) delete(id string) {
 		if err == nil && m.is(stateGone) && m.Deletion.Step == stepChecking {
 			err = s.ask(m, unchecked("The machine does not exist any more."))
 		} else if err == nil && m.is(stateGone) {
-			if m, err = s.store.removeMachine(b.ctx, m.owner, id, true); err == nil {
+			if m, err = s.takeOff(b.ctx, m.owner, id, true); err == nil {
 				slog.Info("machine removed, since it does not exist any more", "machine", id, "name", m.Name)
 				s.removed(m)
 				return
@@ -424,13 +433,14 @@ func (b *backend) unreachable(m Machine, left time.Duration) string {
 // decide goes on to delete a machine at which nobody can look, if the person has confirmed that, and else asks them.
 func (s *server) decide(m Machine, loss *Loss) error {
 	if m.Deletion.allows(loss) {
-		return s.store.stepDeletion(s.backend.ctx, m, stepDeleting, m.Deletion.Loss, nil)
+		_, err := s.store.stepDeletion(s.backend.ctx, m, stepDeleting, m.Deletion.Loss, nil)
+		return err
 	}
 	return s.ask(m, loss)
 }
 
 func (s *server) ask(m Machine, loss *Loss) error {
-	err := s.store.stepDeletion(s.backend.ctx, m, stepAsking, loss, nil)
+	_, err := s.store.stepDeletion(s.backend.ctx, m, stepAsking, loss, nil)
 	if err == nil {
 		s.changes.tell(m.owner)
 		slog.Info("machine is only deleted after the person's yes", "machine", m.ID, "name", m.Name, "checked", loss.Unchecked == "", "sessions", len(loss.Sessions), "repos", len(loss.Repos))
@@ -489,7 +499,7 @@ func (s *server) tryDeletion(m Machine, heard *time.Time) error {
 	}
 	ok, err := look(false)
 	if ok {
-		if err = s.store.stepDeletion(s.backend.ctx, m, stepArchiving, confirmed, nil); err == nil {
+		if _, err = s.store.stepDeletion(s.backend.ctx, m, stepArchiving, confirmed, nil); err == nil {
 			ok, err = look(true)
 		}
 	}
@@ -543,9 +553,11 @@ func (s *server) tryDeletion(m Machine, heard *time.Time) error {
 	if err != nil {
 		return err
 	}
-	if err := s.store.stepDeletion(s.backend.ctx, m, stepDeleting, confirmed, list); err != nil {
+	before, err := s.store.stepDeletion(s.backend.ctx, m, stepDeleting, confirmed, list)
+	if err != nil {
 		return err
 	}
+	s.tellSessionEvents(m, before, list)
 	s.backend.cutOff(m.ID)
 	s.backend.keep(m.ID)
 	c.lasts() // the runner goes on to start nothing new

@@ -577,6 +577,7 @@ Clients find a host through `<state folder>/chats/<chat>.json`, which only the h
   "processes": 0,
   "lastMessageAt": 1766400000000, // the person's last `send` to this host, or 0
   "runsWithoutPerson": 3, // the runs in a row without a message of the person
+  "runs": { "finished": 7, "failed": 1, "questions": 2, "active": false }, // see below
   "takesPlugins": true, // it can tell a message of a plugin from one of the person
   "questions": [] // the open questions of a run: each a Dialog, and its `answer` while the others have none
 }
@@ -588,6 +589,13 @@ Clients find a host through `<state folder>/chats/<chat>.json`, which only the h
 - A host without `runsWithoutPerson` is older than [Messages of other sessions and plugins](#messages-of-other-sessions-and-plugins).
   It ignores `fromSession`, and gives Pi the bare text.
 - A host without `takesPlugins` does the same with `fromPlugin`.
+- The `runs` count all runs of the chat, also those of its earlier hosts, and whoever started them.
+  - The fields `finished` and `failed` count how they ended. A run that was stopped is in neither.
+  - The field `questions` counts the questions that runs have asked the person. One that the next host [asks again](#questions-after-a-restart) does not count again.
+  - The field `active` is true during a run, and as long as a run has left a question open.
+  - If a host was killed while `active` was true, and there are no `questions`, that run has failed.
+    The runner counts it at once, and the chat's next host writes it here.
+  - A host from before these counts does not write them.
 - If the last host ended while `phase` was `working` or `compacting`, the next one says in a notice that the run was interrupted, unless there are `questions`.
 
 ### Other files of a chat

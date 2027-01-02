@@ -1013,3 +1013,26 @@ test("an archived session is only deleted after a yes", async () => {
   }
   expect(asked).toEqual(["delete m1/old of 2027-01-01T12:00:05Z"]);
 });
+
+test("the person sees the line for SSH before the app adds it, and before it is gone", async () => {
+  questions.length = 0;
+  const done: string[] = [];
+  const line = 'Include "/home/ada/app/config"';
+  const ssh = {
+    setup: { on: false, line, hosts: {} },
+    setUp: async () => void done.push("set up"),
+    undo: () => void done.push("undone"),
+  };
+  const all = management(server, confirm, null, ssh);
+  for (const yes of [false, true])
+    for (const call of [all.setUpSSH, all.undoSSH]) {
+      const asked = questions.length;
+      const answered = call();
+      await expect.poll(() => questions).toHaveLength(asked + 1);
+      expect(questions.at(-1)?.detail).toContain(line);
+      expect(done).toEqual(yes && call === all.undoSSH ? ["set up"] : []);
+      answer(yes);
+      expect(await answered).toBe(yes);
+    }
+  expect(done).toEqual(["set up", "undone"]);
+});

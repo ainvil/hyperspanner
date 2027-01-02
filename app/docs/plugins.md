@@ -368,6 +368,9 @@ After a no, they return null or false.
 | `sleepAfter()`                    | After how many minutes without use machines go to sleep, or `"never"`                        | no   |
 | `setSleepAfter(after)`            | Changes that time                                                                            | no   |
 | `setMachineSleepAfter(id, after)` | Gives a machine a time of its own, or the one for all machines with null                     | no   |
+| `sshSetup()`                      | Whether programs on this computer reach the machines over SSH, and by which names            | no   |
+| `setUpSSH()`                      | Gives the machines these names, with a line in `~/.ssh/config`                               | yes  |
+| `undoSSH()`                       | Takes that line out again                                                                    | yes  |
 | `listApps()`                      | The signed-in apps. The field `self` marks this one                                          | no   |
 | `removeApp(id)`                   | Removes an app, which loses its connection and has to sign in again                          | yes  |
 | `usePlugins()`                    | The installed plugins, in a component. Null until the server has sent the list               | no   |
@@ -841,6 +844,54 @@ In the two other parts, all of them come from the module `hyperspanner/program`.
 - **The part for your machines** reaches the sessions of its own machine.
   It reaches those of the others only if you let that machine reach them, in the panel “Machines and apps”.
 - **Only you answer a question** of a session. A plugin can read it.
+
+### Hear what happens
+
+The part for the server can hear what happens to your sessions and machines, on all machines.
+This `server.ts` keeps a list of the sessions whose last run failed:
+
+```ts
+import { addFunction, listSessions, onEvent, type Program } from "hyperspanner/program";
+
+const failed = new Map<string, string>();
+
+async function forgetArchived(): Promise<void> {
+  const there = new Set((await listSessions()).map(({ id }) => id));
+  for (const id of failed.keys()) if (!there.has(id)) failed.delete(id);
+}
+
+export default (() => {
+  addFunction("failed", () => [...failed.values()]);
+  onEvent((event) => {
+    if (event.type === "session_failed") failed.set(event.session.id, event.session.title ?? "Without a title");
+    if (event.type === "session_finished" || event.type === "session_archived") failed.delete(event.session.id);
+    if (event.type === "events_missed") return forgetArchived();
+  });
+}) satisfies Program;
+```
+
+| The `type` of the event | What has happened                                                                         | What it has |
+| ----------------------- | ----------------------------------------------------------------------------------------- | ----------- |
+| `session_started`       | There is a new session                                                                    | `session`   |
+| `session_finished`      | A run has ended without an error                                                          | `session`   |
+| `session_failed`        | A run has ended with an error, or with the end of its chat host                           | `session`   |
+| `session_asks`          | A run asks you something. The question is not in the event: get it with `readSession()`   | `session`   |
+| `session_archived`      | The session is archived, also because its machine is being deleted                        | `session`   |
+| `machine_created`       | You have created or added a machine                                                       | `machine`   |
+| `machine_connected`     | The machine has a connection, also again after it slept, lost the connection or restarted | `machine`   |
+| `machine_sleeps`        | The machine goes to sleep                                                                 | `machine`   |
+| `machine_deleted`       | You have deleted the machine, or taken it from the list                                   | `machine`   |
+| `events_missed`         | Some events before this one may not have reached the plugin                               |             |
+
+The `session` is as in `listSessions()`, and the `machine` as in `listMachines()`.
+
+- **Each event comes once.** Nobody repeats one that came while the plugin did not run.
+  So if the plugin has to know how things stand, have it list the sessions at each start and after `events_missed`.
+- **Several runs can end before the plugin hears of the first.** It then gets an event for each, and the `session` in all of them is as it was after the last.
+- **A run that somebody stops** brings no event.
+- **The events can take a few seconds,** and those of a machine without a connection come once it is back.
+- **A slow plugin holds nobody up.** If 1000 events wait for it, it misses the next ones, and then gets `events_missed`.
+- **Sessions that started before an update** of their machine's runner bring `session_finished`, `session_failed` and `session_asks` only once their chat host has started again.
 
 ## What happens on each save
 
