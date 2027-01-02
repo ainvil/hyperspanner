@@ -460,6 +460,7 @@ func TestNextRequestToDeleteWaitsForTheRunnerAgain(t *testing.T) {
 	ctx := context.Background()
 	tx, err := s.db.Begin(ctx)
 	check(t, err)
+	t.Cleanup(func() { tx.Rollback(ctx) }) // the server could not stop otherwise
 	_, err = tx.Exec(ctx, `SELECT FROM machines WHERE id = $1 FOR UPDATE`, silent.id)
 	check(t, err)
 	// The backend's list changes the row too, so each of the two is known by what it sets.
