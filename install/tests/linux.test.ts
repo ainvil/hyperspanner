@@ -5,6 +5,7 @@
 
 import assert from "node:assert/strict";
 import { type ChildProcess, execFile, execFileSync, spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,6 +22,7 @@ import type { AppEvent } from "../../app/src/shared/api.ts";
 import { TestServer } from "../../app/tests/e2e/server.ts";
 import setUpServers from "../../app/tests/e2e/setup.ts";
 import { PROTOCOL_VERSION } from "../../host/src/version.ts";
+import { startContainer } from "./container.ts";
 
 const REPO = join(import.meta.dirname, "../..");
 const FORWARD = join(import.meta.dirname, "forward.mjs");
@@ -71,19 +73,22 @@ class Machine {
   private token = "";
   private apps: App[] = [];
 
-  private constructor(server: TestServer, name: string) {
+  private constructor(server: TestServer, folder: string, container: string) {
     this.server = server;
-    this.folder = join(dir, name);
-    mkdirSync(this.folder);
-    const volume = `${this.folder}:/srv/server`;
-    // Systemd needs --privileged.
-    this.container = docker("run", "--detach", "--privileged", "--network", "none", "--volume", volume, IMAGE);
+    this.folder = folder;
+    this.container = container;
   }
 
   static async create(name: string): Promise<Machine> {
     const server = await TestServer.create();
     ends.push(() => server.end());
-    const machine = new Machine(server, name);
+    const folder = join(dir, name);
+    mkdirSync(folder);
+    // Systemd needs --privileged.
+    const options = ["--privileged", "--network", "none", "--volume", `${folder}:/srv/server`];
+    const { container, stop } = await startContainer(options, IMAGE);
+    ends.push(stop);
+    const machine = new Machine(server, folder, container);
     ends.push(() => machine.end());
     machine.token = await machine.server.signInApp();
     writeFileSync(
@@ -224,7 +229,6 @@ class Machine {
   end(): void {
     for (const app of this.apps) app.end();
     this.socket?.kill();
-    docker("rm", "--force", "--volumes", this.container);
   }
 }
 
@@ -335,6 +339,39 @@ after(async () => {
   for (const end of ends.reverse()) await end();
   rmSync(dir, { recursive: true, force: true });
 });
+
+/** Starts a machine, prints the name of its container, and waits. */
+const START_MACHINE = `
+const { startContainer } = await import(process.argv[1]);
+const { container } = await startContainer(process.argv.slice(3), process.argv[2]);
+console.log(container);
+setInterval(() => {}, 1000);`;
+
+for (const moment of ["while its machine starts", "once its machine runs"])
+  test(`a test program that something kills ${moment} leaves no machine behind`, async () => {
+    const label = `hyperspanner-test=${randomUUID()}`;
+    const left = () => docker("ps", "--all", "--quiet", "--filter", `label=${label}`);
+    const options = ["--privileged", "--network=none", `--label=${label}`];
+    const args = [join(import.meta.dirname, "container.ts"), IMAGE, ...options];
+    const program = spawn(process.execPath, ["--input-type=module", "--eval", START_MACHINE, "--", ...args], {
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    const exited = once(program, "exit");
+    try {
+      if (moment === "once its machine runs") await Promise.race([once(program.stdout, "data"), exited]);
+      for (const end = Date.now() + 30_000; !left(); await wait(10))
+        assert.ok(Date.now() < end, "the machine does not start");
+    } finally {
+      program.kill("SIGKILL");
+    }
+    await exited;
+    try {
+      for (const end = Date.now() + 20_000; left(); await wait(100))
+        assert.ok(Date.now() < end, "the machine still runs");
+    } finally {
+      for (const container of left().split("\n").filter(Boolean)) docker("rm", "--force", "--volumes", container);
+    }
+  });
 
 test("the command that the app shows installs the runner on a new machine, which then appears on the server", async () => {
   release("v1");
