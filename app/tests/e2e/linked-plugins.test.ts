@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { type Machine, signedIn, test } from "./machine.ts";
@@ -194,6 +194,95 @@ test("a linked folder runs in place of what the repo has, moves to another machi
     "Link the plugin “Clock” to the folder “~/plugins/moved” on “second”?",
     "Remove the plugin “Clock”?",
   ]);
+});
+
+test("the person says no to a branch of an agent, and yes to its next commit", async ({ machine, server }) => {
+  const m = machine(ECHO);
+  await server(m);
+  const page = await signedIn(m);
+  await m.makeSession("writer");
+  const repo = (text: string) =>
+    Object.fromEntries(Object.entries(says("Clock", text)).map(([name, file]) => [`plugins/clock/${name}`, file]));
+  const requests = page.getByRole("region", { name: "Requests of agents" });
+  const changes = page.getByRole("region", { name: "Changes of clock" });
+  const button = (name: string) => requests.getByRole("button", { name, exact: true });
+  const list = async () => JSON.parse(await m.callTool("writer", "list_plugins", {}));
+
+  // The panel is closed. Nothing of the branch runs, and the person sees all of it.
+  await m.pushBranch("clock", { ...repo("one"), "README.md": "My plugins\n" });
+  await expect(requests).toContainText("“devbox” asks to change your plugins or projects with the branch “clock”.");
+  await expect(page.getByRole("button", { name: "Show the panel" })).toBeVisible();
+  await screenshot(page, "branch-asks");
+  await button("Look at the changes").click();
+  await expect(changes).toContainText("The plugin clock is added, and runs in your apps.");
+  for (const text of [
+    "run the scripts “setup” and “update”",
+    "README.md added",
+    "My plugins",
+    "plugins/clock/index.tsx added",
+    'Panel: () => "one"',
+  ])
+    await expect(changes).toContainText(text);
+  await screenshot(page, "branch-changes");
+  await button("Say no").click();
+  await expect(requests).toHaveCount(0);
+  await openPlugins(page);
+  await expect(tab(page, "Clock")).toHaveCount(0);
+  expect(m.questions()).toEqual([]);
+  expect((await list()).lastAnswers).toMatchObject([{ branch: "clock", yes: false }]);
+
+  // The next commit asks again, also after “Later”. What the person reads does not change under them.
+  await page.getByRole("main").getByRole("button", { name: "Hide the panel" }).click();
+  await m.pushBranch("clock", repo("two"));
+  await button("Later").click();
+  await expect(requests).toHaveCount(0);
+  await m.pushBranch("clock", repo("three"));
+  await button("Look at the changes").click();
+  await expect(changes).toContainText('Panel: () => "three"');
+  const last = await m.pushBranch("clock", repo("four"));
+  await expect(button("The branch has changed. Show the new changes")).toBeVisible();
+  await button("Say no").click(); // to what they have read, and not to the commit that they have not seen
+  await expect(requests).toContainText("has another commit");
+  await button("The branch has changed. Show the new changes").click();
+  await expect(changes).toContainText('Panel: () => "four"');
+  await button("Accept these changes…").click();
+  await expect.poll(() => m.questions().map((q) => q.message)).toEqual(["Accept the branch “clock” from “devbox”?"]);
+  await expect(button("Accept these changes…")).toBeEnabled();
+  expect((await list()).waitingForThePerson).toMatchObject([{ branch: "clock", commit: last, state: "ahead" }]);
+  m.answer("Accept");
+  await button("Accept these changes…").click();
+  await expect(requests).toHaveCount(0);
+  await expect(panel(page)).toHaveText("four"); // it opens by itself, as after a link
+  expect((await list()).lastAnswers[0]).toMatchObject({ branch: "clock", commit: last, yes: true });
+});
+
+test("an agent asks the person to link a folder, who says no and later yes", async ({ machine, server }) => {
+  const m = machine(ECHO);
+  await server(m);
+  const page = await signedIn(m);
+  await m.makeSession("writer");
+  m.writePlugin("clock", says("Clock", "linked"));
+  const ask = () => m.callTool("writer", "link_plugin", { folder: "~/plugins/clock" });
+  const folder = join(realpathSync(m.home), "plugins/clock");
+  const requests = page.getByRole("region", { name: "Requests of agents" });
+  expect(await ask()).toContain(`whether to link ${folder}.`);
+  await expect(requests).toContainText(`asks to link the folder ${folder} on “devbox”`);
+  await requests.getByRole("button", { name: "Say no" }).click();
+  await expect(requests).toHaveCount(0);
+  expect(JSON.parse(await m.callTool("writer", "list_plugins", {})).lastAnswers).toMatchObject([
+    { folder, yes: false },
+  ]);
+
+  await ask();
+  await openPlugins(page);
+  await screenshot(page, "folder-asks");
+  m.answer("Link");
+  await panel(page).getByRole("button", { name: "Link…", exact: true }).first().click();
+  await expect(tab(page, "Clock")).toBeVisible();
+  await expect(requests).toHaveCount(0);
+  await openPlugins(page);
+  await expect(rows(page)).toContainText(folder);
+  expect(m.questions().map((q) => q.message)).toEqual([`Link the folder “${folder}” on “devbox”?`]);
 });
 
 test("the person publishes a folder, goes back to an earlier state, and turns a plugin off and on", async ({

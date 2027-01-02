@@ -364,8 +364,8 @@ func (s *server) readFolders(ctx context.Context) error {
 }
 
 // projectsStay refuses a new main without a project that is on a machine: its script teardown would be gone before it could run.
-func projectsStay(ctx context.Context, tx pgx.Tx, owner string, projects map[string]mainProject) error {
-	rows, _ := tx.Query(ctx, `SELECT name FROM project_machines WHERE owner = $1 AND name <> ALL($2) ORDER BY name`, owner, slices.AppendSeq([]string{}, maps.Keys(projects)))
+func projectsStay(ctx context.Context, db querier, owner string, projects map[string]mainProject) error {
+	rows, _ := db.Query(ctx, `SELECT name FROM project_machines WHERE owner = $1 AND name <> ALL($2) ORDER BY name`, owner, slices.AppendSeq([]string{}, maps.Keys(projects)))
 	gone, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err == nil && len(gone) > 0 {
 		err = &refusal{http.StatusConflict, "project_on_machine", fmt.Sprintf("The branch no longer has the project “%s”, which is on a machine. Take the project off its machine first.", gone[0])}

@@ -28,10 +28,22 @@ func (a *Agent) inLog() string { return "session " + a.Session + " on " + a.Mach
 
 // agentsRequest is the body of each request of an agent that changes something.
 type agentsRequest struct {
-	By struct{ Session, Title string }
+	By askedBy
 	// These are for creating a machine. Attempt is the same in a repeat of the request.
 	Attempt, Name string
 	Size          Size
+}
+
+// askedBy is the session that asks, as its machine's runner names it.
+type askedBy struct{ Session, Title string }
+
+// on returns the agent with a title that an app can show.
+func (a askedBy) on(m Machine) *Agent {
+	title := []rune(clean(a.Title))
+	if len(title) > maxTitle {
+		title = append(title[:maxTitle], '…')
+	}
+	return &Agent{m.ID, m.Name, a.Session, string(title)}
 }
 
 var validSession = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`) // as the runner has it
@@ -46,11 +58,7 @@ func readAgent(w http.ResponseWriter, r *http.Request, m Machine) (q agentsReque
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&q) != nil || !validSession.MatchString(q.By.Session) {
 		return q, nil, refusedRequest
 	}
-	title := []rune(clean(q.By.Title))
-	if len(title) > maxTitle {
-		title = append(title[:maxTitle], '…')
-	}
-	return q, &Agent{m.ID, m.Name, q.By.Session, string(title)}, nil
+	return q, q.By.on(m), nil
 }
 
 // answerAgent also says whether the person has said no to the last request to delete the machine.

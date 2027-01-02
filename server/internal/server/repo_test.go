@@ -136,14 +136,23 @@ func (g *testGit) checkRepo() {
 	}
 }
 
-func yes(branch, commit string) string {
-	b, _ := json.Marshal(map[string]string{"branch": branch, "commit": commit})
-	return string(b)
-}
-
+// says is the person's yes to a commit, after a look at how it differs from what main has now.
 func (a testApp) says(branch, commit string) reply {
 	a.s.t.Helper()
-	return a.call("POST", "/api/repo/main", yes(branch, commit))
+	return a.accepts(branch, commit, a.mainNow())
+}
+
+func (a testApp) accepts(branch, commit, main string) reply {
+	a.s.t.Helper()
+	b, _ := json.Marshal(map[string]string{"branch": branch, "commit": commit, "main": main})
+	return a.call("POST", "/api/repo/main", string(b))
+}
+
+func (a testApp) mainNow() (main string) {
+	a.s.t.Helper()
+	check(a.s.t, a.s.db.QueryRow(a.s.t.Context(), `
+		SELECT coalesce((SELECT main FROM repos WHERE repos.owner = apps.owner), '') FROM apps WHERE id = $1`, a.id).Scan(&main))
+	return main
 }
 
 // pluginFiles are the files of a plugin in the repo.
@@ -328,19 +337,21 @@ func TestLinkInPlaceOfMain(t *testing.T) {
 	g.checkRepo()
 }
 
+// packedPackage is an archive as npm has it, with one file.
+func packedPackage(text string) []byte {
+	var out bytes.Buffer
+	z := gzip.NewWriter(&out)
+	w := tar.NewWriter(z)
+	w.WriteHeader(&tar.Header{Name: "package/index.js", Size: int64(len(text)), Mode: 0o644})
+	w.Write([]byte(text))
+	w.Close()
+	z.Close()
+	return out.Bytes()
+}
+
 // TestPluginWithPackages has a registry that lies about one package.
 func TestPluginWithPackages(t *testing.T) {
-	archive := func(text string) []byte {
-		var out bytes.Buffer
-		z := gzip.NewWriter(&out)
-		w := tar.NewWriter(z)
-		w.WriteHeader(&tar.Header{Name: "package/index.js", Size: int64(len(text)), Mode: 0o644})
-		w.Write([]byte(text))
-		w.Close()
-		z.Close()
-		return out.Bytes()
-	}
-	good, other := archive(`module.exports = "from npm"`), archive(`module.exports = "something else"`)
+	good, other := packedPackage(`module.exports = "from npm"`), packedPackage(`module.exports = "something else"`)
 	var fetched atomic.Int32
 	var down atomic.Bool
 	arrived, goOn := make(chan struct{}), make(chan struct{})
@@ -566,6 +577,8 @@ func TestRepoInAnyOrder(t *testing.T) {
 			return func() {}, "no_branch"
 		case at != commit:
 			return func() {}, "other_commit"
+		case branches["main"] != "" && contains(branches["main"], commit):
+			return func() {}, "no_change"
 		case !contains(commit, branches["main"]):
 			return func() {}, "behind_main"
 		}

@@ -169,3 +169,65 @@
   margin: 0 0 4px;
   overflow-wrap: anywhere;
 }
+
+.requests {
+  flex: none;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.requests > p {
+  padding: 6px 20px;
+  color: var(--quiet);
+  border-bottom: 1px solid var(--line);
+}
+
+.request {
+  border-bottom: 1px solid var(--line);
+}
+
+.requests .request {
+  padding: 6px 12px 6px 20px;
+}
+
+.machines .request {
+  padding: 8px 0 12px;
+}
+
+.request-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.request-head p {
+  flex: 1 1 300px;
+  min-width: 0;
+  color: var(--amber);
+  overflow-wrap: anywhere;
+}
+
+.request-changes {
+  margin: 8px 0;
+}
+
+.request-changes p {
+  margin: 8px 0 4px;
+  overflow-wrap: anywhere;
+}
+
+.request-changes ul {
+  padding-left: 18px;
+  list-style: disc;
+  overflow-wrap: anywhere;
+}
+
+.request-changes li {
+  padding: 0;
+  border: 0;
+}
+
+.request-error {
+  white-space: pre-wrap;
+}

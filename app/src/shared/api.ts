@@ -101,13 +101,61 @@ export type PluginChanges = {
   main: string;
   to: string;
   state: PluginState | null;
-  /** `diff` is empty for a file that is no text or too long. */
-  files: { path: string; change: "added" | "removed" | "changed"; diff: string }[];
-  /** The packages from npm that differ in the lock file. A version is empty on the side that lacks it. */
-  packages: { name: string; before: string; after: string }[];
+  files: FileChange[];
+  packages: PackageChange[];
   /** What the plugin has after the change. */
   parts: ("app" | "server" | "machine")[];
   /** Why this cannot be done, or empty. */
+  problem: string;
+};
+
+/**
+ * A file that differs. `hidden`: its content differs, but `diff` is empty, since it is no text or too long. `kind` is empty for
+ * a plain file, and otherwise "program", "link" or "module", or says what it was and is, as in "file → program". Only the changes
+ * of a branch have it.
+ */
+export type FileChange = {
+  path: string;
+  change: "added" | "removed" | "changed";
+  diff: string;
+  hidden: boolean;
+  kind: string;
+};
+
+/** A package from npm that differs in the lock file. A version is empty on the side that lacks it. */
+export type PackageChange = { name: string; before: string; after: string };
+
+/**
+ * What an agent asks the person for, and what runs only after their yes: that `main` moves to the `commit` of a `branch`, or
+ * the link of a `folder` on its machine, for which the `session` asks. `asked`: as an ISO time.
+ */
+export type PluginRequest = { machine: string; machineName: string; asked: string } & (
+  | { branch: string; commit: string; folder?: undefined }
+  | { folder: string; session: string; title: string; branch?: undefined }
+);
+
+/** What the yes to a branch would change on `main`, which is at the commit `main` now, or empty. */
+export type BranchChanges = {
+  branch: string;
+  commit: string;
+  main: string;
+  /** Who made the commit, and why, as they wrote it. */
+  author: string;
+  text: string;
+  /** The machine that pushed the branch. */
+  machineName: string;
+  /** All files of the repo that differ. */
+  files: FileChange[];
+  /** `parts`: what the plugin has after the change. */
+  plugins: {
+    id: string;
+    change: FileChange["change"];
+    parts: PluginChanges["parts"];
+    packages: PackageChange[];
+  }[];
+  /** `repos`: those after the change, or null if they stay or the project goes. */
+  projects: { name: string; change: FileChange["change"]; repos: string[] | null }[];
+  /** Why the person cannot say yes, or empty. */
   problem: string;
 };
 
@@ -259,6 +307,8 @@ export type AppEvent =
   /** The command that installs the server's version of the app, or null if this is that version. */
   | { type: "app-update"; update: AppUpdate | null }
   | { type: "plugins"; plugins: Plugin[] }
+  /** Those that wait for the person, the oldest one first. */
+  | { type: "plugin-requests"; requests: PluginRequest[] }
   | { type: "projects"; projects: Project[] }
   /** The server part of this plugin has sent the `value`, or its machine part on the `machine` with this ID. */
   | { type: "plugin-update"; plugin: string; value: unknown; machine: string | null }
@@ -380,6 +430,14 @@ export type Api = {
   publishPlugin(plugin: string, seen: Pick<PluginChanges, "main" | "to">): Promise<boolean>;
   /** Gives the plugin its earlier files on `main`, and ends its link. Fails as `publishPlugin` does. */
   goBackWithPlugin(plugin: string, seen: Pick<PluginChanges, "main" | "to">): Promise<boolean>;
+  /** What the yes to this branch would change. */
+  branchChanges(branch: string): Promise<BranchChanges>;
+  /** Moves `main` to the branch's commit. Fails if the branch or `main` has changed since the person saw these changes. */
+  acceptBranch(branch: string, seen: Pick<BranchChanges, "commit" | "main">): Promise<boolean>;
+  /** Says no to this commit of the branch, without a question. The agents learn of it, and the next push asks again. */
+  refuseBranch(branch: string, commit: string): Promise<void>;
+  /** Answers the request for a link of this folder. Only a yes asks the person in a dialog. */
+  answerLinkRequest(machine: string, folder: string, yes: boolean): Promise<boolean>;
   /** Stops the plugin in all apps and on the server, without a question. */
   turnPluginOff(plugin: string): Promise<void>;
   turnPluginOn(plugin: string): Promise<boolean>;
