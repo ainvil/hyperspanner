@@ -7,12 +7,11 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, type Page } from "@playwright/test";
 import { type Machine, signedIn, test } from "./machine.ts";
-import { openPanel, screenshot } from "./window.ts";
+import { machinePage, openMachine, openPanel, screenshot } from "./window.ts";
 
 const OWN = "Host *\n  User root\n  ConnectTimeout 5";
 
 const config = (m: Machine) => join(m.home, ".ssh/config");
-const rows = (page: Page) => page.getByRole("list", { name: "Machines", exact: true }).getByRole("listitem");
 
 /** Programs of OpenSSH look for `~/.ssh` without regard to `HOME`, so each gets the test's own file. */
 function options(m: Machine) {
@@ -37,11 +36,7 @@ async function setUp(m: Machine, page: Page): Promise<void> {
   writeFileSync(config(m), OWN);
   m.answer("Add the line");
   await page.getByRole("button", { name: "Set up SSH…" }).click();
-  await expect(
-    rows(page)
-      .getByText(/^ssh .+\.hyperspanner$/)
-      .first(),
-  ).toBeVisible();
+  await expect((await openMachine(page)).getByText(/^ssh .+\.hyperspanner$/)).toBeVisible();
 }
 
 test("each machine has a name for ssh, scp and sftp, until the person undoes it", async ({ machine }) => {
@@ -148,7 +143,7 @@ test("a program that connects wakes the machine, which stays awake until it ends
   await expect.poll(() => m.backendState(), { timeout: 30_000 }).toBe("stopped");
   const program = run(m, "ssh", "box.hyperspanner", "sleep 8; echo done");
   await expect.poll(() => m.backendState()).toBe("running");
-  await expect(rows(page)).toContainText("SSH (1)");
+  await expect(machinePage(page)).toContainText("SSH (1)");
   expect(await program).toBe("done");
   await expect.poll(() => m.backendState(), { timeout: 30_000 }).toBe("stopped");
 });

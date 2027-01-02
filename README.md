@@ -33,12 +33,13 @@ These conditions must hold for the machine:
   This package also starts an `sshd` of the machine's own, which listens on port 22.
   Hyperspanner does not need that one, so you can turn it off: `sudo systemctl disable --now ssh.socket ssh.service`.
 
-The panel “Machines and apps” in the app lists your machines and your signed-in apps.
-⌘J opens the panels to the right of the chat, and so does the button at the top right.
+The app lists your machines below the sessions.
 
-1. In the panel, give the machine a name and choose “Add…”.
+1. Choose “+” beside “Machines”, which opens the panel “Machines and apps” to the right of the chat.
+   ⌘J opens the panels too, and so does the button at the top right.
+2. Give the machine a name and choose “Add…”.
    A dialog of the system asks whether to add it.
-2. Run the command that the app shows on the machine.
+3. The page of the new machine shows a command. Run it on the machine.
    It installs the runner and the chat host from the server, and joins the machine to it.
    The command works once, and for ten minutes.
 
@@ -56,7 +57,12 @@ There is no limit on a machine with less than 2 GB, or if its systemd cannot set
 journalctl --user --unit hyperspanner.service
 ```
 
-If you set the machine up anew, choose “New command…” there, and run that one.
+Each machine in the list has an icon for its state, and a warning if it needs something, such as after a failed setup.
+A click opens the machine's page in place of the chat.
+It has the machine's size, sessions, projects and settings, what keeps it awake, and its names for the web and SSH.
+Escape or “Back to the chat” leads back to the chat as you left it.
+
+If you set the machine up anew, choose “New command…” in the settings on its page, and run that one.
 The machine keeps its place and its name in the app.
 A machine or an app that you remove loses its connection at once.
 
@@ -127,7 +133,7 @@ An editor on your computer can open a folder on a machine over SSH, and so can e
 
 1. In the panel “Machines and apps”, choose “Set up SSH…”.
    A dialog of the system shows the line that the app adds at the top of `~/.ssh/config`, and asks for your yes.
-2. The panel then shows the name of each machine for SSH:
+2. The page of each machine then shows its name for SSH:
 
    ```sh
    ssh dev-box.hyperspanner
@@ -200,14 +206,14 @@ The server's image holds the app, the runner and the chat host of the same commi
    It restarts the app, which loses text that you have typed and not sent.
 
 The app shows that command while the server has another version than the app.
-If a machine's runner already speaks another version of the protocol than the app, the app says so below the list of sessions, and “What to do” shows the command.
+If a machine's runner already speaks another version of the protocol than the app, the list of machines says so, and the page of the machine shows the command.
 The sessions there go on meanwhile, and are back once you have installed the app.
 If instead the machine is the one that is behind, as after it was off, the app connects to it once it has updated itself.
 
 Each machine updates itself once it is connected to the updated server, or as soon as it is on again.
 If you go back to an older server, the machines go back with it.
 If the new runner does not reach the server within a minute, the machine goes back to the old one.
-The panel “Machines and apps” then shows the version and the error, and “Try again” starts the update once more.
+The page of the machine in the app then shows the version and the error, and “Try again” starts the update once more.
 Before that, the machine does not try this version again.
 
 The first runners could not update themselves yet.

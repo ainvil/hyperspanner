@@ -1,0 +1,348 @@
+/* The machines in the sidebar, and the page of one. */
+
+.machine-list {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  max-height: 40%;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.machine-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 2px;
+}
+
+.machine-list-head .session-group {
+  padding-bottom: 0;
+}
+
+.machine-list-head .button {
+  color: var(--quiet);
+}
+
+.machine-list-head .button:hover {
+  color: var(--ink);
+}
+
+.machine-list ul {
+  min-height: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.machine-row {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  gap: 0 8px;
+  align-items: center;
+  width: 100%;
+  padding: 4px 10px 4px 6px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  outline-offset: -2px;
+}
+
+.machine-row:hover {
+  background: color-mix(in srgb, var(--canvas) 50%, transparent);
+}
+
+.machine-row[aria-current] {
+  background: var(--canvas);
+}
+
+.machine-row-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.machine-row-words {
+  font-size: 12px;
+  color: var(--quiet);
+  white-space: nowrap;
+}
+
+.machine-row-warning {
+  display: flex;
+  grid-column: 2 / -1;
+  gap: 5px;
+  align-items: baseline;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--amber);
+}
+
+.machine-row-warning span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.machine-warning-mark {
+  flex: none;
+  align-self: center;
+}
+
+.machine-mark {
+  flex: none;
+  color: var(--quiet);
+}
+
+.machine-mark[data-mark="on"] {
+  color: var(--green);
+}
+
+.machine-mark[data-mark="moves"] {
+  color: var(--petrol);
+  animation: machine-moves 1.6s linear infinite;
+}
+
+@keyframes machine-moves {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .machine-mark[data-mark="moves"] {
+    animation: none;
+  }
+}
+
+/* For screen readers only. */
+.hidden-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.main-view {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.main-chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* It keeps its size, so that the timeline stays where the person has scrolled to. */
+.main-chat[inert] {
+  visibility: hidden;
+}
+
+.machine-page {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+}
+
+.machine-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-height: 62px; /* as high as the header of a chat */
+  padding: 10px 20px 10px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.machine-back {
+  color: var(--quiet);
+}
+
+.machine-back:hover {
+  color: var(--ink);
+}
+
+.machine-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  outline: none; /* it has the focus only so that the keyboard goes on from here */
+}
+
+.machine-standing {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--quiet);
+  white-space: nowrap;
+}
+
+.machine-body {
+  flex: 1;
+  min-height: 0;
+  padding: 20px 20px 40px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.machine-body > * {
+  max-width: 720px;
+  margin-inline: auto;
+}
+
+.machine-section + .machine-section {
+  padding-top: 18px;
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.machine-facts {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+
+.machine-facts > div {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.machine-facts dt {
+  color: var(--quiet);
+}
+
+.machine-facts dd {
+  margin: 0;
+}
+
+.machine-facts code {
+  user-select: all;
+}
+
+.machine-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+}
+
+.machine-body .machine-inline button {
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+/* What the person has to know or do comes before the facts. */
+.machine-notice {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: var(--raised);
+  border-radius: 6px;
+}
+
+.machine-notice p {
+  margin: 0;
+}
+
+.machine-notice .code {
+  min-width: 0;
+}
+
+.machine-notice .code pre {
+  padding-right: 68px; /* the copy button */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The person needs the button here, so it does not wait for the pointer. */
+.machine-notice .copy {
+  opacity: 1;
+}
+
+.machine-body .machine-rows,
+.machine-body .machine-projects {
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.machine-body .machine-projects {
+  gap: 12px;
+}
+
+.machine-projects p {
+  margin: 0;
+}
+
+.machine-projects .projects-state {
+  margin: 4px 0 0;
+}
+
+.machine-rows li {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+}
+
+.machine-rows .session-link {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.machine-rows .machines-quiet {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.machine-name {
+  display: flex;
+  gap: 8px;
+  align-items: end;
+  margin-bottom: 12px;
+}
+
+.machine-name label {
+  flex: 0 1 320px;
+  min-width: 0;
+}
+
+.machine-name button:disabled {
+  opacity: 0.55;
+}
+
+.machine-name input {
+  display: block;
+  width: 100%;
+}
+
+/* A narrow window has no room for two columns. */
+@media (max-width: 600px) {
+  .machine-facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}

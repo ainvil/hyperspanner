@@ -93,6 +93,7 @@ export type Hyperspanner = {
   addTheme(theme: Theme): void;
   addTimelineItem(item: TimelineItem): void;
   addComposerButton(button: ComposerButton): void;
+  addMachineSection(section: MachineSection): void;
   /**
    * Calls a function that the plugin's server part has added with `addFunction`, and returns its answer. The arguments and
    * the answer are JSON, each with at most 1 MiB. It fails with the error of the function, after a minute, or if the
@@ -215,4 +216,12 @@ export type ComposerButton = {
   Icon: ComponentType;
   /** `text`: what the text box holds, also if it has changed since the click. */
   run(composer: { text: string; setText(text: string): void }, session: Session): void | Promise<void>;
+};
+
+/** Shows on the page of each machine, below the app's own sections. */
+export type MachineSection = {
+  id: string;
+  title: string;
+  /** `machine`: as `listMachines` returns it. The app draws the section again after each change of it. */
+  Section: ComponentType<{ machine: Machine }>;
 };

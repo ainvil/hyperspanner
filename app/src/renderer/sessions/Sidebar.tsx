@@ -1,7 +1,7 @@
 import type { Session } from "../../shared/api.ts";
-import { isConnected, isReachable, machineOf, select, useApp } from "../store.ts";
+import { Machines } from "../machine/Machines.tsx";
+import { isConnected, isReachable, machineOf, machineOnScreen, select, useApp } from "../store.ts";
 import { Archived } from "./Archived.tsx";
-import { LostMachines } from "./LostMachines.tsx";
 import { NewSession } from "./NewSession.tsx";
 import { asksNow, folderName, sessionTitle, useMachineLabel, useSessionStatus } from "./names.ts";
 import { type Group, groupSessions } from "./projects.ts";
@@ -13,24 +13,26 @@ export function Sidebar() {
   const projects = useApp((s) => s.projects);
   const machines = useApp((s) => s.machines);
   return (
-    <nav className="sidebar" aria-label="Sessions">
-      <div className="new-session-buttons">
-        <NewSession />
-        <Resume />
-      </div>
-      <div className="sessions">
-        {groupSessions(sessions ?? [], projects, machines ?? []).map((group) => (
-          <SessionGroup key={`${group.isProject} ${group.id}`} {...group} />
-        ))}
-      </div>
-      <Archived />
-      <LostMachines />
-    </nav>
+    <div className="sidebar">
+      <nav className="sidebar-sessions" aria-label="Sessions">
+        <div className="new-session-buttons">
+          <NewSession />
+          <Resume />
+        </div>
+        <div className="sessions">
+          {groupSessions(sessions ?? [], projects, machines ?? []).map((group) => (
+            <SessionGroup key={`${group.isProject} ${group.id}`} {...group} />
+          ))}
+        </div>
+        <Archived />
+      </nav>
+      <Machines />
+    </div>
   );
 }
 
 function SessionGroup({ isProject, name, sessions }: Group) {
-  const selected = useApp((s) => s.selected);
+  const selected = useApp((s) => (machineOnScreen(s) ? null : s.selected));
   const title = isProject ? name : `On ${name}`;
   return (
     <section aria-label={title}>

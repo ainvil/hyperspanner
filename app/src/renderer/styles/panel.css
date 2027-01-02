@@ -114,20 +114,20 @@
 }
 
 /* What a plugin draws with plain elements looks like the app. A class of the plugin's own wins over these. */
-:where(.panels-body, .requests) :is(h2, h3, p, ul, ol, table) {
+:where(.panels-body, .requests, .machine-body) :is(h2, h3, p, ul, ol, table) {
   margin: 0 0 8px;
 }
 
-:where(.panels-body, .requests) :is(h2, h3) {
+:where(.panels-body, .requests, .machine-body) :is(h2, h3) {
   font-size: 1em;
   font-weight: 600;
 }
 
-:where(.panels-body, .requests) :is(ul, ol) {
+:where(.panels-body, .requests, .machine-body) :is(ul, ol) {
   padding-left: 1.4em;
 }
 
-:where(.panels-body, .requests)
+:where(.panels-body, .requests, .machine-body)
   :is(button, input, select, textarea):where(:not([class], [type="checkbox"], [type="radio"])) {
   padding: 5px 12px;
   font: inherit;
@@ -137,6 +137,6 @@
   border-radius: 5px;
 }
 
-:where(.panels-body, .requests) button:where(:not([class], :disabled):hover) {
+:where(.panels-body, .requests, .machine-body) button:where(:not([class], :disabled):hover) {
   border-color: var(--quiet);
 }

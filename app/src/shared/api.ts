@@ -324,12 +324,14 @@ export type MachineConnection =
 /**
  * One of the person's machines, and how the app is connected to it. `asks`: its deletion waits for the person's answer.
  * `setup`: how far it is with what comes before all projects, or null if its runner has not said it.
+ * `web`: the form of its web addresses, with `{port}` in place of the port, or null if the server has none.
  */
 export type MachineStatus = {
   id: string;
   name: string;
   asks: boolean;
   setup: Setup | null;
+  web: string | null;
   connection: MachineConnection;
 };
 

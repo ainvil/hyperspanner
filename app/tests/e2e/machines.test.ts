@@ -4,7 +4,18 @@ import { expect, type Page } from "@playwright/test";
 import { type Machine, test } from "./machine.ts";
 import type { Network } from "./proxy.ts";
 import { DONE, run } from "./run.ts";
-import { expectTimeline, noConnection, screenshot, send, sessions, startSession, status } from "./window.ts";
+import {
+  expectTimeline,
+  machinePage,
+  machines,
+  noConnection,
+  openMachine,
+  screenshot,
+  send,
+  sessions,
+  startSession,
+  status,
+} from "./window.ts";
 
 const SCENARIO = {
   prompts: [
@@ -22,7 +33,7 @@ const SCENARIO = {
   default: [{ assistant: { text: "Fine." } }],
 };
 
-const lost = (page: Page) => page.getByRole("list", { name: "Machines without a connection" }).getByRole("listitem");
+const lost = (page: Page) => machines(page).filter({ hasText: "Not connected" });
 const sessionsOn = (page: Page, machine: string) =>
   page.getByRole("region", { name: `On ${machine}` }).locator(".session");
 const dialog = (page: Page) => page.getByRole("dialog");
@@ -107,7 +118,7 @@ test("one machine is cut off: a run on the other goes on, and a message waits fo
   await expect(page.locator('[data-kind="assistant"]')).toContainText("first3 ");
 
   network.breakOff();
-  await expect(lost(page)).toContainText("No connection to “workshop”. Trying again.");
+  await expect(lost(page)).toContainText("workshop");
   await expect(lost(page)).toHaveCount(1);
   await expect(noConnection(page)).toHaveCount(0);
   await expect(status(page)).toHaveText("Working");
@@ -165,7 +176,7 @@ test("two machines with the same session IDs and files, as after a VM was cloned
   await first.quit();
   page = await first.open();
   await expect(of("devbox")).toBeVisible();
-  await expect(lost(page)).toContainText("“workshop”");
+  await expect(lost(page)).toContainText("workshop");
   await expect(of("workshop")).toContainText("Not connected"); // the server still has its last list
   await of("devbox").click();
   await expectTimeline(page, ["user: to the first", "assistant: Fine."]);
@@ -211,14 +222,14 @@ test("a machine with another version shows that in its own place, and works once
   // The first machine is connected already, so only the second one is another.
   first.network.replace([/("t":"welcome","v":)2/, "$11"]);
   const network = await second.joinBeside(first, "workshop");
-  await expect(lost(page)).toContainText("The runner on “workshop” has another version than the app.");
-  await lost(page).getByRole("button", { name: "What to do" }).click();
-  await expect(dialog(page)).toContainText("speaks version 1 of the protocol, and this app speaks version 2");
-  await expect(dialog(page).locator(".code pre")).toHaveText(
+  await expect(lost(page)).toContainText("Other version than the app");
+  await openMachine(page, "workshop");
+  await expect(machinePage(page)).toContainText("speaks version 1 of the protocol, and this app speaks version 2");
+  await expect(machinePage(page).locator(".code pre")).toHaveText(
     `curl -fsSL '${first.server?.address}/install-runner.sh' | sh`,
   );
   await screenshot(page, "other-version");
-  await dialog(page).getByRole("button", { name: "Close" }).click();
+  await page.keyboard.press("Escape");
   await send(page, "hello");
   await expectTimeline(page, ["user: hello", "assistant: Fine."]);
 

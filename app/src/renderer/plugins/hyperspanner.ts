@@ -26,6 +26,7 @@ export {
   setMachineSleepAfter,
   setSleepAfter,
   setUpSSH,
+  showMachine,
   sleepAfter,
   sshSetup,
   startMachine,

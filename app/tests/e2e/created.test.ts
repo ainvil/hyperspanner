@@ -8,7 +8,18 @@ import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { type Machine, test } from "./machine.ts";
 import type { TestServer } from "./server.ts";
-import { expectTimeline, openPanel, screenshot, send, sessions, startSession, status } from "./window.ts";
+import {
+  expectTimeline,
+  machinePage,
+  machines,
+  openMachine,
+  openPanel,
+  screenshot,
+  send,
+  sessions,
+  startSession,
+  status,
+} from "./window.ts";
 
 const SCENARIO = {
   prompts: [
@@ -24,10 +35,9 @@ const SCENARIO = {
   default: [{ assistant: { text: "Fine." } }],
 };
 
-const row = (page: Page) => page.getByRole("list", { name: "Machines", exact: true }).getByRole("listitem");
-const button = (page: Page, name: string) => row(page).getByRole("button", { name });
+const button = (page: Page, name: string) => machinePage(page).getByRole("button", { name });
 
-/** The app, signed in to a server that has created this machine, with the panel open. */
+/** The app, signed in to a server that has created this machine, with the page of the machine open. */
 async function open(
   m: Machine,
   server: (m: Machine, creates: "creates") => Promise<TestServer>,
@@ -39,8 +49,7 @@ async function open(
   await s.ask(m.token(), "PATCH", "/api/settings", { sleepAfter: after });
   await s.ask(m.token(), "POST", "/api/machines", { name: "box", size: { cpus: 2, memoryMiB: 4096, diskGiB: 32 } });
   m.playCreated();
-  await openPanel(page);
-  await expect(row(page)).toContainText("Connected");
+  await expect((await openMachine(page)).getByRole("status")).toHaveText("Connected");
   return page;
 }
 
@@ -67,8 +76,9 @@ test("the person creates a machine, sees each step and why one fails, and starts
   m.fault("create made fail always");
   m.answer("Create");
   await page.getByRole("button", { name: "Create…" }).click();
-  await expect(row(page)).toContainText("Step 1 of 2: the server creates the machine");
-  await expect(row(page)).toContainText("The last step has failed: it failed at made");
+  await expect(machinePage(page)).toContainText("Step 1 of 2: the server creates the machine");
+  await expect(machinePage(page)).toContainText("The last step has failed: it failed at made");
+  await expect(machines(page)).toContainText("The last step has failed");
   await screenshot(page, "create-failed");
 
   // The person gives this one up, and creates another.
@@ -78,17 +88,18 @@ test("the person creates a machine, sees each step and why one fails, and starts
   m.answer("Create");
   await page.getByLabel("Name of a new machine").fill("box2");
   await page.getByRole("button", { name: "Create…" }).click();
-  await expect(row(page)).toContainText("The last step has failed");
+  await expect(machinePage(page)).toContainText("The last step has failed");
   // With its short pace, the tests' server soon tries again by itself as well.
   await button(page, "Try again now").click();
   m.fault(null);
-  await expect(row(page)).toContainText("Step 2 of 2: the machine starts and installs its runner");
-  await expect(row(page)).toContainText("An earlier try has failed: it failed at made");
+  await expect(machinePage(page)).toContainText("Step 2 of 2: the machine starts and installs its runner");
+  await expect(machinePage(page)).toContainText("An earlier try has failed: it failed at made");
   await screenshot(page, "create-joining");
 
   m.playCreated();
-  await expect(row(page)).toContainText("Connected");
-  await expect(row(page)).not.toContainText("failed");
+  await expect(machinePage(page).getByRole("status")).toHaveText("Connected");
+  await expect(machinePage(page)).not.toContainText("failed");
+  await expect(machinePage(page)).toContainText("2 processors, 3 GiB of memory, 40 GiB of disk");
   await startSession(page);
   await send(page, "hello");
   await expectTimeline(page, ["user: hello", "assistant: Fine."]);
@@ -103,15 +114,18 @@ test("the app shows what keeps a machine awake, and its sessions while it sleeps
   let page = await open(m, server);
   await startSession(page);
   await send(page, "work");
-  await expect(row(page)).toContainText("Kept awake by: ");
-  await expect(row(page)).toContainText("an agent that works in work");
+  await openMachine(page);
+  await expect(machinePage(page)).toContainText("Kept awake by");
+  await expect(machinePage(page)).toContainText("an agent that works in work");
   await screenshot(page, "kept-awake");
 
   // The person's time for this machine. The tests' server counts a minute as a second.
-  await row(page).getByLabel("Goes to sleep").selectOption("after 5 minutes without use");
-  await expect(row(page).getByLabel("Goes to sleep")).toHaveValue("5");
+  await machinePage(page).getByLabel("Goes to sleep").selectOption("after 5 minutes without use");
+  await expect(machinePage(page).getByLabel("Goes to sleep")).toHaveValue("5");
+  await page.keyboard.press("Escape");
+  await expect(machinePage(page)).toHaveCount(0);
   await expectTimeline(page, ["user: work", "assistant: Built."]);
-  await expect(row(page)).toContainText("Asleep");
+  await expect(machines(page)).toContainText("Asleep");
   await expect(sessions(page)).toContainText("Asleep");
   await expect(page.getByText("“box” is asleep. It wakes up once you")).toBeVisible();
   await expectTimeline(page, ["user: work", "assistant: Built."]);
@@ -140,11 +154,12 @@ test("the app shows what keeps a machine awake, and its sessions while it sleeps
   await expectTimeline(page, ["user: work", "assistant: Built.", "user: hello", "assistant: Fine."]);
   expect(m.calls("start")).toBe(2);
 
-  await row(page).getByLabel("Goes to sleep").selectOption("never");
+  await openMachine(page);
+  await machinePage(page).getByLabel("Goes to sleep").selectOption("never");
   await button(page, "Shut down").click();
-  await expect(row(page)).toContainText("Asleep");
+  await expect(machinePage(page).getByRole("status")).toHaveText("Asleep");
   await button(page, "Start").click();
-  await expect(row(page)).toContainText("Connected");
+  await expect(machinePage(page).getByRole("status")).toHaveText("Connected");
   await sessions(page).click();
   await expect(status(page)).toHaveText("Ready");
   expect([m.calls("stop"), m.calls("start")]).toEqual([3, 3]);
@@ -205,7 +220,7 @@ test("the person answers a question while the machine sleeps, and the agent goes
   await send(page, "pick");
   const question = page.getByRole("dialog", { name: "Which branch?" });
   await expect(question).toBeVisible();
-  await expect(row(page)).toContainText("Asleep");
+  await expect(machines(page)).toContainText("Asleep");
   await expect(sessions(page)).toContainText("Asks a question");
   await screenshot(page, "asleep-question");
   await question.getByRole("button", { name: "next" }).click();
@@ -225,12 +240,14 @@ test("before a machine is deleted, a dialog of the system names what will be los
   await expectTimeline(page, ["user: hello", "assistant: Fine."]);
   writeFileSync(join(m.home, "project/new.txt"), "");
 
+  await openMachine(page);
   await button(page, "Delete…").click();
   await expect.poll(() => m.questions()).toHaveLength(1);
   expect(m.questions()[0]?.message).toBe("Delete the machine “box” with its whole disk?");
   m.answer("Delete");
   await button(page, "Delete…").click();
-  await expect(row(page)).toContainText("The machine is not deleted yet, since something would be lost.");
+  await expect(machinePage(page)).toContainText("The machine is not deleted yet, since something would be lost.");
+  await expect(machines(page)).toContainText("Waits for your answer");
   await screenshot(page, "deletion-asks");
 
   await button(page, "Show what, and delete…").click();
@@ -242,7 +259,8 @@ test("before a machine is deleted, a dialog of the system names what will be los
   expect(m.backendState()).toBe("running"); // since the stand-in has said no
   m.answer("Delete and lose it");
   await button(page, "Show what, and delete…").click();
-  await expect(page.getByText("You have not added a machine yet.")).toBeVisible();
+  await expect(machines(page)).toHaveCount(0);
+  await expect(machinePage(page)).toHaveCount(0);
   expect(m.backendState()).toBeUndefined();
 
   await page.getByRole("button", { name: "Archived sessions" }).click();
@@ -276,21 +294,18 @@ test("an agent asks for a machine to be deleted, the person says no and then yes
   box.playCreated();
   await expect.poll(() => box.id).toBe(created.machine);
   await expect.poll(async () => (await ask("get_machine")).ready).toBe(true);
-  const row = page
-    .getByRole("list", { name: "Machines", exact: true })
-    .getByRole("listitem")
-    .filter({ hasText: /^box/ });
+  const row = machinePage(page);
   const button = (name: string) => row.getByRole("button", { name });
 
   // Nothing would be lost, and the machine still waits for the person.
   await ask("delete_machine");
   const notice = page.getByText("Delete the machine “box”? It stays until you say yes.");
-  await expect(notice).toBeVisible(); // also while the panel is closed
-  await screenshot(page, "agent-asks-without-panel");
+  await expect(notice).toBeVisible(); // wherever the person is
+  await screenshot(page, "agent-asks-without-page");
   await page.getByRole("button", { name: "Answer…" }).click();
   await expect.poll(() => m.questions()).toHaveLength(1);
   expect(m.questions()[0]?.detail).toContain("The session “Pi” on “devbox” asks you for this.");
-  await openPanel(page);
+  await openMachine(page, "box");
   await expect(row).toContainText("The session Pi on devbox asks you to delete this machine.");
   await expect(row).toContainText("The server has not found anything that would be lost.");
   await expect(row).toContainText("Connected");

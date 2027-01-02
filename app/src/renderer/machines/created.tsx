@@ -1,4 +1,4 @@
-// The part of the panel for machines that the server creates, and that sleep (server/docs/protocol.md).
+// What the page of a machine and the panel have for machines that the server creates, and that sleep (server/docs/protocol.md).
 
 import {
   type Deletion,
@@ -10,11 +10,11 @@ import {
   type Need,
   SessionLink,
   type SleepAfter,
-  setMachineSleepAfter,
   startMachine,
   stopMachine,
 } from "hyperspanner";
 import { type FormEvent, type ReactNode, useState } from "react";
+import type { Run } from "./run.ts";
 import { TimeSelect } from "./times.tsx";
 
 /** The other steps wait for the person, or for what the server can tell them. The machine goes on as before in these. */
@@ -36,18 +36,35 @@ export function stateOf({ state, wanted, connected, deletion }: Machine): string
   return connected ? "Connected" : "Not connected";
 }
 
-type Props = { machine: Machine; after: SleepAfter; run(action: () => Promise<unknown>): Promise<boolean> };
+type Props = { machine: Machine; run: Run };
 
-export function Created({ machine, after, run }: Props) {
-  const { id, state, wanted, error, needs, deletion } = machine;
-  const asks = deletion !== null && !DELETING[deletion.step];
-  const deleting = deletion !== null && !asks;
-  const joined = state === "running" || state === "stopped";
+/** The person, or an agent for them, has the machine deleted, and the server needs no answer for it any more. */
+export const isDeleting = ({ deletion }: Machine): boolean => deletion !== null && !!DELETING[deletion.step];
+
+/** While the deletion asks the person, the notice above has the button. */
+export const canDelete = ({ backend, state, deletion }: Machine): boolean =>
+  backend !== null && state !== "gone" && deletion === null;
+
+export const DeleteButton = ({ machine: { id }, run }: Props) => (
+  <button type="button" onClick={() => void run(() => deleteMachine(id))}>
+    Delete…
+  </button>
+);
+
+/** What has failed, and the deletion that waits for the person or runs. */
+export function Notices({ machine, run }: Props) {
+  const { id, state, wanted, error, deletion } = machine;
+  const deleting = isDeleting(machine);
+  const keep = (
+    <button type="button" onClick={() => void run(() => keepMachine(id))}>
+      Keep the machine
+    </button>
+  );
   return (
     <>
       {error && state === "joining" && <p className="machines-quiet">An earlier try has failed: {error}</p>}
       {error && state !== "joining" && (
-        <div className="machines-failed">
+        <div className="machine-notice">
           <p className="machines-warning">The last step has failed: {error}</p>
           <p className="machines-quiet">The server tries again about once a minute.</p>
           {!deleting && state !== "gone" && (
@@ -62,8 +79,8 @@ export function Created({ machine, after, run }: Props) {
           )}
         </div>
       )}
-      {asks && (
-        <div className="machines-failed">
+      {deletion && !deleting && (
+        <div className="machine-notice">
           <p className="machines-warning">
             <Request deletion={deletion} />
           </p>
@@ -77,51 +94,31 @@ export function Created({ machine, after, run }: Props) {
                     : "Show what, and delete…"}
               </button>
             )}
-            <button type="button" onClick={() => void run(() => keepMachine(id))}>
-              Keep the machine
-            </button>
+            {keep}
           </div>
         </div>
       )}
-      {state === "running" && !deleting && needs && (
-        <p className="machines-quiet">{needs.length ? <Needs needs={needs} /> : "Nothing keeps it awake."}</p>
-      )}
-      {joined && !deleting && (
-        <SleepSelect
-          label="Goes to sleep"
-          value={machine.sleepAfter}
-          usual={after}
-          onChoose={(time) => void run(() => setMachineSleepAfter(id, time))}
-        />
-      )}
-      {state !== "gone" && (!asks || deletion.by) && deletion?.step !== "deleting" && (
-        <div className="machines-buttons machines-power">
-          {deleting ? (
-            <button type="button" onClick={() => void run(() => keepMachine(id))}>
-              Keep the machine
-            </button>
-          ) : (
-            <>
-              {joined && wanted === "stopped" && (
-                <button type="button" onClick={() => void run(() => startMachine(id))}>
-                  Start
-                </button>
-              )}
-              {joined && wanted === "running" && (
-                <button type="button" onClick={() => void run(() => stopMachine(id))}>
-                  Shut down
-                </button>
-              )}
-              {!asks && (
-                <button type="button" onClick={() => void run(() => deleteMachine(id))}>
-                  Delete…
-                </button>
-              )}
-            </>
-          )}
-        </div>
-      )}
+      {deletion && deleting && deletion.step !== "deleting" && <div className="machines-buttons">{keep}</div>}
     </>
+  );
+}
+
+/** Starts the machine or shuts it down. */
+export function Power({ machine, run }: Props) {
+  const { id, state, wanted, deletion } = machine;
+  if ((state !== "running" && state !== "stopped") || (deletion && (isDeleting(machine) || !deletion.by))) return null;
+  return (
+    <div className="machines-buttons">
+      {wanted === "stopped" ? (
+        <button type="button" onClick={() => void run(() => startMachine(id))}>
+          Start
+        </button>
+      ) : (
+        <button type="button" onClick={() => void run(() => stopMachine(id))}>
+          Shut down
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -146,10 +143,9 @@ function Request({ deletion }: { deletion: Deletion }) {
   );
 }
 
-function Needs({ needs }: { needs: Need[] }) {
+export function Needs({ needs }: { needs: Need[] }) {
   return (
     <>
-      Kept awake by:{" "}
       {needs.map((need, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: two needs can be alike
         <span key={i}>

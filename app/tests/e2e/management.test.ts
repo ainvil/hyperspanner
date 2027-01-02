@@ -3,15 +3,23 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { WebSocket } from "ws";
 import { signedIn, test } from "./machine.ts";
 import type { TestServer } from "./server.ts";
-import { expectTimeline, openPanel, screenshot, send, startSession } from "./window.ts";
+import {
+  expectTimeline,
+  machinePage,
+  machines,
+  openMachine,
+  openPanel,
+  screenshot,
+  send,
+  startSession,
+} from "./window.ts";
 
 const ECHO = { default: [{ assistant: { text: "Fine." } }] };
 
 /** The server ends what it removes within a second. */
 const AT_ONCE = { timeout: 1000 };
 
-const rows = (page: Page, list: "Machines" | "Signed-in apps") =>
-  page.getByRole("list", { name: list, exact: true }).getByRole("listitem");
+const apps = (page: Page) => page.getByRole("list", { name: "Signed-in apps" }).getByRole("listitem");
 
 /** The token in the command that the app shows. Never run that command here: it would replace the user's own runner. */
 async function shownToken(s: TestServer, row: Locator): Promise<string> {
@@ -38,22 +46,24 @@ test("the person adds a machine, and renames it, and gives it a new command", as
   m.answer("Add");
   await page.getByLabel("Name of a new machine").fill("devbox");
   await page.getByRole("button", { name: "Add…" }).click();
-  const row = rows(page, "Machines");
+  // The page of the new machine opens by itself, with the command.
+  const row = machinePage(page);
   await expect(row).toContainText("Not connected");
   await expect(row).toContainText("It works once, and for ten minutes");
   const token = await shownToken(s, row);
   await screenshot(page, "machine-added");
   await m.joinWith(token);
-  await expect(row.getByText("Connected", { exact: true })).toBeVisible();
+  await expect(row.getByRole("status")).toHaveText("Connected");
   await expect(row.locator(".code")).toHaveCount(0);
 
   await startSession(page);
   await send(page, "hello");
   await expectTimeline(page, ["user: hello", "assistant: Fine."]);
+  await openMachine(page);
+  await row.getByLabel("Name").fill("workshop");
   await row.getByRole("button", { name: "Rename" }).click();
-  await row.getByLabel("New name").fill("workshop");
-  await row.getByRole("button", { name: "Save" }).click();
-  await expect(row).toContainText("workshop");
+  await expect(row.getByRole("heading", { level: 1 })).toHaveText("workshop");
+  await expect(machines(page)).toContainText("workshop");
   await screenshot(page, "machines");
 
   // The same machine, as if it were set up anew.
@@ -64,9 +74,10 @@ test("the person adds a machine, and renames it, and gives it a new command", as
   await expect(row.locator(".code")).toHaveCount(0);
   expect(m.key()).not.toBe(key);
   expect(await refusal(s, key)).toBe("unknown_key");
-  await expect(row).toHaveCount(1);
-  await expect(row).toContainText("workshop");
-  await expect(row.getByText("Connected", { exact: true })).toBeVisible();
+  await expect(machines(page)).toHaveCount(1);
+  await expect(row.getByRole("heading", { level: 1 })).toHaveText("workshop");
+  await expect(row.getByRole("status")).toHaveText("Connected");
+  await row.getByRole("button", { name: "Back to the chat" }).click();
   await send(page, "again");
   await expectTimeline(page, ["user: hello", "assistant: Fine.", "user: again", "assistant: Fine."]);
   expect(m.questions().map((q) => q.message)).toEqual([
@@ -76,6 +87,8 @@ test("the person adds a machine, and renames it, and gives it a new command", as
 
   // A clone of the machine has the same key.
   expect(await refusal(s, m.key())).toBe("same_key");
+  await expect(machines(page)).toContainText("Second computer refused");
+  await openMachine(page);
   await expect(row).toContainText("The server refused a second computer with the key of this machine.");
   await screenshot(page, "same-key");
 });
@@ -84,8 +97,7 @@ test("the person lets the agents of a machine use the others, and takes it back"
   const m = machine(ECHO);
   const s = await server(m);
   const page = await signedIn(m);
-  await openPanel(page);
-  const box = rows(page, "Machines").getByRole("checkbox", { name: "Its agents may manage my machines" });
+  const box = (await openMachine(page)).getByRole("checkbox", { name: "Its agents may manage my machines" });
   const allowed = async () => {
     const { machines } = (await s.ask(m.token(), "GET", "/api/machines")) as { machines: { reachesOthers: boolean }[] };
     return machines.map((machine) => machine.reachesOthers);
@@ -116,9 +128,9 @@ test("a machine that the person removes is lost at once, and cannot connect agai
   const m = machine(ECHO);
   const s = await server(m);
   const page = await signedIn(m);
-  await openPanel(page);
   m.answer("Remove");
-  await rows(page, "Machines").getByRole("button", { name: "Remove…" }).click();
+  await openPanel(page);
+  await (await openMachine(page)).getByRole("button", { name: "Remove…" }).click();
   await expect(page.getByText("To start, add a machine in the panel “Machines and apps”.")).toBeVisible(AT_ONCE);
   await expect(page.getByText("You have not added a machine yet.")).toBeVisible();
   expect(await refusal(s, m.key())).toBe("removed");
@@ -135,17 +147,16 @@ test("an app that the person removes is signed out at once, and cannot connect a
   const token = other.token();
 
   await openPanel(page);
-  const apps = rows(page, "Signed-in apps");
-  await expect(apps).toHaveCount(2);
-  await expect(apps.nth(0)).toContainText("This app");
+  await expect(apps(page)).toHaveCount(2);
+  await expect(apps(page).nth(0)).toContainText("This app");
   m.answer("Remove");
-  await apps.nth(1).getByRole("button", { name: "Remove…" }).click();
+  await apps(page).nth(1).getByRole("button", { name: "Remove…" }).click();
   const removed = "This app was removed on the server. Sign in again.";
   await expect(otherPage.getByRole("alert")).toHaveText(removed, AT_ONCE);
-  await expect(apps).toHaveCount(1);
+  await expect(apps(page)).toHaveCount(1);
   await expect(s.ask(token, "GET", "/api/machines")).rejects.toThrow("removed");
 
-  await apps.getByRole("button", { name: "Remove…" }).click();
+  await apps(page).getByRole("button", { name: "Remove…" }).click();
   await expect(page.getByRole("alert")).toHaveText(removed, AT_ONCE);
   expect(m.questions().at(-1)?.message).toBe("Remove the app that you are using?");
 });
@@ -154,9 +165,8 @@ test("the app shows that a runner updates itself, and why it could not", async (
   const m = machine(ECHO);
   const s = await server(m);
   const page = await signedIn(m);
-  await openPanel(page);
-  const row = rows(page, "Machines");
-  await expect(row.getByText("Connected", { exact: true })).toBeVisible();
+  const row = await openMachine(page);
+  await expect(row.getByRole("status")).toHaveText("Connected");
 
   // A runner that the test plays takes the real one's place, which does not update itself from the source.
   m.stopRunner();
@@ -175,8 +185,8 @@ test("the app shows that a runner updates itself, and why it could not", async (
   first.runner.send(JSON.stringify({ t: "update", version }));
   await expect(row).toContainText(`Updating to version ${version}`);
   first.runner.close();
-  await expect(page.getByText("“devbox” is updating its runner. Its sessions go on.")).toBeVisible();
-  await expect(page.getByText("No connection to")).toHaveCount(0);
+  await expect(machines(page)).toContainText("Updating");
+  await expect(row.getByRole("status")).toHaveText("Updating");
   await expect(row).toContainText(`Updating to version ${version}`);
   await screenshot(page, "runner-updates");
 
@@ -185,6 +195,7 @@ test("the app shows that a runner updates itself, and why it could not", async (
   runner.send(JSON.stringify({ t: "update", version, error }));
   await expect(row).toContainText(`could not update itself to version ${version}`);
   await expect(row).toContainText(error);
+  await expect(machines(page)).toContainText("Runner could not update");
   await screenshot(page, "runner-update-failed");
   await row.getByRole("button", { name: "Try again" }).click();
   await expect.poll(() => records.at(-1)).toContain('"t":"update"');
@@ -262,13 +273,13 @@ test("after a no, nothing changes, also when a plugin made the call", async ({ m
   await page.getByRole("button", { name: "Add…" }).click();
   await expect.poll(() => m.questions()).toHaveLength(1);
   await expect(page.getByLabel("Name of a new machine")).toHaveValue("other");
-  await rows(page, "Machines").getByRole("button", { name: "New command…" }).click();
+  await (await openMachine(page)).getByRole("button", { name: "New command…" }).click();
   await expect.poll(() => m.questions()).toHaveLength(2);
-  await rows(page, "Machines").getByRole("button", { name: "Remove…" }).click();
+  await machinePage(page).getByRole("button", { name: "Remove…" }).click();
   await expect.poll(() => m.questions()).toHaveLength(3);
-  await rows(page, "Signed-in apps").getByRole("button", { name: "Remove…" }).click();
+  await apps(page).getByRole("button", { name: "Remove…" }).click();
   await expect.poll(() => m.questions()).toHaveLength(4);
-  await expect(page.locator(".machines .code")).toHaveCount(0);
+  await expect(page.locator(".code")).toHaveCount(0);
   expect(await state()).toEqual(before);
 
   await m.linkPlugin("sneaky", {

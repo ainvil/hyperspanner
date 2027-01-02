@@ -285,11 +285,12 @@ export class Machines {
   }
 
   private emitMachines(): void {
-    const machines = [...this.machines].map(([id, { name, asks, setup, client }]) => ({
+    const machines = [...this.machines].map(([id, { name, asks, setup, web = null, client }]) => ({
       id,
       name,
       asks,
       setup,
+      web,
       connection: client.connection,
     }));
     this.emit({ type: "machines", machines });

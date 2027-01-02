@@ -3,6 +3,7 @@
 import {
   addProject,
   Code,
+  type Hyperspanner,
   keepProject,
   type Leaving,
   listMachines,
@@ -26,6 +27,7 @@ import {
 import { type FormEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { time, useAgain } from "./again.ts";
 import { SizeFields, stateOf, toSize, USUAL_SIZE } from "./created.tsx";
+import type { Run } from "./run.ts";
 import { openInProject } from "./terminals.tsx";
 import { TimeSelect } from "./times.tsx";
 
@@ -38,15 +40,28 @@ type Shown = { project: string } | "new" | "list";
 /** These outlive the panel, which the app mounts only while it shows. */
 let lastShown: Shown = "list";
 let lastForm = EMPTY_FORM;
+/** Has the panel show this, while it is mounted. */
+let showIn: ((shown: Shown) => void) | null = null;
+let showProjects = (): void => {};
 
-type Run = (action: () => Promise<unknown>) => Promise<boolean>;
+export function addProjects(app: Hyperspanner): void {
+  app.addPanel({ id: "projects", title: "Projects", Panel: Projects });
+  showProjects = () => app.showPanel("projects");
+}
+
+/** Shows the page of a project in the panel. */
+function openProject(project: string): void {
+  lastShown = { project };
+  showIn?.(lastShown);
+  showProjects();
+}
 
 const readLists = async () => {
   const [machines, times] = await Promise.all([listMachines(), updateTimes()]);
   return { machines, times };
 };
 
-export function Projects() {
+function Projects() {
   const projects = useProjects();
   const { value: lists, problem: unread } = useAgain(readLists);
   const [failed, setFailed] = useState<string | null>(null);
@@ -56,6 +71,12 @@ export function Projects() {
     setShownHere(next);
     setFailed(problem);
   };
+  useEffect(() => {
+    showIn = setShownHere;
+    return () => {
+      showIn = null;
+    };
+  }, []);
 
   /** Runs what the person asked for. Returns false after an error or a no. */
   const run: Run = async (action) => {
@@ -241,7 +262,7 @@ function SetupState({ setup, readOutput, onRun }: StateProps) {
   );
 }
 
-function PersonalState({ machine, run }: { machine: Machine; run: Run }) {
+export function PersonalState({ machine, run }: { machine: Machine; run: Run }) {
   const { id } = machine;
   // The list of the machines that the app follows is newer than the one that the panel reads.
   const setup = useMachineSetup(id);
@@ -366,6 +387,31 @@ function ProjectPage({ project, machines, usual, run, onBack }: PageProps) {
         </>
       )}
     </section>
+  );
+}
+
+/** A project on the page of its machine. What works takes one line, and the rest is on the project's own page. */
+export function ProjectOnMachine({ project, run }: { project: Project; run: Run }) {
+  const { name, setup, leaving } = project;
+  const read = useCallback(() => projectOutput(name), [name]);
+  return (
+    <li>
+      <button
+        type="button"
+        className="projects-open"
+        title="Show the project in the panel"
+        onClick={() => openProject(name)}
+      >
+        {name}
+      </button>
+      {leaving ? (
+        <LeavingState name={name} leaving={leaving} readOutput={read} run={run} />
+      ) : setup?.state === "failed" || setup?.state === "running" ? (
+        <SetupState setup={setup} readOutput={read} onRun={() => void run(() => updateProject(name))} />
+      ) : (
+        <p className="machines-quiet">{setupText(setup)}</p>
+      )}
+    </li>
   );
 }
 

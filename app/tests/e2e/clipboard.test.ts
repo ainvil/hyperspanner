@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { type Machine, signedIn, test } from "./machine.ts";
 import { noisePng } from "./png.ts";
-import { send, startSession, widths } from "./window.ts";
+import { machinePage, openMachine, send, startSession, widths } from "./window.ts";
 
 /** A plugin that tries each way to read the clipboard, then writes to it, and shows what came of it. */
 const NOSY = `import { useState } from "react";
@@ -68,10 +68,9 @@ test("the person can copy and paste, and a plugin cannot read the clipboard", as
   const pictures = page.getByRole("list", { name: "Pictures of this message" }).getByRole("img");
   await expect.poll(() => widths(pictures)).toEqual([40]);
 
-  await page.getByRole("button", { name: "Show the panel" }).click();
   m.answer("Get a new command");
-  await page.getByRole("button", { name: "New command…" }).click();
-  const shown = page.locator(".machines .code pre");
+  await (await openMachine(page)).getByRole("button", { name: "New command…" }).click();
+  const shown = machinePage(page).locator(".code pre");
   await expect(shown).toHaveText(/HYPERSPANNER_TOKEN=\S+ sh/);
   const command = ((await shown.textContent()) ?? "").trim();
   expect((await copied(m, page, command)).trim()).toBe(command);

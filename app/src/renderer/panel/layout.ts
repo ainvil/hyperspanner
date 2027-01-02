@@ -69,10 +69,20 @@ export function togglePanel(): boolean {
   if (shownPanel(panels, layout.get())) hidePanels();
   else {
     flushSync(() => openPanels(panels));
-    document.querySelector<HTMLElement>(".panels [role=tab][aria-selected=true]")?.focus();
+    focusTab();
   }
   return true;
 }
+
+/** Shows one of the app's own panels, with the focus on its tab. */
+export function showOwnPanel(id: string): void {
+  const panel = allPanels().find((added) => !added.id && added.value.id === id);
+  if (!panel) return;
+  flushSync(() => setLayout({ open: true, selected: panelKey(panel) }));
+  focusTab();
+}
+
+const focusTab = () => document.querySelector<HTMLElement>(".panels [role=tab][aria-selected=true]")?.focus();
 
 /** The focus must not get lost with the column. */
 export function hidePanels(): void {

@@ -2,6 +2,7 @@ import type { Connection } from "../shared/api.ts";
 import { AppUpdate } from "./AppUpdate.tsx";
 import { ConnectionBar } from "./ConnectionBar.tsx";
 import { MachinesThatAsk } from "./MachinesThatAsk.tsx";
+import { MachinePage } from "./machine/MachinePage.tsx";
 import { NoPlugins } from "./NoPlugins.tsx";
 import { PluginProblems } from "./PluginProblems.tsx";
 import { PluginsThatAsk } from "./PluginsThatAsk.tsx";
@@ -11,13 +12,14 @@ import { useThemeColors } from "./plugins/theme.ts";
 import { RequestsThatAsk } from "./RequestsThatAsk.tsx";
 import { SessionView } from "./session/SessionView.tsx";
 import { Sidebar } from "./sessions/Sidebar.tsx";
-import { onScreen, useApp } from "./store.ts";
+import { machineOnScreen, onScreen, useApp } from "./store.ts";
 import { Toasts } from "./Toasts.tsx";
 
 export function App() {
   useThemeColors();
   const connection = useApp((s) => s.connection);
   const session = useApp(onScreen);
+  const machine = useApp(machineOnScreen);
   if (connection.state === "no-server")
     return (
       <Setup title="No server is set up">
@@ -47,14 +49,20 @@ export function App() {
     <div className="app">
       <Sidebar />
       <main className="main">
-        <ConnectionBar connection={connection} session={session} />
+        <ConnectionBar connection={connection} session={machine ? null : session} />
         <AppUpdate />
         <MachinesThatAsk />
         <PluginsThatAsk />
         <RequestsThatAsk />
         <PluginProblems />
         <NoPlugins />
-        {session ? <SessionView key={session.id} session={session} /> : <Nothing />}
+        <div className="main-view">
+          {/* Below the page of a machine, the chat keeps its place and what the person has typed. */}
+          <div className="main-chat" inert={machine !== undefined}>
+            {session ? <SessionView key={session.id} session={session} /> : <Nothing />}
+          </div>
+          {machine && <MachinePage key={machine.id} status={machine} hasChat={session !== null} />}
+        </div>
       </main>
       <Panels />
       <Toasts />

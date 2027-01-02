@@ -43,6 +43,8 @@ export type State = {
   messages: Message[];
   chats: Record<string, Chat>;
   selected: string | null;
+  /** The ID of the machine whose page covers the chat. The session below it stays `selected`. */
+  machine: string | null;
   toasts: Toast[];
   /** Whether the list of all of pi's sessions is open. */
   resuming: boolean;
@@ -64,6 +66,7 @@ const state = createState<State>({
   messages: [],
   chats: {},
   selected: null,
+  machine: null,
   toasts: [],
   resuming: false,
   busy: {},
@@ -91,6 +94,10 @@ export const sessionOnScreen = (): Session | null => onScreen(state.get());
 /** The machine with this ID, unless the person has removed it. */
 export const machineOf = ({ machines }: State, machine: string | undefined): MachineStatus | undefined =>
   machines?.find((m) => m.id === machine);
+
+/** The machine whose page is on screen. */
+export const machineOnScreen = (state: State): MachineStatus | undefined =>
+  machineOf(state, state.machine ?? undefined);
 
 /** Whether the machine sleeps, or is about to be awake. */
 export const sleeps = (machine: MachineStatus | undefined): boolean =>
@@ -204,12 +211,17 @@ function setChat(session: string, chat: Chat): void {
 
 /** Shows the session. `open`: the person has chosen it, which wakes its machine. */
 export function select(session: string | null, open = true): void {
-  set({ selected: session });
+  set({ selected: session, machine: null });
   if (session) localStorage.setItem(SELECTED, session);
   else localStorage.removeItem(SELECTED);
   const machine = sessionOnScreen()?.machine;
   if (machine) localStorage.setItem(LAST_MACHINE, machine);
   void window.hyperspanner.select(session, open);
+}
+
+/** Shows the page of a machine in place of the chat, or with null the chat again, as the person has left it. */
+export function showMachine(machine: string | null): void {
+  set({ machine });
 }
 
 export function setResuming(resuming: boolean): void {
