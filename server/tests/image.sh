@@ -10,6 +10,19 @@ release=$(cd "$4" && pwd)
 cd "$(dirname "$0")/../docs/deploy"
 dir=$(mktemp -d)
 
+# The domain of the web addresses is not below the registered domain of the server, with which it would share cookies.
+registered() { sed -e 's|^https://||' -e 's/.*\.\([^.]*\.[^.]*\)$/\1/'; }
+value() { sed -n "s/^[# ]*$1=//p" example.env; }
+of_kubernetes() { sed -n "/name: $1\$/{n;s/.*value: //p;}" kubernetes.yaml | head -n 1; }
+for pair in "$(value HYPERSPANNER_HOST) $(value HYPERSPANNER_WEB_DOMAIN)" "$(of_kubernetes HYPERSPANNER_PUBLIC_URL) $(of_kubernetes HYPERSPANNER_WEB_URL)"; do
+  own=$(echo "${pair% *}" | registered)
+  web=$(echo "${pair#* }" | registered)
+  if [ -z "$own" ] || [ -z "$web" ] || [ "$own" = "$web" ]; then
+    echo "The examples have the web addresses below $web, and the server below $own." >&2
+    exit 1
+  fi
+done
+
 cat >"$dir/env" <<END
 HYPERSPANNER_COMMIT=unused
 HYPERSPANNER_HOST=hyperspanner.example.com
@@ -19,12 +32,15 @@ HYPERSPANNER_OIDC_CLIENT_ID=hyperspanner
 HYPERSPANNER_OIDC_CLIENT_SECRET=unused
 HYPERSPANNER_OIDC_SCOPES=openid
 HYPERSPANNER_ALLOWED_SUBS=ada
-HYPERSPANNER_WEB_DOMAIN=apps.example.com
+HYPERSPANNER_WEB_DOMAIN=apps.example.net
 END
-# The proxy has a certificate of its own here, since it cannot reach Let's Encrypt.
+# The proxy has a certificate of its own here, since it cannot reach Let's Encrypt. It also stands in for the login provider.
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=hyperspanner.example.com \
-  -addext 'subjectAltName=DNS:hyperspanner.example.com,DNS:*.apps.example.com' -keyout "$dir/key.pem" -out "$dir/certificate.pem" 2>/dev/null
+  -addext 'subjectAltName=DNS:hyperspanner.example.com,DNS:login.example.com,DNS:*.apps.example.net' -keyout "$dir/key.pem" -out "$dir/certificate.pem" 2>/dev/null
 chmod 644 "$dir/certificate.pem"
+# The server knows the certificate by the line of the example for an authority of one's own, which a person has to turn on.
+cp "$dir/certificate.pem" "$dir/own-ca.pem"
+sed -e '/^    # volumes:$/s/# //' -e '/# .*own-ca\.pem/s/# //' compose.yaml >"$dir/compose.yaml"
 cat >"$dir/test.yaml" <<END
 services:
   server:
@@ -34,11 +50,14 @@ services:
     image: $plugins_image
     pull_policy: never
     environment:
-      SSL_CERT_FILE: /certificate.pem
+      NODE_EXTRA_CA_CERTS: /etc/ssl/certs/own-ca.pem # also for the server part of the plugin below
     volumes:
-      - $dir/certificate.pem:/certificate.pem:ro
+      - $dir/own-ca.pem:/etc/ssl/certs/own-ca.pem:ro
   proxy:
     ports: !reset []
+    networks:
+      default:
+        aliases: [login.example.com]
     volumes:
       - $dir/certificate.pem:/certificate.pem:ro
       - $dir/key.pem:/key.pem:ro
@@ -56,7 +75,7 @@ configs:
 END
 
 compose() {
-  docker compose --project-name "hyperspanner-test-$$" --env-file "$dir/env" --file compose.yaml --file "$dir/test.yaml" "$@"
+  docker compose --project-name "hyperspanner-test-$$" --env-file "$dir/env" --file "$dir/compose.yaml" --file "$dir/test.yaml" "$@"
 }
 fail() {
   echo "$1" >&2
@@ -104,6 +123,11 @@ for file in THIRD_PARTY.md LICENSE-go.txt etc/ssl/certs/ca-certificates.crt; do
   docker cp --quiet "$server:/$file" "$dir/file" || fail "The image does not have $file."
 done
 
+for service in $(compose config --services); do
+  limit=$(docker inspect --format '{{index .HostConfig.LogConfig.Config "max-size"}} {{index .HostConfig.LogConfig.Config "max-file"}}' "$(compose ps --all --quiet "$service")")
+  [ "$limit" = "10m 5" ] || fail "The logs of the service $service have another limit: $limit"
+done
+
 # What the installers download, and the installers with the server's address.
 for file in hyperspanner-linux-x64.tar.gz hyperspanner-mac-arm64.tar.gz; do
   ask --output "$dir/download" "https://hyperspanner.example.com/release/$file"
@@ -115,11 +139,16 @@ for file in install.sh install-runner.sh; do
 done
 
 # The address of a web server on a machine leads to the sign-in.
-web=$(ask --resolve "5173--box.apps.example.com:443:$proxy" --header "Accept: text/html" --output /dev/null --write-out '%{http_code} %{redirect_url}' https://5173--box.apps.example.com/)
+web=$(ask --resolve "5173--box.apps.example.net:443:$proxy" --header "Accept: text/html" --output /dev/null --write-out '%{http_code} %{redirect_url}' https://5173--box.apps.example.net/)
 case $web in
   "303 https://hyperspanner.example.com/login/web?"*) ;;
   *) fail "A web address answers $web." ;;
 esac
+
+# The server asks the login provider over TLS, and accepts its certificate. The proxy then has no page there.
+challenge=$(printf x | openssl dgst -sha256 -binary | basenc --base64url | tr -d =)
+ask --output /dev/null "https://hyperspanner.example.com/login?name=Mac&code_challenge=$challenge"
+compose logs server | grep "login provider" | grep -q 404 || fail "The server does not reach a login provider with a certificate of one's own."
 
 first=
 for _ in $(seq 40); do
@@ -164,6 +193,7 @@ export default () => {
     const socket = connect({ host, port: Number(port), timeout: 5000 });
     socket.on("connect", () => note("yes")).on("timeout", () => note("no")).on("error", () => note("no"));
   }
+  fetch("https://hyperspanner.example.com/health").then((r) => r.text(), String).then((text) => appendFileSync("/state/health", text));
   setInterval(() => {}, 1000);
 };
 END
@@ -175,6 +205,17 @@ INSERT INTO plugin_hosts (owner, token_hash, token_expires) SELECT id, sha256('$
 INSERT INTO plugins (owner, id, name, api, changed, server_hash, server_code, server_yes)
   SELECT id, 'test', 'Test', 2, now(), '0123456789abcdef', convert_to(\$code\$$code\$code\$, 'UTF8'), 'build' FROM people;
 END
+
+# A push of almost 64 MiB, the largest request that the server takes, gets through the proxy.
+key=$(openssl rand -hex 32)
+echo "INSERT INTO machines (owner, name, key_hash) SELECT id, 'Box', sha256('$key') FROM people" | sql
+git init --quiet "$dir/repo"
+head -c 66000000 /dev/urandom >"$dir/repo/large"
+git -C "$dir/repo" add large
+git -C "$dir/repo" -c user.name=Ada -c user.email=ada@example.com -c commit.gpgsign=false commit --quiet --message Large
+git -C "$dir/repo" -c http.sslCAInfo="$dir/certificate.pem" -c http.curloptResolve="hyperspanner.example.com:443:$proxy" \
+  push --quiet "https://machine:$key@hyperspanner.example.com/repo.git" HEAD:refs/heads/large || fail "The server does not take a large push."
+
 echo "HYPERSPANNER_PLUGIN_HOST_TOKEN=$token" >>"$dir/env"
 compose up --detach plugins
 runs() { [ "$(compose logs plugins | grep -c "the plugin .* runs")" = "$1" ]; }
@@ -185,6 +226,9 @@ all_tried() { state reached && [ "$(wc -l <"$dir/reached")" = 6 ]; }
 wait_for "the plugin has tried all addresses" all_tried
 [ "$(grep " yes" "$dir/reached")" = "hyperspanner.example.com:443 yes" ] ||
   fail "The plugin host reaches other addresses than the server's public one: $(cat "$dir/reached")"
+
+has_health() { state health && [ "$(cat "$dir/health")" = ok ]; }
+wait_for "a server part accepts a certificate of one's own" has_health
 
 plugins=$(compose ps --quiet plugins)
 user=$(docker top "$plugins" -o uid,pid | awk 'NR > 1 { print $1 }' | sort -u)

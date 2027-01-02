@@ -37,8 +37,9 @@ spec:
             - name: HYPERSPANNER_ALLOWED_SUBS
               value: "" # empty until you know your sub
             # For the addresses of web servers on machines. Leave it out if you do not want them.
+            # Register a domain only for this. Below the domain of your other services, a page on a machine could share cookies with them.
             - name: HYPERSPANNER_WEB_URL
-              value: https://*.apps.example.com
+              value: https://*.apps.example.net
             # For signed identities, as server/docs/identity.md explains.
             # - name: HYPERSPANNER_IDENTITY_KEY_FILE
             #   value: /identity/identity.pem
@@ -86,6 +87,10 @@ spec:
             # - name: logins
             #   mountPath: /logins
             #   readOnly: true
+            # - name: own-ca # your own certificate authority, which README.md explains
+            #   mountPath: /etc/ssl/certs/own-ca.pem
+            #   subPath: own-ca.pem
+            #   readOnly: true
       volumes:
         - name: temporary
           emptyDir:
@@ -96,6 +101,9 @@ spec:
         # - name: logins
         #   secret:
         #     secretName: hyperspanner-logins
+        # - name: own-ca
+        #   configMap:
+        #     name: hyperspanner-own-ca
 ---
 apiVersion: v1
 kind: Service
@@ -137,7 +145,7 @@ spec:
                 port:
                   name: http
 ---
-# The addresses of web servers on machines, with the certificate for *.apps.example.com in the secret hyperspanner-web-tls.
+# The addresses of web servers on machines, with the certificate for *.apps.example.net in the secret hyperspanner-web-tls.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -149,10 +157,10 @@ metadata:
 spec:
   ingressClassName: traefik
   tls:
-    - hosts: ["*.apps.example.com"]
+    - hosts: ["*.apps.example.net"]
       secretName: hyperspanner-web-tls
   rules:
-    - host: "*.apps.example.com"
+    - host: "*.apps.example.net"
       http:
         paths:
           - path: /

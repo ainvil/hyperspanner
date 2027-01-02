@@ -241,7 +241,7 @@ Without the script, the `variables` are empty, and the answer comes at once.
 ## The form of the web addresses
 
 The runner sets the variable `HYPERSPANNER_WEB_ADDRESS` for each chat host that it starts, and so for pi and the commands of the agent.
-It holds the form of the [web addresses](../../server/docs/protocol.md#web-addresses) of this machine, as in `https://{port}--dev-box.apps.example.com`.
+It holds the form of the [web addresses](../../server/docs/protocol.md#web-addresses) of this machine, as in `https://{port}--dev-box.apps.example.net`.
 The agent puts the port of its web server in place of `{port}`.
 
 - The runner gets the form from its server, each time it connects.

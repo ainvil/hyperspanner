@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -395,6 +396,30 @@ func TestAnotherProviderHasOtherPeople(t *testing.T) {
 	var list struct{ Apps []App }
 	check(t, json.Unmarshal([]byte(s.signIn("ada", "New Mac").call("GET", "/api/apps").body), &list))
 	equal(t, len(list.Apps), 1)
+}
+
+func TestGuideForNewAddressOfProvider(t *testing.T) {
+	guide, err := os.ReadFile("../../docs/deploy/README.md")
+	check(t, err)
+	_, after, _ := strings.Cut(string(guide), "```sql\n")
+	commands, _, ok := strings.Cut(after, "```")
+	if !ok {
+		t.Fatal("the guide has no SQL")
+	}
+	s := newServer(t, "ada, bob")
+	ada, bob := s.signIn("ada", "Mac"), s.signIn("bob", "Mac")
+	// As if the server had another address of the provider until now.
+	s.sql(`UPDATE people SET issuer = 'https://login.example.com'`)
+	equal(t, ada.call("GET", "/api/apps").refusedWith(), "not_allowed")
+	s.signIn("ada", "New Mac") // is another person now
+
+	s.sql(strings.ReplaceAll(commands, "https://new-login.example.com", issuer))
+	for _, app := range []testApp{ada, bob} {
+		equal(t, app.call("GET", "/api/apps").StatusCode, http.StatusOK)
+	}
+	var list struct{ Apps []App }
+	check(t, json.Unmarshal([]byte(s.signIn("ada", "Next Mac").call("GET", "/api/apps").body), &list))
+	equal(t, len(list.Apps), 2) // without the one of the person in between
 }
 
 func TestLoginRefusesRequest(t *testing.T) {
