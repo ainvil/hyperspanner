@@ -25,7 +25,7 @@ import (
 // The runner connects out to the server, as server/docs/protocol.md says.
 
 // controlVersion is the `v` of the runner's hello.
-const controlVersion = 4
+const controlVersion = 6
 
 const (
 	// After a lost connection, the runner waits from retryFirst up to retryMost.
@@ -287,12 +287,13 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 	}()
 	for {
 		var q struct {
-			T, ID, App, Folder, Version, SHA256, Plugin, Hash string
-			Asleep                                            bool   // the server shuts the machine down
-			Server                                            bool   // the server itself wants the connection
-			For                                               string // what the connection is for, or empty for the runner itself
-			Port                                              int
-			Machine                                           named // in the welcome this one, and in a connect the one that asks
+			T, ID, App, Folder, Version, SHA256, Plugin, Hash, Key string
+			Asleep                                                 bool   // the server shuts the machine down
+			Server                                                 bool   // the server itself wants the connection
+			Plugins                                                bool   // the plugin host does
+			For                                                    string // what the connection is for, or empty for the runner itself
+			Port                                                   int
+			Machine                                                named // in the welcome this one, and in a connect the one that asks
 		}
 		if err := conn.ReadRecord(context.Background(), &q); err != nil {
 			return connected, err
@@ -321,9 +322,11 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 		case "connect":
 			switch q.For {
 			case "":
-				go r.serveOther(ctx, s, q.ID, origin{app: q.App, machine: q.Machine, server: q.Server})
+				go r.serveOther(ctx, s, q.ID, origin{app: q.App, machine: q.Machine, server: q.Server, plugins: q.Plugins})
 			case "port":
 				go servePort(ctx, s, conn, q.ID, q.Port)
+			case "ssh":
+				go r.serveSSH(ctx, s, conn, q.ID, q.Key)
 			}
 		case "plugins":
 			signal(pluginsChanged)

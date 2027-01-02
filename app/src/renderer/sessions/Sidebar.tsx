@@ -6,7 +6,7 @@ import { NewSession } from "./NewSession.tsx";
 import { asksNow, folderName, sessionTitle, useMachineLabel, useSessionStatus } from "./names.ts";
 import { type Group, groupSessions } from "./projects.ts";
 import { Resume } from "./Resume.tsx";
-import { SessionLink } from "./SessionLink.tsx";
+import { StartedBy } from "./StartedBy.tsx";
 
 export function Sidebar() {
   const sessions = useApp((s) => s.sessions);
@@ -69,11 +69,7 @@ function SessionRow({ session, selected, inProject }: { session: Session; select
         </span>
         <span className="session-status">{status}</span>
       </button>
-      {session.startedBy && (
-        <p className="started-by">
-          Started by <SessionLink session={session.startedBy} />
-        </p>
-      )}
+      <StartedBy session={session} />
     </li>
   );
 }

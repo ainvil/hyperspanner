@@ -1,9 +1,10 @@
-import { execFileSync, spawn } from "node:child_process";
-import { once } from "node:events";
+import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
+import { GitHost } from "./git-host.ts";
 import { type Machine, signedIn, test } from "./machine.ts";
+import { startProgram } from "./program.ts";
 import { signInOnPage, type TestServer } from "./server.ts";
 import { screenshot } from "./window.ts";
 
@@ -203,7 +204,7 @@ test("the person says no to a branch of an agent, and yes to its next commit", a
   await m.makeSession("writer");
   const repo = (text: string) =>
     Object.fromEntries(Object.entries(says("Clock", text)).map(([name, file]) => [`plugins/clock/${name}`, file]));
-  const requests = page.getByRole("region", { name: "Requests of agents" });
+  const requests = page.getByRole("region", { name: "Requests that wait for you" });
   const changes = page.getByRole("region", { name: "Changes of clock" });
   const button = (name: string) => requests.getByRole("button", { name, exact: true });
   const list = async () => JSON.parse(await m.callTool("writer", "list_plugins", {}));
@@ -256,6 +257,75 @@ test("the person says no to a branch of an agent, and yes to its next commit", a
   expect((await list()).lastAnswers[0]).toMatchObject({ branch: "clock", commit: last, yes: true });
 });
 
+test("the person sets a remote, sees the last push and an error, and says yes to what others push there", async ({
+  machine,
+  server,
+}) => {
+  const host = new GitHost();
+  await host.listen();
+  try {
+    const m = machine(ECHO);
+    const s = await server(m);
+    await s.restartWith("HYPERSPANNER_REMOTE_LOGINS_FILE", host.logins());
+    const page = await signedIn(m);
+    const repo = (text: string) =>
+      Object.fromEntries(Object.entries(says("Clock", text)).map(([name, file]) => [`plugins/clock/${name}`, file]));
+    const requests = page.getByRole("region", { name: "Requests that wait for you" });
+    const remote = page.getByRole("region", { name: "Remote of your repo" });
+    const button = (name: string) => remote.getByRole("button", { name, exact: true });
+    const accept = async () => {
+      m.answer("Accept");
+      await requests.getByRole("button", { name: "Look at the changes" }).click();
+      await requests.getByRole("button", { name: "Accept these changes…" }).click();
+      await expect(requests).toHaveCount(0);
+    };
+    const first = await m.pushBranch("clock", repo("one"));
+    await accept();
+    await openPlugins(page);
+
+    // Only a yes sets it.
+    await remote.getByLabel("Address of the remote").fill(host.address);
+    await screenshot(page, "no-remote");
+    await button("Set…").click();
+    const question = `Push your whole repo to “${host.address}”?`;
+    await expect.poll(() => m.questions().at(-1)?.message).toBe(question);
+    await expect(button("Set…")).toBeEnabled();
+    await expect(remote).not.toContainText("Last push");
+    m.answer("Push it there");
+    await button("Set…").click();
+    await expect(remote).toContainText(/The remote has all of your repo\. Last push: .*2\d{3}/);
+    expect(await host.main()).toBe(first);
+    await screenshot(page, "remote");
+
+    // The server's login does not work any more, and then it does again.
+    host.password = "another";
+    await button("Fetch and push now").click();
+    await expect(remote).toContainText("The remote refuses the login that the server has for it");
+    await expect(remote).toContainText("Last push");
+    await screenshot(page, "remote-problem");
+    host.password = "the-login";
+    await host.push(repo("two"));
+    await button("Fetch and push now").click();
+    await expect(remote).not.toContainText("refuses the login");
+    await expect(remote).toContainText("The remote has changes that wait for your answer.");
+    await expect(requests).toContainText(
+      "Somebody has pushed changes of your plugins or projects to the remote on “127.0.0.1",
+    );
+    await tab(page, "Clock").click();
+    await expect(panel(page)).toHaveText("one");
+    await accept();
+    await expect(panel(page)).toHaveText("two");
+
+    await openPlugins(page);
+    await expect(remote).toContainText("The remote has all of your repo.");
+    m.answer("Remove");
+    await button("Remove…").click();
+    await expect(remote).toContainText("Your server can push your repo to another one");
+  } finally {
+    host.close();
+  }
+});
+
 test("an agent asks the person to link a folder, who says no and later yes", async ({ machine, server }) => {
   const m = machine(ECHO);
   await server(m);
@@ -264,7 +334,7 @@ test("an agent asks the person to link a folder, who says no and later yes", asy
   m.writePlugin("clock", says("Clock", "linked"));
   const ask = () => m.callTool("writer", "link_plugin", { folder: "~/plugins/clock" });
   const folder = join(realpathSync(m.home), "plugins/clock");
-  const requests = page.getByRole("region", { name: "Requests of agents" });
+  const requests = page.getByRole("region", { name: "Requests that wait for you" });
   expect(await ask()).toContain(`whether to link ${folder}.`);
   await expect(requests).toContainText(`asks to link the folder ${folder} on “devbox”`);
   await requests.getByRole("button", { name: "Say no" }).click();
@@ -448,19 +518,14 @@ function guideServerPart(address: string): string {
 }
 
 /** Starts a plugin host for the person, as its container does, and returns what stops it. */
-function startPluginHost(m: Machine, s: TestServer): () => Promise<void> {
+function startPluginHost(m: Machine, s: TestServer): () => Promise<unknown> {
   const token = "the-token-of-a-plugin-host";
   s.sql(`INSERT INTO plugin_hosts (owner, token_hash, token_expires)
     SELECT id, sha256('${token}'), now() + interval '1 hour' FROM people`);
   const program = join(process.env.PROGRAMS ?? "", "hyperspanner-runner");
   const args = ["plugins", "--state-dir", join(m.home, "plugin-host"), "--node", process.execPath];
   const env = { HYPERSPANNER_PUBLIC_URL: s.runnerAddress, HYPERSPANNER_PLUGIN_HOST_TOKEN: token };
-  const host = spawn(program, args, { env, stdio: "ignore" });
-  return async () => {
-    const ended = once(host, "exit");
-    host.kill();
-    await ended;
-  };
+  return startProgram(program, args, { env, stderr: "ignore" }).stop;
 }
 
 test("a server part runs only after a yes of its own, and the panel shows how it is, its error and its log", async ({
@@ -552,14 +617,32 @@ test("the app part calls the server part and gets its updates in every app, also
     const serverPart = code('import { addFunction, type Program, sendUpdate, store } from "hyperspanner/program"');
     const checks = (address: string) => serverPart.replace("https://status.example.com", address);
     const appPart = code('import type { Hyperspanner } from "hyperspanner";\nimport { useEffect, useState }');
-    await link("status", "Status", appPart, checks(`${s.runnerAddress}/health`));
+    // The first answer to `status` reaches the panel only once the test lets it.
+    const late = `import statusPage from "./guide.tsx";
+      let held = false;
+      export default (app) => statusPage({ ...app, callServer: async (name) => {
+        const answer = await app.callServer(name);
+        if (name === "status" && !held) {
+          held = true;
+          await new Promise((resolve) => { window.letAnswerArrive = resolve; });
+        }
+        return answer;
+      } });`;
+    m.writePlugin("status", { "guide.tsx": appPart });
+    await link("status", "Status", late, checks(`${s.runnerAddress}/health`));
     for (const each of both) {
       await tab(each, "Status").click();
       await expect(panel(each)).toContainText("Not checked yet");
+      await expect.poll(() => each.evaluate("'letAnswerArrive' in window")).toBe(true);
     }
 
     await page.getByRole("button", { name: "Check now" }).click();
     for (const each of both) await expect(panel(each)).toContainText(/200 at 20\d\d-/);
+    // The answer from before the check arrives now, and does not replace the result.
+    for (const each of both) {
+      await each.evaluate("letAnswerArrive(), new Promise((resolve) => setTimeout(resolve, 200))");
+      expect(await panel(each).textContent()).toMatch(/200 at 20\d\d-/);
+    }
     await expect(panel(page).getByRole("alert")).toHaveCount(0);
     await screenshot(page, "panel-with-a-server-part");
 
@@ -649,4 +732,28 @@ test("the app part calls the machine part after a yes of its own, and the panel 
   await page.getByRole("button", { name: "Show the log of a machine" }).click();
   await expect(page.getByLabel("Machine of the log")).toHaveValue(m.id);
   await expect(page.getByRole("region", { name: "Log of the machine part" })).toContainText("it has started");
+});
+
+test("the part for the agent and the tools of the guide wait for a yes of their own", async ({ machine, server }) => {
+  const m = machine(ECHO);
+  await server(m);
+  const page = await signedIn(m);
+  const text = readFileSync(join(import.meta.dirname, "../../docs/plugins.md"), "utf8");
+  const code = (begin: string) => text.slice(text.indexOf(begin)).split("```")[0] ?? "";
+  await m.linkPlugin("tickets", {
+    "plugin.json": JSON.stringify({ ...JSON.parse(code('{\n  "name": "Tickets"')), agent: "agent" }),
+    "server.ts": code("import { addTool,"),
+    "agent/skills/tickets/SKILL.md": "---\nname: tickets\ndescription: How to work with tickets.\n---\n",
+  });
+  await expect(page.getByText("The plugin “Tickets” has a part for your server.")).toBeVisible();
+  const row = page.getByText("The plugin “Tickets” has a part for the agent.");
+  await expect(row).toBeVisible();
+
+  await openPlugins(page);
+  m.answer("Allow");
+  await page.getByRole("button", { name: "Allow the part for the agent…" }).click();
+  await expect(row).toBeHidden();
+  expect(m.questions().at(-1)?.message).toBe("Give the agent the part of the plugin “Tickets” on all your machines?");
+  await expect(page.getByText("Its part for the agent is in each session that starts on your machines.")).toBeVisible();
+  await expect(page.getByText("Its server part waits for your yes.")).toBeVisible();
 });

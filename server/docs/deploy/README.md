@@ -102,6 +102,25 @@ Make the key as the first step there says, into the file `identity.pem`.
 - **On Kubernetes,** run `kubectl create secret generic hyperspanner-identity --namespace hyperspanner --from-file identity.pem`.
   In `kubernetes.yaml`, take away the `#` before the three places that name the identity, and apply the file again.
 
+## A remote for the repo
+
+Each person can have the server push their Git repo to another place, such as a private repo on GitHub, and get what others push there as a request.
+They set the address in the app, and the server needs a login for it, from a file `logins.json`:
+
+```json
+[{ "sub": "<your sub>", "address": "https://github.com", "user": "<your name there>", "password": "<token>" }]
+```
+
+Use a token that can read and write this one repo only. On GitHub, this is a fine-grained token with the permission “Contents: Read and write”.
+
+- **With Docker Compose,** put the file beside `compose.yaml`, and let only the server's user read it: `sudo chown 65532 logins.json && sudo chmod 400 logins.json`.
+  In `.env`, take away the `#` before `HYPERSPANNER_REMOTE_LOGINS_FILE`, and in `compose.yaml` the ones before `volumes` and the line with `logins.json`.
+  Then run `docker compose up --detach`.
+- **On Kubernetes,** run `kubectl create secret generic hyperspanner-logins --namespace hyperspanner --from-file logins.json`.
+  In `kubernetes.yaml`, take away the `#` before the three places that name the logins, and apply the file again.
+
+Then set the address in the app, in the panel “Plugins”.
+
 ## The plugin host
 
 The plugin host runs the server parts of your plugins, which are programs that you or your agents have written.

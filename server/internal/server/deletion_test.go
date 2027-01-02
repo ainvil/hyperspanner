@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -423,6 +424,35 @@ func TestDeletionThatIsCutOff(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The time of the runner ends while the server stops, and refuses all runners. The next start goes on with the deletion.
+func TestStoppingServerDoesNotDecide(t *testing.T) {
+	s, app, f := newBackendServer(t)
+	d := app.deletionRunner(f, "box")
+	reached, goOn := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	d.before = func(string) { once.Do(func() { close(reached); <-goOn }) }
+	d.serves()
+	// The server waits for this request, whose body never comes, for five seconds.
+	held, err := net.Dial("tcp", strings.TrimPrefix(s.url, "http://"))
+	check(t, err)
+	defer held.Close()
+	_, err = fmt.Fprintf(held, "POST /api/machines/%s/deletion HTTP/1.1\r\nHost: box\r\nAuthorization: Bearer %s\r\nContent-Length: 2\r\n\r\n", d.id, app.token)
+	check(t, err)
+	app.deletes(d.id, "")
+	within(t, 20*time.Second, "the server looks at the machine", func() bool { <-reached; return true })
+	time.Sleep(3 * time.Second) // of the five that a runner has
+	began := time.Now()
+	s.stop()
+	if took := time.Since(began); took < 4*time.Second {
+		t.Fatalf("the server has stopped within %v, without the wait for the request", took)
+	}
+	s.start()
+	equal(t, app.machine(d.id).Deletion.Step, stepLooking)
+	close(goOn)
+	app.deleted(f, d.id)
+	equal(t, len(app.archived()[0].Sessions), 2)
 }
 
 // The backend's own action goes wrong at each of its steps, in each way, and the machine is deleted in the end.

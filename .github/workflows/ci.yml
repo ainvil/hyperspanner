@@ -76,9 +76,23 @@ jobs:
         run: go build ./...
 
       - name: Test
-        run: go test ./... -count=1
+        run: go test ./... -count=1 -skip '^TestProjectExamples$' # the job `examples` runs that one
         env:
           PI_BIN: ${{ github.workspace }}/host/tests/real-pi/node_modules/.bin/pi
+
+  # These examples install programs from the internet, so a mirror that is slow or down fails only this job.
+  examples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run the examples of project scripts on a machine in a container
+        run: go test ./server/internal/server -count=1 -run '^TestProjectExamples$' -timeout 14m
 
   app:
     runs-on: ubuntu-latest
@@ -253,7 +267,7 @@ jobs:
           path: images.tar
 
   publish:
-    needs: [go, app, node, install, mac, image]
+    needs: [go, examples, app, node, install, mac, image]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10

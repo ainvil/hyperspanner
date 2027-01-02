@@ -1,0 +1,18 @@
+- hosts: localhost
+  roles:
+    - role: database
+      vars:
+        database: shop
+  tasks:
+    - name: Make the folder for the secret
+      ansible.builtin.file:
+        path: ~/.config/shop
+        state: directory
+        mode: "0700"
+
+    - name: Save the secret
+      ansible.builtin.copy:
+        content: "{{ lookup('ansible.builtin.pipe', 'bao kv get -field=token secret/shop') }}"
+        dest: ~/.config/shop/token
+        mode: "0600"
+      no_log: true # the output of a script must not have a secret

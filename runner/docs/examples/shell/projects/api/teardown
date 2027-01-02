@@ -1,0 +1,5 @@
+#!/bin/sh
+# Deletes the database with its data.
+set -eu
+
+docker compose down --volumes

@@ -157,7 +157,7 @@ func (r *Runner) archive(id string, lose bool) (warnings []string, err error) {
 	}
 
 	done := r.markLeaving(id, stateClosed)
-	err = errors.Join(r.stopHost(id), r.stopWorktreeCreation(id))
+	err = errors.Join(r.stopHost(id), r.stopWorktreeCreation(id), r.closeTerminalsIn(s))
 	if err == nil {
 		err = r.change(id, func(s *session) { s.Open = false })
 	}

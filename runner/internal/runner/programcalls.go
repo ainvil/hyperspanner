@@ -26,8 +26,8 @@ const (
 	// updatePause is the mean time between two updates of a program, after the first ones of updateBurst.
 	updatePause = 10 * time.Millisecond
 	updateBurst = time.Second
-	// maxMachineCalls is how many calls of a server part to machine parts can wait for their answers. One more fails.
-	maxMachineCalls = 100
+	// maxSlow is how many calls to machine parts and requests about sessions of a program can wait for their answers. One more fails.
+	maxSlow = 100
 )
 
 // programRecord is a line of a program.
@@ -42,6 +42,8 @@ type toProgram struct {
 	ID       string `json:"id"`
 	Function string `json:"function,omitempty"`
 	Error    string `json:"error,omitempty"`
+	// By is the agent that calls a tool. Without it, the call is one of another part of the plugin.
+	By *wire.Caller `json:"by,omitempty"`
 }
 
 // programRun is one run of a program.
@@ -51,16 +53,16 @@ type programRun struct {
 	ctx    context.Context // ends with the run
 	out    chan []byte     // what write sends
 	asking sync.Mutex      // held while the server does what the program has asked for
-	// calling has a value for each call to a machine part, which can take minutes, and does not hold up the rest.
-	calling chan struct{}
-	paced   time.Time // up to when the updates so far have used their time
+	// slow has a value for each call to a machine part and each request about sessions, which can take minutes, and does not hold up the rest.
+	slow  chan struct{}
+	paced time.Time // up to when the updates so far have used their time
 
 	mu      sync.Mutex
 	waiting map[string]chan programRecord // for the answers to calls, by their IDs
 }
 
 func newProgramRun(ctx context.Context, h programHost, plugin string) *programRun {
-	return &programRun{plugin: plugin, host: h, ctx: ctx, out: make(chan []byte), calling: make(chan struct{}, maxMachineCalls), waiting: map[string]chan programRecord{}}
+	return &programRun{plugin: plugin, host: h, ctx: ctx, out: make(chan []byte), slow: make(chan struct{}, maxSlow), waiting: map[string]chan programRecord{}}
 }
 
 // write sends the records to the program until its run ends.
@@ -107,14 +109,14 @@ func (r *programRun) take(record programRecord) {
 		r.update(record.Value)
 	case "ask":
 		done := r.asking.Unlock
-		if record.Op == "machine_call" {
+		if record.Op == "machine_call" || isAboutSessions(record.Op) {
 			select {
-			case r.calling <- struct{}{}:
+			case r.slow <- struct{}{}:
 			default:
-				go r.send(r.ctx, toProgram{T: "answer", ID: record.ID, Error: fmt.Sprintf("%d calls to machines still wait for their answers.", maxMachineCalls)}, "value", nil)
+				go r.send(r.ctx, toProgram{T: "answer", ID: record.ID, Error: fmt.Sprintf("%d calls to machines and requests about sessions still wait for their answers.", maxSlow)}, "value", nil)
 				return
 			}
-			done = func() { <-r.calling }
+			done = func() { <-r.slow }
 		} else {
 			r.asking.Lock()
 		}
@@ -161,7 +163,7 @@ func (r *programRun) call(ctx context.Context, id string, q wire.Call) *programR
 		defer r.mu.Unlock()
 		delete(r.waiting, id)
 	}()
-	r.send(ctx, toProgram{T: "call", ID: id, Function: q.Function}, "args", q.Args)
+	r.send(ctx, toProgram{T: "call", ID: id, Function: q.Function, By: q.By}, "args", q.Args)
 	select {
 	case a := <-answer:
 		return &a
@@ -233,6 +235,9 @@ func answerCall(ctx context.Context, s savedServer, below, id, plugin string, ca
 }
 
 func (h *pluginHost) ask(ctx context.Context, plugin string, q programRecord) (json.RawMessage, error) {
+	if isAboutSessions(q.Op) {
+		return sessionsFrom{server: h.server, below: "/api/plugin-host"}.ask(ctx, plugin, q)
+	}
 	store := "/api/plugin-host/plugins/" + url.PathEscape(plugin) + "/store"
 	value := store + "/value?key=" + url.QueryEscape(q.Key)
 	var b []byte

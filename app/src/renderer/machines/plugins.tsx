@@ -1,6 +1,7 @@
 // The app's own panel with the person's plugins, which the server holds.
 
 import {
+  allowAgentPart,
   allowMachinePart,
   allowServerPart,
   Code,
@@ -25,35 +26,9 @@ import {
   usePlugins,
 } from "hyperspanner";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { time, useAgain } from "./again.ts";
+import { Remote } from "./remote.tsx";
 import { Files, Request, requestKey } from "./requests.tsx";
-
-/** The panel reads the machines again this often, so that their names and connections are right. */
-const AGAIN_MS = 2000;
-
-/** What `read` returned last, and why it cannot be read now. It is read again as long as the component shows. */
-function useAgain<T>(read: () => Promise<T>): { value: T | null; problem: string | null } {
-  const [value, setValue] = useState<T | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    let current = true;
-    const again = async () => {
-      try {
-        setValue(await read());
-        setProblem(null);
-      } catch (e) {
-        setProblem((e as Error).message);
-      }
-      if (current) timer = setTimeout(again, AGAIN_MS);
-    };
-    void again();
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [read]);
-  return { value, problem };
-}
 
 export function Plugins() {
   const plugins = usePlugins();
@@ -82,7 +57,7 @@ export function Plugins() {
       )}
       {plugins && (
         <>
-          {requests.length > 0 && <h2>Requests of agents</h2>}
+          {requests.length > 0 && <h2>Requests that wait for you</h2>}
           {requests.map((q) => (
             <Request key={requestKey(q)} request={q} />
           ))}
@@ -103,6 +78,7 @@ export function Plugins() {
                 onRemove={() => void run(() => removePlugin(plugin.id))}
                 onAllow={() => void run(() => allowServerPart(plugin.id))}
                 onAllowMachine={() => void run(() => allowMachinePart(plugin.id))}
+                onAllowAgent={() => void run(() => allowAgentPart(plugin.id))}
                 onTurn={() =>
                   void run(async () => {
                     if (plugin.off) return turnPluginOn(plugin.id);
@@ -115,13 +91,12 @@ export function Plugins() {
           </ul>
           <h2>Link a plugin’s folder</h2>
           <LinkForm machines={machines ?? []} onLink={(...to) => run(() => linkPlugin(...to))} />
+          <Remote />
         </>
       )}
     </div>
   );
 }
-
-const time = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 type RowProps = {
   plugin: Plugin;
@@ -132,6 +107,7 @@ type RowProps = {
   onRemove(): void;
   onAllow(): void;
   onAllowMachine(): void;
+  onAllowAgent(): void;
   /** Turns the plugin off or on. */
   onTurn(): void;
 };
@@ -146,13 +122,14 @@ const SERVER_PART: Record<ServerPart["state"], string> = {
   failed: "has ended, and starts again by itself",
 };
 
-function PluginRow({ plugin, machines, onLink, onUnlink, onRemove, onAllow, onAllowMachine, onTurn }: RowProps) {
+function PluginRow({ plugin, machines, onLink, onUnlink, onRemove, onTurn, ...allow }: RowProps) {
+  const { onAllow, onAllowMachine, onAllowAgent } = allow;
   const [moving, setMoving] = useState(false);
   const [withLog, setWithLog] = useState(false);
   const [shows, setShows] = useState<"publish" | "history" | null>(null);
   const toggle = (what: "publish" | "history") => setShows(shows === what ? null : what);
   const [withMachineLog, setWithMachineLog] = useState(false);
-  const { server, machinePart } = plugin;
+  const { server, machinePart, agentPart } = plugin;
   const machine = machines?.find((m) => m.id === plugin.machine)?.name ?? "a machine that is not in the list";
   return (
     <li>
@@ -178,6 +155,12 @@ function PluginRow({ plugin, machines, onLink, onUnlink, onRemove, onAllow, onAl
         </p>
       )}
       {machinePart === "allowed" && withMachineLog && <MachineLog plugin={plugin.id} machines={machines ?? []} />}
+      {agentPart && (
+        <p className="machines-quiet">
+          Its part for the agent{" "}
+          {agentPart === "asks" ? "waits for your yes" : "is in each session that starts on your machines"}.
+        </p>
+      )}
       {shows === "publish" && <Changes plugin={plugin.id} onDone={() => setShows(null)} />}
       {shows === "history" && <History plugin={plugin.id} />}
       {moving && (
@@ -205,6 +188,11 @@ function PluginRow({ plugin, machines, onLink, onUnlink, onRemove, onAllow, onAl
         {machinePart === "asks" && (
           <button type="button" onClick={onAllowMachine}>
             Allow the machine part…
+          </button>
+        )}
+        {agentPart === "asks" && (
+          <button type="button" onClick={onAllowAgent}>
+            Allow the part for the agent…
           </button>
         )}
         {machinePart === "allowed" && (

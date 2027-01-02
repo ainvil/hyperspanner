@@ -187,10 +187,7 @@ func TestWebAddress(t *testing.T) {
 	s.openPages("ada").open(pathOf(app.machines()[0].ID), s.web("dev-box", 5173))
 
 	// Nothing listens.
-	free, err := net.Listen("tcp", "127.0.0.1:0")
-	check(t, err)
-	closed := free.Addr().(*net.TCPAddr).Port
-	free.Close()
+	closed := ownPort(t)
 	res, _ = s.visit(b, "ada", s.web("dev-box", closed)+"/x")
 	equal(t, res.StatusCode, http.StatusBadGateway)
 	equal(t, res.Header.Get("Refresh"), refreshAfter)
@@ -633,7 +630,12 @@ func TestShortNames(t *testing.T) {
 
 	// An older database has machines without such names.
 	s.stop()
-	s.sql(`DROP TABLE web_logins; DROP FUNCTION new_short_name; ALTER TABLE machines DROP short_name; DELETE FROM schema_version WHERE version >= (SELECT max(version) FROM schema_version)`)
+	s.sql(`DROP TABLE web_logins; DROP FUNCTION new_short_name; ALTER TABLE machines DROP short_name`)
+	update, err := schema.ReadFile("schema/23.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.sql(string(update))
 	s.start()
 	check("after the update")
 

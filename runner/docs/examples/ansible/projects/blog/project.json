@@ -1,0 +1,4 @@
+{
+  "description": "The blog of the shop",
+  "repos": ["https://github.com/example/blog.git"]
+}
