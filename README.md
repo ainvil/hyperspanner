@@ -239,6 +239,8 @@ go build ./server/cmd/hyperspanner-server
 ./hyperspanner-server
 ```
 
+Open the server's address in a browser, such as on a phone, to manage your machines and signed-in apps without the app.
+
 To learn your `sub`, start the server with an empty `HYPERSPANNER_ALLOWED_SUBS` and sign in: the page that refuses you shows it.
 A server from the source does not have the installers, unless the folder `release` beside its program holds [what the image gets](server/build-image.sh).
 The server speaks plain HTTP, so put something in front of it that adds TLS.

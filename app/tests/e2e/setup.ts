@@ -24,8 +24,11 @@ export default async function setUp(): Promise<() => void> {
       "./runner/cmd/hyperspanner-runner",
       "./server/cmd/hyperspanner-server",
       "./server/tests/fake-login",
+      "./server/tests/fake-backend",
     ];
-    execFileSync("go", ["build", "-ldflags", "-X main.version=test", "-o", `${dir}/`, ...sources], {
+    // A server looks after its backend's machines more often than a real one.
+    const flags = "-X main.version=test -X github.com/ainvil/hyperspanner/server/internal/server.pace=500ms";
+    execFileSync("go", ["build", "-ldflags", flags, "-o", `${dir}/`, ...sources], {
       cwd: join(import.meta.dirname, "../../.."),
       stdio: "inherit",
     });

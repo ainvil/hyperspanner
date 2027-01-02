@@ -23,7 +23,7 @@ type page struct {
 
 var signinEnded = page{
 	Title: "This sign-in has ended",
-	Text:  "It took too long, or it began in another browser. Start the sign-in in the app again.",
+	Text:  "It took too long, or it began in another browser. Start the sign-in again.",
 }
 
 const style = `
@@ -33,7 +33,26 @@ h1 { font-size: 1.5rem; }
 dt { color: light-dark(#566472, #95a3b3); }
 dd { margin: 0 0 1rem; overflow-wrap: anywhere; }
 pre { overflow-x: auto; }
-button { font: inherit; padding: .5rem 1.25rem; border: 0; border-radius: 6px; color: light-dark(#ffffff, #0c2125); background: light-dark(#0a6570, #5cc0c9); cursor: pointer; }
+button, .button { font: inherit; padding: .5rem 1.25rem; border: 0; border-radius: 6px; color: light-dark(#ffffff, #0c2125); background: light-dark(#0a6570, #5cc0c9); cursor: pointer; }
+.button { display: inline-block; text-decoration: none; }
+.manage { max-width: 40rem; margin: 1.5rem auto 4rem; padding: 0 1rem; overflow-wrap: anywhere; }
+.manage h1 { margin: 1rem 0; }
+.manage h2 { font-size: 1.15rem; margin: 2rem 0 .5rem; }
+.manage h3 { font-size: 1rem; margin: 1rem 0 0; }
+.manage a:not(.button) { display: inline-block; padding: .4rem 0; color: light-dark(#0a6570, #5cc0c9); }
+.manage pre { white-space: pre-wrap; padding: .75rem; border-radius: 6px; background: light-dark(#eef2f5, #222b36); }
+.command { user-select: all; }
+.manage > ul { list-style: none; padding: 0; }
+.manage > ul:not(.links) > li { padding: .5rem 0; border-bottom: 1px solid light-dark(#d5dde4, #323d4a); }
+.quiet { margin: 0; color: light-dark(#566472, #95a3b3); }
+.warning { padding-left: .75rem; border-left: 3px solid light-dark(#b45309, #f0a94b); }
+.danger { color: light-dark(#ffffff, #2a0d0b); background: light-dark(#b3261e, #f2958e); }
+.buttons { display: flex; flex-wrap: wrap; gap: .75rem; }
+.manage form { margin: 1rem 0; }
+.buttons form { margin: 0; }
+.manage label { display: block; margin: .75rem 0; }
+input { font: inherit; }
+input:not([type=radio]) { box-sizing: border-box; display: block; width: 100%; margin: .25rem 0 .75rem; padding: .5rem; border: 1px solid light-dark(#8a98a6, #66768a); border-radius: 6px; color: inherit; background: transparent; }
 `
 
 var pageTemplate = template.Must(template.New("").Parse(`<!doctype html>
@@ -74,15 +93,20 @@ func showPage(w http.ResponseWriter, status int, p page) {
 		h.Set("Refresh", "0; url="+string(p.Open)) // not a redirect, which would leave the question on the screen
 		h.Set("Cache-Control", "no-store")
 	}
+	pageHeaders(h, form)
+	w.WriteHeader(status)
+	if err := pageTemplate.Execute(w, p); err != nil {
+		slog.Error("could not send a page", "error", err)
+	}
+}
+
+// pageHeaders sets what all pages have. The form is where the page's forms can go.
+func pageHeaders(h http.Header, form string) {
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src "+styleHash+
 		"; base-uri 'none'; frame-ancestors 'none'; form-action "+form)
 	// The address of the callback has a code. With no-referrer, the form would lack its origin.
 	h.Set("Referrer-Policy", "same-origin")
-	w.WriteHeader(status)
-	if err := pageTemplate.Execute(w, p); err != nil {
-		slog.Error("could not send a page", "error", err)
-	}
 }
 
 func (s *server) showNotAllowed(w http.ResponseWriter, sub string) {

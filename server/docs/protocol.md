@@ -13,10 +13,12 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `GET /install-runner.sh`                | nothing                 | Gives out the runner's installer                                                                                                            |
 | `GET /release/<archive>`                | nothing                 | Gives out an [archive of the release](#the-release)                                                                                         |
 | `GET /login`                            | nothing                 | Starts the [sign-in](#sign-in) in the browser                                                                                               |
+| `GET /login/browser`                    | nothing                 | Starts the sign-in to the server's own [pages](#pages)                                                                                      |
 | `GET /login/callback`                   | the browser's cookie    | Takes the person back from the login provider                                                                                               |
 | `POST /login/confirm`                   | the cookie and a secret | Takes the person's yes                                                                                                                      |
 | `POST /login/token`                     | a code                  | Gives the app its token                                                                                                                     |
-| `GET /api/apps`                         | an app's token          | Lists the person's signed-in apps                                                                                                           |
+| The addresses of the [pages](#pages)    | a signed-in browser     | Show the person their machines and apps, and take changes                                                                                   |
+| `GET /api/apps`                         | an app's token          | Lists the person's signed-in apps and browsers                                                                                              |
 | `DELETE /api/apps/<id>`                 | an app's token          | Removes one of them, and ends its connections. It answers 204                                                                               |
 | `GET /api/app/control`                  | an app's token          | Opens the app's [control connection](#control-connection-of-an-app)                                                                         |
 | `GET /api/settings`                     | an app's token          | Gives out the person's settings, which so far is when machines go to [sleep](#sleep)                                                        |
@@ -57,8 +59,10 @@ The server checks the token or key on each request and each new connection, and 
 It repeats the check every 30 seconds while a connection is open.
 An app's token ends after 90 days without use, or when the person removes the app.
 An open connection counts as use.
+A browser that is signed in to the [pages](#pages) ends after 30 days without use, and its secret does not work as an app's token.
 
 The address `GET /api/apps` answers with the apps in the order in which they were added.
+The browsers that are signed in to the [pages](#pages) are in the list too, with names such as `Firefox on Android`, and an app can remove them in the same way.
 The `self` is the ID of the app that asks:
 
 ```jsonc
@@ -146,6 +150,38 @@ It refuses a `port` in the address of the login page, which an app from before t
 Any page in the browser can open the app's address.
 If the exchange of a code fails, such as with `bad_code`, the app goes on waiting until the person ends the sign-in.
 An app that does not wait for a code sends it to the server too, which uses it up.
+
+## Pages
+
+The server has pages of its own, on which the person manages their machines and signed-in apps in a browser, such as on a phone.
+They offer what the app's panel “Machines and apps” offers, and use the same functions of the server as the addresses for the apps.
+They show neither a session nor a mod.
+
+**The sign-in:**
+
+1. The page at `/` has a link to `/login/browser`, which sends the browser on to the login provider, as in the [sign-in](#sign-in) of an app.
+2. The provider sends the browser back to `/login/callback`.
+   If the person is on the server's list, the browser gets a cookie with a random secret.
+   Nobody is asked first, since only this browser gets the cookie.
+3. The server sends the browser on to `/`.
+
+**The cookie:** the database holds only the SHA-256 of its secret, in the same table as the tokens of the apps.
+The secret works for the pages only, and the token of an app does not work for them.
+The cookie ends after 30 days without use, or when the person removes the browser from the list of apps.
+Each page checks it, and also whether the person is still on the server's list.
+Without a cookie that works, each page only shows the link to the sign-in.
+
+**Changes:** each one is a `POST` of a form.
+The server refuses one that does not come from its own pages, by the headers `Sec-Fetch-Site` and `Origin`.
+After a change, the server sends the browser on to a page that can be loaded again.
+Only the page with the command for a machine comes as the answer itself, since the server does not keep the token.
+
+**Without a script:** while something goes on with a machine, its page, the list and the page of its deletion load again every three seconds.
+A page with a form to fill in or with a command does not do that, since it would take away what the person types or has yet to copy.
+
+**Deleting a machine:** the page asks for the machine's name before the first request, since the server [deletes the machine](#deleting-a-machine) at once if nothing would be lost.
+If the deletion is `asking`, the page shows the whole `loss` and asks for the name again.
+Its form has the ID of the deletion that it shows, so the person cannot confirm a loss that they have not seen.
 
 ## Machines
 

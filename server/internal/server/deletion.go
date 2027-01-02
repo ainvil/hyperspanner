@@ -136,33 +136,46 @@ func (l *Loss) within(confirmed *Loss) bool {
 	return true
 }
 
-// removeMachine takes a machine from the list. It does not delete one that the server has made:
-// an app from before this version tells the person that the sessions go on there.
 func (s *server) removeMachine(w http.ResponseWriter, r *http.Request, app App) {
+	answerDone(w, s.unlist(r.Context(), app, r.PathValue("id")))
+}
+
+// unlist takes a machine from the list. It does not delete one that the server has made:
+// an app from before this version tells the person that the sessions go on there.
+func (s *server) unlist(ctx context.Context, app App, id string) error {
 	// If the caller goes away meanwhile, the removed machine still loses its connections.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	m, err := s.store.removeMachine(ctx, app.owner, r.PathValue("id"), false)
+	m, err := s.store.removeMachine(ctx, app.owner, id, false)
 	if err != nil {
-		fail(w, err)
-		return
+		return err
 	}
 	s.removed(m)
 	slog.Info("machine removed", "machine", m.ID, "name", m.Name, "by", app.ID)
-	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
-// deleteMachine begins to delete a machine that the server has made.
-// With `confirm`, the person accepts what the deletion with this ID would lose.
 func (s *server) deleteMachine(w http.ResponseWriter, r *http.Request, app App) {
 	var q struct{ Confirm string }
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q); err != nil {
 		fail(w, refusedRequest)
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+	m, err := s.requestDeletion(r.Context(), app, r.PathValue("id"), q.Confirm)
+	if err == nil && m.Deletion == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	answerMachine(w, m, err)
+}
+
+// requestDeletion begins to delete a machine that the server has made.
+// With confirm, the person accepts what the deletion with this ID would lose.
+// The machine that it returns has no deletion if the server has only taken it from the list.
+func (s *server) requestDeletion(ctx context.Context, app App, id, confirm string) (Machine, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	m, err := s.store.machine(ctx, app.owner, r.PathValue("id"))
+	m, err := s.store.machine(ctx, app.owner, id)
 	switch {
 	case err != nil:
 	case m.Backend == nil:
@@ -170,23 +183,21 @@ func (s *server) deleteMachine(w http.ResponseWriter, r *http.Request, app App) 
 	case m.is(stateGone):
 		err = refusedGone
 	case s.backend.has(m):
-		m, err = s.beginDeletion(ctx, m, q.Confirm)
+		m, err = s.beginDeletion(ctx, m, confirm)
 	default:
-		m, err = s.forgetMachine(ctx, m, q.Confirm)
+		m, err = s.forgetMachine(ctx, m, confirm)
 	}
 	if err != nil {
-		fail(w, err)
-		return
+		return m, err
 	}
 	if m.Deletion == nil {
 		s.removed(m)
 		slog.Info("machine removed, which this server cannot delete", "machine", m.ID, "name", m.Name, "by", app.ID)
-		w.WriteHeader(http.StatusNoContent)
-		return
+		return m, nil
 	}
 	s.describe(&m)
 	slog.Info("machine is to be deleted", "machine", m.ID, "name", m.Name, "step", m.Deletion.Step, "confirmed", m.Deletion.Confirms != "", "by", app.ID)
-	answer(w, http.StatusOK, map[string]any{"machine": m})
+	return m, nil
 }
 
 // removed is for after the removal of a machine from the list.
@@ -242,18 +253,22 @@ func (s *server) beginDeletion(ctx context.Context, m Machine, confirm string) (
 	return m, err
 }
 
-// cancelDeletion gives up a deletion, unless the backend may have begun to delete the machine.
 func (s *server) cancelDeletion(w http.ResponseWriter, r *http.Request, app App) {
-	m, err := s.store.cancelDeletion(r.Context(), app.owner, r.PathValue("id"))
+	m, err := s.giveUpDeletion(r.Context(), app, r.PathValue("id"))
+	answerMachine(w, m, err)
+}
+
+// giveUpDeletion ends a deletion, unless the backend may have begun to delete the machine.
+func (s *server) giveUpDeletion(ctx context.Context, app App, id string) (Machine, error) {
+	m, err := s.store.cancelDeletion(ctx, app.owner, id)
 	if err != nil {
-		fail(w, err)
-		return
+		return m, err
 	}
 	s.describe(&m)
 	// What the runner still does for the deletion can take long, and its end gives the machine back.
 	s.conns.end(toDelete(m.ID), closeOther)
 	slog.Info("machine is not to be deleted", "machine", m.ID, "name", m.Name, "by", app.ID)
-	answer(w, http.StatusOK, map[string]any{"machine": m})
+	return m, nil
 }
 
 // toDelete is the key in conns of the server's own connection to a machine that it deletes.

@@ -107,6 +107,7 @@ func TestWithoutToken(t *testing.T) {
 		"GET /release/" + linuxArchive: http.StatusOK,
 		"GET /release/" + macArchive:   http.StatusOK,
 		"GET /login":                   http.StatusBadRequest,
+		"GET /login/browser":           http.StatusSeeOther,
 		"GET /login/callback":          http.StatusForbidden,
 		"POST /login/confirm":          http.StatusForbidden,
 		"POST /login/token":            http.StatusBadRequest,
@@ -123,7 +124,7 @@ func TestWithoutToken(t *testing.T) {
 		if strings.Contains(path, "/machines/") {
 			id = runner.id
 		}
-		path = strings.ReplaceAll(path, "{id}", id)
+		path = strings.NewReplacer("{id}", id, "{$}", "").Replace(path)
 		for _, header := range []string{"", "Bearer", "Bearer wrong", "Basic " + secret, secret, "Bearer " + other} {
 			// A secret in the address does not count.
 			req, err := http.NewRequest(method, s.url+path+"?token="+secret+"&access_token="+secret+"&key="+secret, nil)
@@ -133,7 +134,12 @@ func TestWithoutToken(t *testing.T) {
 			}
 			res := do(t, browser(t), req)
 			want, ok := open[route.pattern]
-			if !ok {
+			if route.page != nil {
+				want = http.StatusUnauthorized
+				if !strings.Contains(res.body, `href="/login/browser"`) || strings.Contains(res.body, ">box<") {
+					t.Errorf("%s with %q shows\n%s", route.pattern, header, res.body)
+				}
+			} else if !ok {
 				want = http.StatusUnauthorized
 				if code := res.refusedWith(); !slices.Contains([]string{"no_token", "unknown_token", "no_key", "unknown_key"}, code) {
 					t.Errorf("%s with %q is refused with %q", route.pattern, header, code)
@@ -144,7 +150,7 @@ func TestWithoutToken(t *testing.T) {
 			}
 		}
 	}
-	equal(t, get(t, browser(t), s.url+"/").StatusCode, http.StatusNotFound)
+	equal(t, get(t, browser(t), s.url+"/nothing").StatusCode, http.StatusNotFound)
 	equal(t, app.call("GET", "/api/apps").StatusCode, http.StatusOK)
 	equal(t, len(app.machines()), 1)
 	runner.connect()
