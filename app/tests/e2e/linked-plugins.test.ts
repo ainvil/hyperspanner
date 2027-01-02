@@ -516,7 +516,9 @@ test("the app part calls the server part and gets its updates in every app, also
     }).toPass();
 
     await tab(page, "Slow").click();
-    await expect(panel(page)).toContainText("This part of the plugin did not answer within a minute.", { timeout: 65_000 });
+    await expect(panel(page)).toContainText("This part of the plugin did not answer within a minute.", {
+      timeout: 65_000,
+    });
   } finally {
     await stop();
   }
@@ -539,7 +541,9 @@ test("the app part calls the machine part after a yes of its own, and the panel 
   await tab(page, "Free space").click();
   const look = page.getByRole("button", { name: "Look" });
   await look.click();
-  await expect(panel(page)).toContainText("devbox: This plugin has no machine part, or you have not said yes to it yet.");
+  await expect(panel(page)).toContainText(
+    "devbox: This plugin has no machine part, or you have not said yes to it yet.",
+  );
 
   const asked = m.questions().length;
   const row = page.getByText("The plugin “Space” has a part for your machines.");

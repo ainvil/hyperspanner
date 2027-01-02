@@ -186,7 +186,7 @@ func TestMachineParts(t *testing.T) {
 	}
 
 	// Without a call, the process ends, and the next call starts another one. What it has left running ends too.
-	pid, child := app.pidOn(p, one.id), strings.Trim(app.callsOn(p, one.id, "starts", "[]"), `{}":valu`)
+	pid, child := app.pidOn(p, one.id), strings.Trim(app.callsOn(p, one.id, "starts", "[]"), `{}":value`)
 	hasEnded(t, pid)
 	hasEnded(t, child)
 	if next := app.pidOn(p, one.id); next == pid {
@@ -194,7 +194,7 @@ func TestMachineParts(t *testing.T) {
 	}
 
 	// So it does for what a runner that was killed has left.
-	child = strings.Trim(app.callsOn(p, one.id, "starts", "[]"), `{}":valu`)
+	child = strings.Trim(app.callsOn(p, one.id, "starts", "[]"), `{}":value`)
 	one.proc.Process.Kill()
 	one.proc.Wait()
 	_, err = os.Stat("/proc/" + child)
@@ -209,6 +209,13 @@ func TestMachineParts(t *testing.T) {
 	hasEnded(t, pid)
 	equal(t, app.callsOn(p, two.id, "version", "[]"), "no_machine_part")
 	equal(t, app.call("POST", "/api/plugins/"+p.ID+"/on").StatusCode, http.StatusNoContent)
+	equal(t, app.callsOn(p, two.id, "version", "[]"), `{"value":5}`)
+
+	// The yes to a commit on main counts for the machine part in it, also once the link has ended.
+	changes := app.changes(p.ID, "")
+	equal(t, strings.Join(changes.Parts, " "), "app server machine")
+	equal(t, app.publishes(p.ID, changes).StatusCode, http.StatusNoContent)
+	equal(t, app.call("DELETE", "/api/plugins/"+p.ID+"/link").StatusCode, http.StatusNoContent)
 	equal(t, app.callsOn(p, two.id, "version", "[]"), `{"value":5}`)
 
 	// A plugin that goes ends on each machine at once.
@@ -238,7 +245,7 @@ func TestMachinePartsThatFail(t *testing.T) {
 	addFunction("exits", () => process.exit(3));
 	addFunction("throws", () => { setTimeout(() => { throw new Error("nobody catches this"); }); return new Promise(() => {}); });
 	addFunction("fills", () => { for (;;) keep.push(Buffer.alloc(8 << 20, 1)); });
-	addFunction("hangs", () => { process.on("SIGTERM", () => {}); for (;;); });`))
+	addFunction("hangs", () => { console.log("it hangs"); process.on("SIGTERM", () => {}); for (;;); });`))
 	pid, runner := app.pidOn(good, m.id), m.proc.Process.Pid
 	goesOn := func() {
 		t.Helper()
@@ -261,10 +268,7 @@ func TestMachinePartsThatFail(t *testing.T) {
 
 	hangs := make(chan string, 1)
 	go func() { hangs <- app.callsOn(bad, m.id, "hangs", "[]") }()
-	eventually(t, 5*time.Second, "the call has begun", func() bool {
-		needs := app.machine(m.id).Needs
-		return len(needs) > 0 && needs[0] == need{Kind: "plugin", Text: bad.ID}
-	})
+	eventually(t, 5*time.Second, "the call has begun", func() bool { return strings.Contains(app.machineLog(bad, m.id), "it hangs") })
 	goesOn()
 	author.saves(bad, map[string]string{"plugin.json": `{"name": "P", "api": 2, "machine": "machine.ts"}`, "machine.ts": onMachine(2, "")})
 	equal(t, app.callsOn(bad, m.id, "version", "[]"), `{"value":2}`)

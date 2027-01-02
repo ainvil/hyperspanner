@@ -174,7 +174,7 @@ export default (() => console.log(readFileSync, old, program)) satisfies Program
 	}
 
 	// The machine part is built as the server part is.
-	files["plugin.json"] = `{"name": "All", "api": 2, "app": "index.tsx", "server": "server.ts", "machine": "server.ts"}`
+	files["plugin.json"] = `{"name": "Both", "api": 2, "app": "index.tsx", "server": "server.ts", "machine": "server.ts"}`
 	if _, all := unpacked(t, folder(t, files)); all.Hash != both.Hash || all.ServerHash != both.ServerHash || all.MachineHash != all.ServerHash || !bytes.Equal(all.Machine, all.Server) {
 		t.Error("the machine part is not built as the same code for the server is")
 	}
