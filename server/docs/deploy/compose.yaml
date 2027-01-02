@@ -5,7 +5,7 @@ name: hyperspanner
 # The logs of each service take 50 MB of the disk at most. Without a limit, requests from strangers could fill it, also for the database.
 x-logging: &logging
   driver: local
-  options: {max-size: 10m, max-file: "5"}
+  options: { max-size: 10m, max-file: "5" }
 
 services:
   server:
