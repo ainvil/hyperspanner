@@ -81,6 +81,7 @@ type terminal struct {
 	output  []byte        // the last part of it
 	start   int64         // the place of its first byte in the whole output
 	modes   terminalModes // those at start
+	shown   int64         // up to here, a client has got the output
 	size    terminalSize
 	viewers map[*viewer]bool
 	ended   bool // no more output comes
@@ -388,7 +389,8 @@ func (t *terminal) show(v *viewer) {
 type outputRecord struct {
 	T     string `json:"t"`
 	Reset bool   `json:"reset,omitempty"`
-	Data  []byte `json:"data"` // in Base64
+	Seen  bool   `json:"seen,omitempty"` // a client has got this data before
+	Data  []byte `json:"data"`           // in Base64
 }
 
 // next waits for the next record for a client. It returns nil after the last one.
@@ -407,13 +409,15 @@ func (t *terminal) next(v *viewer) any {
 				terminalSize
 			}{"size", t.size}
 		case room > 0 && v.at < t.start:
-			rec := outputRecord{"output", true, append([]byte{}, t.modes.sequences()...)} // never null
 			v.at = t.start
-			rec.Data = append(rec.Data, t.take(v, room)...)
+			piece, seen := t.take(v, room)
+			rec := outputRecord{"output", true, seen, append([]byte{}, t.modes.sequences()...)} // never null
+			rec.Data = append(rec.Data, piece...)
 			v.unacked += len(rec.Data)
 			return rec
 		case room > 0 && v.at < t.start+int64(len(t.output)):
-			rec := outputRecord{"output", false, slices.Clone(t.take(v, room))}
+			piece, seen := t.take(v, room)
+			rec := outputRecord{"output", false, seen, slices.Clone(piece)}
 			v.unacked += len(rec.Data)
 			return rec
 		case t.ended:
@@ -425,11 +429,16 @@ func (t *terminal) next(v *viewer) any {
 	}
 }
 
-func (t *terminal) take(v *viewer, room int) []byte {
+// take returns the next piece for a client, and whether one has got it before. A piece never holds both kinds of output.
+func (t *terminal) take(v *viewer, room int) (piece []byte, seen bool) {
 	rest := t.output[v.at-t.start:]
-	piece := rest[:min(len(rest), room, outputPiece)]
+	if v.at < t.shown {
+		seen, rest = true, rest[:t.shown-v.at]
+	}
+	piece = rest[:min(len(rest), room, outputPiece)]
 	v.at += int64(len(piece))
-	return piece
+	t.shown = max(t.shown, v.at)
+	return piece, seen
 }
 
 func (t *terminal) resize(size terminalSize) {

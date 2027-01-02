@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -501,6 +502,44 @@ func TestKeptOutput(t *testing.T) {
 		}
 		if first := term.output[0]; term.start > 0 && first != '\n' && first != '\x1b' && bytes.ContainsAny(term.output[:4000], "\x1b\n") {
 			t.Errorf("seed %d: the output starts with %q", seed, term.output[:min(10, len(term.output))])
+		}
+	}
+}
+
+// Of several clients that come, go and fall behind, only the first one that gets a byte gets it without `seen`.
+func TestSeenOutput(t *testing.T) {
+	for seed := range uint64(40) {
+		random := rand.New(rand.NewPCG(seed, 2))
+		term := &terminal{modes: terminalModes{}}
+		term.changed = sync.NewCond(&term.mu)
+		var viewers []*viewer
+		got := map[int64]bool{} // the places in the output that a client has got
+		total := int64(0)
+		for range 400 {
+			switch n := random.IntN(10); {
+			case n == 0:
+				viewers = append(viewers, &viewer{at: -1})
+			case n == 1 && len(viewers) > 0:
+				viewers = slices.Delete(viewers, 0, 1)
+			case n < 5:
+				b := bytes.Repeat([]byte("x"), 1+random.IntN(40_000))
+				term.keep(b)
+				total += int64(len(b))
+			case len(viewers) > 0:
+				v := viewers[random.IntN(len(viewers))]
+				v.unacked = 0
+				if v.at == total {
+					continue
+				}
+				from := max(v.at, term.start)
+				rec := term.next(v).(outputRecord)
+				for at := from; at < v.at; at++ {
+					if rec.Seen != got[at] {
+						t.Fatalf("seed %d: the output at %d has seen=%v", seed, at, rec.Seen)
+					}
+					got[at] = true
+				}
+			}
 		}
 	}
 }
