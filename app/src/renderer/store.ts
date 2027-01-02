@@ -9,6 +9,7 @@ import type {
   MachineStatus,
   Message,
   Plugin,
+  PluginRequest,
   Project,
   Session,
 } from "../shared/api.ts";
@@ -126,6 +127,8 @@ const LAST_MACHINE = "last machine";
 
 /** The newest list of the installed plugins, or null until the server has sent one. */
 export const installed = createState<Plugin[] | null>(null);
+/** What the agents ask the person for, the oldest request first. */
+export const pluginRequests = createState<PluginRequest[]>([]);
 const plugins = new PluginLoader((url) => import(/* @vite-ignore */ url));
 
 export function listen(): void {
@@ -155,6 +158,9 @@ function receive(event: AppEvent): void {
       installed.set(event.plugins);
       plugins.update(event.plugins);
       noteReached(event.plugins);
+      break;
+    case "plugin-requests":
+      pluginRequests.set(event.requests);
       break;
     case "plugin-update":
       deliverUpdate(event.plugin, event.value, event.machine);

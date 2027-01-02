@@ -60,7 +60,7 @@ func (c *changes) tell(ids ...string) {
 	}
 }
 
-// sendLists sends the app the lists of its person's machines, plugins and projects, now and after each change, until the link ends.
+// sendLists sends the app the lists of its person's machines, plugins, projects and requests for plugins, now and after each change, until the link ends.
 func (s *server) sendLists(l *link, owner string) {
 	first := true
 	s.afterChanges(l, owner, func() error {
@@ -78,9 +78,13 @@ func (s *server) sendLists(l *link, owner string) {
 		if err == nil {
 			projects, err = s.store.projects(ctx, owner)
 		}
+		var requests []pluginRequest
+		if err == nil {
+			requests, err = s.store.requests(ctx, owner)
+		}
 		if err != nil {
 			if l.ctx.Err() == nil {
-				slog.Error("could not read the machines, plugins and projects", "error", err)
+				slog.Error("could not read the machines, plugins, projects and requests", "error", err)
 			}
 			return err
 		}
@@ -96,6 +100,9 @@ func (s *server) sendLists(l *link, owner string) {
 			return err
 		}
 		if err := l.conn.WriteLongRecord(map[string]any{"t": "projects", "projects": projects}); err != nil {
+			return err
+		}
+		if err := l.conn.WriteLongRecord(map[string]any{"t": "requests", "requests": requests}); err != nil {
 			return err
 		}
 		if first {

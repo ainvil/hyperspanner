@@ -2,7 +2,15 @@ import { expect, test } from "vitest";
 import type { Archiving } from "../../src/main/client.ts";
 import { lossPages, management, type Question } from "../../src/main/management.ts";
 import { Refused } from "../../src/main/socket.ts";
-import type { LostWork, Machine, Plugin, PluginChanges, Session } from "../../src/shared/api.ts";
+import type {
+  BranchChanges,
+  LostWork,
+  Machine,
+  Plugin,
+  PluginChanges,
+  PluginRequest,
+  Session,
+} from "../../src/shared/api.ts";
 import { random } from "./random.ts";
 
 const created = "2027-01-01T12:00:00Z";
@@ -17,8 +25,10 @@ const plugin: Plugin = {
   ...{ machine: "m1", folder: "/home/ada/clock", stays: false, off: false },
   ...{ server: { state: "asks", error: "" }, machinePart: "asks" },
 };
+const asks = { machine: "m1", machineName: "devbox", asked: created, folder: "/home/ada/notes", session: "m1/s" };
 const server = {
   plugins: [plugin],
+  pluginRequests: [{ ...asks, title: "Notes\nAnd more\u202e" }] as PluginRequest[],
   server: "https://hyperspanner.example",
   request: async (method: string, path: string, body?: object) => {
     requests.push(
@@ -425,7 +435,7 @@ test("a call to a machine part waits for a machine that starts only if it wakes 
 test("the yes to a commit on main names what the person has seen, and the dialog names all that changes", async () => {
   const changes: PluginChanges = {
     ...{ main: "aa", to: "bb", state: null, problem: "", parts: ["app"], packages: [] },
-    files: [{ path: "index.tsx", change: "changed", diff: "" }],
+    files: [{ path: "index.tsx", change: "changed", diff: "", hidden: false, kind: "" }],
   };
   const state = { commit: "bb", time: created, author: "Ada", text: "A change\u202e", current: false };
   let now = changes;
@@ -468,7 +478,13 @@ test("the yes to a commit on main names what the person has seen, and the dialog
     ...changes,
     state,
     parts: ["app", "server"],
-    files: Array.from({ length: 20 }, (_, i) => ({ path: `f${i}\nx`, change: "added" as const, diff: "" })),
+    files: Array.from({ length: 20 }, (_, i) => ({
+      path: `f${i}\nx`,
+      change: "added" as const,
+      diff: "",
+      hidden: false,
+      kind: "",
+    })),
     packages: [
       { name: "a", before: "", after: "1.0.0" },
       { name: "b", before: "1.0.0", after: "" },
@@ -511,6 +527,163 @@ test("the yes to a commit on main names what the person has seen, and the dialog
   expect(requests).toEqual([]);
   await answers(() => all.turnPluginOn("c1"), true);
   expect(requests).toEqual(["POST /api/plugins/c1/on undefined"]);
+});
+
+test("the yes to a branch names both commits that the person has seen, and the dialog names all that changes", async () => {
+  const file = (path: string, change: "added" | "changed" = "changed") => ({
+    path,
+    change,
+    diff: "",
+    hidden: false,
+    kind: "",
+  });
+  const many = Array.from({ length: 9 }, (_, i) => i);
+  const changes: BranchChanges = {
+    ...{
+      branch: "two\nlines",
+      commit: "bb",
+      main: "aa",
+      author: "Ada",
+      text: "A change\u202e",
+      machineName: "devbox",
+      problem: "",
+    },
+    files: [
+      { ...file("plugins/c1/index.ts"), hidden: true },
+      file("README.md"),
+      file("projects/shop/project.json"),
+      file("personal/a\nb.md", "added"),
+    ],
+    plugins: [
+      ...many.map((i) => ({
+        ...{ id: `p${i}`, change: "added" as const, parts: ["app" as const] },
+        packages: [{ name: `of${i}`, before: "", after: "1.0.0" }],
+      })),
+      {
+        id: "c1",
+        change: "changed",
+        parts: ["app", "server"],
+        packages: [{ name: "left", before: "1.0.0", after: "2.0.0" }],
+      },
+      {
+        id: "space",
+        change: "added",
+        parts: ["app", "machine"],
+        packages: [{ name: "disk", before: "", after: "1.0.0" }],
+      },
+    ],
+    projects: [
+      { name: "shop", change: "changed", repos: ["https://example.com/shop.git"] },
+      { name: "blog", change: "removed", repos: null },
+    ],
+  };
+  let now = changes;
+  const sent: string[] = [];
+  const shown = {
+    ...server,
+    request: async (method: string, path: string, body?: object, timeout?: number) => {
+      if (method === "GET") return now;
+      sent.push(`${method} ${path} ${JSON.stringify(body)} ${timeout}`);
+      return null;
+    },
+  };
+  const all = management(shown, confirm, null);
+  questions.length = 0;
+  for (const [differs, text] of [
+    [{ commit: "cc" }, "has changed since"],
+    [{ main: "cc" }, "has changed since"],
+    [{ problem: "It lacks a commit" }, "It lacks a commit"],
+  ] as const) {
+    now = { ...changes, ...differs };
+    await expect(all.acceptBranch("two", { commit: "bb", main: "aa" })).rejects.toThrow(text);
+  }
+  expect(questions).toEqual([]);
+
+  now = changes;
+  for (const yes of [false, true]) {
+    const done = all.acceptBranch("two", { commit: "bb", main: "aa" });
+    await expect.poll(() => questions).toHaveLength(1);
+    const question = questions.pop();
+    expect(question?.message).toBe("Accept the branch “two” from “devbox”?");
+    for (const text of [
+      "Its last commit is “A change”.",
+      "4 files change",
+      "cannot show what changes in 1 of the files, such as “plugins/c1/index.ts”",
+      // The parts for the machines and for the server are in the first lines, however many plugins there are.
+      "These plugins change:\n  space (added), runs in your apps and on your machines\n  c1, runs in your apps and on your server, but its linked folder runs in its place\n  p0 (added), runs in your apps\n",
+      "  and 7 more",
+      "These packages from npm change:\n  disk 1.0.0, in space\n  left 1.0.0 → 2.0.0, in c1",
+      "These projects change:\n  shop, with https://example.com/shop.git\n  blog (removed)",
+      "These other files of your repo change:\n  personal/a b.md (added)\n  README.md",
+      "Your machines also run the scripts “setup”",
+      "Your yes counts for the parts on your server too.",
+      "Your yes counts for the part on your machines too, which 1 of these plugins has. It runs as your user on each machine",
+    ])
+      expect(question?.detail).toContain(text);
+    expect(question?.detail.split("\n").length).toBeLessThanOrEqual(30);
+    expect(sent).toEqual([]);
+    answer(yes);
+    expect(await done).toBe(yes);
+  }
+  expect(sent).toEqual(['POST /api/repo/main {"branch":"two","commit":"bb","main":"aa"} 300000']);
+
+  // With more such plugins than the list shows, the dialog says how many there are.
+  const onMachines = many.map((i) => ({
+    id: `m${i}`,
+    change: "added" as const,
+    parts: ["machine" as const],
+    packages: [],
+  }));
+  now = { ...changes, plugins: [...changes.plugins, ...onMachines] };
+  const done = all.acceptBranch("two", { commit: "bb", main: "aa" });
+  await expect.poll(() => questions).toHaveLength(1);
+  const detail = questions.pop()?.detail ?? "";
+  expect(detail).toContain("which 10 of these plugins have.");
+  const named = /These plugins change:\n((?: {2}.*\n)+)/.exec(detail)?.[1]?.trimEnd().split("\n") ?? [];
+  expect(named).toHaveLength(5);
+  for (const line of named.slice(0, 4)) expect(line).toContain("on your machines");
+  expect(named[4]).toBe("  and 16 more");
+  answer(false);
+  expect(await done).toBe(false);
+
+  // A no asks nothing.
+  sent.length = 0;
+  await all.refuseBranch("two", "bb");
+  expect(sent).toEqual(['POST /api/repo/refuse {"branch":"two","commit":"bb"} undefined']);
+  expect(questions).toEqual([]);
+});
+
+test("an agent's request for a link names its session, and only a yes asks the person in a dialog", async () => {
+  questions.length = 0;
+  requests = [];
+  const bodies: object[] = [];
+  const answers = {
+    ...server,
+    plugins: [{ ...plugin, id: "notes", name: "My notes", folder: null }],
+    request: async (method: string, path: string, body?: object) => {
+      if (method === "POST") bodies.push({ path, ...body });
+      return server.request(method, path, body);
+    },
+  };
+  const all = management(answers, confirm, null);
+  const path = "/api/link-requests/answer";
+  expect(await all.answerLinkRequest("m1", asks.folder, false)).toBe(true);
+  expect(bodies).toEqual([{ path, machine: "m1", folder: asks.folder, yes: false }]);
+  bodies.length = 0;
+  await expect(all.answerLinkRequest("m1", "/home/ada/other", true)).rejects.toThrow("does not wait");
+  for (const yes of [false, true]) {
+    const done = all.answerLinkRequest("m1", asks.folder, true);
+    await expect.poll(() => questions).toHaveLength(1);
+    const question = questions.pop();
+    expect(question?.message).toBe("Link the folder “/home/ada/notes” on “devbox”?");
+    expect(question?.detail).toContain(
+      "The session “Notes And more” on this machine asks you for this. The folder then runs in place of your plugin “My notes”.\n\nYou added",
+    );
+    expect(bodies).toEqual([]);
+    answer(yes);
+    expect(await done).toBe(yes);
+  }
+  expect(bodies).toEqual([{ path, machine: "m1", folder: asks.folder, yes: true }]);
 });
 
 /** A machine with one session, whose runner gives these answers in turn. */

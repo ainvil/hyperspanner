@@ -18,6 +18,16 @@ const (
 	maxProjectBytes = 16 << 10
 )
 
+// ProjectTrees returns the tree of each project's folder, by the project's name. The commit can be zero, and then has none.
+func (r *Repo) ProjectTrees(commit Hash) (map[string]Hash, error) {
+	folders, err := r.foldersBelow(commit, projectsFolder)
+	trees := map[string]Hash{}
+	for _, f := range folders {
+		trees[f.name] = f.hash
+	}
+	return trees, err
+}
+
 // Projects returns the project.json of each project that the commit has, by the project's name. The commit can be zero, and then has none.
 func (r *Repo) Projects(commit Hash) (map[string][]byte, error) {
 	folders, err := r.foldersBelow(commit, projectsFolder)

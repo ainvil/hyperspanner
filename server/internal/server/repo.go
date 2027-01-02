@@ -95,6 +95,7 @@ type repoChange struct {
 	removed []string // plugins
 	// projects are all that the new main has, or nil if they stay.
 	projects map[string]projectFile
+	answer   *personsAnswer     // to a branch, or nil
 	also     func(pgx.Tx) error // in the same transaction, or nil
 }
 
@@ -124,7 +125,7 @@ func (s *store) changeRepo(ctx context.Context, owner string, read *savedRepo, c
 		var batch pgx.Batch
 		for name, commit := range c.pushed {
 			batch.Queue(`INSERT INTO branches (owner, name, commit, machine) VALUES ($1, $2, $3, $4)
-				ON CONFLICT (owner, name) DO UPDATE SET commit = excluded.commit, machine = excluded.machine`,
+				ON CONFLICT (owner, name) DO UPDATE SET commit = excluded.commit, machine = excluded.machine, pushed = now(), refused = false`,
 				owner, name, commit.String(), c.machine)
 		}
 		batch.Queue(`DELETE FROM branches WHERE owner = $1 AND name = ANY($2)`, owner, c.deleted)
@@ -144,6 +145,9 @@ func (s *store) changeRepo(ctx context.Context, owner string, read *savedRepo, c
 		}
 		if c.projects != nil {
 			queueProjects(&batch, owner, c.projects)
+		}
+		if c.answer != nil {
+			queueAnswer(&batch, owner, *c.answer)
 		}
 		// Last, since the end of a plugin locks the person's row (schema/16.sql). Every change takes that lock after all others, as removeMachine does.
 		batch.Queue(`DELETE FROM plugins WHERE owner = $1 AND id = ANY($2)`, owner, c.removed)
@@ -257,7 +261,7 @@ func (done builds) compare(r *repo.Repo, main, commit repo.Hash, ref string) (bu
 
 // moveMain is the person's yes to a branch: main moves to its commit, the plugins there run in all apps, and the projects there are the person's.
 func (s *server) moveMain(w http.ResponseWriter, r *http.Request, app App) {
-	var q struct{ Branch, Commit string }
+	var q struct{ Branch, Commit, Main string }
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&q); err != nil || !plumbing.IsHash(q.Commit) {
 		fail(w, refusedRequest)
 		return
@@ -265,7 +269,7 @@ func (s *server) moveMain(w http.ResponseWriter, r *http.Request, app App) {
 	// It goes on if the app goes away, as every change does.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), buildsTimeout+time.Minute)
 	defer cancel()
-	if err := s.acceptBranch(ctx, app.owner, q.Branch, plumbing.NewHash(q.Commit)); err != nil {
+	if err := s.acceptBranch(ctx, app.owner, q.Branch, plumbing.NewHash(q.Commit), q.Main); err != nil {
 		fail(w, err)
 		return
 	}
@@ -273,7 +277,8 @@ func (s *server) moveMain(w http.ResponseWriter, r *http.Request, app App) {
 	answer(w, http.StatusOK, map[string]any{"main": q.Commit})
 }
 
-func (s *server) acceptBranch(ctx context.Context, owner, branch string, commit repo.Hash) error {
+// acceptBranch refuses if main has another commit than the one in the person's yes, since they have seen the difference to that one.
+func (s *server) acceptBranch(ctx context.Context, owner, branch string, commit repo.Hash, main string) error {
 	err := s.withBuilds(ctx, owner, func(done builds) ([]missing, error) {
 		saved, err := s.store.repo(ctx, owner, true)
 		if err != nil {
@@ -284,16 +289,20 @@ func (s *server) acceptBranch(ctx context.Context, owner, branch string, commit 
 		} else if at != commit {
 			return nil, refusedCommit
 		}
+		if commitText(saved.main) != main {
+			return nil, refusedOtherMain
+		}
 		objects, err := repo.Open(saved.pack)
 		if err != nil {
 			return nil, err
 		}
-		if !saved.main.IsZero() {
-			if forward, err := objects.Contains(commit, saved.main); err != nil {
-				return nil, err
-			} else if !forward {
-				return nil, refusedBehind
-			}
+		switch state, err := branchState(objects, saved.main, commit); {
+		case err != nil:
+			return nil, err
+		case state == branchBehind:
+			return nil, refusedBehind
+		case state == branchOnMain:
+			return nil, refusedOnMain
 		}
 		projects, err := projectsOf(objects, commit)
 		if err != nil {
@@ -303,8 +312,13 @@ func (s *server) acceptBranch(ctx context.Context, owner, branch string, commit 
 		if err != nil || needed != nil {
 			return needed, err
 		}
+		machine, _, err := s.store.pushedBy(ctx, owner, branch)
+		if err != nil {
+			return nil, err
+		}
 		// The branch has got what it asked for.
-		return nil, s.store.changeRepo(ctx, owner, saved, repoChange{main: commit, deleted: []string{branch}, built: built, removed: removed, projects: projects})
+		return nil, s.store.changeRepo(ctx, owner, saved, repoChange{main: commit, deleted: []string{branch}, built: built, removed: removed, projects: projects,
+			answer: &personsAnswer{Machine: machine, Branch: branch, Commit: commit.String(), Yes: true}})
 	})
 	if err == nil {
 		s.changes.tell(owner, pluginHost{owner}.key(), projectsKey(owner))

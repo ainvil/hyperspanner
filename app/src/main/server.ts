@@ -1,6 +1,7 @@
 import { readFileSync, rmSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
-import type { AppUpdate, Connection, Plugin, Project } from "../shared/api.ts";
+import type { AppUpdate, Connection, Plugin, PluginRequest, Project } from "../shared/api.ts";
+import { appSessionId } from "./client.ts";
 import { writePrivate } from "./files.ts";
 import { type Link, type LinkEvents, RETRY_MS, recordFramer, WAKING_MS } from "./link.ts";
 import { appInstallCommand } from "./settings.ts";
@@ -51,6 +52,8 @@ type Events = {
   sessionsChanged(machine: string): void;
   /** The same for the plugins. */
   plugins(plugins: Plugin[]): void;
+  /** The same for what the agents ask the person for. */
+  pluginRequests(requests: PluginRequest[]): void;
   /** The same for the projects. */
   projects(projects: Project[]): void;
   /** The server part of a plugin has sent this value, or its machine part on this machine. */
@@ -83,6 +86,8 @@ export class ServerLink {
   plugins: Plugin[] | null = null;
   /** The same for the projects. */
   projects: Project[] | null = null;
+  /** The newest list of what the agents ask the person for. */
+  pluginRequests: PluginRequest[] = [];
   /** Ends with the control connection, and the requests that would otherwise wait for a lost network end too. */
   private control: AbortSignal = AbortSignal.abort();
 
@@ -221,6 +226,12 @@ export class ServerLink {
             this.plugins = rec.plugins as Plugin[];
             this.events.plugins(this.plugins);
           }
+          if (rec?.t === "requests") {
+            this.pluginRequests = (rec.requests as PluginRequest[]).map((q) =>
+              q.folder === undefined ? q : { ...q, title: q.title ?? "", session: appSessionId(q.machine, q.session) },
+            );
+            this.events.pluginRequests(this.pluginRequests);
+          }
           if (rec?.t === "projects") {
             this.projects = rec.projects as Project[];
             this.events.projects(this.projects);
@@ -358,7 +369,10 @@ export class ServerLink {
 }
 
 type Parsed = Partial<
-  Record<"t" | "v" | "version" | "machine" | "machines" | "plugins" | "plugin" | "projects" | "value", unknown>
+  Record<
+    "t" | "v" | "version" | "machine" | "machines" | "plugins" | "requests" | "plugin" | "projects" | "value",
+    unknown
+  >
 >;
 
 function parse(text: string): Parsed | null {
