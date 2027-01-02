@@ -293,3 +293,38 @@ test("before a project leaves its machine, a dialog of the system names what wou
   await expect(panel(page)).toContainText("Up to date, since");
   expect(existsSync(join(second.home, "projects/shop/web"))).toBe(true);
 });
+
+test("an agent asks the person to put a project on a machine, who says no and later yes", async ({ machine }) => {
+  const m = machine(ECHO);
+  const address = await repos(m);
+  const page = await m.open();
+  await m.makeSession("writer");
+  const script = { "project.json": `{"repos": ["${address}/shop.git"]}`, setup: "#!/bin/sh\n" };
+  const files = Object.entries(script).map(([name, text]) => [`projects/shop/${name}`, text]);
+  await m.pushBranch("shop", Object.fromEntries(files));
+  const requests = page.getByRole("region", { name: "Requests that wait for you" });
+  await requests.getByRole("button", { name: "Look at the changes" }).click();
+  await expect(requests).toContainText("The project shop is added");
+  await expect(requests).toContainText("Scripts: setup (added).");
+  m.answer("Accept");
+  await requests.getByRole("button", { name: "Accept these changes…" }).click();
+  await expect(requests).toHaveCount(0);
+
+  const ask = () => m.callTool("writer", "place_project", { project: "shop" });
+  expect(await ask()).toContain("on the machine “devbox”");
+  await expect(requests).toContainText("asks to put the project shop on “devbox”");
+  await requests.getByRole("button", { name: "Say no" }).click();
+  await expect(requests).toHaveCount(0);
+  const { projects, lastAnswers } = JSON.parse(await m.callTool("writer", "list_projects", {}));
+  expect(projects).toMatchObject([{ name: "shop", machine: null }]);
+  expect(lastAnswers[0]).toMatchObject({ project: "shop", yes: false });
+
+  await ask();
+  await openProjects(page);
+  await screenshot(page, "project-asks");
+  m.answer("Put it there");
+  await panel(page).getByRole("button", { name: "Put it there…" }).click();
+  await expect(requests).toHaveCount(0);
+  await expect(panel(page)).toContainText("On devbox");
+  expect(m.questions().at(-1)?.message).toBe("Put the project “shop” on “devbox”?");
+});

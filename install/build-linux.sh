@@ -21,7 +21,7 @@ npm ci --prefix "$stage" --workspace @hyperspanner/host --omit=dev --ignore-scri
 rm -r "$stage/app" "$stage/install" "$stage/package.json" "$stage/package-lock.json" "$stage/node_modules/@hyperspanner"
 
 # What the skill in host/skills points to, at the same paths as in the repo.
-for path in app/docs app/src/renderer app/src/shared host/docs runner/internal/runner/program server/docs; do
+for path in app/docs app/src/renderer app/src/shared host/docs runner/docs runner/internal/runner/program server/docs; do
   mkdir -p "$stage/$(dirname "$path")"
   cp -R "$path" "$stage/$path"
 done

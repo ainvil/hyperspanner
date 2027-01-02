@@ -151,6 +151,7 @@ function open(server: string): void {
       sessionsChanged: (changed) => events.push({ changed }),
       plugins: (plugins) => hashes.push(plugins[0]?.hash),
       pluginRequests: (requests) => events.push({ requests }),
+      projectRequests: (projectRequests) => events.push({ projectRequests }),
       projects: () => {},
       pluginUpdate: (plugin, value) => events.push({ plugin, value }),
       machines: (list) => {

@@ -200,6 +200,18 @@ export type PluginRequest = { machine: string; machineName: string; asked: strin
   | { folder: string; session: string; title: string; branch?: undefined }
 );
 
+/**
+ * What an agent asks the person for: that a `project` comes to the machine with the ID `machine` and this name, which can then read the project's
+ * secrets. `by`: the session that asks, with the ID and the name of its own machine. `asked`: as an ISO time.
+ */
+export type ProjectRequest = {
+  project: string;
+  machine: string;
+  machineName: string;
+  asked: string;
+  by: { machine: string; machineName: string; session: string; title: string };
+};
+
 /** The repo on another server, such as GitHub, to which `main` goes too. The times are ISO times. */
 export type RepoRemote = {
   address: string;
@@ -234,8 +246,13 @@ export type BranchChanges = {
     parts: PluginChanges["parts"];
     packages: PackageChange[];
   }[];
-  /** `repos`: those after the change, or null if they stay or the project goes. */
-  projects: { name: string; change: FileChange["change"]; repos: string[] | null }[];
+  /** `repos`: those after the change, or null if they stay or the project goes. `scripts`: those that differ. */
+  projects: {
+    name: string;
+    change: FileChange["change"];
+    repos: string[] | null;
+    scripts: { name: string; change: FileChange["change"] }[];
+  }[];
   /** Why the person cannot say yes, or empty. */
   problem: string;
 };
@@ -452,6 +469,8 @@ export type AppEvent =
   /** Those that wait for the person, the oldest one first. */
   | { type: "plugin-requests"; requests: PluginRequest[] }
   | { type: "projects"; projects: Project[] }
+  /** Those that wait for the person, the oldest one first. */
+  | { type: "project-requests"; requests: ProjectRequest[] }
   /** The server part of this plugin has sent the `value`, or its machine part on the `machine` with this ID. */
   | { type: "plugin-update"; plugin: string; value: unknown; machine: string | null }
   | { type: "messages"; messages: Message[] }
@@ -629,6 +648,8 @@ export type Api = {
   addProject(project: NewProject, machine: string | null): Promise<boolean>;
   /** Puts a project that is on no machine on this one, or with null on a new one. */
   placeProject(project: string, machine: string | null): Promise<boolean>;
+  /** Answers the request to put this project on this machine. Only a yes asks the person in a dialog. */
+  answerProjectRequest(project: string, machine: string, yes: boolean): Promise<boolean>;
   /**
    * Takes a project off its machine, in steps (server/docs/protocol.md). Asks the person before the first one, and again
    * with the whole loss if the project's `leaving` is `asking`. `skip`: without its script `teardown`.

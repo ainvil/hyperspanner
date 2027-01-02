@@ -430,7 +430,7 @@ func (a testApp) connect(opts websocket.DialOptions) *websocket.Conn {
 	conn := a.welcomed(opts)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	for _, list := range []string{"machines", "plugins", "projects", "requests"} {
+	for _, list := range []string{"machines", "plugins", "projects", "requests", "project_requests"} {
 		_, record, err := conn.Read(ctx)
 		check(a.s.t, err)
 		equal(a.s.t, strings.HasPrefix(string(record), `{"`+list+`":[`), true)
