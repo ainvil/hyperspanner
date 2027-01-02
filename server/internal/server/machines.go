@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"regexp"
 	"sync"
 	"time"
 
@@ -35,8 +36,10 @@ const (
 	servesPorts = 4
 	// knowsPlugins is the one from which on a runner can tell that a plugin asks for something.
 	knowsPlugins = 5
+	// servesSSH is the one from which on a runner starts an sshd for a connection.
+	servesSSH = 6
 	// sendsOutput is the one from which on a runner sends the output of the scripts of projects.
-	sendsOutput = 6
+	sendsOutput = 7
 )
 
 // The reasons for which the server ends one side of a joined connection after the other.
@@ -445,6 +448,7 @@ func (s *server) readRunner(c *runnerLink, m Machine) {
 		var q struct {
 			T, Version, ID, Folder, Error, Plugin string
 			Needs                                 []need
+			Asleep                                bool // the machine is about to be stopped
 			Value                                 json.RawMessage
 		}
 		if err := c.conn.ReadRecord(context.Background(), &q); err != nil {
@@ -459,7 +463,9 @@ func (s *server) readRunner(c *runnerLink, m Machine) {
 		if q.T == "connect" {
 			if waiting := s.calls.take(q.ID, m.ID); waiting != nil {
 				err := refusedNoPort
-				if q.Error != "" {
+				if q.Asleep {
+					err = refusedWaking
+				} else if q.Error != "" {
 					err = &refusal{http.StatusBadGateway, "no_connection", "The machine could not connect: " + q.Error}
 				}
 				waiting.failed <- err
@@ -564,6 +570,28 @@ func (s *server) connectMachine(w http.ResponseWriter, r *http.Request, app App)
 		return
 	}
 	s.connect(w, r, asker{key: app.ID, check: s.checkApp(r), record: map[string]any{"app": app.Name}}, m)
+}
+
+// sshKey is the public part of a key as OpenSSH writes it, without a comment. The runner writes it into a file where a second line or an option would count too.
+var sshKey = regexp.MustCompile(`^[a-z0-9@.-]+ [A-Za-z0-9+/]+=*$`)
+
+// connectSSH joins an app to an sshd that the machine's runner starts for this connection.
+func (s *server) connectSSH(w http.ResponseWriter, r *http.Request, app App) {
+	key := r.URL.Query().Get("key")
+	if !sshKey.MatchString(key) {
+		fail(w, refusedSSHKey)
+		return
+	}
+	m, err := s.store.machine(r.Context(), app.owner, r.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if c := s.runners.get(m.ID); c != nil && c.v < servesSSH {
+		fail(w, refusedOldForSSH)
+		return
+	}
+	s.connect(w, r, asker{key: app.ID, check: s.checkApp(r), record: map[string]any{"for": "ssh", "key": key}}, m)
 }
 
 // connectOther joins the runner of a machine to that of another one of the same person, if the person allows it.

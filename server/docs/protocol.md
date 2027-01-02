@@ -39,6 +39,7 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `GET /api/machines/<id>/personal/output`                | an app's token          | Gives out what the last script of `personal/` on the machine has [printed](#the-output-of-a-script)                                         |
 | `POST /api/machines/<id>/personal/update`               | an app's token          | Runs the scripts of `personal/` on a machine [now](#updating-a-project). It answers 204                                                     |
 | `GET /api/machines/<id>/connect`                        | an app's token          | Opens a [connection to the machine's runner](#connection-from-an-app-to-a-runner)                                                           |
+| `GET /api/machines/<id>/ssh?key=…`                      | an app's token          | Opens an [SSH connection to the machine](#ssh-connection-to-a-machine)                                                                      |
 | `GET /api/machines/<id>/sessions`                       | an app's token          | Gives out the last [list of the machine's sessions](#lists-of-sessions)                                                                     |
 | `GET /api/archived`                                     | an app's token          | Lists the archived sessions of [deleted machines](#deleting-a-machine)                                                                      |
 | `POST /api/plugins`                                     | an app's token          | Links a folder, which installs its [plugin](#plugins)                                                                                       |
@@ -173,7 +174,8 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 400    | `own_machine`        | A machine asked for a connection to itself                                                                            |
 | 503    | `old_runner`         | The machine's runner is too old for what the request needs from it                                                    |
 | 502    | `no_port`            | Nothing listens on this port of the machine. Only a page of a [web address](#web-addresses) says so                   |
-| 502    | `no_connection`      | The machine could not connect to the port for another reason, which the text has. Only such a page says so            |
+| 502    | `no_connection`      | The machine could not connect to the port, or could not start an `sshd`. The text says why                            |
+| 400    | `bad_key`            | This is not the public part of a key for [SSH](#ssh-connection-to-a-machine)                                          |
 | 502    | `port_no_http`       | The web server there ended the connection, or does not speak HTTP. Only such a page says so                           |
 | 409    | `no_backend`         | The server has no backend that could create, start or stop this machine                                               |
 | 400    | `bad_size`           | A machine cannot have this size                                                                                       |
@@ -473,7 +475,7 @@ A machine whose runner is not connected does not go to sleep, since nobody knows
 **Waking:** these set `wanted` to `running`:
 
 - The person's `POST /api/machines/<id>/start`.
-- A [connection](#connections) to the machine with `?wake=true` in its address, from an app or from another machine.
+- A [connection](#connections) to the machine with `wake=true` in the query of its address, from an app, also for SSH, or from another machine.
 - A new list of sessions of another machine, if it has news for a session that waits for a report: a `reports` that has changed, or a session that is gone.
   The machine to wake is the one whose own list names that session in `waitsFor`.
 
@@ -539,7 +541,7 @@ The steps are these:
 2. **`asking`:** something would be lost that the person has not confirmed, so the deletion has stopped.
    The machine goes on as before, until the person confirms the loss or gives up the deletion.
 3. **`archiving`:** nothing else would be lost.
-   The server has the runner end all agents and terminals and look again, and then archives each session.
+   The server has the runner end all agents, terminals and SSH connections and look again, and then archives each session.
    If the runner now finds something new or cannot archive a session, the next step is `asking`.
    The transcript of a session that could not be archived counts as lost.
 4. **`deleting`:** the server calls the backend's `delete`, until that has worked.
@@ -1566,14 +1568,16 @@ An app does not send any records yet.
 The runner sends the first record, its hello, and the server answers with its `welcome`:
 
 ```jsonc
-{ "t": "hello", "v": 6, "version": "…" }   // from the runner: its version of these records, and its build
+{ "t": "hello", "v": 7, "version": "…" }   // from the runner: its version of these records, and its build
 { "t": "welcome", "v": 1, "version": "…", "sha256": "…", "machine": { "id": "…", "name": "devbox" }, "asleep": false } // from the server: its build, the archive with its runner, which machine this is, and whether it is about to be stopped
 { "t": "connect", "id": "…", "app": "Ada's Mac" } // from the server: this app wants to reach the runner
 { "t": "connect", "id": "…", "machine": { "id": "…", "name": "laptop" } } // the same for another machine of the person
 { "t": "connect", "id": "…", "server": true } // the same for the server itself, which deletes the machine
 { "t": "connect", "id": "…", "plugins": true } // the same for the plugin host, since a server part manages sessions
 { "t": "connect", "id": "…", "for": "port", "port": 5173 } // from the server: open a connection to this port of the machine
-{ "t": "connect", "id": "…" } // the runner's answer if nothing listens there, or with an "error" if it could not connect for another reason
+{ "t": "connect", "id": "…", "for": "ssh", "key": "ssh-ed25519 …" } // from the server: open a connection to an sshd that lets in this key
+{ "t": "connect", "id": "…" } // the runner's answer if nothing listens at the port, or with an "error" if it could not connect for another reason
+{ "t": "connect", "id": "…", "asleep": true, "error": "…" } // the runner's answer for SSH if the machine is about to be stopped, so that the app asks again
 { "t": "plugins" } // from the server, after the welcome and after each change: read the list of linked folders
 { "t": "projects" } // from the server, at the same times: read the list of projects
 { "t": "folder", "id": "…", "folder": "~/plugins/clock" } // from the server: does this folder exist?
@@ -1599,7 +1603,8 @@ One whose `v` is below 3 does not know `parts`, `call`, `log` and `plugin_update
 One whose `v` is below 4 does not look at the `for` of a `connect`, and would take the connection for one of an app.
 So the server does not ask it for a port, and the page of a web address says that the runner is too old.
 One whose `v` is below 5 does not know the `plugins` of a `connect`, so the server refuses the plugin host with `old_runner`.
-One whose `v` is below 6 does not know `output`, and the server refuses a request for an output with `old_runner`.
+One whose `v` is below 6 does not know the `for` with the value `ssh`. The server refuses the app with `old_runner`.
+One whose `v` is below 7 does not know `output`, and the server refuses a request for an output with `old_runner`.
 
 The `for` of a `connect` says what the connection is for. Without it, the connection is one to the runner itself.
 A runner does not answer a `for` that it does not know.
@@ -1615,7 +1620,7 @@ Otherwise the new one takes its place, as after a network cut.
 The records are like those of a runner:
 
 ```jsonc
-{ "t": "hello", "v": 5, "version": "…" }   // from the plugin host
+{ "t": "hello", "v": 7, "version": "…" }   // from the plugin host
 { "t": "welcome", "v": 1, "version": "…" } // from the server, with the same fields as for an app
 { "t": "plugins" } // from the server, after the welcome and after each change: read the list of the server parts
 { "t": "program", "plugin": "…", "hash": "…", "state": "failed", "error": "…" } // from the plugin host, for each program after the welcome, and after each change
@@ -1657,6 +1662,32 @@ If the program at the port ends its connection, the runner sends a binary messag
 The server can then read the rest at its own pace, and ends the connection.
 If that connection breaks off instead, the runner ends this one with 1011.
 If the server ends the connection, the runner ends the one to the port.
+
+### SSH connection to a machine
+
+An app opens one for each connection of a program such as `ssh`, `scp` or an editor.
+It needs no open port on the machine.
+
+1. The app opens `GET /api/machines/<id>/ssh?key=<key>`, with `&wake=true` if a sleeping machine has to start.
+   The key is the public part of the app's own key, as in `ssh-ed25519 AAAA…`, without a comment.
+   It has to be encoded for an address, since it has a space and can have a `+`.
+2. The server sends the record `connect` with `"for": "ssh"` and the key to the machine's runner, with a random ID that works once.
+3. The runner starts an `sshd` for this connection alone, as its own user.
+   If that does not work, it says so with the record `connect`, and the server refuses the app.
+   On a machine without `sshd`, the text says what to install.
+4. The runner opens `GET /api/runner/connect/<that ID>`.
+   It first sends one line of JSON, and after that passes everything on between the two, unread:
+
+   ```jsonc
+   { "user": "ubuntu", "hostKey": "ssh-ed25519 AAAA…" }
+   ```
+
+   The `user` is the only one who can log in.
+   The `hostKey` is the key by which `ssh` knows this machine. It stays the same as long as the runner keeps its state folder.
+   The app gets it over the connection to the server, so nobody has to confirm it.
+
+The rest is as for a [connection from an app to a runner](#connection-from-an-app-to-a-runner).
+The [runner's protocol](../../runner/docs/protocol.md#ssh) says what the `sshd` allows, and what ends with the connection.
 
 ### Connection from a machine to another one
 
