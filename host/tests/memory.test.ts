@@ -31,7 +31,8 @@ test("Linux ends a command of pi, of a subagent or in the background before pi",
   await run(
     call("bash", { command: `${show("command")}; cat /proc/$PPID/oom_score_adj >${out}/pi` }),
     call("Agent", { subagent_type: "general-purpose", description: "Help", prompt, run_in_background: false }),
-    call("process", { action: "start", name: "p", command: show("process") }),
+    // Without `ignore`, a message about the end of the process could come before the next call, and the model would not make it.
+    call("process", { action: "start", name: "p", command: show("process"), notify: { onSuccess: "ignore" } }),
     call("bash", { command: `until [ -s ${out}/process ]; do sleep 0.1; done` }),
     call("bash", { command: `cat /proc/$PPID/oom_score_adj >${out}/later` }),
   );

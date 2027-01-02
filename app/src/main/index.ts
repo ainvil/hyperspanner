@@ -15,6 +15,7 @@ declare const APP_VERSION: string;
 
 let window: BrowserWindow | null = null;
 let server: ServerLink | null = null;
+let machines: Machines | null = null;
 
 function openWindow(): void {
   window = new BrowserWindow({
@@ -35,7 +36,7 @@ function openWindow(): void {
   // The window shows the app's own page only. A link in an answer opens in the browser.
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (/^(https?|mailto):/i.test(url))
-      shell.openExternal(url).catch((e) => dialog.showErrorBox("The link did not open", e.message));
+      openLink(url).catch((e) => dialog.showErrorBox("The link did not open", e.message));
     return { action: "deny" };
   });
   window.webContents.on("will-navigate", (e) => e.preventDefault());
@@ -45,6 +46,10 @@ function openWindow(): void {
   session.setPermissionCheckHandler((_contents, permission) => granted(permission));
   session.setPermissionRequestHandler((_contents, permission, answer) => answer(granted(permission)));
   void window.loadURL(PAGE);
+}
+
+async function openLink(url: string): Promise<void> {
+  await shell.openExternal(machines?.addressOf(url) ?? url);
 }
 
 function emit(event: AppEvent): void {
@@ -70,7 +75,7 @@ function appName(): string {
 }
 
 /** What the preload script offers the page, except for the events. */
-function serve(machines: Machines | null, notConnected: Connection): void {
+function serve(notConnected: Connection): void {
   const need = () => {
     if (!machines) throw new Error("No server is set up");
     return machines;
@@ -128,7 +133,6 @@ else {
   void app.whenReady().then(() => {
     const folder = app.getPath("userData");
     const file = join(folder, "settings.json");
-    let machines: Machines | null = null;
     let problem = "";
     let notSent: string | null = null;
     try {
@@ -170,7 +174,7 @@ else {
       picture: async (ref) => (machines ?? none()).picture(ref),
       pluginCode: async (plugin, hash) => (server ?? none()).pluginCode(plugin, hash),
     });
-    serve(machines, { state: "no-server", file, problem });
+    serve({ state: "no-server", file, problem });
     if (machines?.outbox.unreadable)
       dialog.showErrorBox(
         "Some messages may not have been sent",

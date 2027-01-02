@@ -34,6 +34,7 @@ The section [Terminals](#terminals) says it for a terminal.
   Raise it with a change that breaks existing clients.
   A program on the same machine also gets `"server":{"reached":true,"machine":"<id>"}`, which says whether the runner has reached its server since it started.
   The `machine` is the ID that this machine had there last, and is missing before that.
+  The `web` is the form of its web addresses, and is missing if the server has none.
   The `error` beside it says why the last try failed.
 - The record `sessions` has the whole list, oldest session first.
   It comes after the `welcome` and after each change.
@@ -229,6 +230,16 @@ Without the script, the `variables` are empty, and the answer comes at once.
 - **End of the connection:** the script ends with the connection that asked for it, and with its chat host.
   So a host that starts pi anew meanwhile closes the connection and asks again.
 - **Beside other scripts:** `run_start` does not hold up the other operations of its session, and `setup` can run at the same time.
+
+## The form of the web addresses
+
+The runner sets the variable `HYPERSPANNER_WEB_ADDRESS` for each chat host that it starts, and so for pi and the commands of the agent.
+It holds the form of the [web addresses](../../server/docs/protocol.md#web-addresses) of this machine, as in `https://{port}--dev-box.apps.example.com`.
+The agent puts the port of its web server in place of `{port}`.
+
+- The runner gets the form from its server, each time it connects.
+  The variable is missing if the server has no web addresses, and if the runner has not reached the server since it started.
+- A session that is open keeps the variable that it has, until it is closed and opened again.
 
 ## Parts for the agent
 
