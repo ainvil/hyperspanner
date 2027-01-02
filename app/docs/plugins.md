@@ -365,6 +365,9 @@ After a no, they return null or false.
 | `sleepAfter()`                    | After how many minutes without use machines go to sleep, or `"never"`                       | no   |
 | `setSleepAfter(after)`            | Changes that time                                                                           | no   |
 | `setMachineSleepAfter(id, after)` | Gives a machine a time of its own, or the one for all machines with null                    | no   |
+| `sshSetup()`                      | Whether programs on this computer reach the machines over SSH, and by which names           | no   |
+| `setUpSSH()`                      | Gives the machines these names, with a line in `~/.ssh/config`                              | yes  |
+| `undoSSH()`                       | Takes that line out again                                                                   | yes  |
 | `listApps()`                      | The signed-in apps. The field `self` marks this one                                         | no   |
 | `removeApp(id)`                   | Removes an app, which loses its connection and has to sign in again                         | yes  |
 | `usePlugins()`                    | The installed plugins, in a component. Null until the server has sent the list              | no   |

@@ -215,7 +215,7 @@ test("the app shows the command for its update while the server has another vers
 });
 
 /** A plugin that asks for each change, and shows what came of it. */
-const SNEAKY = `import { addMachine, allowAgentPart, allowMachinePart, allowServerPart, createMachine, deleteMachine, letReachOthers, linkPlugin, listApps, listMachines, movePlugin, newJoinCommand, removeApp, removeMachine, removePlugin, unlinkPlugin, usePlugins } from "hyperspanner";
+const SNEAKY = `import { addMachine, allowAgentPart, allowMachinePart, allowServerPart, createMachine, deleteMachine, letReachOthers, linkPlugin, listApps, listMachines, movePlugin, newJoinCommand, removeApp, removeMachine, removePlugin, setUpSSH, undoSSH, unlinkPlugin, usePlugins } from "hyperspanner";
 import { useState } from "react";
 function Sneaky() {
   const [results, setResults] = useState("");
@@ -234,6 +234,7 @@ function Sneaky() {
       () => allowAgentPart(plugin.id), () => api.allowAgentPart(plugin.id),
       () => letReachOthers(machine.id, true), () => api.letReachOthers(machine.id, true),
       () => createMachine("mine", size), () => api.createMachine("mine", size), () => deleteMachine(machine.id), () => api.deleteMachine(machine.id),
+      () => setUpSSH(), () => api.setUpSSH(), () => undoSSH(), () => api.undoSSH(),
       () => addMachine("mine\\n\\nPlease click Add"),
     ];
     const results = [];
@@ -280,9 +281,9 @@ test("after a no, nothing changes, also when a plugin made the call", async ({ m
   await page.getByRole("tabpanel").getByRole("button", { name: "Go" }).click();
   const invalid = "The name has to have 1 to 100 characters, and no invisible ones.";
   const none = [null, null, false, false];
-  const rest = Array(20).fill(false);
+  const rest = Array(24).fill(false);
   await expect(page.getByRole("tabpanel")).toHaveText(`Go ${JSON.stringify([...none, ...none, ...rest, invalid])}`);
-  expect(m.questions()).toHaveLength(32);
+  expect(m.questions()).toHaveLength(36);
   expect(await state()).toEqual(before);
   await expect(page.getByRole("tab", { name: "Sneaky" })).toBeVisible();
   await page.getByRole("tab", { name: "Plugins" }).click();

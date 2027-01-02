@@ -9,7 +9,8 @@
 // - a linked folder is published, a plugin goes back to an earlier state, or one is turned on again,
 // - the branch of an agent comes to `main`, whose plugins then run,
 // - the repo on the server goes to a remote, or no longer,
-// - archiving a session loses work, or an archived one is deleted.
+// - archiving a session loses work, or an archived one is deleted,
+// - the person's settings for SSH on this computer change.
 //
 // A dialog names what the ID stands for on the server. A plugin can have renamed a machine before, so the dialog also says
 // when it was added.
@@ -34,11 +35,12 @@ import type {
   SleepAfter,
 } from "../shared/api.ts";
 import { appSessionId } from "./client.ts";
-import { WAKING_MS } from "./link.ts";
+import { STARTS_MS, WAKING_MS } from "./link.ts";
 import type { Machines } from "./machines.ts";
 import type { ServerLink } from "./server.ts";
 import { runnerInstallCommand, takesSecrets } from "./settings.ts";
 import { Refused, WAKING } from "./socket.ts";
+import type { SSH } from "./ssh.ts";
 
 /** `yes`: what the button says that the person has to choose. */
 export type Question = { yes: string; message: string; detail: string };
@@ -89,12 +91,13 @@ type Management = Pick<
   | "callServerPart"
   | "archiveSession"
   | "deleteArchivedSession"
+  | "sshSetup"
+  | "setUpSSH"
+  | "undoSSH"
 >;
 
 /** A bit more than the minute after which the server itself gives up (`CallTimeout` in internal/wire/wire.go). */
 const CALL_MS = 75_000;
-/** How long a call waits for a machine that starts. */
-const STARTS_MS = 5 * 60_000;
 
 /** What `ValidName` in internal/wire/wire.go takes, so that a name cannot add lines to the dialog. */
 const isName = (name: unknown): name is string =>
@@ -287,10 +290,16 @@ export function management(
     Machines,
     "session" | "archive" | "sessionOp" | "archivedSession" | "deleteArchived" | "machineName" | "wake" | "stopWaking"
   > | null,
+  ssh: Pick<SSH, "setup" | "setUp" | "undo"> | null = null,
 ): Management {
   const need = () => {
     if (!server) throw new Error("The app needs a server to manage machines, apps and plugins.");
     return server;
+  };
+
+  const needSSH = () => {
+    if (!ssh) throw new Error("The app needs a server to reach machines over SSH.");
+    return ssh;
   };
 
   // With two dialogs at once, a click meant for one could answer the other.
@@ -610,6 +619,28 @@ export function management(
             : `You added it on ${day(created)}. It loses its connection at once. Its sessions go on there, but the app cannot reach them any more. The links of folders there end. Their plugins go on only if the branch main of your repo on the server has them, or if they are old mods.`,
       });
       if (yes) await need().request("DELETE", pathOf(id));
+      return yes;
+    },
+    sshSetup: async () => needSSH().setup,
+    setUpSSH: async () => {
+      const yes = await ask({
+        yes: "Add the line",
+        message: "Add a line to the file ~/.ssh/config on this computer?",
+        detail: [
+          `This line comes first in the file, and the rest stays as it is:\n\n${needSSH().setup.line}`,
+          "It gives each of your machines a name for SSH. Every program that runs as your user on this computer can then log in to all of them, and starts this app for that if it does not run.",
+        ].join("\n\n"),
+      });
+      if (yes) await needSSH().setUp();
+      return yes;
+    },
+    undoSSH: async () => {
+      const yes = await ask({
+        yes: "Remove the line",
+        message: "Remove the app's line from the file ~/.ssh/config on this computer?",
+        detail: `The rest of the file stays as it is. Programs such as your editor can then no longer reach your machines by these names. This is the line:\n\n${needSSH().setup.line}`,
+      });
+      if (yes) needSSH().undo();
       return yes;
     },
     listApps,

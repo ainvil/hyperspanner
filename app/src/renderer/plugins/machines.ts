@@ -1,6 +1,6 @@
 // What a plugin can do with the person's machines and signed-in apps on the server. Without a server in the settings, all of it fails.
 
-import type { JoinCommand, Machine, MachineSize, SignedInApp, SleepAfter } from "../../shared/api.ts";
+import type { JoinCommand, Machine, MachineSize, SignedInApp, SleepAfter, SSHSetup } from "../../shared/api.ts";
 import { fromHere } from "./problems.ts";
 
 export function listMachines(): Promise<Machine[]> {
@@ -95,4 +95,22 @@ export function listApps(): Promise<SignedInApp[]> {
 /** Asks the person in a dialog of the system. Returns false after a no. */
 export function removeApp(app: string): Promise<boolean> {
   return fromHere(() => window.hyperspanner.removeApp(app));
+}
+
+/** Whether the programs on this computer can reach the machines over SSH, and by which names. */
+export function sshSetup(): Promise<SSHSetup> {
+  return fromHere(() => window.hyperspanner.sshSetup());
+}
+
+/**
+ * Gives each machine a name for SSH on this computer, with a line in the person's `~/.ssh/config`. Asks them in a dialog of
+ * the system first, and returns false after a no.
+ */
+export function setUpSSH(): Promise<boolean> {
+  return fromHere(() => window.hyperspanner.setUpSSH());
+}
+
+/** Takes that line out again. Asks the person in a dialog of the system first, and returns false after a no. */
+export function undoSSH(): Promise<boolean> {
+  return fromHere(() => window.hyperspanner.undoSSH());
 }

@@ -25,6 +25,7 @@ import type {
   Session,
   SignedInApp,
   SleepAfter,
+  SSHSetup,
 } from "../../shared/api.ts";
 
 export type {
@@ -49,6 +50,7 @@ export type {
   Session,
   SignedInApp,
   SleepAfter,
+  SSHSetup,
 };
 /** What the session's chat host says about it, such as its phase, its model and its queue (host/docs/protocol.md). */
 export type SessionState = ClientState;

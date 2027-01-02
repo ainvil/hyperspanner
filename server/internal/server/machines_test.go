@@ -401,19 +401,19 @@ func TestAppFollowsTheMachines(t *testing.T) {
 	named := func(machines ...string) string {
 		return `{"machines":[` + strings.Join(machines, ",") + `],"t":"machines"}`
 	}
-	first := `{"id":"` + box.id + `","name":"box"}`
+	first := `{"id":"` + box.id + `","name":"box","shortName":"box"}`
 	equal(t, next(conn), named(first))
 	second := ada.addMachine("second")
-	equal(t, next(conn), named(first, `{"id":"`+second.id+`","name":"second"}`))
+	equal(t, next(conn), named(first, `{"id":"`+second.id+`","name":"second","shortName":"second"}`))
 	equal(t, ada.call("PATCH", "/api/machines/"+second.id, `{"name":"new"}`).StatusCode, http.StatusOK)
-	equal(t, next(conn), named(first, `{"id":"`+second.id+`","name":"new"}`))
+	equal(t, next(conn), named(first, `{"id":"`+second.id+`","name":"new","shortName":"second"}`))
 	equal(t, ada.call("DELETE", "/api/machines/"+box.id).StatusCode, http.StatusNoContent)
-	equal(t, next(conn), named(`{"id":"`+second.id+`","name":"new"}`))
+	equal(t, next(conn), named(`{"id":"`+second.id+`","name":"new","shortName":"second"}`))
 
 	// Another person hears only of their own.
 	equal(t, next(other), named())
 	own := alan.addMachine("own")
-	equal(t, next(other), named(`{"id":"`+own.id+`","name":"own"}`))
+	equal(t, next(other), named(`{"id":"`+own.id+`","name":"own","shortName":"own"}`))
 }
 
 func TestJoinedConnection(t *testing.T) {

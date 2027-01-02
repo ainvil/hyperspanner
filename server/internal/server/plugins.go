@@ -90,7 +90,7 @@ func (s *server) sendLists(l *link, owner string) {
 		// Not whether each is connected: nothing tells the changes of that.
 		named := make([]namedMachine, len(machines))
 		for i, m := range machines {
-			named[i] = namedMachine{m.ID, m.Name, m.Deletion != nil && m.Deletion.Step == stepAsking}
+			named[i] = namedMachine{ID: m.ID, Name: m.Name, Asks: m.Deletion != nil && m.Deletion.Step == stepAsking, ShortName: m.short}
 		}
 		if err := l.conn.WriteLongRecord(map[string]any{"t": "machines", "machines": named}); err != nil {
 			return err
@@ -118,6 +118,8 @@ type namedMachine struct {
 	Name string `json:"name"`
 	// Asks: the deletion waits for the person's answer.
 	Asks bool `json:"asks,omitempty"`
+	// ShortName is the machine's name in web addresses, and for SSH. Only the apps get it.
+	ShortName string `json:"shortName,omitempty"`
 }
 
 // tellPlugins has the runner read the list of its plugins, at the same times.

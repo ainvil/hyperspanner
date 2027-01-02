@@ -1,4 +1,4 @@
-import { hostname } from "node:os";
+import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import type { Api, AppEvent, Connection } from "../shared/api.ts";
@@ -9,6 +9,7 @@ import { setAside } from "./outbox.ts";
 import { PAGE, registerPageScheme, servePage } from "./page.ts";
 import { ServerLink } from "./server.ts";
 import { readSettings } from "./settings.ts";
+import { SSH } from "./ssh.ts";
 
 /** The build sets it (electron.vite.config.ts). */
 declare const APP_VERSION: string;
@@ -69,8 +70,17 @@ function appName(): string {
   );
 }
 
+/** Starts the app as it runs now, but on a Mac without coming to the front. */
+function startCommand(): string[] {
+  const bundle = /^.*\.app(?=\/Contents\/MacOS\/)/.exec(process.execPath)?.[0];
+  if (app.isPackaged && bundle) return ["/usr/bin/open", "-g", bundle];
+  // The others are the source's folder, or an address with the code of a sign-in.
+  const options = process.argv.slice(1).filter((arg) => arg.startsWith("--"));
+  return [process.execPath, ...(app.isPackaged ? [] : [app.getAppPath()]), ...options];
+}
+
 /** What the preload script offers the page, except for the events. */
-function serve(machines: Machines | null, notConnected: Connection): void {
+function serve(machines: Machines | null, ssh: SSH | null, notConnected: Connection): void {
   const need = () => {
     if (!machines) throw new Error("No server is set up");
     return machines;
@@ -103,7 +113,7 @@ function serve(machines: Machines | null, notConnected: Connection): void {
     pluginReadsSession: (plugin, session, options) => need().pluginReadsSession(plugin, session, options),
     pluginSendsMessage: (plugin, session, text, afterRun) => need().pluginSendsMessage(plugin, session, text, afterRun),
     pluginEndsSession: (plugin, op, session) => need().pluginEndsSession(plugin, op, session),
-    ...management(server, confirm, machines),
+    ...management(server, confirm, machines, ssh),
   };
   for (const [name, call] of Object.entries(functions))
     ipcMain.handle(name, (_event, ...args) => (call as (...args: unknown[]) => unknown)(...args));
@@ -125,6 +135,7 @@ else {
     const folder = app.getPath("userData");
     const file = join(folder, "settings.json");
     let machines: Machines | null = null;
+    let ssh: SSH | null = null;
     let problem = "";
     let notSent: string | null = null;
     try {
@@ -141,7 +152,10 @@ else {
       const link = new ServerLink(options, {
         connection: (connection) => emit({ type: "connection", connection }),
         appUpdate: (update) => emit({ type: "app-update", update }),
-        machines: (list) => all.update(list),
+        machines: (list) => {
+          all.update(list);
+          names.update(list);
+        },
         sessionsChanged: (machine) => all.sessionsChanged(machine),
         plugins: (plugins) => emit({ type: "plugins", plugins }),
         pluginRequests: (requests) => emit({ type: "plugin-requests", requests }),
@@ -153,9 +167,18 @@ else {
       const readList = (machine: string) =>
         link.request("GET", `/api/machines/${encodeURIComponent(machine)}/sessions`) as Promise<ServerList>;
       const all = new Machines(outbox, (machine, events) => link.linkTo(machine, events), emit, address, readList);
+      const names = new SSH({
+        folder: join(folder, "ssh"),
+        configFile: join(homedir(), ".ssh/config"),
+        command: [process.execPath, join(import.meta.dirname, "ssh-command.js")],
+        start: startCommand(),
+        open: (...args) => link.openSSH(...args),
+      });
       server = link;
       machines = all;
+      ssh = names;
       link.start();
+      names.start().catch((e) => dialog.showErrorBox("Your machines cannot be reached over SSH", e.message));
     } catch (e) {
       problem = (e as Error).message;
     }
@@ -166,7 +189,7 @@ else {
       picture: async (ref) => (machines ?? none()).picture(ref),
       pluginCode: async (plugin, hash) => (server ?? none()).pluginCode(plugin, hash),
     });
-    serve(machines, { state: "no-server", file, problem });
+    serve(machines, ssh, { state: "no-server", file, problem });
     if (machines?.outbox.unreadable)
       dialog.showErrorBox(
         "Some messages may not have been sent",
@@ -177,7 +200,10 @@ else {
         "Some messages may not have been sent",
         `They waited for the connection over SSH, which the app does not use any more. They are in ${notSent}.`,
       );
-    app.on("will-quit", () => server?.stop());
+    app.on("will-quit", () => {
+      ssh?.stop();
+      server?.stop();
+    });
     openWindow();
   });
   app.on("activate", () => {

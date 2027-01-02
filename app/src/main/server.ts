@@ -1,9 +1,11 @@
 import { readFileSync, rmSync } from "node:fs";
+import type { Duplex } from "node:stream";
 import { setTimeout as wait } from "node:timers/promises";
+import { createWebSocketStream, type WebSocket } from "ws";
 import type { AppUpdate, Connection, Plugin, PluginRequest, Project } from "../shared/api.ts";
 import { appSessionId } from "./client.ts";
 import { writePrivate } from "./files.ts";
-import { type Link, type LinkEvents, RETRY_MS, recordFramer, WAKING_MS } from "./link.ts";
+import { type Link, type LinkEvents, RETRY_MS, recordFramer, STARTS_MS, WAKING_MS } from "./link.ts";
 import { appInstallCommand } from "./settings.ts";
 import { codeIn, SignIn } from "./signin.ts";
 import {
@@ -39,8 +41,11 @@ type Options = {
   openBrowser(address: string): Promise<void>;
 };
 
-/** A machine as the server's list names it. `asks`: its deletion waits for the person's answer. */
-export type NamedMachine = { id: string; name: string; asks?: boolean };
+/**
+ * A machine as the server's list names it. `asks`: its deletion waits for the person's answer. `shortName`: its name in
+ * addresses, which stays if the person renames the machine. An older server does not send it.
+ */
+export type NamedMachine = { id: string; name: string; asks?: boolean; shortName?: string };
 
 type Events = {
   connection(connection: Connection): void;
@@ -324,6 +329,35 @@ export class ServerLink {
       hurry: () => pause.end(),
       send: (rec) => toRunner?.(`${JSON.stringify(rec)}\n`),
     };
+  }
+
+  /**
+   * Opens a connection to an `sshd` on this machine, which lets in this public key, and hands it to `use`. It wakes the
+   * machine, and waits until that one has started. Returns once the connection has ended, and fails if there was none.
+   */
+  async openSSH(machine: string, key: string, gone: AbortSignal, use: (stream: Duplex) => void): Promise<void> {
+    if (this.connection.state === "wrong-version")
+      throw new Error("Your server needs another version of the app. The app shows the command that installs it.");
+    if (!this.token || !this.connections) throw new Error("The app is not signed in.");
+    const { token } = this;
+    const signal = AbortSignal.any([this.connections.signal, gone]);
+    const query = new URLSearchParams({ key, wake: "true" });
+    const address = this.address("ws", `/api/machines/${encodeURIComponent(machine)}/ssh?${query}`);
+    let opened = false;
+    const open = (_: unknown, ws: WebSocket) => {
+      opened = true;
+      use(createWebSocketStream(ws).on("error", () => {})); // it ends then, which is all that matters
+    };
+    for (const end = Date.now() + STARTS_MS; ; ) {
+      try {
+        await holdOpen(address, token, signal, { open });
+      } catch (e) {
+        if (opened) return;
+        const starts = e instanceof Refused && [WAKING, ASLEEP, UPDATING].includes(e.code) && Date.now() < end;
+        if (!starts) throw new Error(explain(e as Error));
+      }
+      await wait(WAKING_MS, null, { signal });
+    }
   }
 
   /**
