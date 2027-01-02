@@ -47,7 +47,8 @@ jobs:
       - name: Install R for the example of a setup script
         run: |
           install="sudo apt-get install --yes --no-install-recommends"
-          if ! $install ~/r-packages/*.deb; then
+          # Without its sources, apt cannot take a package from the mirror that the cache has too.
+          if ! $install -o Dir::Etc::SourceList=/dev/null -o Dir::Etc::SourceParts=/dev/null ~/r-packages/*.deb; then
             sudo apt-get clean
             sudo apt-get update
             $install r-base-core
