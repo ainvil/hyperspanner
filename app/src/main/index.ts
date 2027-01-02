@@ -35,8 +35,7 @@ function openWindow(): void {
   });
   // The window shows the app's own page only. A link in an answer opens in the browser.
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^(https?|mailto):/i.test(url))
-      openLink(url).catch((e) => dialog.showErrorBox("The link did not open", e.message));
+    void openLink(url);
     return { action: "deny" };
   });
   window.webContents.on("will-navigate", (e) => e.preventDefault());
@@ -48,8 +47,16 @@ function openWindow(): void {
   void window.loadURL(PAGE);
 }
 
-async function openLink(url: string): Promise<void> {
-  await shell.openExternal(machines?.addressOf(url) ?? url);
+/** Opens a link that the person has clicked. Anybody can have written it, such as a program in the `terminal`. */
+async function openLink(url: string, terminal?: string): Promise<void> {
+  if (!URL.canParse(url)) return;
+  const { protocol, href } = new URL(url);
+  if (!["http:", "https:", "mailto:"].includes(protocol)) return;
+  try {
+    await shell.openExternal(machines?.addressOf(href, terminal) ?? href);
+  } catch (e) {
+    dialog.showErrorBox("The link did not open", (e as Error).message);
+  }
 }
 
 function emit(event: AppEvent): void {
@@ -104,6 +111,7 @@ function serve(notConnected: Connection): void {
     closeTerminal: (terminal) => need().closeTerminal(terminal),
     showTerminal: (terminal, shows) => machines?.showTerminal(terminal, shows),
     toTerminal: (terminal, rec) => machines?.toTerminal(terminal, rec),
+    openTerminalLink: (terminal, url) => openLink(url, terminal),
     hostOp: (session, op, args) => need().hostOp(session, op, args),
     send: (session, message) => need().send(session, message),
     sendAgain: (message) => need().sendAgain(message),

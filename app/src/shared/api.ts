@@ -501,6 +501,8 @@ export type Api = {
   showTerminal(terminal: string, shows: boolean): Promise<void>;
   /** Without a connection to the terminal, this gets lost: a command must not run later than the person expects. */
   toTerminal(terminal: string, rec: TerminalInput): Promise<void>;
+  /** Opens a link that a program in the terminal has printed. One to a port of `localhost` leads to the terminal's machine. */
+  openTerminalLink(terminal: string, url: string): Promise<void>;
   /**
    * Any operation of the session's host but `send`. While the app attaches to the selected session, it waits. It fails
    * if the connection ends. An answer to a question wakes the session's machine, and waits until the host is there.

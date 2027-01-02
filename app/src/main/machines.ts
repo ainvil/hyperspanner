@@ -120,13 +120,14 @@ export class Machines {
   }
 
   /**
-   * Where a link leads that the person clicks. One to a port of `localhost` is for the machine of the session that the
-   * window shows, so it leads to the web address there. Throws if the server has no web addresses.
+   * Where a link leads that the person clicks. One to a port of `localhost` is for the machine of the `terminal`
+   * with the link, or else of the session that the window shows, so it leads to the web address there. Throws if the
+   * server has no web addresses.
    */
-  addressOf(link: string): string {
+  addressOf(link: string, terminal?: string): string {
     const { hostname, port, pathname, search, hash } = new URL(link);
-    const { selected } = this.shared;
-    const machine = [...this.machines.values()].find(({ client }) => selected !== null && client.owns(selected));
+    const from = terminal ?? this.shared.selected;
+    const machine = [...this.machines.values()].find(({ client }) => from !== null && client.owns(from));
     if (!machine || !port || !["localhost", "127.0.0.1", "[::1]"].includes(hostname)) return link;
     if (!machine.web)
       throw new Error(

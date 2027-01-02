@@ -84,7 +84,7 @@ export class Screen {
         },
         leave: () => box.removeAttribute("title"),
         activate: (event, address) => {
-          if (event.button === 0) window.open(address);
+          if (event.button === 0) void window.hyperspanner.openTerminalLink(terminal, address);
         },
       },
     });

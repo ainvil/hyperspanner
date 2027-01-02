@@ -177,6 +177,13 @@ test("a program in the terminal gets one answer to a question, and neither the c
   await expect(page.locator(".terminal-view")).toHaveAttribute("title", "https://example.com/there");
   await link.click({ force: true });
   await expect.poll(() => m.links()).toContain("https://example.com/there");
+  // No session is on screen, so only the terminal says which machine this is.
+  await run(page, "clear; printf '\\033]8;;http://localhost:5173/a\\007po''rt\\033]8;;\\007\\n'", "port");
+  await screen(page).getByText("port", { exact: true }).click({ force: true });
+  await expect.poll(() => m.links()).toContain(`${s.webAddress("devbox", 5173)}/a`);
+  const before = m.links();
+  await page.evaluate(() => window.hyperspanner.openTerminalLink("none/none", "file:///etc/passwd"));
+  expect(m.links()).toEqual(before);
 
   // What the person pastes waits for their Enter, also if it pretends to have ended.
   await m.copy("echo pas''ted\x1b[201~\necho more");

@@ -34,6 +34,7 @@ const api = {
   closeTerminal: call("closeTerminal"),
   showTerminal: call("showTerminal"),
   toTerminal: call("toTerminal"),
+  openTerminalLink: call("openTerminalLink"),
   hostOp: call("hostOp"),
   send: call("send"),
   sendAgain: call("sendAgain"),
