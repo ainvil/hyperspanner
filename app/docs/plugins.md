@@ -17,7 +17,7 @@ The file `plugin.json` gives the plugin's name, the version of the API that it i
 { "name": "Changed files", "api": 2, "app": "index.tsx" }
 ```
 
-It can also have a `description`, and a [part for the server](#a-part-for-the-server). Any other field is an error.
+It can also have a `description`, a [part for the server](#a-part-for-the-server) and a [part for your machines](#a-part-for-your-machines). Any other field is an error.
 
 The file `index.tsx` exports a function as its default, which adds the plugin's parts to the app:
 
@@ -78,7 +78,7 @@ There you can also do this:
 
 - **Publish** the folder to [your repo](#keep-your-plugins-in-the-repo). The panel first shows what changes there.
 - **Show the history** of the plugin in your repo, and go back to an earlier state.
-- **Turn off** the plugin. No part of it runs then, in any app or on your server, until you turn it on again.
+- **Turn off** the plugin. No part of it runs then, in any app, on your server or on a machine, until you turn it on again.
 - **Change the folder** if the plugin has moved, also to another machine.
 - **End the link.** The plugin then runs as [your repo](#keep-your-plugins-in-the-repo) has it, and stops if the repo does not have it.
 - **Remove the plugin** from all your apps, and from your repo. The linked folder stays.
@@ -351,10 +351,11 @@ After a no, they return null or false.
 | `acceptBranch(branch, changes)`   | Brings a branch to `main`, if the changes are still the same                                | yes  |
 | `refuseBranch(branch, commit)`    | Says no to this commit of a branch                                                          | no   |
 | `answerLinkRequest(id, dir, yes)` | Answers the request to link a folder of this machine. Asks only if `yes` is true            | yes  |
-| `turnPluginOff(id)`               | Stops a plugin in all apps and on the server                                                | no   |
+| `turnPluginOff(id)`               | Stops a plugin in all apps, on the server and on all machines                               | no   |
 | `turnPluginOn(id)`                | Lets it run again                                                                           | yes  |
 | `allowServerPart(id)`             | Lets the plugin's part for the server run                                                   | yes  |
-| `pluginLog(id)`                   | The end of what that part has printed. Fails if the plugin host is not connected            | no   |
+| `allowMachinePart(id)`            | Lets the plugin's part for your machines run                                                | yes  |
+| `pluginLog(id, machine?)`         | The end of what its part for the server has printed, or the one on this machine             | no   |
 
 The components are `Card`, `Code`, `Diff`, `DiffCounts`, `Markdown`, `Output` and `SessionLink`, and the hook `useFullOutput` loads the whole output of a tool call.
 
@@ -495,8 +496,90 @@ The arguments of a call can have at most 1 MiB together, and so can its answer.
 It has no function that reaches another plugin's store, and `callServer` calls only the plugin's own part.
 This protects against a mistake, and not against a plugin that sets out to do harm:
 
-- All server parts share a container, so each can read the key with which the plugin host gets every store.
+- All server parts share a container, so each can read the key with which the plugin host gets every store. With this key, it can also call the machine parts of all your plugins.
 - All parts for the app share the app's window, so each can call what the window can, also in the name of another plugin.
+
+## A part for your machines
+
+A plugin can have a part that runs on your machines, where it can read files and run commands.
+Name its file in `plugin.json`, as in `"machine": "machine.ts"`.
+It is a program in Node 24 as the part for the server is, and uses the same module.
+
+This `machine.ts` says how much room a machine has left:
+
+```ts
+import { statfs } from "node:fs/promises";
+import { homedir } from "node:os";
+import { addFunction, type Program } from "hyperspanner/program";
+
+export default (() => {
+  addFunction("free", async () => {
+    const { bavail, bsize } = await statfs(homedir());
+    return Math.round((bavail * bsize) / 1e9);
+  });
+}) satisfies Program;
+```
+
+This `index.tsx` asks each machine that is connected:
+
+```tsx
+import { type Hyperspanner, listMachines } from "hyperspanner";
+import { useState } from "react";
+
+export default function freeSpace(app: Hyperspanner) {
+  function SpacePanel() {
+    const [lines, setLines] = useState<string[]>([]);
+    const ask = async () => {
+      const machines = (await listMachines()).filter((machine) => machine.connected);
+      const answers = machines.map(({ id, name }) =>
+        app.callMachine<number>({ machine: id }, "free").then(
+          (free) => `${name}: ${free} GB`,
+          (error) => `${name}: ${error.message}`,
+        ),
+      );
+      setLines(await Promise.all(answers));
+    };
+    return (
+      <>
+        <button type="button" onClick={ask}>
+          Look
+        </button>
+        <ul>
+          {lines.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      </>
+    );
+  }
+  app.addPanel({ id: "space", title: "Free space", Panel: SpacePanel });
+}
+```
+
+**To call it,** the part for the app and the part for the server both have `callMachine({ machine, wake }, name, …args)`.
+In the app, it is in the object of the entry function, and on the server, it is in the module `hyperspanner/program`.
+The `machine` is the ID of a machine.
+If that machine sleeps, the call fails. With `wake: true`, it starts the machine and waits for it, for up to five minutes.
+Everything else is as for `callServer`.
+
+**It asks once more,** as the part for the server does, and your yes to one does not count for the other.
+The yes counts for all your machines, also for those that you add later.
+The part runs as your user, so it can do there all that you can.
+Until you end the link, every program that runs as your user on the plugin's machine can change what runs on all of them.
+
+**What to know about it:**
+
+- **It starts with the first call, and ends ten minutes after the last one.** So it cannot watch something all the time.
+- **The next call after a saved change runs the new version.** The old one gets the signal `SIGTERM`, and has five seconds to end.
+- **If it ends by itself,** the calls that wait fail, and the next call starts it again.
+- **It can use 512 MiB of memory,** together with the programs that it starts. With more, Linux ends one of them. All of them end with the part.
+- **Its working directory is its own,** and stays between two starts and after a new version. Nothing deletes this folder, also not after you have removed the plugin.
+  It is `~/.local/state/hyperspanner/plugins/<the plugin's ID>/`.
+- **It has no `store`,** and cannot call the other parts. It can send updates: the `listener` of `onUpdate` gets the machine's ID as its second argument.
+  The app does not notice if a machine was cut off and missed sending some.
+- **The function `identity`** returns a token with the identity of the machine.
+- **Its log** is in the panel “Plugins” under “Show the log of a machine”. It goes once the machine's runner starts again.
+- **Only a call keeps the machine awake,** for as long as it takes but at most a minute.
 
 ## What happens on each save
 

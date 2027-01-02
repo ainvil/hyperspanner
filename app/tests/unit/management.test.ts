@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { Archiving } from "../../src/main/client.ts";
 import { lossPages, management, type Question } from "../../src/main/management.ts";
+import { Refused } from "../../src/main/socket.ts";
 import type {
   BranchChanges,
   LostWork,
@@ -21,7 +22,8 @@ let answer: (yes: boolean) => void = () => {};
 
 const plugin: Plugin = {
   ...{ id: "c1", name: "Clock", api: 1, hash: "12ab", changed: created, error: null, created },
-  ...{ machine: "m1", folder: "/home/ada/clock", stays: false, off: false, server: { state: "asks", error: "" } },
+  ...{ machine: "m1", folder: "/home/ada/clock", stays: false, off: false },
+  ...{ server: { state: "asks", error: "" }, machinePart: "asks" },
 };
 const asks = { machine: "m1", machineName: "devbox", asked: created, folder: "/home/ada/notes", session: "m1/s" };
 const server = {
@@ -316,6 +318,11 @@ test("each change of the plugins asks the person first, and names the folder and
       question: "Run the server part of the plugin “Clock”?",
       request: 'POST /api/plugins/c1/server {"machine":"m1","folder":"/home/ada/clock"}',
     },
+    {
+      call: () => all.allowMachinePart("c1"),
+      question: "Run the machine part of the plugin “Clock” on all your machines?",
+      request: 'POST /api/plugins/c1/machine {"machine":"m1","folder":"/home/ada/clock"}',
+    },
   ];
   for (const { call, question, request } of changes)
     for (const yes of [false, true]) {
@@ -364,7 +371,7 @@ test("each change of the plugins asks the person first, and names the folder and
   ])
     await expect(all.linkPlugin("m1", folder)).rejects.toThrow("1 to 1000 characters");
   await expect(all.linkPlugin("m2", "/a")).rejects.toThrow("no such machine");
-  for (const call of [all.unlinkPlugin, all.removePlugin, all.allowServerPart])
+  for (const call of [all.unlinkPlugin, all.removePlugin, all.allowServerPart, all.allowMachinePart])
     await expect(call("c2")).rejects.toThrow("no such plugin");
   await expect(all.movePlugin("c2", "m1", "/a")).rejects.toThrow("no such plugin");
   expect(questions).toEqual([]);
@@ -394,6 +401,35 @@ test("the question about a server part says how long the yes counts, and the yes
     const body = JSON.stringify({ machine: plugin.machine, folder: plugin.folder, ...now });
     expect(requests.at(-1)).toBe(`POST /api/plugins/c1/server ${body}`);
   }
+});
+
+test("a call to a machine part waits for a machine that starts only if it wakes it", async () => {
+  const answers: (object | Error)[] = [];
+  const paths: string[] = [];
+  const all = management(
+    {
+      ...server,
+      request: async (_method: string, path: string) => {
+        paths.push(path);
+        const next = answers.shift();
+        if (!next || next instanceof Error) throw next ?? new Error("no answer is left");
+        return next;
+      },
+    },
+    confirm,
+    null,
+  );
+  const starts = new Refused("waking", "The machine starts.");
+  answers.push(starts, starts, { value: 7 });
+  expect(await all.callMachinePart("c1", "m1", true, "f", [])).toBe(7);
+  answers.push(starts);
+  await expect(all.callMachinePart("c1", "m1", false, "f", [])).rejects.toThrow("The machine starts.");
+  answers.push(new Refused("asleep", "It sleeps."));
+  await expect(all.callMachinePart("c1", "m1", true, "f", [])).rejects.toThrow("It sleeps.");
+  answers.push({ error: "the function’s own" });
+  await expect(all.callMachinePart("c1", "m1", true, "f", [])).rejects.toThrow("the function’s own");
+  const path = "/api/plugins/c1/machines/m1/call?wake=";
+  expect(paths).toEqual([true, true, true, false, true, true].map((wake) => path + wake));
 });
 
 test("the yes to a commit on main names what the person has seen, and the dialog names all that changes", async () => {
@@ -529,6 +565,12 @@ test("the yes to a branch names both commits that the person has seen, and the d
         parts: ["app", "server"],
         packages: [{ name: "left", before: "1.0.0", after: "2.0.0" }],
       },
+      {
+        id: "space",
+        change: "added",
+        parts: ["app", "machine"],
+        packages: [{ name: "disk", before: "", after: "1.0.0" }],
+      },
     ],
     projects: [
       { name: "shop", change: "changed", repos: ["https://example.com/shop.git"] },
@@ -567,14 +609,15 @@ test("the yes to a branch names both commits that the person has seen, and the d
       "Its last commit is “A change”.",
       "4 files change",
       "cannot show what changes in 1 of the files, such as “plugins/c1/index.ts”",
-      // The part for the server is in the first lines, however many plugins there are.
-      "These plugins change:\n  c1, runs in your apps and on your server, but its linked folder runs in its place\n  p0 (added), runs in your apps\n",
-      "  and 6 more",
-      "These packages from npm change:\n  left 1.0.0 → 2.0.0, in c1",
+      // The parts for the machines and for the server are in the first lines, however many plugins there are.
+      "These plugins change:\n  space (added), runs in your apps and on your machines\n  c1, runs in your apps and on your server, but its linked folder runs in its place\n  p0 (added), runs in your apps\n",
+      "  and 7 more",
+      "These packages from npm change:\n  disk 1.0.0, in space\n  left 1.0.0 → 2.0.0, in c1",
       "These projects change:\n  shop, with https://example.com/shop.git\n  blog (removed)",
       "These other files of your repo change:\n  personal/a b.md (added)\n  README.md",
       "Your machines also run the scripts “setup”",
       "Your yes counts for the parts on your server too.",
+      "Your yes counts for the part on your machines too, which 1 of these plugins has. It runs as your user on each machine",
     ])
       expect(question?.detail).toContain(text);
     expect(question?.detail.split("\n").length).toBeLessThanOrEqual(30);
@@ -583,6 +626,25 @@ test("the yes to a branch names both commits that the person has seen, and the d
     expect(await done).toBe(yes);
   }
   expect(sent).toEqual(['POST /api/repo/main {"branch":"two","commit":"bb","main":"aa"} 300000']);
+
+  // With more such plugins than the list shows, the dialog says how many there are.
+  const onMachines = many.map((i) => ({
+    id: `m${i}`,
+    change: "added" as const,
+    parts: ["machine" as const],
+    packages: [],
+  }));
+  now = { ...changes, plugins: [...changes.plugins, ...onMachines] };
+  const done = all.acceptBranch("two", { commit: "bb", main: "aa" });
+  await expect.poll(() => questions).toHaveLength(1);
+  const detail = questions.pop()?.detail ?? "";
+  expect(detail).toContain("which 10 of these plugins have.");
+  const named = /These plugins change:\n((?: {2}.*\n)+)/.exec(detail)?.[1]?.trimEnd().split("\n") ?? [];
+  expect(named).toHaveLength(5);
+  for (const line of named.slice(0, 4)) expect(line).toContain("on your machines");
+  expect(named[4]).toBe("  and 16 more");
+  answer(false);
+  expect(await done).toBe(false);
 
   // A no asks nothing.
   sent.length = 0;

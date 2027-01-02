@@ -619,9 +619,9 @@ func TestYesToServerParts(t *testing.T) {
 			}
 		}
 		runs := running()
-		want := []wire.ServerPart{}
+		want := []wire.Part{}
 		if runs.part > 0 && runs.yes != "" {
-			want = append(want, wire.ServerPart{ID: "hello", Hash: hashOf[runs.part]})
+			want = append(want, wire.Part{ID: "hello", Hash: hashOf[runs.part]})
 		}
 		if got != nil && asks(*got) != (linked.part > 0 && linked.yes == "") {
 			t.Fatalf("step %d, %s: the app gets %+v", step, what, got.Server)
@@ -629,7 +629,7 @@ func TestYesToServerParts(t *testing.T) {
 		req, err := http.NewRequest("GET", s.url+"/api/plugin-host/plugins", nil)
 		check(t, err)
 		req.Header.Set("Authorization", "Bearer "+host.Key)
-		var list struct{ Plugins []wire.ServerPart }
+		var list struct{ Plugins []wire.Part }
 		check(t, json.Unmarshal([]byte(do(t, http.DefaultClient, req).body), &list))
 		if !slices.Equal(list.Plugins, want) {
 			t.Fatalf("step %d, %s: the plugin host gets %v, and not %v", step, what, list.Plugins, want)

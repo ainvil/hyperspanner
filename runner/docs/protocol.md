@@ -419,6 +419,7 @@ type Need = {
 | `subagent`  | Subagents of the session work                                                                                                        | How many              |
 | `process`   | The session has processes in the background: those of pi's extension, and those that lost their parent, as after `nohup` or with `&` | How many, or its name |
 | `script`    | A [script](scripts.md) of the session runs, or without a `session` the runner [sets up projects](projects.md)                        |                       |
+| `plugin`    | The [machine part](../../server/docs/protocol.md#machine-parts) of a plugin works on a call                                          | The plugin's ID       |
 | `operation` | The runner works on a request, such as Git for a worktree                                                                            | The operation         |
 | `use`       | The person uses the session in an app                                                                                                |                       |
 | `ssh`       | Somebody is logged in over SSH                                                                                                       | How many logins       |

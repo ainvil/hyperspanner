@@ -73,6 +73,12 @@ func (b *box) clones(command string) *testGit {
 	return g
 }
 
+// saysOnMachine is the code of a machine part with the function "text".
+func saysOnMachine(text string) string {
+	return fmt.Sprintf(`import { addFunction } from "hyperspanner/program";
+export default () => addFunction("text", () => %q);`, text)
+}
+
 // An agent changes a plugin whose first machine is gone, and nothing of its branch runs before the yes.
 func TestAgentChangesAPlugin(t *testing.T) {
 	s := newServer(t, "ada")
@@ -82,9 +88,10 @@ func TestAgentChangesAPlugin(t *testing.T) {
 	eventually(t, 5*time.Second, "the plugin host is there", func() bool { return strings.Contains(host.log.String(), "connected to the server") })
 	files := func(text string) map[string]string {
 		return inRepo("clock", map[string]string{
-			"plugin.json": `{"name": "Clock", "api": 2, "app": "index.ts", "server": "server.ts"}`,
+			"plugin.json": `{"name": "Clock", "api": 2, "app": "index.ts", "server": "server.ts", "machine": "machine.ts"}`,
 			"index.ts":    fmt.Sprintf("export default %q", text),
 			"server.ts":   signsAs(text),
+			"machine.ts":  saysOnMachine(text),
 		})
 	}
 	first := app.addMachine("first").join()
@@ -121,7 +128,7 @@ func TestAgentChangesAPlugin(t *testing.T) {
 		equal(t, q.MachineName, "box")
 		return commit
 	}
-	// still checks that only this version runs, in the app and on the server.
+	// still checks that only this version runs, in the app, on the server and on the machine.
 	still := func(text string, others ...string) {
 		t.Helper()
 		seen.goesOn(t, text)
@@ -131,6 +138,7 @@ func TestAgentChangesAPlugin(t *testing.T) {
 		if !app.runs(list, map[string]string{"clock": text}) {
 			t.Errorf("the app does not run %s", text)
 		}
+		equal(t, app.callsOn(Plugin{ID: "clock"}, box.id, "text", "[]"), fmt.Sprintf(`{"value":%q}`, text))
 	}
 	two := push("two")
 	look := app.looksAt("two")
@@ -170,6 +178,15 @@ func TestAgentChangesAPlugin(t *testing.T) {
 	g.run("push", "origin", "--delete", "two")
 	eventually(t, 2*time.Second, "the request has gone", func() bool { return len(requests()) == 0 })
 	equal(t, len(me.plugins().LastAnswers), 3)
+
+	// Nor does a machine part run that main has never had.
+	g.commit(inRepo("fresh", map[string]string{"plugin.json": `{"name": "Fresh", "api": 2, "machine": "machine.ts"}`, "machine.ts": saysOnMachine("fresh")}))
+	g.run("push", "origin", "HEAD:fresh")
+	fresh := func() string { return app.callsOn(Plugin{ID: "fresh"}, box.id, "text", "[]") }
+	equal(t, fresh(), "no_machine_part")
+	look = app.looksAt("fresh")
+	equal(t, app.accepts("fresh", look.Commit, look.Main).StatusCode, http.StatusOK)
+	equal(t, fresh(), `{"value":"fresh"}`)
 }
 
 // What the person sees has all that the yes changes.
@@ -189,8 +206,9 @@ func TestWholeDifference(t *testing.T) {
 	g.run("rm", "-r", "--quiet", "plugins/notes")
 	g.commit(pluginFiles("clock", "two"))
 	g.commit(inRepo("new", map[string]string{
-		"plugin.json":       `{"name": "New", "api": 2, "app": "index.ts", "server": "server.ts"}`,
+		"plugin.json":       `{"name": "New", "api": 2, "app": "index.ts", "server": "server.ts", "machine": "machine.ts"}`,
 		"index.ts":          "export default 1",
+		"machine.ts":        "export default () => {}",
 		"server.ts":         "export default () => {}",
 		"package-lock.json": `{"packages": {"": {"name": "new"}, "node_modules/left": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/left/-/left-1.0.0.tgz", "integrity": "sha512-` + base64.StdEncoding.EncodeToString(sum[:]) + `"}}}`,
 		".env":              "A=1\n",
@@ -219,7 +237,7 @@ func TestWholeDifference(t *testing.T) {
 	}
 	equal(t, strings.Join(files, "\n"), strings.Join([]string{
 		"empty added", "image.png added", "personal/link added link", "plugins/clock/index.ts changed",
-		"plugins/new/.env added", "plugins/new/index.ts added", "plugins/new/package-lock.json added", "plugins/new/plugin.json added", "plugins/new/server.ts added",
+		"plugins/new/.env added", "plugins/new/index.ts added", "plugins/new/machine.ts added", "plugins/new/package-lock.json added", "plugins/new/plugin.json added", "plugins/new/server.ts added",
 		"plugins/notes/index.ts removed", "plugins/notes/plugin.json removed",
 		"projects/shop/project.json changed", "projects/site/notes.md added", "projects/site/project.json added", "run.sh changed file → program",
 	}, "\n"))
@@ -227,7 +245,7 @@ func TestWholeDifference(t *testing.T) {
 	equal(t, strings.Join(hidden, " "), "image.png")
 	equal(t, strings.Contains(diffs["personal/link"], "+/etc/passwd"), true)
 	equal(t, strings.Contains(diffs["plugins/new/.env"], "+A=1"), true)
-	equal(t, fmt.Sprint(c.Plugins), "[{clock changed [app] []} {new added [app server] [{left  1.0.0}]} {notes removed [] []}]")
+	equal(t, fmt.Sprint(c.Plugins), "[{clock changed [app] []} {new added [app server machine] [{left  1.0.0}]} {notes removed [] []}]")
 	equal(t, len(c.Projects), 2)
 	equal(t, fmt.Sprint(c.Projects[0].Name, c.Projects[0].Change, strings.Contains(strings.Join(c.Projects[0].Repos, " "), "other.git")), "shopchangedtrue")
 	equal(t, c.Projects[1].Change, "added")

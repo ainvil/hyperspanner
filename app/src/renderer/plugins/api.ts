@@ -68,11 +68,18 @@ export type Hyperspanner = {
    */
   callServer<T = unknown>(name: string, ...args: unknown[]): Promise<T>;
   /**
-   * Runs `listener` with each value that the plugin's server part sends with `sendUpdate`, and returns what ends this.
-   * Nobody keeps an update, so the app misses those that come while it is not connected. The app runs `missed` once it
-   * reaches the server part again, also after a restart of that one: ask there for what the updates could have said.
+   * The same for the plugin's machine part, on the machine with this ID. If that one sleeps, the call fails, unless `wake`
+   * is true: it then waits up to five minutes until the machine has started.
    */
-  onUpdate(listener: (value: unknown) => void, missed?: () => void): () => void;
+  callMachine<T = unknown>(on: { machine: string; wake?: boolean }, name: string, ...args: unknown[]): Promise<T>;
+  /**
+   * Runs `listener` with each value that the plugin's server part or machine part sends with `sendUpdate`, and returns what
+   * ends this. The second argument is the ID of the machine, or null for the server part.
+   * Nobody keeps an update, so the app misses those that come while it is not connected. The app runs `missed` once it
+   * reaches the server part again, also after a restart of that one: ask there for what the updates could have said. For a plugin without a server part,
+   * it does so once it reaches the server again. It does not hear that a machine was cut off in between.
+   */
+  onUpdate(listener: (value: unknown, machine: string | null) => void, missed?: () => void): () => void;
 };
 
 /**

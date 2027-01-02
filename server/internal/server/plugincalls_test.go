@@ -24,8 +24,12 @@ import (
 
 // callsPart calls a function of a server part, and returns the answer or the code of the refusal. Any goroutine can call it.
 func (a testApp) callsPart(p Plugin, function, args string) string {
+	return a.callsAt("/api/plugins/"+p.ID+"/server/call", function, args)
+}
+
+func (a testApp) callsAt(path, function, args string) string {
 	body := fmt.Sprintf(`{"function":%q,"args":%s}`, function, args)
-	req, _ := http.NewRequest("POST", a.s.url+"/api/plugins/"+p.ID+"/server/call", strings.NewReader(body))
+	req, _ := http.NewRequest("POST", a.s.url+path, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+a.token)
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -123,8 +127,8 @@ export default () => {
 		{"none", "[]", `{"value":null}`},
 		{"fails", "[]", `{"error":"this went wrong"}`},
 		{"odd error", "[]", `{"error":"{ code: 7 }"}`},
-		{"other", "[]", `{"error":"The server part has no function “other”."}`},
-		{"toString", "[]", `{"error":"The server part has no function “toString”."}`},
+		{"other", "[]", `{"error":"This part of the plugin has no function “other”."}`},
+		{"toString", "[]", `{"error":"This part of the plugin has no function “toString”."}`},
 		{"no JSON", "[]", `{"error":"Do not know how to serialize a BigInt"}`},
 		{"a function", "[]", `{"error":"The answer is not a JSON value."}`},
 		{"long", "[1048574]", `{"value":"` + strings.Repeat("<", 1<<20-2) + `"}`},
@@ -181,14 +185,14 @@ export default () => addFunction("hang", () => { for (;;); });`))
 	box.saves(hangs, withServer("Hangs", `import { addFunction } from "hyperspanner/program";
 export default () => addFunction("hang", () => "no more");`))
 	equal(t, app.callsPart(hangs, "hang", "[]"), `{"value":"no more"}`)
-	equal(t, <-refused, `{"error":"The server part has ended before it answered."}`)
+	equal(t, <-refused, `{"error":"This part of the plugin has ended before it answered."}`)
 
 	equal(t, <-never, "call_timeout")
 	if took := time.Since(began); took < wire.CallTimeout || took > wire.CallTimeout+5*time.Second {
 		t.Errorf("the call ended after %v", took)
 	}
 
-	equal(t, app.callsPart(p, "exits", "[]"), `{"error":"The server part has ended before it answered."}`)
+	equal(t, app.callsPart(p, "exits", "[]"), `{"error":"This part of the plugin has ended before it answered."}`)
 	serverPart(t, list, p.ID, wire.ProgramFailed)
 	equal(t, app.callsPart(p, "echo", "[]"), "part_failed")
 	serverPart(t, list, p.ID, wire.ProgramRuns)
@@ -215,8 +219,8 @@ export default () => addFunction("version", () => %d);`, version))
 }
 
 type update struct {
-	Plugin string
-	Value  json.RawMessage
+	Plugin, Machine string
+	Value           json.RawMessage
 }
 
 // heard has the updates that came to an app.

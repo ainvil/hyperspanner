@@ -30,6 +30,7 @@ export {
 } from "./machines.ts";
 export {
   acceptBranch,
+  allowMachinePart,
   allowServerPart,
   answerLinkRequest,
   branchChanges,

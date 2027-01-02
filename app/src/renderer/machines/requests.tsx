@@ -167,7 +167,7 @@ function Branch({ branch, newest, onSeen }: { branch: string; newest: string; on
   );
 }
 
-const PART = { app: "in your apps", server: "on your server" };
+const PART = { app: "in your apps", server: "on your server", machine: "as your user on your machines" };
 
 /** The plugins and projects that change, before the files in them. */
 function Summary({ changes: { plugins, projects } }: { changes: BranchChanges }) {
