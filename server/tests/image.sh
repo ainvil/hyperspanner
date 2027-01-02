@@ -19,10 +19,11 @@ HYPERSPANNER_OIDC_CLIENT_ID=hyperspanner
 HYPERSPANNER_OIDC_CLIENT_SECRET=unused
 HYPERSPANNER_OIDC_SCOPES=openid
 HYPERSPANNER_ALLOWED_SUBS=ada
+HYPERSPANNER_WEB_DOMAIN=apps.example.com
 END
 # The proxy has a certificate of its own here, since it cannot reach Let's Encrypt.
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=hyperspanner.example.com \
-  -addext subjectAltName=DNS:hyperspanner.example.com -keyout "$dir/key.pem" -out "$dir/certificate.pem" 2>/dev/null
+  -addext 'subjectAltName=DNS:hyperspanner.example.com,DNS:*.apps.example.com' -keyout "$dir/key.pem" -out "$dir/certificate.pem" 2>/dev/null
 chmod 644 "$dir/certificate.pem"
 cat >"$dir/test.yaml" <<END
 services:
@@ -64,9 +65,10 @@ fail() {
 }
 trap 'compose down --volumes; rm -rf "$dir"' EXIT
 
-# The example's own routes, with the certificate.
+# The example's own routes, also the one that a person has to turn on, with the certificate.
 touch "$dir/routes.yaml"
-docker compose --env-file "$dir/env" --file compose.yaml config --format json | python3 -c 'import json, sys; print(json.load(sys.stdin)["configs"]["routes"]["content"])' >"$dir/routes"
+docker compose --env-file "$dir/env" --file compose.yaml config --format json | python3 -c 'import json, sys; print(json.load(sys.stdin)["configs"]["routes"]["content"])' |
+  sed '/# web:/,/service: server/s/# //' >"$dir/routes"
 cat "$dir/routes" - >"$dir/routes.yaml" <<END
 tls:
   stores:
@@ -111,6 +113,13 @@ for file in install.sh install-runner.sh; do
   ask --output "$dir/download" "https://hyperspanner.example.com/$file"
   sed 's|@SERVER@|https://hyperspanner.example.com|' "$release/$file" | cmp - "$dir/download" || fail "The server does not give out $file."
 done
+
+# The address of a web server on a machine leads to the sign-in.
+web=$(ask --resolve "5173--box.apps.example.com:443:$proxy" --header "Accept: text/html" --output /dev/null --write-out '%{http_code} %{redirect_url}' https://5173--box.apps.example.com/)
+case $web in
+  "303 https://hyperspanner.example.com/login/web?"*) ;;
+  *) fail "A web address answers $web." ;;
+esac
 
 first=
 for _ in $(seq 40); do

@@ -16,6 +16,7 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `GET /.well-known/jwks.json`                            | nothing                 | Gives out this public key                                                                                                                   |
 | `GET /login`                                            | nothing                 | Starts the [sign-in](#sign-in) in the browser                                                                                               |
 | `GET /login/browser`                                    | nothing                 | Starts the sign-in to the server's own [pages](#pages)                                                                                      |
+| `GET /login/web`                                        | the browser's cookie    | Sends the browser back to a [web address](#web-addresses) with a code, or starts the sign-in                                                |
 | `GET /login/callback`                                   | the browser's cookie    | Takes the person back from the login provider                                                                                               |
 | `POST /login/confirm`                                   | the cookie and a secret | Takes the person's yes                                                                                                                      |
 | `POST /login/token`                                     | a code                  | Gives the app its token                                                                                                                     |
@@ -145,7 +146,8 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 404    | `no_call`         | Nobody waits for a connection with this ID to this machine, for a log with this ID, or for the answer to this call    |
 | 403    | `no_permission`   | The person does not allow this machine to reach their others                                                          |
 | 400    | `own_machine`     | A machine asked for a connection to itself                                                                            |
-| 503    | `old_runner`      | The machine's runner is too old for a connection from another machine, or for machine parts                           |
+| 503    | `old_runner`      | The machine's runner is too old for a connection from another machine, for machine parts, or for web addresses        |
+| 502    | `no_port`         | Nothing listens on this port of the machine. Only a page of a [web address](#web-addresses) says so                   |
 | 409    | `no_backend`      | The server has no backend that could create, start or stop this machine                                               |
 | 400    | `bad_size`        | A machine cannot have this size                                                                                       |
 | 409    | `too_many`        | The server has created as many machines as its setting allows                                                         |
@@ -235,7 +237,7 @@ The page “Plugin host” is there only: it says whether the [plugin host](#the
 2. The provider sends the browser back to `/login/callback`.
    If the person is on the server's list, the browser gets a cookie with a random secret.
    Nobody is asked first, since only this browser gets the cookie.
-3. The server sends the browser on to `/`.
+3. The server sends the browser on to `/`, or back to the [web address](#web-addresses) that it came from.
 
 **The cookie:** the database holds only the SHA-256 of its secret, in the same table as the tokens of the apps.
 The secret works for the pages only, and the token of an app does not work for them.
@@ -255,6 +257,60 @@ A page with a form to fill in or with a command does not do that, since it would
 If the deletion is `asking`, the page shows the whole `loss` and asks for the name again.
 If an agent has asked for it, the list and the page of the machine say so, and the page of the deletion names the agent's session.
 Its form has the ID of the deletion that it shows, so the person cannot confirm a loss that they have not seen.
+
+## Web addresses
+
+A web server on a port of a machine has an address of its own, such as `https://5173--dev-box.apps.example.com`.
+The variable `HYPERSPANNER_WEB_URL` names the second domain, as in `https://*.apps.example.com`.
+Without it, there are no such addresses, and the server answers at every name in the same way.
+
+**The address:** the first part of its name has the port and the short name of the machine, with `--` in between.
+
+- The server makes the short name from the name of a new machine: `dev-box` for “Dev box”.
+  It has lower-case letters, digits and single hyphens, and at most 56 characters.
+  A name without any letter from a to z and any digit gives `machine`.
+- If another machine has the short name already, also one of another person, the new one gets a number, as in `dev-box-2`.
+- The short name stays if the person renames the machine. It is free again once the machine is removed.
+- The page of a machine shows its address.
+
+**The login:** each address has a cookie of its own, so a login at one does not count at another one or at the server's own pages.
+
+1. The browser opens the address without the cookie.
+   The server gives it a random secret in a second cookie, and sends it to `/login/web` at the server's own address, with the `address`, the `path` and the SHA-256 of that secret as the `state`.
+   It does so for every short name, so nobody learns which machines there are.
+2. The page `/login/web` checks the browser's cookie for the [pages](#pages). Without one that works, it first starts the sign-in there.
+   If the machine is not the person's, the page says that there is no such machine.
+3. The page sends the browser to `/.hyperspanner/login` at the address, with a code.
+   The code works once, for a minute, and only at this address and in a browser with the secret of the `state`.
+4. The browser gets the cookie, and goes on to the path that it came for.
+   A path with its query of more than 2000 characters is lost, and the browser goes to `/`.
+
+The cookie ends after 30 days, and the browser then gets a new one in the same way.
+With HTTPS, its name starts with `__Host-`, so no other address can set it.
+
+**Each request** is checked: the cookie is for this address, the browser is still in the person's list of apps, the machine is still the person's, and the person is still on the server's list.
+It counts as use of the browser.
+An open answer or WebSocket is checked again every 30 seconds, and ends at once if the person removes the browser.
+A request without a cookie that works gets 401, unless it is for a page in a tab of its own.
+
+**From elsewhere:** the server refuses a request with 403 if a page of another address sends it.
+For this, the other web addresses and the server itself are elsewhere too, although a browser takes them for the same site.
+It decides by the header `Sec-Fetch-Site`, by the `Origin` in a browser that does not send that one, and always by the `Origin` for a WebSocket.
+A link still works: a `GET` with `Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document` may come from anywhere.
+So a page of another address cannot show this one in a frame.
+
+**To the web server:** the server passes the request on over a [connection to the port](#connection-to-a-port-of-a-machine), as HTTP/1.1 and without TLS.
+
+- The `Host` is the web address, and `X-Forwarded-Proto` is its scheme.
+  Some web servers refuse a name that they do not know, which the [README](../../README.md#open-a-web-server-on-a-machine) is about.
+- The server takes its own two cookies out, and leaves the others as they are.
+- The path `/.hyperspanner/login` is the only one that does not get there.
+- A request and its answer have no limit for their size or their time. If one side reads slowly, the server stops reading from the other one.
+- The server keeps a connection for the next request, but only for three seconds.
+
+**If the web server does not answer,** the server's own page says why, and loads again every three seconds.
+A request that is not for a page in a tab gets the text with the same status: 502 if nothing listens or the answer is not HTTP, and the status of the [refusal](#refusals) if the machine cannot be reached.
+A web address does not wake a machine.
 
 ## Machines
 
@@ -1140,11 +1196,13 @@ An app does not send any records yet.
 The runner sends the first record, its hello, and the server answers with its `welcome`:
 
 ```jsonc
-{ "t": "hello", "v": 3, "version": "…" }   // from the runner: its version of these records, and its build
+{ "t": "hello", "v": 4, "version": "…" }   // from the runner: its version of these records, and its build
 { "t": "welcome", "v": 1, "version": "…", "sha256": "…", "machine": { "id": "…", "name": "devbox" }, "asleep": false } // from the server: its build, the archive with its runner, which machine this is, and whether it is about to be stopped
 { "t": "connect", "id": "…", "app": "Ada's Mac" } // from the server: this app wants to reach the runner
 { "t": "connect", "id": "…", "machine": { "id": "…", "name": "laptop" } } // the same for another machine of the person
 { "t": "connect", "id": "…", "server": true } // the same for the server itself, which deletes the machine
+{ "t": "connect", "id": "…", "for": "port", "port": 5173 } // from the server: open a connection to this port of the machine
+{ "t": "connect", "id": "…", "error": "…" } // the runner's answer if nothing listens there
 { "t": "plugins" } // from the server, after the welcome and after each change: read the list of linked folders
 { "t": "projects" } // from the server, at the same times: read the list of projects
 { "t": "folder", "id": "…", "folder": "~/plugins/clock" } // from the server: does this folder exist?
@@ -1166,6 +1224,11 @@ The runner sends the first record, its hello, and the server answers with its `w
 A runner whose `v` is 1 does not know the `machine` of a `connect`, and would take the other machine for an app.
 So the server does not ask it, and refuses the other machine with `old_runner`.
 One whose `v` is below 3 does not know the last four records. The server sends it none of them, and refuses a call with `old_runner`.
+One whose `v` is below 4 does not look at the `for` of a `connect`, and would take the connection for one of an app.
+So the server does not ask it for a port, and the page of a web address says that the runner is too old.
+
+The `for` of a `connect` says what the connection is for. Without it, the connection is one to the runner itself.
+A runner does not answer a `for` that it does not know.
 
 The path in the runner's answer does not contain a symbolic link, so that two ways to one folder give the same plugin.
 
@@ -1178,7 +1241,7 @@ Otherwise the new one takes its place, as after a network cut.
 The records are like those of a runner:
 
 ```jsonc
-{ "t": "hello", "v": 3, "version": "…" }   // from the plugin host
+{ "t": "hello", "v": 4, "version": "…" }   // from the plugin host
 { "t": "welcome", "v": 1, "version": "…" } // from the server, with the same fields as for an app
 { "t": "plugins" } // from the server, after the welcome and after each change: read the list of the server parts
 { "t": "program", "plugin": "…", "hash": "…", "state": "failed", "error": "…" } // from the plugin host, for each program after the welcome, and after each change
@@ -1205,6 +1268,20 @@ The server sends binary messages of at most 32 KiB, and takes text and binary on
 If one side reads slowly, the server stops reading from the other one.
 If one side ends, the server ends the other one at once.
 Before that, it passes on what had come from the side that ended.
+
+### Connection to a port of a machine
+
+The server opens these for the requests to a [web address](#web-addresses), and no app or machine can ask for one.
+
+1. The server sends the record `connect` with `"for": "port"` to the machine's runner, with a random ID that works once.
+2. The runner connects to the port at `127.0.0.1`, and at `::1` if that does not work, never at another computer.
+   If neither works within three seconds, it says so with the record `connect`.
+3. The runner opens `GET /api/runner/connect/<that ID>`, and passes everything on between the two, unread.
+
+The messages are as for an [app](#connection-from-an-app-to-a-runner), with one difference.
+If the program at the port ends its connection, the runner sends a binary message without anything in it.
+The server can then read the rest at its own pace, and ends the connection.
+If the server ends the connection, the runner ends the one to the port.
 
 ### Connection from a machine to another one
 

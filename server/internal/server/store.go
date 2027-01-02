@@ -56,7 +56,8 @@ type Machine struct {
 	Setup *wire.Setup `json:"setup"`
 
 	owner string
-	kept  bool // the person has said no to an agent that asked to delete it, and no agent has asked since
+	short string // the name for its web addresses
+	kept  bool   // the person has said no to an agent that asked to delete it, and no agent has asked since
 }
 
 // Update is how a runner stands that updates itself to the server's version.
@@ -78,7 +79,7 @@ type signin struct {
 //go:embed schema/*.sql
 var schema embed.FS
 
-const schemaVersion = 19
+const schemaVersion = 20
 
 func openStore(ctx context.Context, url, issuer string) (*store, error) {
 	db, err := pgxpool.New(ctx, url)
@@ -258,12 +259,12 @@ func (s *store) removeApp(ctx context.Context, owner, id string) (App, error) {
 }
 
 const machineColumns = `machines.id, machines.name, machines.created, coalesce(machines.token_expires > now(), false), machines.reaches_others, machines.owner,
-	machines.backend, machines.size, machines.wanted, machines.state, machines.error, machines.sleep_after, machines.deletion, machines.kept, machines.setup->'machine'`
+	machines.backend, machines.size, machines.wanted, machines.state, machines.error, machines.sleep_after, machines.deletion, machines.kept, machines.setup->'machine', coalesce(machines.short_name, '')`
 
 // columns is where machineColumns go.
 func (m *Machine) columns() []any {
 	return []any{&m.ID, &m.Name, &m.Created, &m.UnusedToken, &m.ReachesOthers, &m.owner,
-		&m.Backend, &m.Size, &m.Wanted, &m.State, &m.Error, &m.SleepAfter, &m.Deletion, &m.kept, &m.Setup}
+		&m.Backend, &m.Size, &m.Wanted, &m.State, &m.Error, &m.SleepAfter, &m.Deletion, &m.kept, &m.Setup, &m.short}
 }
 
 func scanMachine(row pgx.CollectableRow) (Machine, error) {
@@ -284,7 +285,7 @@ func (s *store) oneMachine(ctx context.Context, sql string, args ...any) (Machin
 
 func (s *store) addMachine(ctx context.Context, owner, name, token string) (Machine, error) {
 	return s.oneMachine(ctx, `
-		INSERT INTO machines (owner, name, token_hash, token_expires) VALUES ($1, $2, $3, now() + interval '10 minutes')
+		INSERT INTO machines (owner, name, short_name, token_hash, token_expires) VALUES ($1, $2, new_short_name($2), $3, now() + interval '10 minutes')
 		RETURNING `+machineColumns, owner, name, hash(token))
 }
 
@@ -317,7 +318,7 @@ func (s *store) createMachine(ctx context.Context, owner, name, backend string, 
 			return refusedTooMany(max)
 		}
 		rows, _ := tx.Query(ctx, `
-			INSERT INTO machines (owner, name, backend, size, wanted, state, attempt) VALUES ($1, $2, $3, $4, 'running', 'creating', nullif($5, ''))
+			INSERT INTO machines (owner, name, short_name, backend, size, wanted, state, attempt) VALUES ($1, $2, new_short_name($2), $3, $4, 'running', 'creating', nullif($5, ''))
 			RETURNING `+machineColumns, owner, name, backend, size, attempt)
 		m, err = pgx.CollectExactlyOneRow(rows, scanMachine)
 		return err
