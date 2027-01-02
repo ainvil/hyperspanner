@@ -86,6 +86,10 @@ func Serve(ctx context.Context, c Config) error {
 	case <-ctx.Done():
 	}
 	slog.Info("stopping")
+	if s.backend != nil {
+		// Before the runners are gone: what follows from their absence now must not count.
+		s.backend.cancel()
+	}
 	s.conns.shut()
 	ending, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
