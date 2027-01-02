@@ -17,7 +17,7 @@ export class Machines {
   private emit: (event: AppEvent) => void;
   private shared: Shared;
   /** By the machine's ID, in the order of the server's list. */
-  private machines = new Map<string, { name: string; client: Client }>();
+  private machines = new Map<string, { name: string; asks: boolean; client: Client }>();
   /** Whether the server has sent its list. */
   private known = false;
   /** The pictures read last, by their reference, the newest at the end. */
@@ -57,13 +57,13 @@ export class Machines {
     const before = this.machines;
     const added: Client[] = [];
     this.machines = new Map(
-      list.map(({ id, name }) => {
+      list.map(({ id, name, asks = false }) => {
         let client = before.get(id)?.client;
         if (!client) {
           client = new Client(id, (events) => this.linkTo(id, events), this.shared);
           added.push(client);
         }
-        return [id, { name, client }];
+        return [id, { name, asks, client }];
       }),
     );
     this.known = true;
@@ -206,7 +206,12 @@ export class Machines {
   }
 
   private emitMachines(): void {
-    const machines = [...this.machines].map(([id, { name, client }]) => ({ id, name, connection: client.connection }));
+    const machines = [...this.machines].map(([id, { name, asks, client }]) => ({
+      id,
+      name,
+      asks,
+      connection: client.connection,
+    }));
     this.emit({ type: "machines", machines });
   }
 

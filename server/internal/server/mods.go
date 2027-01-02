@@ -79,7 +79,7 @@ func (s *server) sendLists(l *link, owner string) {
 		// Not whether each is connected: nothing tells the changes of that.
 		named := make([]namedMachine, len(machines))
 		for i, m := range machines {
-			named[i] = namedMachine{m.ID, m.Name}
+			named[i] = namedMachine{m.ID, m.Name, m.Deletion != nil && m.Deletion.Step == stepAsking}
 		}
 		if err := l.conn.WriteLongRecord(map[string]any{"t": "machines", "machines": named}); err != nil {
 			return err
@@ -99,6 +99,8 @@ func (s *server) sendLists(l *link, owner string) {
 type namedMachine struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// Asks: the deletion waits for the person's answer.
+	Asks bool `json:"asks,omitempty"`
 }
 
 // tellMods has the runner read the list of its mods, at the same times.

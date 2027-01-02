@@ -86,6 +86,11 @@ type request struct {
 	Machine   string `json:"machine"` // the one to ask in place of this one
 	From      string `json:"from"`    // a name for `by`, if that is on another machine
 
+	// These are for create_machine. Attempt is the same in a repeat of the request.
+	Attempt string          `json:"attempt"`
+	Name    string          `json:"name"`
+	Size    json.RawMessage `json:"size"`
+
 	turn turn
 }
 
@@ -217,7 +222,7 @@ func (c *client) answer(q request, data any, err error) {
 		if lost, ok := errors.AsType[lostWorkError](err); ok {
 			res["data"] = lost
 		}
-	} else if slices.Contains([]string{"start", "open", "close", "remove", "archive", "restore", "create_worktree", "set_guard", "send_message", "stop_run"}, q.Op) {
+	} else if slices.Contains([]string{"start", "open", "close", "remove", "archive", "restore", "create_worktree", "set_guard", "send_message", "stop_run", "create_machine", "start_machine", "stop_machine", "delete_machine"}, q.Op) {
 		log.Printf("%s %q%s", q.Op, q.Session, c.by())
 	}
 	// As with a host, the client has an operation's effects before its answer.
@@ -274,6 +279,11 @@ func (c *client) do(q request) (any, error) {
 			return nil, errors.New("only a program on this machine can list the machines here")
 		}
 		return c.r.listMachines()
+	case "create_machine":
+		if !c.local {
+			return nil, errOnlyHere
+		}
+		return c.r.manageMachine(q)
 	case "saved_sessions":
 		return c.savedSessions(q)
 	case "close_saved_sessions":
@@ -310,17 +320,21 @@ func (c *client) do(q request) (any, error) {
 	return struct{}{}, c.doWithSession(q)
 }
 
+var errOnlyHere = errors.New("only a program on this machine can reach another one from here")
+
 // doOnMachine does what needs this runner too: it keeps the messages that its sessions wait for.
 // For all else, a program connects to the other machine with connect_machine.
 func (c *client) doOnMachine(q request) (any, error) {
 	if !c.local {
-		return nil, errors.New("only a program on this machine can reach another one from here")
+		return nil, errOnlyHere
 	}
 	switch q.Op {
 	case "send_message":
 		return c.r.sendToMachine(q)
 	case "stop_run", "close", "archive":
 		return c.r.endOnMachine(q)
+	case "get_machine", "start_machine", "stop_machine", "delete_machine":
+		return c.r.manageMachine(q)
 	}
 	return nil, fmt.Errorf("the operation %q does not take a machine", q.Op)
 }

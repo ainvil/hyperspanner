@@ -6,50 +6,55 @@ An app and a runner accept only an `https://` address, except for one of their o
 
 ## Addresses
 
-| Address                                 | Needs                   | What it does                                                                                                                                |
-| --------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /health`                           | nothing                 | Answers 200 if the server reaches its database, and else 503                                                                                |
-| `GET /install.sh`                       | nothing                 | Gives out the app's installer                                                                                                               |
-| `GET /install-runner.sh`                | nothing                 | Gives out the runner's installer                                                                                                            |
-| `GET /release/<archive>`                | nothing                 | Gives out an [archive of the release](#the-release)                                                                                         |
-| `GET /login`                            | nothing                 | Starts the [sign-in](#sign-in) in the browser                                                                                               |
-| `GET /login/browser`                    | nothing                 | Starts the sign-in to the server's own [pages](#pages)                                                                                      |
-| `GET /login/callback`                   | the browser's cookie    | Takes the person back from the login provider                                                                                               |
-| `POST /login/confirm`                   | the cookie and a secret | Takes the person's yes                                                                                                                      |
-| `POST /login/token`                     | a code                  | Gives the app its token                                                                                                                     |
-| The addresses of the [pages](#pages)    | a signed-in browser     | Show the person their machines and apps, and take changes                                                                                   |
-| `GET /api/apps`                         | an app's token          | Lists the person's signed-in apps and browsers                                                                                              |
-| `DELETE /api/apps/<id>`                 | an app's token          | Removes one of them, and ends its connections. It answers 204                                                                               |
-| `GET /api/app/control`                  | an app's token          | Opens the app's [control connection](#control-connection-of-an-app)                                                                         |
-| `GET /api/settings`                     | an app's token          | Gives out the person's settings, which so far is when machines go to [sleep](#sleep)                                                        |
-| `PATCH /api/settings`                   | an app's token          | Changes them                                                                                                                                |
-| `GET /api/machines`                     | an app's token          | Lists the person's [machines](#machines)                                                                                                    |
-| `POST /api/machines`                    | an app's token          | Adds a machine and answers with a token, or [creates one](#machines-that-the-server-creates)                                                |
-| `PATCH /api/machines/<id>`              | an app's token          | Renames a machine, or changes whether it [reaches the others](#connection-from-a-machine-to-another-one) or when it goes to [sleep](#sleep) |
-| `DELETE /api/machines/<id>`             | an app's token          | Removes a machine from the list, and ends its connections. It answers 204                                                                   |
-| `POST /api/machines/<id>/deletion`      | an app's token          | [Deletes](#deleting-a-machine) a machine that the server has created                                                                        |
-| `DELETE /api/machines/<id>/deletion`    | an app's token          | Gives up the [deletion](#deleting-a-machine) of a machine                                                                                   |
-| `POST /api/machines/<id>/token`         | an app's token          | Answers with a new token for the machine's runner                                                                                           |
-| `POST /api/machines/<id>/start`         | an app's token          | Starts a machine that the server has created                                                                                                |
-| `POST /api/machines/<id>/stop`          | an app's token          | Shuts down a machine that the server has created                                                                                            |
-| `POST /api/machines/<id>/update`        | an app's token          | Has the runner try a failed [update](#updates-of-a-runner) again. It answers 204                                                            |
-| `GET /api/machines/<id>/connect`        | an app's token          | Opens a [connection to the machine's runner](#connection-from-an-app-to-a-runner)                                                           |
-| `GET /api/machines/<id>/sessions`       | an app's token          | Gives out the last [list of the machine's sessions](#lists-of-sessions)                                                                     |
-| `GET /api/archived`                     | an app's token          | Lists the archived sessions of [deleted machines](#deleting-a-machine)                                                                      |
-| `POST /api/mods`                        | an app's token          | Links a folder, which installs its [mod](#mods)                                                                                             |
-| `PATCH /api/mods/<id>`                  | an app's token          | Links a mod to another folder                                                                                                               |
-| `DELETE /api/mods/<id>/link`            | an app's token          | Ends the link of a mod, which stays as it was last built. It answers 204                                                                    |
-| `DELETE /api/mods/<id>`                 | an app's token          | Removes a mod. It answers 204                                                                                                               |
-| `GET /api/mods/<id>/<hash>`             | an app's token          | Gives out the code of a mod's build                                                                                                         |
-| `POST /api/runner/join`                 | a machine's token       | Gives the runner its key                                                                                                                    |
-| `GET /api/runner/control`               | a runner's key          | Opens the runner's [control connection](#control-connection-of-a-runner)                                                                    |
-| `GET /api/runner/connect/<id>`          | a runner's key          | Opens the runner's side of a connection that an app or another machine waits for                                                            |
-| `GET /api/runner/machines`              | a runner's key          | Lists the [person's machines](#connection-from-a-machine-to-another-one) for the runner                                                     |
-| `GET /api/runner/machines/<id>/connect` | a runner's key          | Opens a [connection to another machine](#connection-from-a-machine-to-another-one) of the person                                            |
-| `PUT /api/runner/sessions`              | a runner's key          | Takes the [list of the machine's sessions](#lists-of-sessions). It answers 204                                                              |
-| `GET /api/runner/mods`                  | a runner's key          | Lists the folders that are [linked](#builds) on the machine                                                                                 |
-| `PUT /api/runner/mods/<id>/build`       | a runner's key          | Takes a [build of a mod](#builds). It answers 204                                                                                           |
-| `PUT /api/runner/mods/<id>/error`       | a runner's key          | Takes the reason for which a mod could not be built. It answers 204                                                                         |
+| Address                                   | Needs                   | What it does                                                                                                                                |
+| ----------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /health`                             | nothing                 | Answers 200 if the server reaches its database, and else 503                                                                                |
+| `GET /install.sh`                         | nothing                 | Gives out the app's installer                                                                                                               |
+| `GET /install-runner.sh`                  | nothing                 | Gives out the runner's installer                                                                                                            |
+| `GET /release/<archive>`                  | nothing                 | Gives out an [archive of the release](#the-release)                                                                                         |
+| `GET /login`                              | nothing                 | Starts the [sign-in](#sign-in) in the browser                                                                                               |
+| `GET /login/browser`                      | nothing                 | Starts the sign-in to the server's own [pages](#pages)                                                                                      |
+| `GET /login/callback`                     | the browser's cookie    | Takes the person back from the login provider                                                                                               |
+| `POST /login/confirm`                     | the cookie and a secret | Takes the person's yes                                                                                                                      |
+| `POST /login/token`                       | a code                  | Gives the app its token                                                                                                                     |
+| The addresses of the [pages](#pages)      | a signed-in browser     | Show the person their machines and apps, and take changes                                                                                   |
+| `GET /api/apps`                           | an app's token          | Lists the person's signed-in apps and browsers                                                                                              |
+| `DELETE /api/apps/<id>`                   | an app's token          | Removes one of them, and ends its connections. It answers 204                                                                               |
+| `GET /api/app/control`                    | an app's token          | Opens the app's [control connection](#control-connection-of-an-app)                                                                         |
+| `GET /api/settings`                       | an app's token          | Gives out the person's settings, which so far is when machines go to [sleep](#sleep)                                                        |
+| `PATCH /api/settings`                     | an app's token          | Changes them                                                                                                                                |
+| `GET /api/machines`                       | an app's token          | Lists the person's [machines](#machines)                                                                                                    |
+| `POST /api/machines`                      | an app's token          | Adds a machine and answers with a token, or [creates one](#machines-that-the-server-creates)                                                |
+| `PATCH /api/machines/<id>`                | an app's token          | Renames a machine, or changes whether it [reaches the others](#connection-from-a-machine-to-another-one) or when it goes to [sleep](#sleep) |
+| `DELETE /api/machines/<id>`               | an app's token          | Removes a machine from the list, and ends its connections. It answers 204                                                                   |
+| `POST /api/machines/<id>/deletion`        | an app's token          | [Deletes](#deleting-a-machine) a machine that the server has created                                                                        |
+| `DELETE /api/machines/<id>/deletion`      | an app's token          | Gives up the [deletion](#deleting-a-machine) of a machine                                                                                   |
+| `POST /api/machines/<id>/token`           | an app's token          | Answers with a new token for the machine's runner                                                                                           |
+| `POST /api/machines/<id>/start`           | an app's token          | Starts a machine that the server has created                                                                                                |
+| `POST /api/machines/<id>/stop`            | an app's token          | Shuts down a machine that the server has created                                                                                            |
+| `POST /api/machines/<id>/update`          | an app's token          | Has the runner try a failed [update](#updates-of-a-runner) again. It answers 204                                                            |
+| `GET /api/machines/<id>/connect`          | an app's token          | Opens a [connection to the machine's runner](#connection-from-an-app-to-a-runner)                                                           |
+| `GET /api/machines/<id>/sessions`         | an app's token          | Gives out the last [list of the machine's sessions](#lists-of-sessions)                                                                     |
+| `GET /api/archived`                       | an app's token          | Lists the archived sessions of [deleted machines](#deleting-a-machine)                                                                      |
+| `POST /api/mods`                          | an app's token          | Links a folder, which installs its [mod](#mods)                                                                                             |
+| `PATCH /api/mods/<id>`                    | an app's token          | Links a mod to another folder                                                                                                               |
+| `DELETE /api/mods/<id>/link`              | an app's token          | Ends the link of a mod, which stays as it was last built. It answers 204                                                                    |
+| `DELETE /api/mods/<id>`                   | an app's token          | Removes a mod. It answers 204                                                                                                               |
+| `GET /api/mods/<id>/<hash>`               | an app's token          | Gives out the code of a mod's build                                                                                                         |
+| `POST /api/runner/join`                   | a machine's token       | Gives the runner its key                                                                                                                    |
+| `GET /api/runner/control`                 | a runner's key          | Opens the runner's [control connection](#control-connection-of-a-runner)                                                                    |
+| `GET /api/runner/connect/<id>`            | a runner's key          | Opens the runner's side of a connection that an app or another machine waits for                                                            |
+| `GET /api/runner/machines`                | a runner's key          | Lists the [person's machines](#connection-from-a-machine-to-another-one) for the runner                                                     |
+| `POST /api/runner/machines`               | a runner's key          | Creates a machine for an [agent](#requests-of-agents)                                                                                       |
+| `GET /api/runner/machines/<id>`           | a runner's key          | Says how a machine is, for an [agent](#requests-of-agents)                                                                                  |
+| `POST /api/runner/machines/<id>/start`    | a runner's key          | Starts a machine for an [agent](#requests-of-agents)                                                                                        |
+| `POST /api/runner/machines/<id>/stop`     | a runner's key          | Stops a machine that nothing needs, for an [agent](#requests-of-agents)                                                                     |
+| `POST /api/runner/machines/<id>/deletion` | a runner's key          | Asks the person for an [agent](#requests-of-agents) whether to delete a machine                                                             |
+| `GET /api/runner/machines/<id>/connect`   | a runner's key          | Opens a [connection to another machine](#connection-from-a-machine-to-another-one) of the person                                            |
+| `PUT /api/runner/sessions`                | a runner's key          | Takes the [list of the machine's sessions](#lists-of-sessions). It answers 204                                                              |
+| `GET /api/runner/mods`                    | a runner's key          | Lists the folders that are [linked](#builds) on the machine                                                                                 |
+| `PUT /api/runner/mods/<id>/build`         | a runner's key          | Takes a [build of a mod](#builds). It answers 204                                                                                           |
+| `PUT /api/runner/mods/<id>/error`         | a runner's key          | Takes the reason for which a mod could not be built. It answers 204                                                                         |
 
 An app sends its token in a header, as in `Authorization: Bearer <token>`, and a runner its key in the same way.
 The server does not look for them in an address, since logs often contain addresses.
@@ -108,6 +113,7 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 409    | `gone`           | The backend does not have this machine any more                                                                    |
 | 409    | `exists`         | The server has created this machine, so it has to be [deleted](#deleting-a-machine), and not removed               |
 | 409    | `deleting`       | The server is [deleting](#deleting-a-machine) this machine                                                         |
+| 409    | `needed`         | Something needs the machine, so an [agent](#requests-of-agents) cannot stop it. The text names it                  |
 | 409    | `other_loss`     | The person has confirmed another loss than the one that this machine's deletion names now                          |
 | 400    | `bad_sleep_time` | A machine cannot go to sleep after this time                                                                       |
 | 400    | `bad_name`       | The name of a machine is empty, too long or has invisible characters                                               |
@@ -181,6 +187,7 @@ A page with a form to fill in or with a command does not do that, since it would
 
 **Deleting a machine:** the page asks for the machine's name before the first request, since the server [deletes the machine](#deleting-a-machine) at once if nothing would be lost.
 If the deletion is `asking`, the page shows the whole `loss` and asks for the name again.
+If an agent has asked for it, the list and the page of the machine say so, and the page of the deletion names the agent's session.
 Its form has the ID of the deletion that it shows, so the person cannot confirm a loss that they have not seen.
 
 ## Machines
@@ -335,9 +342,17 @@ The app then finds in `GET /api/machines` how far the deletion is:
 ```ts
 type Deletion = {
   id: string;
-  step: "looking" | "asking" | "archiving" | "deleting";
+  step: "checking" | "looking" | "asking" | "archiving" | "deleting";
   loss: Loss | null; // what the person has to confirm in the step `asking`, and what they have confirmed in the others
   confirms?: string; // the ID of the deletion that asked for it, if the person has confirmed a loss
+  by?: Asker; // the agent that asked for the deletion, if one did
+};
+
+type Asker = {
+  machine: string; // the ID of the agent's machine
+  machineName: string; // its name and the session's title are as they were when the agent asked
+  session: string;
+  title: string; // empty if the session had none
 };
 
 type Loss = {
@@ -379,13 +394,28 @@ The steps are these:
 - **Giving up:** `DELETE /api/machines/<id>/deletion` ends a deletion, and answers with `{"machine":{…}}`.
   Sessions that are archived by then stay archived, and the person can restore them.
   In the step `deleting`, it is too late, and the server refuses with `deleting`.
-- **While the server deletes the machine,** in each step but `asking`, it refuses with `deleting` what would use the machine: a connection, a start, a stop and a new token.
+- **While the server deletes the machine,** in each step but `asking` and `checking`, it refuses with `deleting` what would use the machine: a connection, a start, a stop and a new token.
   The machine does not go to sleep either.
 - **If something fails or the server restarts,** the server goes on with the step.
   The machine and its data stay until the backend's `delete`, and a repeated request changes nothing.
   The machine's `error` says why a `delete` has failed.
 - **Not named:** files that Git ignores, files outside of a repo, the files in `.sessions/<session>/` outside the worktrees, and sessions of the agent that are not in the runner's list.
   The app should say that the disk goes with all its files.
+
+**If an agent asks for the deletion,** the server never starts with one of the steps above:
+
+1. **`checking`:** the server wakes the machine, and has its runner look for what would be lost.
+   Unlike in `looking`, the machine goes on as before, and everybody can use it.
+   It only does not go to sleep.
+   If nobody can look, the `loss` has the reason in `unchecked`.
+2. **`asking`:** the person decides, also if the `loss` is empty.
+   If they confirm it, the deletion goes on with `looking`, as above.
+   So it asks again if something was added meanwhile.
+   If they give it up, the machine stays, and the agent can learn that they have said no.
+
+A machine that has never joined has nothing to look for, so its first step is `asking`.
+If the person themself deletes the machine while it is `checking`, their deletion takes the place of the agent's request.
+It keeps the `by`, so that the agent can learn the answer.
 
 After the deletion, `GET /api/archived` still lists the archived sessions, without their conversations:
 
@@ -594,7 +624,7 @@ The server sends the first record:
 Then it sends the lists of the person's [machines](#machines) and [mods](#mods), now and after each change:
 
 ```jsonc
-{ "t": "machines", "machines": [{ "id": "…", "name": "devbox" }, …] } // in the order in which they were added
+{ "t": "machines", "machines": [{ "id": "…", "name": "devbox", "asks": true }, …] } // in the order in which they were added
 { "t": "mods", "mods": [Mod, …] }
 ```
 
@@ -609,6 +639,7 @@ If a list changes several times before the app has read the record, the app can 
 
 The app opens a [connection to the runner](#connection-from-an-app-to-a-runner) of each machine in the list, and ends the one to a machine that is not in it any more.
 The list does not say whether a machine is connected, which `GET /api/machines` does.
+If a machine has `asks`, its [deletion](#deleting-a-machine) waits for the person's answer, so the app should show that wherever the person is.
 
 An app does not send any records yet.
 
@@ -665,6 +696,7 @@ Before that, it passes on what had come from the side that ended.
 The person can allow a machine to reach their other machines, which nobody else can change.
 The permission goes one way: the others do not reach this machine by it.
 It gives every program of the user on that machine the full use of all the others, since such a program can read the runner's key.
+Such a program can also send the [requests of agents](#requests-of-agents).
 
 1. The runner opens `GET /api/runner/machines/<id>/connect` with its key.
    Without the permission, the server refuses it with `no_permission`, whatever the ID is.
@@ -687,13 +719,42 @@ The address `GET /api/runner/machines` works without the permission:
 }
 ```
 
+### Requests of agents
+
+With the same permission, the agents of a machine can manage the person's machines.
+Without it, the server refuses each of these requests with `no_permission`, also one about the agent's own machine.
+A machine that an agent creates does not get the permission itself.
+
+The requests with `POST` have a body with `by`, which names the agent's session: `{"by":{"session":"<id>","title":"<title>"}}`.
+The title is null if the session has none.
+The server knows the machine from the key, and cuts a title after 100 characters.
+It writes the machine and the session into its log beside each action, and keeps them only with a request to delete.
+Each answer comes as `{"machine":{…},"kept":false}`.
+The `machine` is as for [an app](#machines), and `kept` is true if the person has said no to the last request to delete it.
+
+- **Creating:** `POST /api/runner/machines` also takes a `name`, a `size` and an `attempt`, a text of up to 100 characters that the runner makes up.
+  The answer comes at once, and `GET /api/runner/machines/<id>` then says how far the machine is.
+  A repeat with the same `attempt` answers with the machine that the first one created.
+- **Starting:** `POST /api/runner/machines/<id>/start` does what it does for the person.
+- **Stopping:** `POST /api/runner/machines/<id>/stop` stops a machine only if nothing needs it.
+  The server asks the machine's runner, as before the machine [goes to sleep](#sleep), so the answer can take 30 seconds.
+  If something needs the machine, the server refuses with `needed`.
+  If nobody can say that, it refuses too, such as with `not_connected`, `no_answer` or `creating`, and the machine goes on.
+- **Deleting:** `POST /api/runner/machines/<id>/deletion` only asks the person, as [above](#deleting-a-machine).
+  The request stays with the server until they answer it in an app or on a page.
+  A second request changes nothing while the machine has a deletion.
+  After a yes, the machine is `no_machine` once it is deleted.
+
+Only a machine that the server has created can be started, stopped and deleted.
+Any other is `no_backend`.
+
 ## What the server keeps
 
 The server keeps its data in PostgreSQL, and brings the tables up to date when it starts.
 It does not start with the database of a newer server.
 Each token, code and secret has 32 random bytes, and the database holds only its SHA-256.
 The titles of sessions are the person's text, so the server writes them only to its database, and never to its log.
-The same holds for the paths, files and commits that a [deletion](#deleting-a-machine) would lose, which the database has until the deletion ends.
+The same holds for the title beside a request of an agent, and for the paths, files and commits that a [deletion](#deleting-a-machine) would lose, which the database has until the deletion ends.
 The row of a removed app or machine stays, so that the server can say why it refuses the token or key.
 
 Run one server for each database.

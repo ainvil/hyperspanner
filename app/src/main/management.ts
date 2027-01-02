@@ -3,7 +3,7 @@
 //
 // - a machine, an app or a mod is added, created, removed or deleted,
 // - a machine gets a new command, which can replace its runner,
-// - the agents of a machine may reach the other machines,
+// - the agents of a machine may manage the other machines,
 // - a folder is linked, whose code then runs in all of the person's apps,
 // - archiving a session loses work, or an archived one is deleted.
 //
@@ -185,6 +185,12 @@ export function management(
     return machines.map((m) => ({
       ...m,
       needs: m.needs?.map((n) => ({ ...n, ...(n.session && { session: appSessionId(m.id, n.session) }) })) ?? null,
+      deletion: m.deletion?.by
+        ? {
+            ...m.deletion,
+            by: { ...m.deletion.by, session: appSessionId(m.deletion.by.machine, m.deletion.by.session) },
+          }
+        : (m.deletion ?? null),
     }));
   };
   const listApps = async () => {
@@ -290,21 +296,33 @@ export function management(
 
   /** Names the loss that the server has found, and sends the ID of this same one. */
   const confirmLoss = async ({ id, name, created }: Machine, deletion: Deletion, loss: Loss): Promise<boolean> => {
+    const { by } = deletion;
+    const asks = by
+      ? `The session “${oneLine(by.title || "New session")}” on “${oneLine(by.machineName)}” asks you for this.\n\n`
+      : "";
     const pages = lossPages(loss);
     const questions = pages.map((page, i) => {
       const last = i === pages.length - 1;
       return {
         yes: last ? "Delete and lose it" : "Next",
         message: `Delete “${name}” and lose this?${pages.length > 1 ? ` (${i + 1} of ${pages.length})` : ""}`,
-        detail: last ? `${page}\n\nYou added this machine on ${day(created)}. ${NOT_NAMED}` : page,
+        detail: [i ? "" : asks, page, last ? `\n\nYou added this machine on ${day(created)}. ${NOT_NAMED}` : ""].join(
+          "",
+        ),
       };
     });
+    const loseNothing = {
+      yes: "Delete",
+      message: `Delete the machine “${name}” with its whole disk?`,
+      detail: `${asks}The server has not found anything that would be lost. You added this machine on ${day(created)}. Nobody can bring it back. ${NOT_NAMED}`,
+    };
     const forget = {
       yes: "Take it from the list",
       message: `Take “${name}” from the list without deleting it?`,
-      detail: `You added this machine on ${day(created)}. The server cannot delete it: ${oneLine(loss.unchecked, 300)}\n\nThe machine itself can still exist, and the app cannot reach its sessions any more.`,
+      detail: `${asks}You added this machine on ${day(created)}. The server cannot delete it: ${oneLine(loss.unchecked, 300)}\n\nThe machine itself can still exist, and the app cannot reach its sessions any more.`,
     };
-    const yes = await ask(...(loss.forgets ? [forget] : questions));
+    const nothing = !loss.unchecked && !loss.sessions.length && !loss.repos.length;
+    const yes = await ask(...(loss.forgets ? [forget] : nothing ? [loseNothing] : questions));
     if (yes) await need().request("POST", `${pathOf(id)}/deletion`, { confirm: deletion.id });
     return yes;
   };
@@ -336,7 +354,7 @@ export function management(
       const machine = one(await listMachines(), id, "machine");
       const { deletion } = machine;
       if (deletion?.step === "asking" && deletion.loss) return confirmLoss(machine, deletion, deletion.loss);
-      if (deletion) throw new Error("The server is deleting this machine.");
+      if (deletion && deletion.step !== "checking") throw new Error("The server is deleting this machine.");
       return startDeletion(machine);
     },
     keepMachine: async (id) => {
@@ -377,7 +395,7 @@ export function management(
         const yes = await ask({
           yes: "Allow",
           message: `Let “${name}” use all your other machines?`,
-          detail: `You added this machine on ${day(created)}. Its agents can then start, read, message and stop sessions on all your other machines, also on those that you add later. This is not limited to agents: every program that runs as your user on “${name}” can then run any command on the others.`,
+          detail: `You added this machine on ${day(created)}. Its agents can then start, read, message and stop sessions on all your other machines, also on those that you add later. They can also create machines, and start and stop those that your server has created. Before one is deleted for them, you are asked. This is not limited to agents: every program that runs as your user on “${name}” can then run any command on the others.`,
         });
         if (!yes) return false;
       }

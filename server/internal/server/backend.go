@@ -169,7 +169,7 @@ func (b *backend) start(ctx context.Context) error {
 	}
 	for _, m := range machines {
 		b.keep(m.ID)
-		if m.Deletion.runs() {
+		if !m.Deletion.waits() {
 			b.keepDeleting(m.ID)
 		}
 	}
@@ -484,7 +484,8 @@ func (t *tail) Write(p []byte) (int, error) {
 func (t *tail) String() string { return string(t.b) }
 
 // createMachine makes an entry for a machine, which the backend then makes.
-func (s *server) createMachine(ctx context.Context, app App, name string, size Size) (Machine, error) {
+// Here and in order, by is the app or the session that asks, for the log. Only an agent's request has an attempt.
+func (s *server) createMachine(ctx context.Context, owner, by, attempt, name string, size Size) (Machine, error) {
 	if !wire.ValidName(name) {
 		return Machine{}, refusedName
 	}
@@ -495,27 +496,28 @@ func (s *server) createMachine(ctx context.Context, app App, name string, size S
 	if s.backend == nil {
 		return Machine{}, refusedNoBackend
 	}
-	m, err := s.store.createMachine(ctx, app.owner, name, s.backend.name, size, s.MaxMachines)
+	m, err := s.store.createMachine(ctx, owner, name, s.backend.name, size, s.MaxMachines, attempt)
 	if err != nil {
 		return m, err
 	}
 	s.backend.keep(m.ID)
-	s.changes.tell(app.owner)
-	slog.Info("machine is to be created", "machine", m.ID, "name", m.Name, "size", size, "by", app.ID)
+	s.changes.tell(owner)
+	s.describe(&m)
+	slog.Info("machine is to be created", "machine", m.ID, "name", m.Name, "size", size, "by", by)
 	return m, nil
 }
 
 // want returns the handler that has a machine started or stopped.
 func (s *server) want(state string) func(http.ResponseWriter, *http.Request, App) {
 	return func(w http.ResponseWriter, r *http.Request, app App) {
-		m, err := s.order(r.Context(), app, r.PathValue("id"), state)
+		m, err := s.order(r.Context(), app.owner, app.ID, r.PathValue("id"), state)
 		answerMachine(w, m, err)
 	}
 }
 
 // order has a machine started or stopped.
-func (s *server) order(ctx context.Context, app App, id, state string) (Machine, error) {
-	m, err := s.store.machine(ctx, app.owner, id)
+func (s *server) order(ctx context.Context, owner, by, id, state string) (Machine, error) {
+	m, err := s.store.machine(ctx, owner, id)
 	switch {
 	case err != nil:
 		return m, err
@@ -527,14 +529,14 @@ func (s *server) order(ctx context.Context, app App, id, state string) (Machine,
 		return m, refusedDeleting
 	}
 	if state == stateRunning {
-		m, err = s.backend.wake(ctx, app.owner, m.ID)
+		m, err = s.backend.wake(ctx, owner, m.ID)
 	} else {
-		m, err = s.backend.letSleep(ctx, app.owner, m.ID)
+		m, err = s.backend.letSleep(ctx, owner, m.ID)
 	}
 	if err != nil {
 		return m, err
 	}
 	s.describe(&m)
-	slog.Info("machine has a new wanted state", "machine", m.ID, "name", m.Name, "wanted", state, "by", app.ID)
+	slog.Info("machine has a new wanted state", "machine", m.ID, "name", m.Name, "wanted", state, "by", by)
 	return m, nil
 }

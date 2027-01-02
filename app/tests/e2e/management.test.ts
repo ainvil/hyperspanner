@@ -85,7 +85,7 @@ test("the person lets the agents of a machine use the others, and takes it back"
   const s = await server(m);
   const page = await signedIn(m);
   await openPanel(page);
-  const box = rows(page, "Machines").getByRole("checkbox", { name: "Its agents may use my other machines" });
+  const box = rows(page, "Machines").getByRole("checkbox", { name: "Its agents may manage my machines" });
   const allowed = async () => {
     const { machines } = (await s.ask(m.token(), "GET", "/api/machines")) as { machines: { reachesOthers: boolean }[] };
     return machines.map((machine) => machine.reachesOthers);

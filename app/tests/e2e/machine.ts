@@ -276,6 +276,33 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     }
   }
 
+  /** Calls a tool as the agent of this session does, and returns its answer. Fails if the tool does. */
+  async callTool(session: string, name: string, args: object): Promise<string> {
+    const mcp = spawn(runnerProgram(), ["mcp", "--session", session, "--state-dir", this.state], {
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    const tell = (message: object) => mcp.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+    const clientInfo = { name: "test", version: "1" };
+    tell({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo } });
+    try {
+      for await (const line of createInterface({ input: mcp.stdout })) {
+        const { id, error, result } = JSON.parse(line);
+        if (error) throw new Error(error.message);
+        if (id === 1) {
+          tell({ method: "notifications/initialized" });
+          tell({ id: 2, method: "tools/call", params: { name, arguments: args } });
+        } else if (id === 2) {
+          const text = result.content[0].text;
+          if (result.isError) throw new Error(text);
+          return text;
+        }
+      }
+      throw new Error("The runner's MCP server has ended");
+    } finally {
+      mcp.kill();
+    }
+  }
+
   /** Joins the machine that this token is for. An installer would do so too, but it would replace the user's own runner. */
   async joinWith(token: string, server = this.server?.runnerAddress ?? ""): Promise<void> {
     // Not with execFileSync, since the network between the runner and the server is in this process.

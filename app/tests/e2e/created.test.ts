@@ -203,3 +203,69 @@ test("before a machine is deleted, a dialog of the system names what will be los
   await expect(archived.getByRole("button")).toHaveCount(0);
   await screenshot(page, "archived-of-deleted");
 });
+
+test("an agent asks for a machine to be deleted, the person says no and then yes, and the agent learns it", async ({
+  machine,
+  server,
+}) => {
+  test.setTimeout(120_000);
+  const [box, m] = [machine(SCENARIO), machine(SCENARIO)];
+  const s = await server(box, "creates");
+  m.server = s;
+  const page = await m.open();
+  await m.signIn(page);
+  await m.join();
+  await s.ask(m.token(), "PATCH", `/api/machines/${m.id}`, { reachesOthers: true });
+  await m.makeSession("tidy");
+  await s.ask(m.token(), "PATCH", "/api/settings", { sleepAfter: "never" });
+  const ask = async (tool: string) => JSON.parse(await m.callTool("tidy", tool, { machine: box.id }));
+
+  const created = JSON.parse(await m.callTool("tidy", "create_machine", { name: "box" }));
+  expect(created.ready).toBeUndefined();
+  box.playCreated();
+  await expect.poll(() => box.id).toBe(created.machine);
+  await expect.poll(async () => (await ask("get_machine")).ready).toBe(true);
+  const row = page
+    .getByRole("list", { name: "Machines", exact: true })
+    .getByRole("listitem")
+    .filter({ hasText: /^box/ });
+  const button = (name: string) => row.getByRole("button", { name });
+
+  // Nothing would be lost, and the machine still waits for the person.
+  await ask("delete_machine");
+  const notice = page.getByText("Delete the machine “box”? It stays until you say yes.");
+  await expect(notice).toBeVisible(); // also while the panel is closed
+  await screenshot(page, "agent-asks-without-panel");
+  await page.getByRole("button", { name: "Answer…" }).click();
+  await expect.poll(() => m.questions()).toHaveLength(1);
+  expect(m.questions()[0]?.detail).toContain("The session “Pi” on “devbox” asks you for this.");
+  await openPanel(page);
+  await expect(row).toContainText("The session Pi on devbox asks you to delete this machine.");
+  await expect(row).toContainText("The server has not found anything that would be lost.");
+  await expect(row).toContainText("Connected");
+  await button("Delete…").click();
+  await expect.poll(() => m.questions()).toHaveLength(2);
+  expect(m.questions()[1]?.message).toBe("Delete the machine “box” with its whole disk?");
+  expect(box.backendState()).toBe("running");
+  await button("Keep the machine").click();
+  await expect(row).not.toContainText("asks you to delete");
+  await expect(notice).toHaveCount(0);
+  expect((await ask("get_machine")).deletion).toContain("The person has said no");
+
+  await box.makeSession("one");
+  box.makeRepo();
+  writeFileSync(join(box.home, "project/new.txt"), "");
+  await ask("delete_machine");
+  await expect(row).toContainText("Something would be lost.");
+  await screenshot(page, "agent-asks-to-delete");
+  await button("Show what, and delete…").click();
+  await expect.poll(() => m.questions()).toHaveLength(3);
+  const { detail } = m.questions()[2] ?? {};
+  expect(detail).toContain("on “devbox” asks you for this.");
+  expect(detail).toContain(`${join(box.home, "project")}\nNot committed:\n  ?? new.txt`);
+  m.answer("Delete and lose it");
+  await button("Show what, and delete…").click();
+  await expect(row).toHaveCount(0);
+  expect(box.backendState()).toBeUndefined();
+  await expect(ask("get_machine")).rejects.toThrow("no such machine");
+});
