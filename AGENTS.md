@@ -26,6 +26,8 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
 - [`host/`](host/) holds the chat host, in TypeScript, which Node runs without a build.
   A chat host runs one agent (`pi --mode rpc`) for one chat, and its clients talk to it over a Unix socket, as [`host/docs/protocol.md`](host/docs/protocol.md) says.
   It loads extensions of our own into Pi, from `host/extension/`. One of them keeps the agent from editing files in a main checkout (`hyperspanner-worktrees.ts`).
+  It gives Pi the skill in `host/skills/hyperspanner/`, which tells an agent how to extend Hyperspanner, with a page for each topic.
+  The skill points to the guides, the types and the samples in this repo, which [`install/build-linux.sh`](install/build-linux.sh) puts at the same paths into the runner's archive: add a folder there if a page points to a new one.
 - [`app/`](app/) holds the app, in TypeScript with Electron and React.
   Its main process (`src/main/`) holds the sign-in and the connections to the server (`server.ts`), and the messages that no host has answered yet.
   For each machine, it has a `Client` (`client.ts`), which speaks with that machine's runner through the server, and `machines.ts` brings them together.

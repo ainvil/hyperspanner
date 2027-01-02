@@ -318,3 +318,28 @@ func TestLimitsOfAPlugin(t *testing.T) {
 	b.open(app, "another")
 	m.must(nil, "stopRun", b.id+"/mine")
 }
+
+// The guide's example starts a session each morning at seven. Here, it does so at once.
+func TestGuideStartsSession(t *testing.T) {
+	s := newServer(t, "ada")
+	app := s.signIn("ada", "Mac")
+	author := app.addMachine("author").join().connect()
+	newPluginHost(s, s.pluginHostToken("ada"))
+	box := app.newBox("devbox")
+	code := guideExample(t, "import { addFunction, listMachines, type Program, readSession, startSession, store }")
+	for old, now := range map[string]string{
+		"now.getHours() === 7 && now.getMinutes() === 0": "true",
+		"setInterval(":    "setTimeout(",
+		"60_000":          "0",
+		"10_000":          "100",
+		"~/projects/shop": "~",
+	} {
+		if !strings.Contains(code, old) {
+			t.Fatalf("the example has no %q", old)
+		}
+		code = strings.ReplaceAll(code, old, now)
+	}
+	eventually(t, 10*time.Second, "the box is connected", func() bool { return app.machine(box.id).Connected })
+	p := app.installs(author, "/guide", withServer("Guide", code))
+	eventually(t, 30*time.Second, "the example has the answer", func() bool { return app.callsPart(p, "result", "[]") == `{"value":"ok"}` })
+}

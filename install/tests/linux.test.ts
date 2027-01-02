@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { appSessionId } from "../../app/src/main/client.ts";
@@ -415,6 +415,28 @@ test("the command that the app shows installs the runner on a new machine, which
   app.end();
 });
 
+test("the skill's script checks the guide's examples with the types in the archive, and finds a mistake", () => {
+  const unpacked = join(dir, "unpacked");
+  const plugin = join(dir, "examples");
+  for (const folder of [unpacked, plugin]) mkdirSync(folder);
+  execFileSync("tar", ["-xzf", join(dir, "v1/release/hyperspanner-linux-x64.tar.gz"), "-C", unpacked]);
+  const script = join(unpacked, "host/skills/hyperspanner/scripts/check-types.sh");
+  const check = () => spawnSync("bash", [script, plugin], { encoding: "utf8" });
+  const guide = readFileSync(join(unpacked, "app/docs/plugins.md"), "utf8");
+  const examples = [...guide.matchAll(/^( *)```tsx?\n(.*?)^ *```$/gms)];
+  assert.equal(examples.length, guide.match(/^ *```ts/gm)?.length);
+  for (const [i, [, , code = ""]] of examples.entries()) writeFileSync(join(plugin, `example${i}.tsx`), code);
+  writeFileSync(join(plugin, "plugin.json"), "{}");
+  const right = check();
+  assert.equal(right.status, 0, right.stdout + right.stderr);
+
+  const wrong = 'import { useSessions } from "hyperspanner";\nexport const Waits = () => useSessions()?.[0]?.waits;\n';
+  writeFileSync(join(plugin, "wrong.tsx"), wrong);
+  const found = check();
+  assert.equal(found.status, 1, found.stderr);
+  assert.match(found.stdout, /^wrong\.tsx\(2,.*Property 'waits' does not exist on type 'Session'/);
+});
+
 /** Sends its input to the runner over the Unix socket, and prints the answers. */
 const ASK_RUNNER = `
 const socket = require("net").connect(process.env.HOME + "/.local/state/hyperspanner/sockets/runner.sock");
@@ -440,6 +462,24 @@ test("a machine from phase 1 keeps its sessions, also while one works, and so do
   assert.equal(phase, "working", "the run was over before the machine joined");
   assert.deepEqual(machine.versions(), ["v1", "v2"]); // the host runs from the first
   app.end();
+
+  // The machine cannot reach the internet, and has all that the skill and the guide point to.
+  const [, skill = ""] = /--skill (\S+)/.exec(machine.must("cat ~/.local/state/hyperspanner/logs/one.log")) ?? [];
+  const pages = machine.must(`find ${skill} -name '*.md'`).trim().split("\n");
+  assert.ok(pages.includes(`${skill}/plugins.md`), pages.join());
+  const linked = (page: string) =>
+    [...machine.must(`cat ${page}`).matchAll(/\]\((?!https?:)([^)#]+)[^)]*\)/g)].map(([, path = ""]) =>
+      join(dirname(page), path),
+    );
+  const paths = new Set(pages.flatMap(linked));
+  for (const path of [...paths].filter((path) => path.endsWith("/app/docs/plugins.md")).flatMap(linked))
+    paths.add(path);
+  for (const needed of ["plugins.md", "api.ts", "program.ts", "samples"])
+    assert.ok(
+      [...paths].some((path) => basename(path) === needed),
+      `the skill does not point to ${needed}`,
+    );
+  machine.must(`ls -d ${[...paths].join(" ")}`);
 
   // The runner updates itself after each update of the server, and also goes back with it.
   const events: AppEvent[] = [];

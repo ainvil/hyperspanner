@@ -47,6 +47,25 @@ test("the guide's example adds a panel and a card while the app is open", async 
   await expect.poll(() => m.prompts()).toContain("Review your changes to src/greet.ts, README.md.");
 });
 
+test("the guide's example for the cleanup stops its timer", async ({ machine }) => {
+  const text = readFileSync(join(import.meta.dirname, "../../docs/plugins.md"), "utf8");
+  const code = text.slice(text.indexOf('import { showToast } from "hyperspanner";')).split("```")[0] ?? "";
+  const m = machine(ECHO);
+  const page = await m.open();
+  const often = code
+    .replace("3_600_000", "100")
+    .replace("showToast(", "window.ticks = (window.ticks ?? 0) + 1, showToast(");
+  await m.linkPlugin("breaks", { "plugin.json": manifest("Breaks"), "index.tsx": often });
+  await expect(page.getByText("Time for a break").first()).toBeVisible();
+  await m.removePlugin("breaks");
+  const ticks = () => page.evaluate("window.ticks");
+  await expect(async () => {
+    const before = await ticks();
+    await page.waitForTimeout(500);
+    expect(await ticks()).toBe(before);
+  }).toPass();
+});
+
 const clock = (label: string, more = "") => `
 import { useState } from "react";
 import type { Hyperspanner } from "hyperspanner";

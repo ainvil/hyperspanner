@@ -16,9 +16,15 @@ mkdir "$stage/host" "$stage/app" "$stage/install"
 cp package.json package-lock.json "$stage"
 cp app/package.json "$stage/app"
 cp install/package.json "$stage/install"
-cp -R host/package.json host/src host/extension "$stage/host"
+cp -R host/package.json host/src host/extension host/skills "$stage/host"
 npm ci --prefix "$stage" --workspace @hyperspanner/host --omit=dev --ignore-scripts --no-audit --no-fund
 rm -r "$stage/app" "$stage/install" "$stage/package.json" "$stage/package-lock.json" "$stage/node_modules/@hyperspanner"
+
+# What the skill in host/skills points to, at the same paths as in the repo.
+for path in app/docs app/src/renderer app/src/shared host/docs runner/internal/runner/program server/docs; do
+  mkdir -p "$stage/$(dirname "$path")"
+  cp -R "$path" "$stage/$path"
+done
 
 cp THIRD_PARTY.md "$stage"
 cp "$(go env GOROOT)/LICENSE" "$stage/LICENSE-go.txt"

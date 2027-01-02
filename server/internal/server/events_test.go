@@ -210,6 +210,19 @@ func (l *listener) hears(events ...string) {
 	}
 }
 
+// guideExample returns the example of the guide for plugins that begins like this.
+func guideExample(t *testing.T, begin string) string {
+	t.Helper()
+	text, err := os.ReadFile("../../../app/docs/plugins.md")
+	check(t, err)
+	_, rest, found := strings.Cut(string(text), "\n"+begin)
+	if !found {
+		t.Fatalf("the guide has no example that begins with %q", begin)
+	}
+	rest, _, _ = strings.Cut(rest, "```")
+	return begin + rest
+}
+
 func TestEvents(t *testing.T) {
 	s, app, f := newBackendServer(t)
 	author := app.addMachine("author").join().connect()
@@ -217,11 +230,7 @@ func TestEvents(t *testing.T) {
 	list := app.followPlugins()
 	p := app.installs(author, "/ears", withServer("Ears", ears))
 	serverPart(t, list, p.ID, wire.ProgramRuns)
-	text, err := os.ReadFile("../../../app/docs/plugins.md")
-	check(t, err)
-	_, example, _ := strings.Cut(string(text), "import { addFunction, listSessions, onEvent, type Program }")
-	example, _, _ = strings.Cut(example, "```")
-	guide := app.installs(author, "/guide", withServer("Guide", "import { addFunction, listSessions, onEvent, type Program }"+example))
+	guide := app.installs(author, "/guide", withServer("Guide", guideExample(t, "import { addFunction, listSessions, onEvent, type Program }")))
 	serverPart(t, list, guide.ID, wire.ProgramRuns)
 	// It never reads what the plugin host tells it.
 	hangs := app.installs(author, "/hangs", withServer("Hangs", `import { addFunction, onEvent } from "hyperspanner/program";

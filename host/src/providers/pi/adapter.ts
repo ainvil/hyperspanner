@@ -429,6 +429,9 @@ export class PiAdapter {
             ...extension("hyperspanner-mcp.ts"),
             ...extension("hyperspanner-worktrees.ts"),
             ...extension("hyperspanner-memory.ts"),
+            // It points to the guide, the types and the samples with paths that are the same in the repo and in the archive.
+            "--skill",
+            join(import.meta.dirname, "../../../skills/hyperspanner"),
           ]
         : []),
     ];
