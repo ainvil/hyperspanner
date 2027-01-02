@@ -10,7 +10,7 @@ export function usePlugins(): Plugin[] | null {
   return installed.use((plugins) => plugins);
 }
 
-/** Installs the plugin in this folder of a connected machine, for all of the person's apps. */
+/** Installs the plugin in this folder of a connected machine, for all of the person's apps. The name of the folder is its ID. */
 export function linkPlugin(machine: string, folder: string): Promise<boolean> {
   return fromHere(() => window.hyperspanner.linkPlugin(machine, folder));
 }
@@ -20,11 +20,12 @@ export function movePlugin(plugin: string, machine: string, folder: string): Pro
   return fromHere(() => window.hyperspanner.movePlugin(plugin, machine, folder));
 }
 
-/** Ends the link. The plugin stays as it was last built. */
+/** Ends the link. Then the plugin runs as the branch `main` of the person's repo has it, and stops if `main` lacks it. */
 export function unlinkPlugin(plugin: string): Promise<boolean> {
   return fromHere(() => window.hyperspanner.unlinkPlugin(plugin));
 }
 
+/** Ends the link too, and removes the plugin from the branch `main` with a new commit. */
 export function removePlugin(plugin: string): Promise<boolean> {
   return fromHere(() => window.hyperspanner.removePlugin(plugin));
 }

@@ -429,7 +429,7 @@ export function management(
         detail:
           state === "gone"
             ? `You added it on ${day(created)}. It does not exist any more, and this takes it from the list. Its archived sessions stay in theirs.`
-            : `You added it on ${day(created)}. It loses its connection at once. Its sessions go on there, but the app cannot reach them any more. Plugins from there stay as they were last built.`,
+            : `You added it on ${day(created)}. It loses its connection at once. Its sessions go on there, but the app cannot reach them any more. The links of folders there end. Their plugins go on only if the branch main of your repo on the server has them.`,
       });
       if (yes) await need().request("DELETE", pathOf(id));
       return yes;
@@ -448,21 +448,32 @@ export function management(
     linkPlugin: (machine, folder) => link("POST", "/api/plugins", machine, folder),
     movePlugin: async (id, machine, folder) => link("PATCH", pathOfPlugin(id), machine, folder, pluginWith(id)),
     unlinkPlugin: async (id) => {
-      const { name, folder } = pluginWith(id);
+      const { name, folder, stays } = pluginWith(id);
       const yes = await ask({
         yes: "End the link",
         message: `End the link of the plugin “${name}”?`,
-        detail: `Your apps keep the plugin as it was last built. They do not get later changes in the folder “${folder}”.`,
+        detail: `The folder “${folder}” no longer runs in your apps, and stays as it is. ${
+          stays
+            ? "The plugin goes on as the branch main of your repo on the server has it. An old plugin that main lacks goes on as it was built before."
+            : "The branch main of your repo on the server does not have this plugin, so it stops in all your apps."
+        }`,
       });
       if (yes) await need().request("DELETE", `${pathOfPlugin(id)}/link`);
       return yes;
     },
     removePlugin: async (id) => {
-      const { name, folder } = pluginWith(id);
+      const { name, folder, stays } = pluginWith(id);
       const yes = await ask({
         yes: "Remove",
         message: `Remove the plugin “${name}”?`,
-        detail: `It goes from all your apps. The folder “${folder}” stays on its machine.`,
+        detail: [
+          "It goes from all your apps.",
+          folder !== null && `The folder “${folder}” stays on its machine.`,
+          stays &&
+            "If the branch main of your repo on the server has it, a new commit removes it there. The commits before still have it.",
+        ]
+          .filter(Boolean)
+          .join(" "),
       });
       if (yes) await need().request("DELETE", pathOfPlugin(id));
       return yes;

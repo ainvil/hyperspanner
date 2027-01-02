@@ -222,7 +222,7 @@ The server stands between the app and the runners: it signs in people and their 
 
 It needs a PostgreSQL, version 13 or newer, and a client at an OIDC login provider.
 At the provider, allow the redirect address `<public address>/login/callback`.
-Environment variables configure the server, and it does not start if one is missing, other than the last two:
+Environment variables configure the server, and it does not start if one is missing, other than the last three:
 
 | Variable                          | What it holds                                                                                      |
 | --------------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -236,6 +236,7 @@ Environment variables configure the server, and it does not start if one is miss
 | `HYPERSPANNER_ALLOWED_SUBS`       | The people who can sign in, by the provider's `sub`, separated by commas                           |
 | `HYPERSPANNER_BACKEND`            | The [backend](server/docs/backend.md), a program that creates machines. Without it, there is none  |
 | `HYPERSPANNER_MAX_MACHINES`       | How many machines the server creates at most. Without it, there are 10                             |
+| `HYPERSPANNER_NPM_REGISTRY`       | The npm registry for the packages of plugins. Without it, this is `https://registry.npmjs.org`     |
 
 ```sh
 go build ./server/cmd/hyperspanner-server
@@ -264,6 +265,7 @@ It can add a panel to the right of the chat, and draw the calls of a tool in its
 In the app's panel “Plugins”, you link the folder once.
 The machine then sends the plugin's source to your server after each saved change.
 The server builds it, and gives the build to all your apps.
+To keep your plugins, push them to [your Git repo on the server](app/docs/plugins.md#keep-your-plugins-in-the-repo).
 Plugins used to be called mods: [the guide](app/docs/plugins.md#from-a-mod-to-a-plugin) says how to make one of an old mod.
 [Write a plugin](app/docs/plugins.md) has an example.
 

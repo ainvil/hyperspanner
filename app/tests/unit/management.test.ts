@@ -13,7 +13,7 @@ let answer: (yes: boolean) => void = () => {};
 
 const plugin: Plugin = {
   ...{ id: "c1", name: "Clock", api: 1, hash: "12ab", changed: created, error: null, created },
-  ...{ machine: "m1", folder: "/home/ada/clock", linked: true },
+  ...{ machine: "m1", folder: "/home/ada/clock", stays: false },
 };
 const server = {
   plugins: [plugin],
@@ -313,6 +313,28 @@ test("each change of the plugins asks the person first, and names the folder and
       expect(await done).toBe(yes);
       expect(sent()).toEqual(yes ? [request] : []);
     }
+
+  // The dialogs say what is left without the link.
+  for (const [now, ends, removes] of [
+    [{ stays: false }, "so it stops in all your apps", "The folder “/home/ada/clock” stays on its machine."],
+    [{ stays: true }, "goes on as the branch main", "“/home/ada/clock” stays on its machine. If the branch main"],
+    [{ stays: true, folder: null, machine: null }, null, "from all your apps. If the branch main"],
+  ] as const) {
+    server.plugins = [{ ...plugin, ...now }];
+    for (const [call, detail] of [
+      [all.unlinkPlugin, ends],
+      [all.removePlugin, removes],
+    ] as const) {
+      if (!detail) continue;
+      questions.length = 0;
+      const done = call("c1");
+      await expect.poll(() => questions).toHaveLength(1);
+      expect(questions[0]?.detail).toContain(detail);
+      answer(false);
+      await done;
+    }
+  }
+  server.plugins = [plugin];
 
   questions.length = 0;
   for (const folder of [

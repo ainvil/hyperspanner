@@ -37,8 +37,6 @@ export class Machine {
   private apps: ElectronApplication[] = [];
   /** The machine's ID on the server, after `join`. */
   id = "";
-  /** The IDs of the plugins, by their folders. */
-  private plugins = new Map<string, string>();
   /** The folder of the fake backend, if the test's server creates machines. */
   readonly backend = join(this.home, "backend");
   private ended = false;
@@ -122,18 +120,35 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     // The runner may not have connected yet.
     await expect(async () => {
       const place = { machine: this.id, folder: `~/plugins/${folder}` };
-      const { plugin } = (await server.ask(this.token(), "POST", "/api/plugins", place)) as { plugin: { id: string } };
-      this.plugins.set(folder, plugin.id);
+      await server.ask(this.token(), "POST", "/api/plugins", place);
     }).toPass();
   }
 
-  /** The ID of a plugin that `linkPlugin` has linked. */
-  pluginId(folder: string): string {
-    return this.plugins.get(folder) ?? "";
+  /** Pushes a branch with the plugin to the person's repo on the server, as `docs/plugins.md` says, and says yes to it. */
+  async acceptPlugin(folder: string, files: Record<string, string>): Promise<void> {
+    const { address } = JSON.parse(readFileSync(join(this.state, "server.json"), "utf8")) as { address: string };
+    const helper = `credential.helper=!'${runnerProgram()}' credential --state-dir '${this.state}'`;
+    this.git(
+      ".",
+      "clone",
+      "--quiet",
+      "--config=credential.helper=",
+      `--config=${helper}`,
+      `${address}/repo.git`,
+      "repo",
+    );
+    const dir = join(this.home, "repo/plugins", folder);
+    mkdirSync(dir, { recursive: true });
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    this.git("repo", "add", ".");
+    this.git("repo", "commit", "--quiet", "--message=A plugin");
+    this.git("repo", "push", "--quiet", "origin", "HEAD:change");
+    const commit = this.git("repo", "rev-parse", "HEAD");
+    await this.server?.ask(this.token(), "POST", "/api/repo/main", { branch: "change", commit });
   }
 
   async removePlugin(folder: string): Promise<void> {
-    await this.server?.ask(this.token(), "DELETE", `/api/plugins/${this.pluginId(folder)}`);
+    await this.server?.ask(this.token(), "DELETE", `/api/plugins/${folder}`);
   }
 
   private get appArgs(): string[] {

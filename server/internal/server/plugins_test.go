@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/ainvil/hyperspanner/internal/bundle"
 	"github.com/ainvil/hyperspanner/internal/wire"
@@ -140,9 +139,11 @@ func TestLinkedPlugin(t *testing.T) {
 	atAda, atOther, atAlan := ada.followPlugins(), other.followPlugins(), alan.followPlugins()
 
 	plugin := ada.link(box.id, "~/plugins/hello")
-	equal(t, plugin.Folder, "/home/ada/plugins/hello")
+	folder := "/home/ada/plugins/hello"
+	equal(t, *plugin.Folder, folder)
+	equal(t, plugin.ID, "hello")
 	equal(t, plugin.Name, "hello")
-	equal(t, plugin.Linked, true)
+	equal(t, plugin.Stays, false)
 	both := func(what string, ok func(Plugin) bool) {
 		t.Helper()
 		eventually(t, time.Second, what, func() bool {
@@ -152,17 +153,17 @@ func TestLinkedPlugin(t *testing.T) {
 	}
 	both("both apps have the plugin", func(m Plugin) bool { return m.Hash == nil && m.Changed == nil })
 	eventually(t, time.Second, "the runner has the plugin", func() bool {
-		return reflect.DeepEqual(box.plugins.Load(), &[]wire.LinkedPlugin{{ID: plugin.ID, Folder: plugin.Folder}})
+		return reflect.DeepEqual(box.plugins.Load(), &[]wire.LinkedPlugin{{ID: plugin.ID, Folder: folder}})
 	})
 
 	evil := sourceOf("Evil", "evil")
 	// Only the runner on whose machine the folder is linked can send a source, and only for that folder.
 	for who, res := range map[string]reply{
-		"another machine":      second.sendsSource(plugin.ID, plugin.Folder, evil),
-		"another person":       foreign.sendsSource(plugin.ID, plugin.Folder, evil),
+		"another machine":      second.sendsSource(plugin.ID, folder, evil),
+		"another person":       foreign.sendsSource(plugin.ID, folder, evil),
 		"another folder":       box.sendsSource(plugin.ID, "/home/ada/plugins", evil),
-		"no plugin":            box.sendsSource("none", plugin.Folder, evil),
-		"an error of a plugin": second.fails(plugin.ID, plugin.Folder, "Evil", "evil"),
+		"no plugin":            box.sendsSource("none", folder, evil),
+		"an error of a plugin": second.fails(plugin.ID, folder, "Evil", "evil"),
 	} {
 		if res.refusedWith() != "no_plugin" {
 			t.Errorf("%s: %d %s", who, res.StatusCode, res.body)
@@ -171,19 +172,19 @@ func TestLinkedPlugin(t *testing.T) {
 	equal(t, box.put("/api/runner/plugins/"+plugin.ID+"/error", strings.NewReader("{}")).refusedWith(), "bad_request")
 	one, two, three := sourceOf("Hello", "one"), sourceOf("Hello", "two"), sourceOf("Hello", "three")
 	one["large.txt"] = strings.Repeat("x", bundle.MaxBytes)
-	equal(t, box.sendsSource(plugin.ID, plugin.Folder, one).refusedWith(), "bad_request")
+	equal(t, box.sendsSource(plugin.ID, folder, one).refusedWith(), "bad_request")
 	one["large.txt"] = strings.Repeat("x", bundle.MaxBytes-10<<10)
 	source1, hash1 := hashes(t, one)
 	source2, hash2 := hashes(t, two)
 
-	equal(t, box.sendsSource(plugin.ID, plugin.Folder, one).StatusCode, http.StatusNoContent)
+	equal(t, box.sendsSource(plugin.ID, folder, one).StatusCode, http.StatusNoContent)
 	both("the first build is there", func(p Plugin) bool { return p.Name == "Hello" && p.API == 2 && text(p.Hash) == hash1 })
 	first := atAda()[0].Changed
 	equal(t, strings.Contains(ada.call("GET", "/api/plugins/"+plugin.ID+"/"+hash1).body, `"one"`), true)
 	equal(t, alan.call("GET", "/api/plugins/"+plugin.ID+"/"+hash1).refusedWith(), "no_plugin")
 	eventually(t, time.Second, "the runner knows", func() bool { return (*box.plugins.Load())[0].Source == source1 })
 
-	equal(t, box.sendsSource(plugin.ID, plugin.Folder, two).StatusCode, http.StatusNoContent)
+	equal(t, box.sendsSource(plugin.ID, folder, two).StatusCode, http.StatusNoContent)
 	both("the second build is there", func(p Plugin) bool { return text(p.Hash) == hash2 && p.Changed.After(*first) })
 	equal(t, ada.call("GET", "/api/plugins/"+plugin.ID+"/"+hash1).refusedWith(), "no_plugin")
 	both("nothing has an error", func(p Plugin) bool { return p.Error == nil })
@@ -197,11 +198,11 @@ func TestLinkedPlugin(t *testing.T) {
 	} {
 		bad := maps.Clone(two)
 		maps.Copy(bad, files)
-		if res := box.sendsSource(plugin.ID, plugin.Folder, bad); res.refusedWith() != wire.BadSource || !strings.Contains(res.body, what) {
+		if res := box.sendsSource(plugin.ID, folder, bad); res.refusedWith() != wire.BadSource || !strings.Contains(res.body, what) {
 			t.Errorf("%s: %d %s", what, res.StatusCode, res.body)
 		}
 	}
-	equal(t, box.fails(plugin.ID, plugin.Folder, "Other", "line 1\nline 2").StatusCode, http.StatusNoContent)
+	equal(t, box.fails(plugin.ID, folder, "Other", "line 1\nline 2").StatusCode, http.StatusNoContent)
 	both("the error is there, and the last build stays", func(p Plugin) bool {
 		return text(p.Error) == "line 1\nline 2" && text(p.Hash) == hash2 && p.Name == "Hello"
 	})
@@ -217,36 +218,25 @@ func TestLinkedPlugin(t *testing.T) {
 	equal(t, ada.call("PATCH", "/api/plugins/"+plugin.ID, placeOf(foreign.id, "/x")).refusedWith(), "no_machine")
 	equal(t, len(atAlan()), 0)
 
-	// After the link ends, the last build stays, and the same folder is the same plugin.
-	equal(t, ada.call("DELETE", "/api/plugins/"+plugin.ID+"/link").StatusCode, http.StatusNoContent)
-	both("the plugin is not linked", func(m Plugin) bool { return !m.Linked && m.Error == nil && text(m.Hash) == hash2 })
-	equal(t, box.sendsSource(plugin.ID, plugin.Folder, three).refusedWith(), "no_plugin")
-	equal(t, strings.Contains(ada.call("GET", "/api/plugins/"+plugin.ID+"/"+hash2).body, `"two"`), true)
-	equal(t, ada.link(box.id, "/home/ada/plugins/hello").ID, plugin.ID)
-
 	// A plugin that moves keeps its build, and the runner before it can send nothing more.
-	moved := pluginIn(t, ada.call("PATCH", "/api/plugins/"+plugin.ID, placeOf(second.id, "/srv/hello")))
+	moved := pluginIn(t, ada.call("PATCH", "/api/plugins/"+plugin.ID, placeOf(second.id, "/srv/Any name")))
 	equal(t, text(moved.Hash), hash2)
-	equal(t, moved.Machine, second.id)
-	equal(t, box.sendsSource(plugin.ID, plugin.Folder, three).refusedWith(), "no_plugin")
+	equal(t, *moved.Machine, second.id)
+	equal(t, box.sendsSource(plugin.ID, folder, three).refusedWith(), "no_plugin")
 	eventually(t, time.Second, "both runners know", func() bool {
-		return len(*box.plugins.Load()) == 0 && reflect.DeepEqual(*second.plugins.Load(), []wire.LinkedPlugin{{ID: plugin.ID, Folder: "/srv/hello", Source: source2}})
+		return len(*box.plugins.Load()) == 0 && reflect.DeepEqual(*second.plugins.Load(), []wire.LinkedPlugin{{ID: plugin.ID, Folder: "/srv/Any name", Source: source2}})
 	})
 	another := ada.link(second.id, "/srv/another")
-	equal(t, ada.call("PATCH", "/api/plugins/"+another.ID, placeOf(second.id, "/srv/hello")).refusedWith(), "folder_taken")
+	equal(t, ada.call("PATCH", "/api/plugins/"+another.ID, placeOf(second.id, "/srv/Any name")).refusedWith(), "folder_taken")
+	// Another folder of the same name does not take the place of the one that is linked.
+	equal(t, ada.call("POST", "/api/plugins", placeOf(box.id, folder)).refusedWith(), "linked")
+	equal(t, ada.call("PATCH", "/api/plugins/none", placeOf(box.id, folder)).refusedWith(), "no_plugin")
 
-	// The plugins of a machine that is removed stay.
+	// Main has neither plugin, so each stops once its link ends, also because the machine goes.
+	equal(t, ada.call("DELETE", "/api/plugins/"+another.ID+"/link").StatusCode, http.StatusNoContent)
+	both("the other plugin is gone", func(p Plugin) bool { return p.ID == plugin.ID })
 	equal(t, ada.call("DELETE", "/api/machines/"+second.id).StatusCode, http.StatusNoContent)
-	eventually(t, time.Second, "the plugins stay", func() bool {
-		list := atOther()
-		return len(list) == 2 && !list[0].Linked && !list[1].Linked && text(list[0].Hash) == hash2
-	})
-	equal(t, strings.Contains(ada.call("GET", "/api/plugins/"+plugin.ID+"/"+hash2).body, `"two"`), true)
-
-	for _, id := range []string{plugin.ID, another.ID} {
-		equal(t, ada.call("DELETE", "/api/plugins/"+id).StatusCode, http.StatusNoContent)
-	}
-	eventually(t, time.Second, "the plugins are gone", func() bool { return len(atAda()) == 0 && len(atOther()) == 0 })
+	eventually(t, time.Second, "the plugin is gone", func() bool { return len(atAda()) == 0 && len(atOther()) == 0 })
 }
 
 func TestLinkNeedsAFolder(t *testing.T) {
@@ -258,6 +248,8 @@ func TestLinkNeedsAFolder(t *testing.T) {
 		placeOf(box.id, "/a\nb"):                       "bad_folder",
 		placeOf(box.id, "/a\u202eb"):                   "bad_folder",
 		placeOf(box.id, ""):                            "bad_folder",
+		placeOf(box.id, "/My clock"):                   "bad_plugin",
+		placeOf(box.id, "/"):                           "bad_plugin",
 		placeOf(box.id, "/"+strings.Repeat("x", 1000)): "bad_folder",
 		placeOf(off.id, "/x"):                          "not_connected",
 		placeOf("none", "/x"):                          "no_machine",
@@ -289,7 +281,7 @@ func TestSlowSource(t *testing.T) {
 		}
 		out.Close()
 	}()
-	equal(t, box.put(sourcePath(plugin.ID, plugin.Folder), in).StatusCode, http.StatusNoContent)
+	equal(t, box.put(sourcePath(plugin.ID, *plugin.Folder), in).StatusCode, http.StatusNoContent)
 	_, hash := hashes(t, files)
 	equal(t, app.call("GET", "/api/plugins/"+plugin.ID+"/"+hash).StatusCode, http.StatusOK)
 }
@@ -299,22 +291,30 @@ func TestPluginsInAnyOrder(t *testing.T) {
 	s := newServer(t, "ada")
 	app := s.signIn("ada", "Mac")
 	runners := []*testRunner{app.addMachine("a").join().connect(), app.addMachine("b").join().connect()}
-	lists := []func() []Plugin{app.followPlugins(), app.followPlugins()}
 	type state struct {
-		id, folder, hash, problem string
-		runner                    int
-		linked                    bool
+		id     string
+		stays  bool
+		runner int // -1 without a link
+		folder string
+		// Of the linked folder, or else of the build that stays.
+		hash, problem string
 	}
 	var sources []map[string]string
-	sourceHash := map[string]string{"": ""} // by the hash of the build
+	sourceHash := map[string]string{"": "", "old": ""} // by the hash of the build
 	var builds []string
 	for i := range 5 {
 		files := sourceOf("Plugin", fmt.Sprint(i))
 		source, build := hashes(t, files)
 		sources, builds, sourceHash[build] = append(sources, files), append(builds, build), source
 	}
-	var model []*state
-	at := func(runner int, folder string) *state {
+	model := map[string]*state{}
+	// Two of the four have a build that stays, until the person removes the plugin.
+	for _, id := range []string{"plugin0", "plugin1"} {
+		s.sql(`INSERT INTO plugins (owner, id, name, api, hash, code, changed) SELECT owner, $1, '', 1, 'old', '', now() FROM machines LIMIT 1`, id)
+		model[id] = &state{id: id, stays: true, runner: -1, hash: "old"}
+	}
+	lists := []func() []Plugin{app.followPlugins(), app.followPlugins()}
+	holder := func(runner int, folder string) *state {
 		for _, m := range model {
 			if m.runner == runner && m.folder == folder {
 				return m
@@ -322,50 +322,83 @@ func TestPluginsInAnyOrder(t *testing.T) {
 		}
 		return nil
 	}
+	link := func(m *state, runner int, folder string) {
+		if m.runner < 0 {
+			m.hash = map[bool]string{true: "old"}[m.stays]
+		}
+		m.runner, m.folder, m.problem = runner, folder, ""
+	}
 	seed := uint64(time.Now().UnixNano())
 	t.Logf("seed %d", seed)
 	r := rand.New(rand.NewPCG(seed, 0))
-	for step := range 300 {
-		runner, folder := r.IntN(2), fmt.Sprintf("/plugin%d", r.IntN(4))
-		if r.IntN(6) == 0 || len(model) == 0 {
-			got := app.link(runners[runner].id, folder)
-			m := at(runner, folder)
-			if m == nil {
-				m = &state{id: got.ID, folder: folder, runner: runner}
-				model = append(model, m)
+	for step := range 400 {
+		runner, id := r.IntN(2), fmt.Sprintf("plugin%d", r.IntN(4))
+		folder := fmt.Sprintf("/%c/plugin%d", 'a'+r.IntN(2), r.IntN(4))
+		m := model[id]
+		switch action := r.IntN(12); {
+		case action < 2:
+			id = folder[3:]
+			m = model[id]
+			res, other := app.call("POST", "/api/plugins", placeOf(runners[runner].id, folder)), holder(runner, folder)
+			switch {
+			case m != nil && m.runner >= 0 && other != m:
+				if code := res.refusedWith(); code != "linked" && (other == nil || code != "folder_taken") {
+					t.Fatalf("step %d: %d %s", step, res.StatusCode, res.body)
+				}
+			case other == m && m != nil:
+				equal(t, pluginIn(t, res).ID, id)
+			case other != nil:
+				equal(t, res.refusedWith(), "folder_taken")
+			default:
+				equal(t, pluginIn(t, res).ID, id)
+				if m == nil {
+					m = &state{id: id, runner: -1}
+					model[id] = m
+				}
+				link(m, runner, folder)
 			}
-			equal(t, got.ID, m.id)
-			m.linked = true
-			continue
-		}
-		m := model[r.IntN(len(model))]
-		switch r.IntN(6) {
-		case 0:
-			equal(t, app.call("DELETE", "/api/plugins/"+m.id+"/link").StatusCode, http.StatusNoContent)
-			m.linked, m.problem = false, ""
-		case 1:
-			if r.IntN(2) == 0 {
-				equal(t, app.call("DELETE", "/api/plugins/"+m.id).StatusCode, http.StatusNoContent)
-				model = slices.DeleteFunc(model, func(other *state) bool { return other == m })
+		case m == nil:
+			equal(t, app.call("PATCH", "/api/plugins/"+id, placeOf(runners[runner].id, folder)).refusedWith(), "no_plugin")
+			equal(t, app.call("DELETE", "/api/plugins/"+id).refusedWith(), "no_plugin")
+			equal(t, app.call("DELETE", "/api/plugins/"+id+"/link").refusedWith(), "no_plugin")
+		case action == 2:
+			res := app.call("DELETE", "/api/plugins/"+id+"/link")
+			if m.runner < 0 {
+				equal(t, res.refusedWith(), "no_plugin")
+				break
 			}
-		case 2:
-			res := app.call("PATCH", "/api/plugins/"+m.id, placeOf(runners[runner].id, folder))
-			if other := at(runner, folder); other != nil && other != m {
+			equal(t, res.StatusCode, http.StatusNoContent)
+			if m.stays {
+				model[id] = &state{id: id, stays: true, runner: -1, hash: "old"}
+			} else {
+				delete(model, id)
+			}
+		case action == 3:
+			if r.IntN(3) == 0 {
+				equal(t, app.call("DELETE", "/api/plugins/"+id).StatusCode, http.StatusNoContent)
+				delete(model, id)
+			}
+		case action < 6:
+			res := app.call("PATCH", "/api/plugins/"+id, placeOf(runners[runner].id, folder))
+			if other := holder(runner, folder); other != nil && other != m {
 				equal(t, res.refusedWith(), "folder_taken")
 			} else {
 				equal(t, res.StatusCode, http.StatusOK)
-				m.runner, m.folder, m.linked, m.problem = runner, folder, true, ""
+				link(m, runner, folder)
 			}
 		default:
+			if r.IntN(3) > 0 && m.runner >= 0 {
+				runner, folder = m.runner, m.folder
+			}
 			which, problem := r.IntN(5), ""
 			var res reply
 			if r.IntN(3) == 0 {
 				problem = fmt.Sprintf("error %d", step)
-				res = runners[runner].fails(m.id, folder, "", problem)
+				res = runners[runner].fails(id, folder, "", problem)
 			} else {
-				res = runners[runner].sendsSource(m.id, folder, sources[which])
+				res = runners[runner].sendsSource(id, folder, sources[which])
 			}
-			if !m.linked || m.runner != runner || m.folder != folder {
+			if m.runner != runner || m.folder != folder {
 				equal(t, res.refusedWith(), "no_plugin")
 				break
 			}
@@ -378,28 +411,43 @@ func TestPluginsInAnyOrder(t *testing.T) {
 		if step%10 != 0 {
 			continue
 		}
+		byID := func(a, b state) int { return strings.Compare(a.id, b.id) }
+		want := []state{}
+		for _, m := range model {
+			want = append(want, *m)
+		}
+		slices.SortFunc(want, byID)
+		var got []state
 		eventually(t, 5*time.Second, fmt.Sprintf("all lists are right after step %d", step), func() bool {
 			for _, list := range lists {
-				got := []state{}
-				for _, m := range list() {
-					got = append(got, state{m.ID, m.Folder, text(m.Hash), text(m.Error), slices.IndexFunc(runners, func(r *testRunner) bool { return r.id == m.Machine }), m.Linked})
+				got = nil
+				plugins := list()
+				if !slices.IsSortedFunc(plugins, func(a, b Plugin) int { return a.Created.Compare(b.Created) }) {
+					return false
 				}
-				want := []state{}
-				for _, m := range model {
-					want = append(want, *m)
+				for _, p := range plugins {
+					at := slices.IndexFunc(runners, func(r *testRunner) bool { return r.id == text(p.Machine) })
+					got = append(got, state{p.ID, p.Stays, at, text(p.Folder), text(p.Hash), text(p.Error)})
 				}
+				slices.SortFunc(got, byID)
 				if !slices.Equal(got, want) {
 					return false
 				}
 			}
 			for i, runner := range runners {
-				want := []wire.LinkedPlugin{}
-				for _, m := range model {
-					if m.linked && m.runner == i {
-						want = append(want, wire.LinkedPlugin{ID: m.id, Folder: m.folder, Source: sourceHash[m.hash], Error: m.problem})
+				var wanted []wire.LinkedPlugin
+				for _, m := range want {
+					if m.runner == i {
+						wanted = append(wanted, wire.LinkedPlugin{ID: m.id, Folder: m.folder, Source: sourceHash[m.hash], Error: m.problem})
 					}
 				}
-				if got := runner.plugins.Load(); got == nil || !slices.Equal(*got, want) {
+				got := runner.plugins.Load()
+				if got == nil {
+					return false
+				}
+				sorted := slices.Clone(*got)
+				slices.SortFunc(sorted, func(a, b wire.LinkedPlugin) int { return strings.Compare(a.ID, b.ID) })
+				if !slices.Equal(sorted, wanted) {
 					return false
 				}
 			}
@@ -408,122 +456,45 @@ func TestPluginsInAnyOrder(t *testing.T) {
 	}
 }
 
-// TestVersions saves, ends the link and links again in random orders, and compares the versions with a model.
-func TestVersions(t *testing.T) {
-	s := newServer(t, "ada")
-	app := s.signIn("ada", "Mac")
-	box := app.addMachine("box").join().connect()
-	plugin := app.link(box.id, "/hello")
-	type version struct {
-		number int
-		text   string
-	}
-	var model []version
-	linked, draft, current := true, 0, version{}
-	hashOf := map[string]string{}
-	seed := uint64(time.Now().UnixNano())
-	t.Logf("seed %d", seed)
-	r := rand.New(rand.NewPCG(seed, 0))
-	for step := range 250 {
-		switch {
-		case !linked:
-			app.link(box.id, "/hello")
-			linked = true
-		case r.IntN(2) == 0:
-			equal(t, app.call("DELETE", "/api/plugins/"+plugin.ID+"/link").StatusCode, http.StatusNoContent)
-			linked, draft = false, 0
-		default:
-			text := fmt.Sprint(r.IntN(30))
-			files := sourceOf("Hello", text)
-			if hashOf[text] == "" {
-				hashOf[text], _ = hashes(t, files)
-			}
-			equal(t, box.sendsSource(plugin.ID, plugin.Folder, files).StatusCode, http.StatusNoContent)
-			same := slices.IndexFunc(model, func(v version) bool { return v.text == text })
-			switch {
-			case same >= 0 && model[same].number == draft:
-			case same >= 0:
-				current = model[same]
-				model = slices.DeleteFunc(model, func(v version) bool { return v.number == draft })
-				draft = 0
-			case draft > 0:
-				model[len(model)-1].text = text // the draft is the newest one
-				current = model[len(model)-1]
-			default:
-				draft = 1
-				if len(model) > 0 {
-					draft = model[len(model)-1].number + 1
-				}
-				current = version{draft, text}
-				model = append(model, current)
-			}
-			if len(model) > 10 {
-				oldest := 0
-				if model[0] == current {
-					oldest = 1
-				}
-				model = slices.Delete(model, oldest, oldest+1)
-			}
-		}
-		rows, err := s.db.Query(t.Context(), `SELECT number, hash FROM versions ORDER BY number`)
-		check(t, err)
-		got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
-			Number int
-			Hash   string
-		}])
-		check(t, err)
-		right := len(got) == len(model)
-		for i := 0; right && i < len(got); i++ {
-			right = got[i].Number == model[i].number && got[i].Hash == hashOf[model[i].text]
-		}
-		if !right {
-			t.Fatalf("after step %d, the versions are %v and not %v", step, got, model)
-		}
-		if current.number > 0 {
-			var number int
-			check(t, s.db.QueryRow(t.Context(), `SELECT version FROM plugins`).Scan(&number))
-			equal(t, number, current.number)
-		}
-	}
-	// What the server keeps is enough for the same build.
-	var archive []byte
-	var hash string
-	check(t, s.db.QueryRow(t.Context(), `SELECT source, plugins.hash FROM versions JOIN plugins ON version = number`).Scan(&archive, &hash))
-	source, err := bundle.Read(archive)
-	check(t, err)
-	built, err := source.Build()
-	check(t, err)
-	equal(t, built.Hash, hash)
-	equal(t, app.call("GET", "/api/plugins/"+plugin.ID+"/"+hash).body, string(built.App))
-}
-
-// TestModBecomesAPlugin has a database from before there were plugins.
+// TestModBecomesAPlugin has a database from before the repo.
 func TestModBecomesAPlugin(t *testing.T) {
 	s := newServer(t, "ada")
-	app := s.signIn("ada", "Mac")
-	box := app.addMachine("box").join()
+	s.signIn("ada", "Mac")
 	s.stop()
-	s.sql(`DROP TABLE versions`)
-	s.sql(`ALTER TABLE plugins DROP version, DROP draft`)
-	s.sql(`ALTER TABLE plugins RENAME TO mods`)
-	s.sql(`DELETE FROM schema_version WHERE version = 12`)
-	s.sql(`INSERT INTO mods (owner, name, machine, folder, api, hash, code, changed, error)
-		SELECT owner, 'Clock', id, '/clock', 1, '0123456789abcdef', 'the old build', now(), 'broken' FROM machines`)
+	s.sql(`DROP SCHEMA public CASCADE; CREATE SCHEMA public; CREATE TABLE schema_version (version integer NOT NULL)`)
+	for version := range 12 {
+		sql, err := schema.ReadFile(fmt.Sprintf("schema/%d.sql", version+1))
+		check(t, err)
+		s.sql(string(sql))
+		s.sql(`INSERT INTO schema_version VALUES ($1)`, version+1)
+	}
+	s.sql(`INSERT INTO people (issuer, sub) VALUES ($1, 'ada')`, issuer)
+	s.sql(`INSERT INTO machines (owner, name) SELECT id, 'box' FROM people`)
+	for i, folder := range []string{"/home/ada/mods/My Clock_", "/a/twice", "/b/Twice", "/c/…", "/never/built"} {
+		s.sql(`INSERT INTO plugins (owner, name, machine, folder, api, linked, hash, code, changed, created)
+			SELECT owner, 'Mod ' || $1::int, id, $2, 1, false, '0123456789abcdef', convert_to('old build ' || $1, 'UTF8'), now(), now() + $1 * interval '1 second' FROM machines`, i, folder)
+	}
+	s.sql(`UPDATE plugins SET hash = NULL, code = NULL, changed = NULL, linked = true WHERE folder = '/never/built'`)
 	s.start()
-	check(t, box.tryConnect())
-	plugins := app.followPlugins()
-	eventually(t, 5*time.Second, "the mod is there without its link", func() bool {
-		list := plugins()
-		return len(list) == 1 && !list[0].Linked && list[0].Error == nil && list[0].API == 1 &&
-			box.plugins.Load() != nil && len(*box.plugins.Load()) == 0
-	})
-	id := plugins()[0].ID
-	equal(t, app.call("GET", "/api/plugins/"+id+"/0123456789abcdef").body, "the old build")
+	app := s.signIn("ada", "Mac")
+	list := app.followPlugins()
+	eventually(t, 5*time.Second, "the mods are there", func() bool { return len(list()) == 4 })
+	for i, p := range list() {
+		if p.Name != fmt.Sprint("Mod ", i) || p.API != 1 || !p.Stays || p.Folder != nil || (p.ID == "my-clock") != (i == 0) || (len(p.ID) == 36) != (i > 0) {
+			t.Errorf("mod %d is %+v", i, p)
+		}
+		equal(t, app.call("GET", "/api/plugins/"+p.ID+"/0123456789abcdef").body, fmt.Sprint("old build ", i))
+	}
 
-	// The person links its folder again, which has a plugin.json by then.
-	equal(t, app.link(box.id, "/clock").ID, id)
-	equal(t, box.sendsSource(id, "/clock", sourceOf("Clock", "new")).StatusCode, http.StatusNoContent)
-	eventually(t, time.Second, "the same plugin is new", func() bool { return plugins()[0].API == 2 && plugins()[0].Linked })
+	// The person links its folder again, which has a plugin.json by then. After the link, the old build runs again.
+	box := app.addMachine("new box").join().connect()
+	equal(t, pluginIn(t, app.call("PATCH", "/api/plugins/my-clock", placeOf(box.id, "/clock"))).Name, "Mod 0")
+	equal(t, box.sendsSource("my-clock", "/clock", sourceOf("Clock", "new")).StatusCode, http.StatusNoContent)
+	eventually(t, time.Second, "the same plugin is new", func() bool { return list()[0].API == 2 && list()[0].Name == "Clock" })
+	equal(t, app.call("DELETE", "/api/plugins/my-clock/link").StatusCode, http.StatusNoContent)
+	eventually(t, time.Second, "the mod is back", func() bool { return list()[0].API == 1 && list()[0].Name == "Mod 0" })
+	equal(t, app.call("DELETE", "/api/plugins/my-clock").StatusCode, http.StatusNoContent)
+	eventually(t, time.Second, "the mod is gone", func() bool { return len(list()) == 3 })
 }
 
 // TestManyPlugins has lists that are longer than what a runner takes in one record.
@@ -531,8 +502,8 @@ func TestManyPlugins(t *testing.T) {
 	s := newServer(t, "ada")
 	app := s.signIn("ada", "Mac")
 	box := app.addMachine("box").join()
-	s.sql(`INSERT INTO plugins (owner, name, machine, folder, error)
-		SELECT owner, 'm', id, '/' || n, repeat('x', 8000) FROM machines, generate_series(1, 100) n`)
+	s.sql(`INSERT INTO linked_folders (owner, plugin, name, machine, folder, error)
+		SELECT owner, n, 'm', id, '/' || n, repeat('x', 8000) FROM machines, generate_series(1, 100) n`)
 	check(t, box.tryConnect())
 	plugins := app.followPlugins()
 	eventually(t, 5*time.Second, "both have the lists", func() bool {
@@ -559,7 +530,7 @@ func TestRealRunnerSendsSources(t *testing.T) {
 
 	plugins := app.followPlugins()
 	plugin := app.link(m.id, "~/hello")
-	equal(t, plugin.Folder, folder)
+	equal(t, *plugin.Folder, folder)
 	hasCode := func(plugins func() []Plugin, code string) {
 		t.Helper()
 		eventually(t, 15*time.Second, "the build with "+code, func() bool {
@@ -589,22 +560,24 @@ func TestRealRunnerSendsSources(t *testing.T) {
 	r.start()
 	hasCode(app.followPlugins(), `"four"`)
 
-	// A failed build keeps the last one, and linking again brings the error again.
+	// A failed build keeps the last one. After the next link, there is only the error.
 	save("index.ts", "export default (")
 	plugins = app.followPlugins()
-	failed := func() bool {
-		list := plugins()
-		return len(list) == 1 && list[0].Linked && strings.Contains(text(list[0].Error), "index.ts:1:16") && list[0].Hash != nil
+	failed := func(built bool) func() bool {
+		return func() bool {
+			list := plugins()
+			return len(list) == 1 && strings.Contains(text(list[0].Error), "index.ts:1:16") && (list[0].Hash != nil) == built
+		}
 	}
-	eventually(t, 5*time.Second, "the error", failed)
+	eventually(t, 5*time.Second, "the error", failed(true))
 	equal(t, app.call("DELETE", "/api/plugins/"+plugin.ID+"/link").StatusCode, http.StatusNoContent)
 	app.link(m.id, "~/hello")
-	eventually(t, 5*time.Second, "the error after the next link", failed)
+	eventually(t, 5*time.Second, "the error after the next link", failed(false))
 
 	check(t, os.RemoveAll(folder))
 	eventually(t, 5*time.Second, "the folder is gone", func() bool {
 		list := plugins()
-		return len(list) == 1 && strings.Contains(text(list[0].Error), "does not exist") && list[0].Hash != nil
+		return len(list) == 1 && strings.Contains(text(list[0].Error), "does not exist")
 	})
 	if strings.Count(r.log.String(), "could not send") > 1 { // while the server was down
 		t.Error("the runner had requests that failed")

@@ -13,9 +13,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/ainvil/hyperspanner/server/internal/repo"
 )
 
 type server struct {
@@ -27,8 +28,8 @@ type server struct {
 	runners  runners
 	calls    calls
 	changes  changes
-	building sync.Mutex // held while the server builds a plugin
-	backend  *backend   // nil if the server has none
+	repos    repoLocks
+	backend  *backend // nil if the server has none
 	// runnerSHA256 is that of the archive with the runner, or empty if there is no release.
 	runnerSHA256 string
 }
@@ -89,13 +90,14 @@ func Serve(ctx context.Context, c Config) error {
 }
 
 // route is one address of the server.
-// It has only one of the four handlers.
+// It has only one of the five handlers.
 type route struct {
 	pattern string
 	open    http.HandlerFunc                                  // anybody can call it
 	page    func(http.ResponseWriter, *http.Request, App)     // needs the cookie of a browser
 	app     func(http.ResponseWriter, *http.Request, App)     // needs the token of an app
 	runner  func(http.ResponseWriter, *http.Request, Machine) // needs the key of a runner
+	git     func(http.ResponseWriter, *http.Request, Machine) // needs that key as git sends it
 }
 
 // A test calls each of these without a token, each page without a cookie, and each page that takes a change from another site.
@@ -154,6 +156,7 @@ func (s *server) routes() []route {
 		{pattern: "DELETE /api/plugins/{id}", app: s.removePlugin},
 		{pattern: "DELETE /api/plugins/{id}/link", app: s.unlinkPlugin},
 		{pattern: "GET /api/plugins/{id}/{hash}", app: s.pluginCode},
+		{pattern: "POST /api/repo/main", app: s.moveMain},
 		{pattern: "POST /api/machines/{id}/update", app: s.updateMachine},
 		{pattern: "POST /api/runner/join", open: s.joinRunner},
 		{pattern: "GET /api/runner/control", runner: s.runnerControl},
@@ -169,6 +172,9 @@ func (s *server) routes() []route {
 		{pattern: "GET /api/runner/plugins", runner: s.runnerPlugins},
 		{pattern: "PUT /api/runner/plugins/{id}/source", runner: s.saveSource},
 		{pattern: "PUT /api/runner/plugins/{id}/error", runner: s.saveError},
+		{pattern: "GET /repo.git/info/refs", git: s.listBranches},
+		{pattern: "POST /repo.git/git-upload-pack", git: s.sendCommits},
+		{pattern: "POST /repo.git/git-receive-pack", git: s.takeBranches},
 	}
 }
 
@@ -184,6 +190,9 @@ func (s *server) handler() http.Handler {
 		}
 		if r.runner != nil {
 			handle = with(s.authorizeRunner, r.runner)
+		}
+		if r.git != nil {
+			handle = s.withGit(r.git)
 		}
 		mux.HandleFunc(r.pattern, handle)
 	}
@@ -219,7 +228,10 @@ func (s *server) authorize(r *http.Request) (App, error) {
 
 // authorizeRunner is the same for the key of a runner.
 func (s *server) authorizeRunner(r *http.Request) (Machine, error) {
-	key := secretOf(r)
+	return s.useKey(r, secretOf(r))
+}
+
+func (s *server) useKey(r *http.Request, key string) (Machine, error) {
 	if key == "" {
 		return Machine{}, refusedNoKey
 	}
@@ -298,8 +310,15 @@ var (
 	refusedNoSessions = &refusal{http.StatusNotFound, "no_sessions", "The machine has not sent its list of sessions yet."}
 
 	refusedNoPlugin    = &refusal{http.StatusNotFound, "no_plugin", "There is no such plugin, or its folder is not linked, or it has another build."}
+	refusedPluginID    = &refusal{http.StatusBadRequest, "bad_plugin", repo.PluginIDRule + " Rename the folder."}
+	refusedLinked      = &refusal{http.StatusConflict, "linked", "The plugin with the name of this folder is linked to another folder. End that link first, or change the folder of that plugin."}
 	refusedFolder      = &refusal{http.StatusBadRequest, "bad_folder", "The path of the folder has to have 1 to 1000 characters, and no invisible ones."}
-	refusedFolderTaken = &refusal{http.StatusConflict, "folder_taken", "This folder is the one of another plugin. Remove that one first."}
+	refusedFolderTaken = &refusal{http.StatusConflict, "folder_taken", "This folder is linked as another plugin. End that link first."}
+
+	refusedNoBranch = &refusal{http.StatusNotFound, "no_branch", "There is no such branch."}
+	refusedCommit   = &refusal{http.StatusConflict, "other_commit", "The branch has another commit by now. Look at that one first."}
+	refusedBehind   = &refusal{http.StatusConflict, "behind_main", "The branch main has commits that this branch lacks. Merge main into the branch, and push it again."}
+	refusedMoved    = &refusal{http.StatusConflict, "repo_changed", "Your repo has just changed. Try again."}
 
 	refusedNoRelease = &refusal{http.StatusNotFound, "no_release", "This server does not have a release, as one from the source."}
 

@@ -147,7 +147,7 @@ func Read(archive []byte) (*Source, error) {
 	if len(archive) > MaxBytes {
 		return nil, errTooLarge
 	}
-	s := &Source{files: map[string][]byte{}}
+	files := map[string][]byte{}
 	room := int64(MaxBytes)
 	for r := tar.NewReader(bytes.NewReader(archive)); ; {
 		h, err := r.Next()
@@ -163,33 +163,40 @@ func Read(archive []byte) (*Source, error) {
 		if !fs.ValidPath(h.Name) || h.Name == "." {
 			return nil, fmt.Errorf("the archive has the file %q, whose path is not one in the plugin's folder", h.Name)
 		}
-		if len(h.Name) > maxName {
-			return nil, errLongName(h.Name)
-		}
-		if _, twice := s.files[h.Name]; twice {
+		if _, twice := files[h.Name]; twice {
 			return nil, fmt.Errorf("the archive has the file %q twice", h.Name)
 		}
 		if room -= h.Size; room < 0 { // a file with holes can be longer than its archive
 			return nil, errTooLarge
 		}
-		if s.files[h.Name], err = io.ReadAll(r); err != nil {
+		if files[h.Name], err = io.ReadAll(r); err != nil {
 			return nil, fmt.Errorf("the archive is damaged: %w", err)
 		}
 	}
-	for name := range s.files {
+	return New(files)
+}
+
+// New makes a source of these files, by their valid paths in the plugin's folder.
+func New(files map[string][]byte) (*Source, error) {
+	for name := range files {
+		if len(name) > maxName {
+			return nil, errLongName(name)
+		}
 		for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
-			if _, both := s.files[dir]; both {
-				return nil, fmt.Errorf("the archive has %q as a file and as a folder", dir)
+			if _, both := files[dir]; both {
+				return nil, fmt.Errorf("the source has %q as a file and as a folder", dir)
 			}
 		}
 	}
-	text, ok := s.files[ManifestFile]
+	text, ok := files[ManifestFile]
 	if !ok {
-		return nil, errors.New("the archive has no plugin.json")
+		return nil, errors.New("the source has no plugin.json")
 	}
-	var err error
-	s.manifest, err = readManifest(text)
-	return s, err
+	m, err := readManifest(text)
+	if err != nil {
+		return nil, err
+	}
+	return &Source{files: files, manifest: m}, nil
 }
 
 func errLongName(name string) error {
@@ -207,7 +214,12 @@ type Build struct {
 
 // Build builds the plugin from nothing but the source: the same source gives the same build on any computer.
 // An error in the source is a *SourceError. Any other one is a fault of this computer.
-func (s *Source) Build() (*Build, error) {
+func (s *Source) Build() (*Build, error) { return s.build(run) }
+
+// running is held while esbuild runs, since it needs much memory for a large plugin.
+var running sync.Mutex
+
+func (s *Source) build(run func(dir, entry string) ([]byte, []string, []bare, error)) (*Build, error) {
 	dir, err := os.MkdirTemp("", "hyperspanner-plugin-")
 	if err != nil {
 		return nil, err
@@ -236,15 +248,19 @@ func (s *Source) Build() (*Build, error) {
 }
 
 // SourceError says what is wrong with a plugin's source, for its author.
-type SourceError struct{ error }
+type SourceError struct{ Err error }
 
-func (e *SourceError) Unwrap() error { return e.error }
+func (e *SourceError) Error() string { return e.Err.Error() }
+func (e *SourceError) Unwrap() error { return e.Err }
 
 // bare is an import of a package by its name, in a file of the folder from.
 type bare struct{ name, from string }
 
 // run builds one part in the folder, and also returns the files and the packages that it used.
+// The packages come with an error too.
 func run(dir, entry string) (code []byte, used []string, imports []bare, err error) {
+	running.Lock()
+	defer running.Unlock()
 	var mu sync.Mutex
 	// Esbuild asks before it reads a file of code, whatever way the import has led there.
 	guard := api.Plugin{Name: "guard", Setup: func(b api.PluginBuild) {
@@ -293,7 +309,7 @@ func run(dir, entry string) (code []byte, used []string, imports []bare, err err
 		}
 		messages := api.FormatMessages(result.Errors, api.FormatMessagesOptions{Kind: api.ErrorMessage})
 		text := strings.ReplaceAll(strings.Join(messages, ""), "✘ [ERROR] ", "")
-		return nil, nil, nil, errors.New(strings.TrimSpace(text))
+		return nil, nil, imports, errors.New(strings.TrimSpace(text))
 	}
 	return result.OutputFiles[0].Contents, used, imports, nil
 }
@@ -474,11 +490,7 @@ func packageFiles(dir string, used []string, imports []bare) (names []string, er
 		}
 	}
 	for _, i := range imports {
-		parts := strings.SplitN(i.name, "/", 3)
-		name := parts[0]
-		if strings.HasPrefix(name, "@") && len(parts) > 1 {
-			name += "/" + parts[1]
-		}
+		name := packageOf(i.name)
 		from, err := filepath.Rel(dir, i.from)
 		if err != nil || !filepath.IsLocal(from) || !fs.ValidPath(name) {
 			continue

@@ -25,6 +25,8 @@ hyperspanner-runner join <address> [--state-dir <dir>]
   Connects the running runner to the server at this address. It reads the machine's token, which the server gave out, from its input.
 hyperspanner-runner mcp --session <id> [--state-dir <dir>]
   Gives the agent of this session tools that manage other sessions. It is an MCP server over stdin and stdout, which the chat host hands to the agent.
+hyperspanner-runner credential [--state-dir <dir>] get
+  Gives git the login for the person's repo on the server. It is a credential helper, which git itself calls (server/docs/protocol.md).
 hyperspanner-runner install [--update=<version>]
   Makes this version the one that runs as the user's service (install/install-runner.sh).
   With --update, as a runner calls it that updates itself to this version of its server, the old version runs again if the new one does not reach the server.
@@ -83,6 +85,9 @@ func main() {
 		session := flags.String("session", "", "")
 		flags.Parse(os.Args[2:])
 		err = runner.ServeMCP(stateFolder(*stateDir), *session, version)
+	case "credential":
+		flags.Parse(os.Args[2:])
+		err = runner.Credential(stateFolder(*stateDir), flags.Arg(0), os.Stdin, os.Stdout)
 	case "install":
 		update := flags.String("update", "", "")
 		flags.Parse(os.Args[2:])

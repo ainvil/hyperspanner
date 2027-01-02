@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/ainvil/hyperspanner/internal/bundle"
 	"github.com/ainvil/hyperspanner/internal/wire"
+	"github.com/ainvil/hyperspanner/server/internal/repo"
 )
 
 // changes tells the open control connections that the plugins of their person or machine have changed, or the list of the person's machines.
@@ -190,26 +192,30 @@ func (c *runnerLink) findFolder(ctx context.Context, folder string) (string, err
 	}
 }
 
+// linkPlugin links a folder to the plugin that has the folder's name.
 func (s *server) linkPlugin(w http.ResponseWriter, r *http.Request, app App) {
 	m, folder, err := s.readPlace(w, r, app)
 	if err != nil {
 		fail(w, err)
 		return
 	}
+	id := path.Base(folder)
+	if !repo.ValidPluginID(id) {
+		fail(w, refusedPluginID)
+		return
+	}
 	ctx, cancel := changing(r)
 	defer cancel()
-	name := []rune(path.Base(folder))
-	plugin, err := s.store.linkPlugin(ctx, app.owner, m.ID, folder, string(name[:min(len(name), 100)]))
-	if err != nil {
+	if err := s.store.linkPlugin(ctx, app.owner, id, m.ID, folder); err != nil {
 		fail(w, err)
 		return
 	}
 	s.changes.tell(app.owner, m.ID)
-	slog.Info("plugin linked", "plugin", plugin.ID, "machine", m.ID, "folder", folder, "by", app.ID)
-	answer(w, http.StatusOK, map[string]any{"plugin": plugin})
+	slog.Info("plugin linked", "plugin", id, "machine", m.ID, "folder", folder, "by", app.ID)
+	s.answerPlugin(ctx, w, app.owner, id)
 }
 
-// movePlugin links a plugin to another folder. Its last build stays until that folder has one.
+// movePlugin links an installed plugin to a folder with any name. What runs stays until that folder has a build.
 func (s *server) movePlugin(w http.ResponseWriter, r *http.Request, app App) {
 	m, folder, err := s.readPlace(w, r, app)
 	if err != nil {
@@ -218,36 +224,42 @@ func (s *server) movePlugin(w http.ResponseWriter, r *http.Request, app App) {
 	}
 	ctx, cancel := changing(r)
 	defer cancel()
-	plugin, before, err := s.store.movePlugin(ctx, app.owner, r.PathValue("id"), m.ID, folder)
+	id := r.PathValue("id")
+	before, err := s.store.movePlugin(ctx, app.owner, id, m.ID, folder)
 	if err != nil {
 		fail(w, err)
 		return
 	}
 	s.changes.tell(app.owner, before, m.ID)
-	slog.Info("plugin moved", "plugin", plugin.ID, "machine", m.ID, "folder", folder, "by", app.ID)
-	answer(w, http.StatusOK, map[string]any{"plugin": plugin})
+	slog.Info("plugin moved", "plugin", id, "machine", m.ID, "folder", folder, "by", app.ID)
+	s.answerPlugin(ctx, w, app.owner, id)
 }
 
-// unlinkPlugin ends the link. The plugin stays as it was last built.
+func (s *server) answerPlugin(ctx context.Context, w http.ResponseWriter, owner, id string) {
+	plugins, err := s.store.plugins(ctx, owner)
+	at := slices.IndexFunc(plugins, func(p Plugin) bool { return p.ID == id })
+	if err == nil && at < 0 {
+		err = refusedNoPlugin // removed just now
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	answer(w, http.StatusOK, map[string]any{"plugin": plugins[at]})
+}
+
+// unlinkPlugin ends the link. The plugin goes on with what main has, and stops if main does not have it.
 func (s *server) unlinkPlugin(w http.ResponseWriter, r *http.Request, app App) {
-	s.endPlugin(w, r, app, "plugin unlinked", s.store.unlinkPlugin)
-}
-
-func (s *server) removePlugin(w http.ResponseWriter, r *http.Request, app App) {
-	s.endPlugin(w, r, app, "plugin removed", s.store.removePlugin)
-}
-
-func (s *server) endPlugin(w http.ResponseWriter, r *http.Request, app App, what string, end func(ctx context.Context, owner, id string) (machine string, err error)) {
 	ctx, cancel := changing(r)
 	defer cancel()
 	id := r.PathValue("id")
-	machine, err := end(ctx, app.owner, id)
+	machine, err := s.store.unlinkPlugin(ctx, app.owner, id)
 	if err != nil {
 		fail(w, err)
 		return
 	}
 	s.changes.tell(app.owner, machine)
-	slog.Info(what, "plugin", id, "by", app.ID)
+	slog.Info("plugin unlinked", "plugin", id, "by", app.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -289,34 +301,31 @@ func (s *server) saveSource(w http.ResponseWriter, r *http.Request, m Machine) {
 		fail(w, refusedSource(err))
 		return
 	}
-	built, err := s.build(source)
-	if err != nil {
+	built, err := source.Build()
+	if err = refusedBuild(err); err != nil {
 		fail(w, err)
 		return
 	}
 	ctx, cancel := changing(r)
 	defer cancel()
 	id := r.PathValue("id")
-	owner, version, err := s.store.saveVersion(ctx, m.ID, id, r.URL.Query().Get("folder"), source, built)
+	owner, err := s.store.saveBuild(ctx, m.ID, id, r.URL.Query().Get("folder"), source, built)
 	if err != nil {
 		fail(w, err)
 		return
 	}
 	s.changes.tell(owner, m.ID)
-	slog.Info("plugin built", "plugin", id, "version", version, "machine", m.ID, "hash", built.Hash, "bytes", len(built.App))
+	slog.Info("plugin built", "plugin", id, "machine", m.ID, "hash", built.Hash, "bytes", len(built.App))
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// build builds one source at a time, since a large one needs much memory.
-func (s *server) build(source *bundle.Source) (*bundle.Build, error) {
-	s.building.Lock()
-	defer s.building.Unlock()
-	built, err := source.Build()
+// refusedBuild returns a refusal for a source that cannot be built, and any other error as it is.
+func refusedBuild(err error) error {
 	var bad *bundle.SourceError
 	if errors.As(err, &bad) {
-		return nil, refusedSource(bad)
+		return refusedSource(bad)
 	}
-	return built, err
+	return err
 }
 
 func refusedSource(err error) error {

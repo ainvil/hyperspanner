@@ -12,7 +12,7 @@ import { random } from "./random.ts";
 const created = "2027-01-01T12:00:00Z";
 const plugin = (id: string, hash: string | null): Plugin => ({
   ...{ id, name: id, api: 2, hash, changed: null, error: null, created },
-  ...{ machine: "m1", folder: `/${id}`, linked: true },
+  ...{ machine: "m1", folder: `/${id}`, stays: false },
 });
 
 test("whatever order the builds arrive in, the newest of each plugin runs, once and after the cleanup of the last", async () => {
