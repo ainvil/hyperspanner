@@ -55,11 +55,13 @@ export type HostOptions = {
 
 /**
  * Stands in for the runner of a state folder, which a host with the option `runner` asks for the variables of the
- * script `start`. The function `answer` gets the signal that the host has ended the connection. Returns what ends this runner.
+ * script `start`, and for the parts of plugins for the agent. The function `answer` gets the signal that the host has
+ * ended the connection. Returns what ends this runner.
  */
 export async function fakeRunner(
   stateDir: string,
   answer: (gone: AbortSignal) => object | Promise<object>,
+  agentParts: () => object = () => ({ ok: true, data: { parts: [], error: "" } }),
 ): Promise<() => void> {
   const path = join(stateDir, "sockets", "runner.sock");
   mkdirSync(dirname(path), { recursive: true });
@@ -74,6 +76,7 @@ export async function fakeRunner(
     send({ t: "sessions", sessions: [] });
     socket.on("data", async (d) => {
       const { rec } = JSON.parse(String(d));
+      if (rec.op === "agent_parts") return send({ t: "res", id: rec.id, ...agentParts() });
       assert.deepEqual(rec, { t: "req", id: "1", op: "run_start", session: "c-test" });
       send({ t: "res", id: rec.id, ...(await answer(gone.signal)) });
     });

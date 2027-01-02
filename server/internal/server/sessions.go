@@ -77,6 +77,41 @@ func (s *server) machineSessions(w http.ResponseWriter, r *http.Request, app App
 	w.Write(list)
 }
 
+// runnerSessions gives the machine part of a plugin the sessions of its own machine, and those of the others if the person lets the machine reach them.
+func (s *server) runnerSessions(w http.ResponseWriter, r *http.Request, m Machine) {
+	machine := r.URL.Query().Get("machine")
+	if !m.ReachesOthers {
+		if machine != "" && machine != m.ID {
+			fail(w, refusedNoPermission)
+			return
+		}
+		machine = m.ID
+	}
+	s.openSessions(w, r, m.owner, machine)
+}
+
+// pluginHostSessions gives the server parts of plugins the sessions of all machines.
+func (s *server) pluginHostSessions(w http.ResponseWriter, r *http.Request, h pluginHost) {
+	s.openSessions(w, r, h.owner, r.URL.Query().Get("machine"))
+}
+
+// openSessions answers with the last lists of a person's machines, or of one of them, without what is archived.
+// It asks no machine, so none wakes up.
+func (s *server) openSessions(w http.ResponseWriter, r *http.Request, owner, machine string) {
+	if machine != "" {
+		if _, err := s.store.machine(r.Context(), owner, machine); err != nil {
+			fail(w, err)
+			return
+		}
+	}
+	lists, err := s.store.openSessions(r.Context(), owner, machine)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	answer(w, http.StatusOK, map[string]any{"machines": lists})
+}
+
 // tellSessions tells the app which machines have a list, and later which of the lists are new, until the link ends.
 func (s *server) tellSessions(l *link, owner string) {
 	told := map[string]int64{}

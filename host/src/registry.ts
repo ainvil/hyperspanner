@@ -35,6 +35,8 @@ export type RegistryEntry = {
   lastMessageAt: number;
   /** How many runs there were in a row without a message of the person (chat.ts). An older host doesn't write it. */
   runsWithoutPerson?: number;
+  /** The host can tell a message of a plugin from one of the person. An older host doesn't write it. */
+  takesPlugins?: boolean;
   /** The open questions of a run, for the chat's next host (questions.ts). An older host doesn't write them. */
   questions?: Question[];
 };

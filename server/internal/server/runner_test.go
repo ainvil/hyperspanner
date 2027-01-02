@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -25,6 +26,7 @@ type realRunner struct {
 	env     []string
 	log     *safeBuffer
 	proc    *exec.Cmd
+	pi      string // in place of the fake one, if it is set
 }
 
 func newRunner(t *testing.T) *realRunner {
@@ -72,7 +74,7 @@ func (r *realRunner) start() {
 	check(r.t, err)
 	listens := strings.Count(r.log.String(), "listening on")
 	r.proc = exec.Command(r.program, "serve", "--state-dir", r.state,
-		"--host", filepath.Join(host, "src", "main.ts"), "--pi", filepath.Join(host, "tests", "fake-pi", "fake-pi.mjs"))
+		"--host", filepath.Join(host, "src", "main.ts"), "--pi", cmp.Or(r.pi, filepath.Join(host, "tests", "fake-pi", "fake-pi.mjs")))
 	r.proc.Env, r.proc.Stderr = r.env, r.log
 	check(r.t, r.proc.Start())
 	eventually(r.t, 10*time.Second, "the runner listens", func() bool {
