@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -116,20 +117,62 @@ func TestMemoryLimit(t *testing.T) {
 		t.Error("pi has ended")
 	}
 	// Pi starts its MCP servers itself, and not through a shell.
-	servers := 0
-	for _, p := range s.scopes()["one"] {
-		if strings.HasPrefix("hyperspanner-runner", p.name) {
-			servers++
-			if value := read(t, fmt.Sprintf("/proc/%d/oom_score_adj", p.pid)); value != "1000\n" {
-				t.Errorf("the value of the MCP server is %q", value)
-			}
-		}
-	}
-	if servers != 1 {
-		t.Errorf("%d MCP servers run", servers)
+	if servers := s.mcpServers("one"); len(servers) != 1 {
+		t.Errorf("%d MCP servers run", len(servers))
+	} else if value := read(t, fmt.Sprintf("/proc/%d/oom_score_adj", servers[0])); value != "900\n" {
+		t.Errorf("the value of the MCP server is %q", value)
 	}
 	if out, _ := exec.Command("systemctl", "--user", "show", "--property=MainPID", "--value", s.unit).Output(); string(out) != runnerPid {
 		t.Error("the runner has started again")
+	}
+}
+
+// mcpServers returns the process IDs of the session's MCP servers.
+func (s *service) mcpServers(session string) (pids []int) {
+	s.t.Helper()
+	for _, p := range s.scopes()[session] {
+		if strings.HasPrefix("hyperspanner-runner", p.name) {
+			pids = append(pids, p.pid)
+		}
+	}
+	return pids
+}
+
+// Linux ends the programs of a command before the MCP server, even if each of them is smaller.
+func TestCommandEndsBeforeMCPServer(t *testing.T) {
+	s := realPi(t)
+	s.setLimit()
+	a := s.connect()
+	a.start("one")
+	a.attach("one")
+	piPid, _ := s.newPi("one", 0)
+	var servers []int
+	s.eventually("the MCP server runs", func() bool {
+		servers = s.mcpServers("one")
+		return len(servers) == 1
+	})
+
+	// Each program holds 5 MB for 5 seconds, in which the others start, and then says so if Linux has not ended it.
+	// The MCP server has more than twice as much.
+	out := filepath.Join(s.home, "out")
+	const size, programs = 5_000_000, testLimit / 5_000_000
+	command := fmt.Sprintf(`for i in $(seq %d); do { head -c %d /dev/zero; sleep 5; } | tail -c %[2]d >/dev/null && echo >>'%[3]s.held' & done; wait; echo >'%[3]s'`, programs, size, out)
+	step, _ := json.Marshal(args{"command": command})
+	a.prompt("one", "bash "+string(step))
+	s.eventually("the command ends", func() bool {
+		_, err := os.Stat(out)
+		return err == nil
+	})
+	held, _ := os.ReadFile(out + ".held")
+	if n := strings.Count(string(held), "\n"); n == programs {
+		t.Error("Linux has not ended a program of the command")
+	}
+	s.eventually("the session goes on", func() bool { return s.phase("one") == "idle" })
+	if now := s.mcpServers("one"); !slices.Equal(now, servers) {
+		t.Errorf("the MCP server %d has ended, and %d run", servers, now)
+	}
+	if pid, _ := s.pi("one"); pid != piPid {
+		t.Error("pi has ended")
 	}
 }
 

@@ -40,6 +40,7 @@ func ServeMCP(stateDir, session, version string) error {
 	if !validID.MatchString(session) {
 		return errors.New("mcp needs the ID of the agent's session in --session")
 	}
+	endAfterCommands()
 	t := &tools{stateDir: stateDir, self: session, unsure: map[string]*attempt{}}
 	return t.server(version).Run(context.Background(), &mcp.StdioTransport{})
 }
