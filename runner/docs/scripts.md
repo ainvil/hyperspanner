@@ -72,6 +72,7 @@ The folder holds these files when `archive` runs:
 | `session.json`     | The session's `id`, `title`, `folder` and `machine`, the times `created` and `archived`, and in `worktrees` the `checkout`, the `remote`, the `branch` and the `commit` of each |
 | `transcript.jsonl` | The transcript, which is pi's own file. It is missing if pi has not written one yet                                                                                             |
 | `messages.jsonl`   | What became of the session's messages. It can be missing                                                                                                                        |
+| `queue.json`       | What waited in the session's queue, and texts that went back to the text box. It can be missing                                                                                 |
 | `attachments/`     | The images that you gave the agent. It can be missing                                                                                                                           |
 
 - The script may delete these files once they are elsewhere.

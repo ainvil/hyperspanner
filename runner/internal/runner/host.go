@@ -117,7 +117,7 @@ func (r *Runner) inScope(pid int, id string) bool {
 	return false
 }
 
-// startHost starts the session's host and waits until it listens.
+// startHost starts the session's host and waits until it listens. The session is as it was before, so a closed one is not open yet.
 // If that fails, nothing of the host is left running.
 func (r *Runner) startHost(s session) error {
 	id, folder := s.ID, s.Folder
@@ -164,6 +164,9 @@ func (r *Runner) startHost(s session) error {
 	// A later host goes on in the file that the last one wrote down.
 	if h, _ := r.readHost(id); h.SessionFile == nil && s.File != "" {
 		args = append(args, "--session", s.File)
+	}
+	if !s.Open { // the close has ended the messages of other sessions in its queue
+		args = append(args, "--reopened")
 	}
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = folder
@@ -253,6 +256,7 @@ func (r *Runner) removeSessionFiles(id string) error {
 		filepath.Join("attachments", id),
 		filepath.Join("images", id),
 		filepath.Join("messages", id+".jsonl"),
+		filepath.Join("queue", id+".json"),
 		filepath.Join("logs", id+".log"),
 		filepath.Join("logs", id+".out"),
 		filepath.Join("logs", id+".setup.out"),

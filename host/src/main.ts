@@ -9,6 +9,7 @@ import { Attachments } from "./attachments.ts";
 import { Chat, titleOf } from "./chat.ts";
 import { claimChat } from "./claim.ts";
 import { ChatClient, parseWait } from "./client.ts";
+import { Kept } from "./kept.ts";
 import { Messages } from "./messages.ts";
 import { PiAdapter } from "./providers/pi/adapter.ts";
 import type { RegistryEntry, Runs } from "./registry.ts";
@@ -17,8 +18,9 @@ import { serveSessions } from "./saved.ts";
 import { ChatServer, socketPath } from "./server.ts";
 import { getAgentParts, runStartScript } from "./startscript.ts";
 
-const USAGE = `hyperspanner-host serve   --chat <id> --cwd <dir> [--state-dir <dir>] [--session <file>] [--pi <cmd>] [--runner <path>] [-- <pi args>]
+const USAGE = `hyperspanner-host serve   --chat <id> --cwd <dir> [--state-dir <dir>] [--session <file>] [--pi <cmd>] [--runner <path>] [--reopened] [-- <pi args>]
   (--pi <cmd> or HYPERSPANNER_PI picks the pi binary; the default state folder is ~/.local/state/hyperspanner;
+  --reopened: the session was closed since the chat's last host;
   --runner names the runner's program, which gives pi the tools that manage other sessions.
   The runner of the state folder then also runs the script start before each start of pi)
 hyperspanner-host sessions
@@ -139,6 +141,7 @@ async function serve(a: Args): Promise<void> {
 
   let shuttingDown = false;
   let registryCheck: NodeJS.Timeout | undefined;
+  const kept = new Kept(join(stateDir, "queue", `${chatId}.json`), log);
   const attachments = new Attachments(join(stateDir, "attachments", chatId));
   let onNeeds = () => {};
   const chat = new Chat({
@@ -149,7 +152,14 @@ async function serve(a: Args): Promise<void> {
     log,
     imageDir: join(stateDir, "images", chatId),
     attachments,
-    messages: new Messages(join(stateDir, "messages", `${chatId}.jsonl`), log, questions.length > 0),
+    messages: new Messages(
+      join(stateDir, "messages", `${chatId}.jsonl`),
+      log,
+      questions.length > 0,
+      new Set(kept.all.map((m) => m.message)),
+    ),
+    kept,
+    reopened: a.flags.has("reopened"),
     onSessionFile: (f) => {
       if (f && f !== entry.sessionFile) save({ sessionFile: f });
     },

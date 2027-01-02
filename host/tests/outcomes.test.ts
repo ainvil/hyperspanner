@@ -450,7 +450,7 @@ test("a message that leaves Pi's queue while Pi restarts ends as lost, and the n
   await chat("leave-restart", run, scenario);
 });
 
-test("the next host ends what a killed one left open, and leaves the messages of an older host alone", async () => {
+test("the next host goes on with what a killed one left open, and leaves the messages of an older host alone", async () => {
   await chat("killed", async (h, c) => {
     await c.req("send", { text: "done", message: "done", ...OTHER });
     await c.waitFor(ended(h, "done"), 5000);
@@ -458,15 +458,15 @@ test("the next host ends what a killed one left open, and leaves the messages of
     await c.waitFor(running, 5000);
     await c.req("send", { text: "steer", message: "steer", ...OTHER });
     await c.req("send", { text: "held", message: "held", mode: "followUp", ...OTHER });
-    h.proc.kill("SIGKILL");
-    await h.exited;
+    await h.kill();
     // As a host from before this file had outcomes wrote it.
     const file = join(h.stateDir, "messages", `${h.chat}.jsonl`);
     writeFileSync(file, `\n{"id":"old"}\n{"id":"old","data":{"disposition":"started"}}${readFileSync(file, "utf8")}`);
     await restarted(h, async (next, d) => {
+      await d.waitFor(ended(next, "held"), 5000);
       assert.deepEqual(
         ["done", "long", "steer", "held", "old"].map((id) => became(next, id)),
-        [["taken", "done"], ["taken", "failed"], ["lost"], ["lost"], []],
+        [["taken", "done"], ["taken", "failed"], ["taken", "done"], ["taken", "done"], []],
       );
       const again = (message: string) => d.req("send", { text: "again", message, ...OTHER });
       assert.deepEqual(await again("done"), { disposition: "started" }, "a repeat still gets the first answer");
@@ -571,9 +571,7 @@ test("runs without the person count up across restarts and kills, and a message 
           await c.req("send", { text: `mine ${i}` });
           count = 0;
         } else {
-          if (r(2)) h.proc.kill("SIGKILL");
-          else await h.stop();
-          await h.exited;
+          await (r(2) ? h.kill() : h.stop());
           h = await startHost({ ...h.opts, dir: h.dir });
         }
         const more = what < 4 ? items + 2 : 0;
@@ -594,9 +592,7 @@ test("the registry counts each run and each question once, whatever ends the run
       const r = dice(seed);
       const counted = () => readRegistry(h.stateDir, h.chat)!.runs!;
       const next = async (kill: boolean) => {
-        if (kill) h.proc.kill("SIGKILL");
-        else await h.stop();
-        await h.exited;
+        await (kill ? h.kill() : h.stop());
         h = await startHost({ ...h.opts, dir: h.dir });
         await h.client.waitFor((x) => idle(x) || !!x.state.dialog, 10_000);
       };
@@ -754,8 +750,7 @@ async function randomOrder(seed: number): Promise<void> {
       else if (what === 18 && r(3) === 0) {
         const ends = new Set(messageLines(h).flatMap((l) => (l.end ? [l.id] : [])));
         for (const id of ids) if (!ends.has(id)) atKill.add(id);
-        h.proc.kill("SIGKILL");
-        await h.exited;
+        await h.kill();
         h = await open();
       }
       if (r(3)) await sleep(r(60));

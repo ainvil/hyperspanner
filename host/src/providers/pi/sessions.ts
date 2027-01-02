@@ -6,8 +6,9 @@ import { dirname, join, resolve } from "node:path";
 import { eachLine, jsonlFiles, realDir, subdirs } from "../../jsonl.ts";
 import { parseHcEnvelope } from "../../sender.ts";
 import { typedText } from "../../skill.ts";
-import type { SessionContent, SessionScope, SessionSource } from "../types.ts";
-import { fileArgsAsTyped, userText } from "./skill.ts";
+import type { Handed, SessionContent, SessionScope, SessionSource, Took } from "../types.ts";
+import { echoText } from "./content.ts";
+import { fileArgsAsTyped, isText, userText } from "./skill.ts";
 
 export function agentDir(): string {
   return process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
@@ -48,6 +49,8 @@ export function sessionSource(cwd: string, args: string[]): SessionSource {
   return {
     files: (current, scope) => jsonlFiles([...sessionDirs(cwd, args, scope), ...(current ? [dirname(current)] : [])]),
     describe: describeSession,
+    size: (path) => statSync(path, { throwIfNoEntry: false })?.size ?? 0,
+    took,
   };
 }
 
@@ -132,4 +135,41 @@ export function describeSession(path: string): SessionContent | null {
   }
   if (!header) return null;
   return { info: { path, name, firstMessage: first, modified: st.mtimeMs, messageCount: count, cwd }, messages };
+}
+
+/** Pi writes a message of the user into its session when it takes it, and only adds to the file. */
+function took(handed: Handed[]): Took[] {
+  const answers = handed.map((): Took => "unknown");
+  for (const path of new Set(handed.map((h) => h.session))) {
+    if (path === null) continue;
+    const mine = handed.flatMap((h, i) => (h.session === path ? [{ ...h, i }] : []));
+    let texts: { at: number; text: string }[];
+    try {
+      texts = userTexts(path, Math.min(...mine.map((h) => h.at)));
+    } catch {
+      continue;
+    }
+    for (const h of mine) {
+      const found = texts.findIndex(({ at, text }) => at >= h.at && isText(h, text));
+      if (found >= 0) texts.splice(found, 1);
+      answers[h.i] = found >= 0 ? "yes" : "no";
+    }
+    for (const h of mine) if (answers[h.i] === "no" && texts.some(({ at }) => at >= h.at)) answers[h.i] = "unknown";
+  }
+  return answers;
+}
+
+/** The user's messages from the byte `from` on. None if Pi has not written the session yet. */
+function userTexts(path: string, from: number): { at: number; text: string }[] {
+  if (!statSync(path, { throwIfNoEntry: false })) return [];
+  const texts: { at: number; text: string }[] = [];
+  const take = (line: string, at: number) => {
+    try {
+      const { type, message } = JSON.parse(line);
+      if (type === "message" && message?.role === "user") texts.push({ at, text: echoText(message.content) });
+    } catch {} // a line that a kill cut off: Pi doesn't read it either
+  };
+  const want = (head: string) => (/"role":"(\w+)"/.exec(head)?.[1] ?? "user") === "user";
+  eachLine(path, want, take, from);
+  return texts;
 }

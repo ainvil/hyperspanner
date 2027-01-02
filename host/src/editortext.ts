@@ -1,7 +1,7 @@
 // The text for the composer (`editorText`, protocol.md "Text for the composer"): which chat view gets which text.
 
-/** What goes back to the composer: a text with the paths of its images, and the chat view whose message it was (null: no view's). */
-export type Returned = { text: string; images?: string[]; view: string | null };
+/** What goes back to the composer: a text with the paths of its images, and the chat view whose message it was (null: no view's). `extension`: an extension wrote it, not the person. */
+export type Returned = { text: string; images?: string[]; view: string | null; extension?: true };
 /** What a view has to put into its composer. `editorText` is null if no text waits. */
 export type ForComposer = { editorText: string | null; editorImages: string[] };
 
@@ -11,13 +11,23 @@ export type ForComposer = { editorText: string | null; editorImages: string[] };
  * the last request. While no view is connected, the text waits for the next one.
  */
 export class EditorTexts {
-  private texts: Returned[] = [];
+  private texts: Returned[];
   /** The connected views, the one that sent the last request at the end. */
   private views: string[] = [];
   /** How many connections each view has: a view can connect again before the host notices that its old link is gone. */
   private links = new Map<string, number>();
   /** The view that sent the last request, connected or not. */
   private last: string | null = null;
+
+  /** `kept`: what the chat's last host still had. */
+  constructor(kept: Returned[] = []) {
+    this.texts = kept;
+  }
+
+  /** The texts of the person, which the chat's next host needs. */
+  get own(): Returned[] {
+    return this.texts.filter((t) => !t.extension);
+  }
 
   connected(view: string): void {
     const links = this.links.get(view) ?? 0;
@@ -51,11 +61,11 @@ export class EditorTexts {
     this.reassign();
   }
 
-  /** An extension's text: it replaces what still waits for the view that sent the last request. */
+  /** An extension's text: it replaces the last one of an extension that still waits for the view that sent the last request. */
   replace(text: string | null): void {
     const view = this.current();
-    this.texts = this.texts.filter((t) => t.view !== view);
-    if (text) this.add([{ text, view }]);
+    this.texts = this.texts.filter((t) => t.view !== view || !t.extension);
+    if (text) this.add([{ text, view, extension: true }]);
   }
 
   /** The view has put its text into the composer. */
@@ -63,8 +73,9 @@ export class EditorTexts {
     this.texts = this.texts.filter((t) => t.view !== view);
   }
 
-  clear(): void {
-    this.texts = [];
+  /** The extensions' texts go with their session. */
+  clearExtensions(): void {
+    this.texts = this.own;
   }
 
   for(view: string): ForComposer {

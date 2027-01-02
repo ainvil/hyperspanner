@@ -283,7 +283,15 @@ export type SessionScope = "cwd" | "all";
 export type SessionSource = {
   files(current: string | null, scope: SessionScope): string[];
   describe(path: string): SessionContent | null;
+  /** How many bytes the session has so far, for `Handed`. */
+  size(path: string): number;
+  /** Whether the agent has taken each of these messages, oldest first. The agent that got them has ended. */
+  took(handed: Handed[]): Took[];
 };
+/** A message that went to the agent: its text, what follows its skills, and the session with the size that it had then. */
+export type Handed = { text: string; rest?: string; session: string | null; at: number };
+/** "unknown": there is no session to look in, or it has a message with another text, which can be this one. */
+export type Took = "yes" | "no" | "unknown";
 export type UsageInfo = {
   contextTokens: number | null;
   contextWindow: number | null;

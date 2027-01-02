@@ -36,7 +36,7 @@ import { contentText, countImages, echoText, imageBlocks, resultImages, resultTe
 import type { ExitInfo, Oversized, PiRecord } from "./rpc.ts";
 import { PiProcess } from "./rpc.ts";
 import { agentDir, sessionSource, tilde } from "./sessions.ts";
-import { expandSkills, PiSkillFiles, piSkillBlock, userText } from "./skill.ts";
+import { expandSkills, isText as isMessage, PiSkillFiles, piSkillBlock, userText } from "./skill.ts";
 
 type Rec = Record<string, any>;
 
@@ -308,9 +308,8 @@ function historyEvents(messages: Rec[]): NormalizedEvent[] {
   return out;
 }
 
-/** Whether `text` is the message `u`, as Pi has it in its queue and in its echo: with its skills expanded. */
 const isText = (u: { text: string; lead?: SkillLead }, text: string): boolean =>
-  u.text === text || (!!u.lead && text.startsWith("<skill ") && text.endsWith(u.lead.rest));
+  isMessage({ text: u.text, rest: u.lead?.rest }, text);
 
 /**
  * The parts without which Pi has to start again, each with the reason. Pi ends at its start if an extension fails to load,

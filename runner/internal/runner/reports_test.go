@@ -371,6 +371,49 @@ func TestReportsForAClosedSession(t *testing.T) {
 	s.settled()
 }
 
+// The messages of other sessions in a chat's queue outlive its host, and nobody has to open the session for them.
+func TestQueueOutlivesItsHost(t *testing.T) {
+	s := newReportService(t)
+	a := s.connect()
+	a.start("a", "b")
+	queue := func(steer, followUp string) {
+		t.Helper()
+		a.attach("b")
+		a.prompt("b", "busy")
+		s.eventually("b is busy", func() bool { return s.phase("b") == "working" })
+		a.tell("a", "b", steer, "hello")
+		rec := sending("a", "b", followUp, "hello")
+		rec["mode"] = "followUp"
+		if _, err := a.request(rec); err != "" {
+			t.Fatal(err)
+		}
+	}
+	queue("steer", "follow-up")
+	s.kill("host b")
+	s.reported("a", "steer", "has finished")
+	s.reported("a", "follow-up", "has finished")
+
+	queue("closed-steer", "closed-follow-up")
+	s.kill("runner") // which would start a host, and the session would not have any messages in its queue
+	s.kill("host b")
+	s.start()
+	a = s.connect()
+	a.must("close", "b")
+	s.settled()
+	a.must("open", "b")
+	s.settled()
+	for _, id := range []string{"closed-steer", "closed-follow-up"} {
+		if got := s.reports("a", id); len(got) != 1 {
+			t.Errorf("%s has the reports %q", id, got)
+		}
+	}
+	if n := len(s.userTexts("b")); n > 6 {
+		t.Errorf("pi has %d messages", n)
+	}
+	a.must("remove", "b")
+	s.noFilesOf("b")
+}
+
 func TestReportsOnAClosedOrRemovedSession(t *testing.T) {
 	s := newReportService(t)
 	a, waiting := s.connect(), s.connect()
@@ -588,8 +631,7 @@ func TestLimitOfStartedSessions(t *testing.T) {
 	}
 }
 
-// Three sessions send each other messages while the runner, pi and the sessions end at random times.
-// A host is only closed here: after a kill, it can take a message that pi had just taken for lost.
+// Three sessions send each other messages while the runner, the hosts, pi and the sessions end at random times.
 func TestRandomReports(t *testing.T) {
 	s := newReportService(t)
 	seed := rand.Uint64()
@@ -602,7 +644,7 @@ func TestRandomReports(t *testing.T) {
 	var failed sync.Map
 	for step := range 40 {
 		from, to := sessions[random.IntN(3)], sessions[random.IntN(3)]
-		op := []string{"send", "send", "send", "close", "open", "pi", "runner"}[random.IntN(7)]
+		op := []string{"send", "send", "send", "close", "open", "pi", "host", "runner"}[random.IntN(8)]
 		t.Logf("%d: %s %s %s", step, op, from, to)
 		switch op {
 		case "send":
@@ -621,6 +663,10 @@ func TestRandomReports(t *testing.T) {
 		case "pi":
 			if s.phase(to) == "working" || s.phase(to) == "idle" {
 				s.kill("pi " + to)
+			}
+		case "host":
+			if _, running := s.readHost(to); running {
+				s.kill("host " + to)
 			}
 		case "runner":
 			s.kill("runner")

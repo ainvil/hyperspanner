@@ -339,6 +339,7 @@ type archivedFile struct {
 func (r *Runner) archivedFiles(s session) []archivedFile {
 	files := []archivedFile{
 		{"messages.jsonl", filepath.Join(r.StateDir, "messages", s.ID+".jsonl")},
+		{"queue.json", filepath.Join(r.StateDir, "queue", s.ID+".json")},
 		{"attachments", filepath.Join(r.StateDir, "attachments", s.ID)},
 	}
 	if path := r.agentFile(s); path != "" {

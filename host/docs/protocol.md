@@ -312,6 +312,7 @@ Each line is a JSON object with the message's `id` and one more field:
 
 ```jsonc
 {"id":"m1","open":true}                       // before Pi gets the message
+{"id":"m1","kept":true}                       // the chat's next host sends the message, if this one ends before Pi has taken it
 {"id":"m1","data":{"disposition":"started"}}  // the answer to `send`, or "error" with its text
 {"id":"m1","taken":true}                      // Pi has taken the message into a run
 {"id":"m1","question":"Delete the folder?"}   // the run asks the person something: the dialog's title
@@ -328,8 +329,10 @@ Each line is a JSON object with the message's `id` and one more field:
   It gets the questions that are still open then and those that come later, but not those that the person had answered before.
 - **If the run has left a question open,** its messages stay open while Pi or the host ends, as [Questions after a restart](#questions-after-a-restart) says.
 - **If a host was killed,** the chat's next host ends the other messages that are still open when it starts: as `failed` if Pi had taken them, and else as `lost`.
-  Such a `lost` can be wrong if Pi took the message in the moment before the kill.
+  It first looks for the messages that it cannot be sure of in Pi's session, as [The queue after a restart](#the-queue-after-a-restart) says.
   The runner comes to the same end for such a message without waiting for that host, and does not write it here.
+- **A message with a `kept` line** has no end yet if the host ends before Pi has taken it.
+  Only messages of other sessions and plugins get this line.
 - **Hosts from before this section** wrote only the ID and the answer.
   Their messages have no `open` line, and get no `end`.
 
@@ -349,7 +352,7 @@ It writes the dialog to the field `questions` of the [registry](#registry) as so
 - **If the person writes a message instead,** the questions are gone once Pi has taken it.
   A command that Pi or the host carries out without a run leaves them open.
 - **Messages of other sessions and plugins** wait in the lane for follow-ups until then.
-  They are only in the memory of the host, so they end as `lost` if it ends first.
+  They also wait if the host ends first, as [The queue after a restart](#the-queue-after-a-restart) says.
 - **What becomes of the messages** of the run that asked: they end with the run that the answer starts, or the person's message.
   A run that an extension starts meanwhile does not end them.
 - **The op `abort`** removes the questions, and the messages end as `stopped`.
@@ -481,9 +484,11 @@ The images of the message that the text comes from are in `state.editorImages`, 
 - A message that Pi did not take goes back to the client that sent it, also when a client stops the run.
   If that client is not connected, the text goes to the client that the person used last.
 - An extension's `set_editor_text` goes to the client that the person used last.
+  It replaces an earlier text of an extension, but not what the person wrote.
 - A message that a client takes out of the queue with `queue_edit` goes to that client.
 - The client adds the text and the images to what its composer holds, and then sends `ack_editor_text`.
   Until then, the host keeps them and adds later ones at the end.
+  If the host ends first, the chat's next host still has the texts of the person with their images, but not those of extensions.
 
 ### The queue
 
@@ -508,7 +513,22 @@ The other lists are in the order of the texts.
 Pi has the steering messages, and the host has the follow-ups.
 Once a run has ended, the host sends the oldest follow-up.
 If the run was stopped or failed, the follow-ups go back to the composers instead.
-The queue is lost if the host ends.
+
+### The queue after a restart
+
+The file `<state folder>/queue/<chat>.json` has each message that Pi has not taken yet, with its images and its sender.
+It also has the texts that no client has confirmed with `ack_editor_text`.
+The host writes a message there before it answers `send`, and before Pi gets it.
+So the chat's next host still has them, whether the last one was stopped or killed:
+
+- **The person's messages** go back as [text for the composer](#text-for-the-composer), in their order, also one that was meant to steer the run.
+  A client that got no answer for a message with an [ID](#repeated-messages) still has it, so that one does not go back.
+- **Messages of other sessions and plugins** wait in the lane for follow-ups again, with their sender, and the host sends them once Pi has started.
+  If the session was closed meanwhile, they end as `lost`. The runner says so with the option `--reopened`.
+- **No message goes to Pi twice.**
+  If the last host had begun to give a message to Pi, the next one looks for it in Pi's session file, to which Pi adds each message that it takes.
+  If the file has other messages instead, such as one whose text an extension changed, the host cannot be sure.
+  The person then gets their text back and decides, and a message of another session or a plugin counts as taken.
 
 ## Built-in slash commands
 
@@ -605,6 +625,7 @@ Whoever takes a chat away for good deletes these with the registry and the claim
 
 - `attachments/<chat>/`, the [images of the composer](#attachments)
 - `images/<chat>/`, the images of the timeline
+- `queue/<chat>.json`, [what the next host still has to send or give back](#the-queue-after-a-restart)
 - `messages/<chat>.jsonl`, the IDs of messages and [what became of them](#what-became-of-a-message)
 - `logs/<chat>.log`, the host's log
 - `sockets/<chat>.<pid>.sock`, which only a host that was killed leaves behind

@@ -104,3 +104,7 @@ function stripFrontmatter(content: string): string {
 export function fileArgsAsTyped(text: string): string {
   return text.replace(/<file name="([^"]*)">[\s\S]*?(?:<\/file>|$)\n?/g, "@$1 ").trim();
 }
+
+/** Whether `text` is this message, as Pi has it in its queue, its echo and its session: with its skills expanded. `rest`: what follows them. */
+export const isText = (m: { text: string; rest?: string }, text: string): boolean =>
+  m.text === text || (m.rest !== undefined && text.startsWith("<skill ") && text.endsWith(m.rest));
