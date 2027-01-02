@@ -837,7 +837,7 @@ So each server part can call the machine parts of all plugins of the person, and
 The machine stays awake until the call has its answer, or for a minute. A program that nobody calls does not keep it awake.
 
 **An update** of a machine part goes to the apps as one of a server part does.
-It has the ID of its machine, since the same part can run on several.
+The update names the machine, since the same part can run on several machines.
 
 ### The store
 
