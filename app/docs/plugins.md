@@ -71,14 +71,49 @@ export default function changedFiles(app: Hyperspanner) {
 
 The plugin's own panel opens once the server has built the plugin, and its tab comes before those of the app's own panels.
 
-Your server keeps the source and the last build.
+Your server keeps the last build.
 So the plugin also works while its machine is off, and in an app that you start meanwhile.
-The panel “Plugins” shows the folder of each plugin, when its last change came, and why it could not be built.
+The panel “Plugins” shows the linked folder of each plugin, when its last change came, and why it could not be built.
 There you can also do this:
 
 - **Change the folder** if the plugin has moved, also to another machine.
-- **End the link** to keep the plugin as it was last built.
-- **Remove the plugin** from all your apps. Its folder stays.
+- **End the link.** The plugin then runs as [your repo](#keep-your-plugins-in-the-repo) has it, and stops if the repo does not have it.
+- **Remove the plugin** from all your apps, and from your repo. The linked folder stays.
+
+The name of the folder is the plugin's ID.
+It can only have the characters `a` to `z`, `0` to `9`, `-` and `_`.
+
+## Keep your plugins in the repo
+
+Your server has a Git repo for you, and its branch `main` is what runs in all your apps.
+A linked folder is for the time in which you write a plugin: it runs in place of what `main` has.
+Nobody can push `main`, neither you nor an agent.
+A machine pushes another branch, and `main` moves to it after your yes.
+
+The app cannot ask you for this yes so far.
+Until it can, only [a request with the token of an app](../../server/docs/protocol.md#the-yes) says it.
+
+Clone the repo on a machine with a runner, with the address of your server:
+
+```sh
+git clone --config credential.helper= \
+  --config credential.helper='!~/.local/bin/hyperspanner-runner credential' \
+  https://hyperspanner.example.com/repo.git hyperspanner-plugins
+```
+
+The runner gives git its key each time, so the key is not in the clone.
+The empty `credential.helper` keeps your other helpers from saving the key.
+
+1. Put each plugin in a folder of its own below `plugins/`, such as `plugins/changed-files/`.
+2. Commit it, and push a branch: `git push origin HEAD:changed-files`.
+   The server builds each plugin that the branch changes. If one cannot be built, the server does not take the branch, and git prints why.
+
+If `main` has moved meanwhile, merge `origin/main` into your branch, and push again.
+
+**Keep secrets out of the repo.** Each of your machines can read all of it, and its history keeps what you remove later.
+
+**Packages from npm** come from the plugin's `package-lock.json`, so commit that file with the `package.json`.
+Leave `node_modules` out: the server ignores it, and fetches the packages itself.
 
 ## What a plugin can use
 
@@ -267,10 +302,10 @@ After a no, they return null or false.
 | `listApps()`                      | The signed-in apps. The field `self` marks this one                                         | no   |
 | `removeApp(id)`                   | Removes an app, which loses its connection and has to sign in again                         | yes  |
 | `usePlugins()`                    | The installed plugins, in a component. Null until the server has sent the list              | no   |
-| `linkPlugin(machine, folder)`     | Installs the plugin in this folder, or links it again                                       | yes  |
+| `linkPlugin(machine, folder)`     | Installs the plugin in this folder, whose name is the plugin's ID                           | yes  |
 | `movePlugin(id, machine, folder)` | Links a plugin to another folder                                                            | yes  |
-| `unlinkPlugin(id)`                | Ends the link, and keeps the plugin as it was last built                                    | yes  |
-| `removePlugin(id)`                | Removes a plugin from all apps                                                              | yes  |
+| `unlinkPlugin(id)`                | Ends the link. The plugin stops if its field `stays` is false                               | yes  |
+| `removePlugin(id)`                | Removes a plugin from all apps and from your repo                                           | yes  |
 | `allowServerPart(id)`             | Lets the plugin's part for the server run                                                   | yes  |
 | `pluginLog(id)`                   | The end of what that part has printed. Fails if the plugin host is not connected            | no   |
 
@@ -314,6 +349,7 @@ The part for the app can [call it](#call-the-part-for-the-server).
 The app shows above the chat that the plugin has a part for your server, and “Answer…” opens the dialog of the system.
 After your yes, each saved change runs without a question until you end the link.
 Until then, every program that runs as your user on the plugin's machine can change what runs on your server.
+In [your repo](#keep-your-plugins-in-the-repo), your yes to a commit counts for this part too.
 
 **It needs the plugin host,** a container beside your server.
 If there is none, the panel “Plugins” says so. [Deploy the server](../../server/docs/deploy/README.md#the-plugin-host) says how to add it.
@@ -398,7 +434,7 @@ export default function statusPage(app: Hyperspanner) {
 
 - **`addFunction(name, run)`** adds a function that the part for the app can call. Add all of them before the entry function returns, or before its first `await`. An error goes to the caller with its message, and to the log with its stack. A function that takes longer than a minute goes on, but nobody gets its answer.
 - **`sendUpdate(value)`** sends a value to the plugin in all your apps that are open. It can have at most 16 KiB, so for more, send a short update and have the app call a function. With more than a hundred updates in a second, it waits.
-- **`store`** keeps a value for each key on your server, until you remove the plugin: `get(key)`, `set(key, value)`, `delete(key)` and `keys()`, which all return promises. The function `get` gives `undefined` for a key that is not there. The store can have at most 1 MiB, with its keys. All four fail while your server cannot be reached.
+- **`store`** keeps a value for each key on your server: `get(key)`, `set(key, value)`, `delete(key)` and `keys()`, which all return promises. The function `get` gives `undefined` for a key that is not there. The store can have at most 1 MiB, with its keys. It goes once neither your repo's `main` nor a linked folder has the plugin. All four fail while your server cannot be reached.
 
 All values are JSON, so a `Date` arrives as a text.
 The arguments of a call can have at most 1 MiB together, and so can its answer.
@@ -431,19 +467,16 @@ This protects against a mistake, and not against a plugin that sets out to do ha
 The runner watches the files in the plugin's folder, also while no app is open.
 Neither the runner nor the server looks at the types, so use an editor or `tsc` for these.
 They do not read `tsconfig.json` either, so its `paths` do not count.
-If you remove the folder, the plugin stays as it was last built, until you remove it in the panel “Plugins”.
+If you remove the folder, the plugin stays as it was last built, until you end its link in the panel “Plugins”.
 
 ### The source
 
-Your server holds the source of the last ten versions of each plugin.
-All that you save between linking a folder and ending the link is one version.
-
-The source has all files of the folder, also those that the build does not use, such as a `README.md`.
-It leaves out these:
+The source of a linked folder has all files of the folder, also those that the build does not use, such as a `README.md`.
+It leaves out these, as the server does for your repo:
 
 - **Names that begin with a dot,** such as `.env` and `.git`. Keep a secret in such a file, or better outside of the folder.
 - **Links,** and what they lead to.
-- **Packages that the plugin does not use.** Of `node_modules`, it has the files that the build uses, and the `package.json` files of their packages.
+- **Packages that the plugin does not use.** Of `node_modules`, it has the files that the build uses, and the `package.json` files of their packages. In your repo, `node_modules` does not count at all.
 
 The plugin can only import what is in its source, so an import of a file outside of the folder is an error.
 An import by a pattern, such as ``import(`./lang/${name}.js`)``, can only lead to files below the folder of the code that has it.
@@ -457,7 +490,7 @@ To change it again, make a plugin of it:
 1. In its folder, replace `mod.json` by a `plugin.json`, as in `{ "name": "Clock", "api": 2, "app": "index.tsx" }`.
    The field `app` is the former `entry`.
 2. If the code uses `useMods`, `linkMod`, `moveMod`, `unlinkMod`, `removeMod` or the type `Mod`, write `Plugin` in place of `Mod`, as in `usePlugins`.
-3. In the panel “Plugins”, choose “Link again” for it.
+3. In the panel “Plugins”, choose “Link a folder” for it.
 
 ## When a plugin fails
 

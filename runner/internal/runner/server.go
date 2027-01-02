@@ -55,7 +55,9 @@ func (r *Runner) noteServer(change func(*serverState)) {
 	change(&r.server)
 }
 
-func (r *Runner) serverPath() string { return filepath.Join(r.StateDir, "server.json") }
+func (r *Runner) serverPath() string { return serverPath(r.StateDir) }
+
+func serverPath(stateDir string) string { return filepath.Join(stateDir, "server.json") }
 
 // Join has the running runner of the state folder join the server, with the token in the first line of in.
 // It returns the machine's name on the server.
@@ -155,21 +157,29 @@ func exchange(address, token string) (key, machine string, err error) {
 	return got.Key, got.Machine.Name, nil
 }
 
+// readServer reads what the runner keeps about its server. Without one, the error is an os.ErrNotExist.
+func readServer(path string) (s savedServer, err error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return s, err
+	}
+	if err := json.Unmarshal(b, &s); err != nil || s.Key == "" {
+		return s, fmt.Errorf("%s is damaged", path) // without the error, which could quote the key
+	}
+	if _, err := wire.ParseAddress(s.Address); err != nil {
+		return s, fmt.Errorf("the address in %s: %w", path, err)
+	}
+	return s, nil
+}
+
 // reachSaved connects to the server that the runner has joined before, if there is one.
 func (r *Runner) reachSaved() error {
-	b, err := os.ReadFile(r.serverPath())
+	s, err := readServer(r.serverPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
-	}
-	var s savedServer
-	if err := json.Unmarshal(b, &s); err != nil || s.Key == "" {
-		return fmt.Errorf("%s is damaged", r.serverPath()) // without the error, which could quote the key
-	}
-	if _, err := wire.ParseAddress(s.Address); err != nil {
-		return fmt.Errorf("the address in %s: %w", r.serverPath(), err)
 	}
 	r.joining.Lock()
 	defer r.joining.Unlock()

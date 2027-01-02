@@ -110,7 +110,7 @@ test("a runner cannot send the source for a folder that is not linked on its mac
 
   other.writePlugin("evil", says("Evil", "evil"));
   const evil = execFileSync("tar", ["-c", "-C", join(other.home, "plugins/evil"), "plugin.json", "index.tsx"]);
-  const send = async (key: string, folder: string, plugin = m.pluginId("clock")) => {
+  const send = async (key: string, folder: string, plugin = "clock") => {
     const query = new URLSearchParams({ folder });
     const res = await fetch(`${s.address}/api/runner/plugins/${plugin}/source?${query}`, {
       method: "PUT",
@@ -122,17 +122,15 @@ test("a runner cannot send the source for a folder that is not linked on its mac
   const folder = join(m.home, "plugins/clock");
   expect(await send(other.key(), folder)).toBe("no_plugin");
   expect(await send(m.key(), join(m.home, "plugins/other"))).toBe("no_plugin");
-  expect(await send(m.key(), folder, crypto.randomUUID())).toBe("no_plugin");
-  await s.ask(m.token(), "DELETE", `/api/plugins/${m.pluginId("clock")}/link`);
+  expect(await send(m.key(), folder, "evil")).toBe("no_plugin");
+  await s.ask(m.token(), "DELETE", "/api/plugins/clock/link");
   expect(await send(m.key(), folder)).toBe("no_plugin");
   await page.waitForTimeout(1000);
-  for (const each of [page, otherPage]) {
-    await expect(panel(each)).toHaveText("one");
-    await expect(tab(each, "Evil")).toHaveCount(0);
-  }
+  for (const each of [page, otherPage])
+    for (const name of ["Clock", "Evil"]) await expect(tab(each, name)).toHaveCount(0);
 });
 
-test("a plugin stays without its link, moves to another machine, and goes when the person removes it", async ({
+test("a linked folder runs in place of what the repo has, moves to another machine, and goes when the person removes it", async ({
   machine,
   server,
 }) => {
@@ -143,6 +141,14 @@ test("a plugin stays without its link, moves to another machine, and goes when t
   const otherPage = await another(other, s);
   await other.join("second");
 
+  // Without a place in the repo, a plugin stops once its link ends.
+  await m.linkPlugin("brief", says("Brief", "only linked"));
+  await expect(panel(otherPage)).toHaveText("only linked");
+  await openPlugins(page);
+  m.answer("End the link");
+  await rows(page).getByRole("button", { name: "End the link…" }).click();
+  for (const each of [page, otherPage]) await expect(tab(each, "Brief")).toHaveCount(0);
+
   // One whose first build fails is in the list, with its error.
   await m.linkPlugin("clock", { ...says("Clock", "one"), "index.tsx": "export default (" });
   await openPlugins(page);
@@ -152,18 +158,23 @@ test("a plugin stays without its link, moves to another machine, and goes when t
   m.writePlugin("clock", says("Clock", "one"));
   await expect(panel(otherPage)).toHaveText("one");
 
+  // The branch main of the repo gets the plugin. The folder goes on until its link ends.
+  await m.acceptPlugin("clock", says("Clock", "from main"));
+  await page.waitForTimeout(1000);
+  await expect(panel(otherPage)).toHaveText("one");
   await openPlugins(page);
   m.answer("End the link");
   await rows(page).getByRole("button", { name: "End the link…" }).click();
   await expect(rows(page)).toContainText("Not linked");
+  await screenshot(page, "plugin-from-main");
   m.writePlugin("clock", says("Clock", "two"));
   await page.waitForTimeout(1500);
-  await expect(panel(otherPage)).toHaveText("one");
+  await expect(panel(otherPage)).toHaveText("from main");
 
   // This app is connected to the first machine only, and the plugin's next folder is on the second one.
   other.writePlugin("moved", says("Clock", "from the second"));
   m.answer("Link");
-  await rows(page).getByRole("button", { name: "Link again" }).click();
+  await rows(page).getByRole("button", { name: "Link a folder" }).click();
   await rows(page).getByLabel("Machine").selectOption({ label: "second" });
   await rows(page).getByLabel("Folder of the plugin").fill("~/plugins/moved");
   await screenshot(page, "move-a-plugin");
@@ -178,6 +189,7 @@ test("a plugin stays without its link, moves to another machine, and goes when t
   await expect(rows(page)).toHaveCount(0);
   for (const each of [page, otherPage]) await expect(tab(each, "Clock")).toHaveCount(0);
   expect(m.questions().map((q) => q.message)).toEqual([
+    "End the link of the plugin “Brief”?",
     "End the link of the plugin “Clock”?",
     "Link the plugin “Clock” to the folder “~/plugins/moved” on “second”?",
     "Remove the plugin “Clock”?",
@@ -191,18 +203,17 @@ test("a mod from before there were plugins still runs, and becomes a plugin once
   const m = machine(ECHO);
   const s = await server(m);
   const page = await signedIn(m);
-  await m.linkPlugin("clock", says("Clock", "new"));
-  await expect(panel(page)).toHaveText("new");
+  m.writePlugin("clock", says("Clock", "new"));
+  await expect(page.getByRole("button", { name: "Open “Plugins”" })).toBeVisible();
   await m.quit();
   // What the update of the server leaves of a mod: a build for version 1 of the API, and no source.
-  await s.ask(m.token(), "DELETE", `/api/plugins/${m.pluginId("clock")}/link`);
   const old = `import { jsx } from "react/jsx-runtime";
 import { linkMod, moveMod, removeMod, unlinkMod, useMods } from "hyperspanner";
 const all = [linkMod, moveMod, removeMod, unlinkMod].every((f) => typeof f === "function");
 function Old() { return jsx("p", { children: "old " + useMods()?.[0]?.name + " " + all }); }
 export default (app) => app.addPanel({ id: "p", title: "Clock", Panel: Old });`;
-  s.sql(`DELETE FROM versions;
-    UPDATE plugins SET api = 1, version = NULL, hash = '0123456789abcdef', code = convert_to('${old.replaceAll("'", "''")}', 'UTF8')`);
+  s.sql(`INSERT INTO plugins (owner, id, name, api, hash, code, changed)
+    SELECT id, 'clock', 'Clock', 1, '0123456789abcdef', convert_to('${old.replaceAll("'", "''")}', 'UTF8'), now() FROM people`);
   const again = await m.open();
   await expect(panel(again)).toHaveText("old Clock true");
   await expect(again.getByRole("alert")).toHaveCount(0);
@@ -210,7 +221,8 @@ export default (app) => app.addPanel({ id: "p", title: "Clock", Panel: Old });`;
   await openPlugins(again);
   await expect(rows(again)).toContainText("Not linked");
   m.answer("Link");
-  await rows(again).getByRole("button", { name: "Link again" }).click();
+  await rows(again).getByRole("button", { name: "Link a folder" }).click();
+  await rows(again).getByLabel("Folder of the plugin").fill("~/plugins/clock");
   await rows(again).getByRole("button", { name: "Link…", exact: true }).click();
   await tab(again, "Clock").click();
   await expect(panel(again)).toHaveText("new");
@@ -317,8 +329,8 @@ test("the app part calls the server part and gets its updates in every app, also
     const link = async (folder: string, name: string, app: string, server: string) => {
       const manifest = JSON.stringify({ name, api: 2, app: "index.tsx", server: "server.ts" });
       await m.linkPlugin(folder, { "plugin.json": manifest, "index.tsx": app, "server.ts": server });
-      const place = { machine: m.id, folder: join(m.home, "plugins", folder), linked: true };
-      const allow = () => s.ask(m.token(), "POST", `/api/plugins/${m.pluginId(folder)}/server`, place);
+      const place = { machine: m.id, folder: join(m.home, "plugins", folder) };
+      const allow = () => s.ask(m.token(), "POST", `/api/plugins/${folder}/server`, place);
       await expect(allow).toPass(); // the server may not have built it yet
     };
 
@@ -341,7 +353,7 @@ test("the app part calls the server part and gets its updates in every app, also
 
     // An update comes while both apps are cut off. They ask for it once they are back.
     s.toApp.breakOff();
-    const res = await fetch(`http://127.0.0.1:${s.port}/api/plugins/${m.pluginId("status")}/server/call`, {
+    const res = await fetch(`http://127.0.0.1:${s.port}/api/plugins/status/server/call`, {
       method: "POST",
       headers: { Authorization: `Bearer ${m.token()}` },
       body: JSON.stringify({ function: "check", args: [] }),

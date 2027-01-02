@@ -436,7 +436,7 @@ export function management(
         detail:
           state === "gone"
             ? `You added it on ${day(created)}. It does not exist any more, and this takes it from the list. Its archived sessions stay in theirs.`
-            : `You added it on ${day(created)}. It loses its connection at once. Its sessions go on there, but the app cannot reach them any more. Plugins from there stay as they were last built.`,
+            : `You added it on ${day(created)}. It loses its connection at once. Its sessions go on there, but the app cannot reach them any more. The links of folders there end. Their plugins go on only if the branch main of your repo on the server has them, or if they are old mods.`,
       });
       if (yes) await need().request("DELETE", pathOf(id));
       return yes;
@@ -455,42 +455,56 @@ export function management(
     linkPlugin: (machine, folder) => link("POST", "/api/plugins", machine, folder),
     movePlugin: async (id, machine, folder) => link("PATCH", pathOfPlugin(id), machine, folder, pluginWith(id)),
     unlinkPlugin: async (id) => {
-      const { name, folder } = pluginWith(id);
+      const { name, folder, stays } = pluginWith(id);
       const yes = await ask({
         yes: "End the link",
         message: `End the link of the plugin “${name}”?`,
-        detail: `Your apps keep the plugin as it was last built. They do not get later changes in the folder “${folder}”.`,
+        detail: `The folder “${folder}” no longer runs in your apps, and stays as it is. ${
+          stays
+            ? "The plugin goes on as the branch main of your repo on the server has it. An old plugin that main lacks goes on as it was built before."
+            : "The branch main of your repo on the server does not have this plugin, so it stops in all your apps."
+        }`,
       });
       if (yes) await need().request("DELETE", `${pathOfPlugin(id)}/link`);
       return yes;
     },
     removePlugin: async (id) => {
-      const { name, folder } = pluginWith(id);
+      const { name, folder, stays } = pluginWith(id);
       const yes = await ask({
         yes: "Remove",
         message: `Remove the plugin “${name}”?`,
-        detail: `It goes from all your apps. The folder “${folder}” stays on its machine.`,
+        detail: [
+          "It goes from all your apps.",
+          folder !== null && `The folder “${folder}” stays on its machine.`,
+          stays &&
+            "If the branch main of your repo on the server has it, a new commit removes it there. The commits before still have it.",
+        ]
+          .filter(Boolean)
+          .join(" "),
       });
       if (yes) await need().request("DELETE", pathOfPlugin(id));
       return yes;
     },
     allowServerPart: async (id) => {
-      const { name, machine, folder, linked, server } = pluginWith(id);
+      const { name, machine, folder, server } = pluginWith(id);
       if (server?.state !== "asks") throw new Error("This plugin has no server part that waits for your yes.");
-      const from = (await listMachines()).find((m) => m.id === machine);
+      const from = machine && (await listMachines()).find((m) => m.id === machine);
       const where = from ? `“${from.name}”` : "a machine that is not in the list any more";
+      const origin = folder
+        ? `It comes from the folder “${folder}” on ${where}${from ? `, which you added on ${day(from.created)}` : ""}.`
+        : "It comes from a folder whose link has ended.";
       const yes = await ask({
         yes: "Allow",
         message: `Run the server part of the plugin “${name}”?`,
         detail: [
-          `It comes from the folder “${folder}” on ${where}${from ? `, which you added on ${day(from.created)}` : ""}. It runs beside your server all the time, also while your apps are closed and your machines are off. It can use the network, and can read what the other server parts hold.`,
-          linked
+          `${origin} It runs beside your server all the time, also while your apps are closed and your machines are off. It can use the network, and can read what the other server parts hold.`,
+          folder
             ? `This counts for each later change in this folder too. Until you end the link, every program that runs as your user on ${where} can change what runs on your server.`
             : "The plugin is not linked, so this counts only for the version that your server has now.",
         ].join("\n\n"),
       });
       // The server refuses it if the plugin has another link by now than the one in the question.
-      if (yes) await need().request("POST", `${pathOfPlugin(id)}/server`, { machine, folder, linked });
+      if (yes) await need().request("POST", `${pathOfPlugin(id)}/server`, { machine, folder });
       return yes;
     },
     pluginLog: async (id) => ((await need().request("GET", `${pathOfPlugin(id)}/server/log`)) as { log: string }).log,

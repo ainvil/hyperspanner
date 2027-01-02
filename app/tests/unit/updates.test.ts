@@ -7,7 +7,7 @@ import { random } from "./random.ts";
 
 const plugin = (id: string, state: ServerPart["state"] | null): Plugin => ({
   ...{ id, name: id, api: 2, hash: "1", changed: null, error: null, created: "2027-01-01T12:00:00Z" },
-  ...{ machine: "m1", folder: `/${id}`, linked: true, server: state && { state, error: "" } },
+  ...{ machine: "m1", folder: `/${id}`, stays: false, server: state && { state, error: "" } },
 });
 
 function load(id: string): { app: Hyperspanner; remove(): void } {

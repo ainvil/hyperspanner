@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -39,6 +40,13 @@ func (a testApp) callsPart(p Plugin, function, args string) string {
 		return code
 	}
 	return string(b)
+}
+
+// pluginKeyOnceJoined waits for the key.
+func (h *realPluginHost) pluginKeyOnceJoined() string {
+	h.t.Helper()
+	eventually(h.t, 5*time.Second, "the plugin host is there", func() bool { return strings.Contains(h.log.String(), "connected to the server") })
+	return h.pluginKey()
 }
 
 // pluginKey is the key of the plugin host, which every server part can read.
@@ -97,7 +105,7 @@ export default () => {
 	addFunction("exits", () => process.exit(3));
 };`))
 	equal(t, app.callsPart(p, "echo", "[]"), "no_server_part") // the person has not said yes
-	equal(t, app.allowServer(p, true).StatusCode, http.StatusNoContent)
+	equal(t, app.allowServer(p).StatusCode, http.StatusNoContent)
 	equal(t, app.callsPart(p, "echo", "[]"), "no_plugin_host")
 	host := newPluginHost(s, s.pluginHostToken("ada"))
 	eventually(t, 5*time.Second, "the plugin host is there", func() bool { return strings.Contains(host.log.String(), "connected to the server") })
@@ -417,21 +425,103 @@ export default () => {
 	equal(t, s.asPluginHost(key, "PUT", path+"/value", "1").refusedWith(), "bad_request")
 	equal(t, s.asPluginHost(key, "PUT", path+"/value?key=%00", "1").refusedWith(), "bad_request")
 	equal(t, s.asPluginHost(key, "PUT", path+"/value?key=a", `"`+strings.Repeat("x", 1<<20)+`"`).refusedWith(), "store_full")
-	other := newPluginHost(s, s.pluginHostToken("alan"))
-	eventually(t, 5*time.Second, "the other plugin host is there", func() bool { return strings.Contains(other.log.String(), "connected to the server") })
+	other := newPluginHost(s, s.pluginHostToken("alan")).pluginKeyOnceJoined()
 	for _, request := range [][2]string{{"GET", path}, {"GET", path + "/value?key=quick"}, {"PUT", path + "/value?key=quick"}, {"DELETE", path + "/value?key=quick"}} {
-		equal(t, s.asPluginHost(other.pluginKey(), request[0], request[1], "1").refusedWith(), "no_plugin")
+		equal(t, s.asPluginHost(other, request[0], request[1], "1").refusedWith(), "no_plugin")
 	}
 
-	// It stays without the link and with another version, and goes with the plugin.
-	equal(t, app.call("DELETE", "/api/plugins/"+one.ID+"/link").StatusCode, http.StatusNoContent)
+	// Another person's plugin with the same ID has a store of its own.
+	alan := s.signIn("alan", "Mac")
+	same := alan.installs(alan.addMachine("box").join().connect(), "/one", withServer("One", code))
+	equal(t, same.ID, one.ID)
+	equal(t, alan.callsPart(same, "keys", "[]"), `{"value":[]}`)
+	equal(t, alan.callsPart(same, "set", `["quick",1]`), `{}`)
 	equal(t, app.callsPart(one, "get", `["quick"]`), `{"value":19}`)
-	one = app.link(box.id, one.Folder)
-	box.saves(one, withServer("One", code+"\n"+`console.log("another version");`))
-	equal(t, app.allowServer(one, true).StatusCode, http.StatusNoContent)
-	equal(t, app.callsPart(one, "get", `["quick"]`), `{"value":19}`)
-	equal(t, app.call("DELETE", "/api/plugins/"+one.ID).StatusCode, http.StatusNoContent)
-	equal(t, s.asPluginHost(key, "GET", path, "").refusedWith(), "no_plugin")
-	again := app.installs(box, one.Folder, withServer("One", code))
-	equal(t, app.callsPart(again, "keys", "[]"), `{"value":[]}`)
+}
+
+// TestStoreEndsWithItsPlugin has one plugin come and go in random orders, on main and in a linked folder.
+// Its store has to stay as long as one of the two has it, and the next plugin with this ID gets an empty one.
+func TestStoreEndsWithItsPlugin(t *testing.T) {
+	s := newServer(t, "ada")
+	app := s.signIn("ada", "Mac")
+	box := app.addMachine("box").join().connect()
+	key := newPluginHost(s, s.pluginHostToken("ada")).pluginKeyOnceJoined()
+	files := withServer("Hello", "export default () => {}")
+	g := app.addMachine("second").join().git().clone()
+	const path = "/plugins/hello/store/value?key=a"
+
+	linked, onMain, stored := false, false, ""
+	// push pushes a branch on which main has the plugin or not, and returns its commit.
+	push := func(step int, has bool) string {
+		if g.onServer()["main"] != "" {
+			g.run("pull", "--quiet", "--ff-only", "origin", "main")
+		}
+		check(t, os.RemoveAll(filepath.Join(g.dir, "plugins")))
+		next := map[string]string{"notes.md": fmt.Sprint(step)}
+		if has {
+			maps.Copy(next, inRepo("hello", files))
+		}
+		commit := g.commit(next)
+		g.run("push", "--quiet", "origin", "HEAD:change")
+		return commit
+	}
+	link := func() {
+		if !linked {
+			app.installs(box, "/hello", files)
+			linked = true
+		}
+	}
+	seed := uint64(time.Now().UnixNano())
+	t.Logf("seed %d", seed)
+	r := rand.New(rand.NewPCG(seed, 0))
+	for step := range 150 {
+		what := ""
+		switch r.IntN(8) {
+		case 0, 1:
+			what = "link"
+			link()
+		case 2:
+			what = "unlink"
+			equal(t, app.call("DELETE", "/api/plugins/hello/link").StatusCode == http.StatusNoContent, linked)
+			linked = false
+		case 3, 4:
+			onMain = r.IntN(2) == 0
+			what = fmt.Sprintf("main has it: %v", onMain)
+			equal(t, app.says("change", push(step, onMain)).StatusCode, http.StatusOK)
+		case 5:
+			what = "remove"
+			equal(t, app.call("DELETE", "/api/plugins/hello").StatusCode == http.StatusNoContent, linked || onMain)
+			linked, onMain = false, false
+		case 6:
+			what = "remove the machine of the link"
+			link()
+			equal(t, app.call("DELETE", "/api/machines/"+box.id).StatusCode, http.StatusNoContent)
+			linked = false
+			box = app.addMachine("box").join().connect()
+		default:
+			what = "unlink, and take it off main at the same time"
+			commit := push(step, false)
+			link()
+			var both sync.WaitGroup
+			both.Go(func() { app.call("DELETE", "/api/plugins/hello/link") })
+			both.Go(func() { app.says("change", commit) })
+			both.Wait()
+			linked, onMain = false, false
+		}
+		if !linked && !onMain {
+			stored = ""
+		}
+		want := "no_plugin"
+		if linked || onMain {
+			want = "{" + stored + "}"
+		}
+		got := s.asPluginHost(key, "GET", path, "")
+		if text := cmp.Or(got.refusedWith(), strings.TrimSpace(got.body)); text != want {
+			t.Fatalf("step %d, %s: the store has %s, and not %s", step, what, text, want)
+		}
+		if (linked || onMain) && r.IntN(2) == 0 {
+			equal(t, s.asPluginHost(key, "PUT", path, fmt.Sprint(step)).StatusCode, http.StatusNoContent)
+			stored = fmt.Sprintf(`"value":%d`, step)
+		}
+	}
 }

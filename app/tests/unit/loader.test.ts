@@ -12,7 +12,7 @@ import { random } from "./random.ts";
 const created = "2027-01-01T12:00:00Z";
 const plugin = (id: string, hash: string | null): Plugin => ({
   ...{ id, name: id, api: 2, hash, changed: null, error: null, created },
-  ...{ machine: "m1", folder: `/${id}`, linked: true, server: null },
+  ...{ machine: "m1", folder: `/${id}`, stays: false, server: null },
 });
 
 test("whatever order the builds arrive in, the newest of each plugin runs, once and after the cleanup of the last", async () => {
@@ -38,9 +38,8 @@ test("whatever order the builds arrive in, the newest of each plugin runs, once 
     for (let step = 0; step < 20; step++) {
       const id = ["a", "b"][r(2)] ?? "";
       if (r(4) === 0) list.delete(id);
-      else if (r(5) === 0)
-        list.set(id, null); // it has no app part any more
-      else list.set(id, String(r(3))); // a build can come back
+      // A build can come back. Without one, the plugin has no app part any more, or its linked folder failed and `main` lost it.
+      else list.set(id, ["0", "1", "2", null][r(4)] ?? null);
       loader.update([...list].map(([id, hash]) => plugin(id, hash)));
       if (r(2)) await arrive();
     }

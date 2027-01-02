@@ -13,7 +13,7 @@ let answer: (yes: boolean) => void = () => {};
 
 const plugin: Plugin = {
   ...{ id: "c1", name: "Clock", api: 1, hash: "12ab", changed: created, error: null, created },
-  ...{ machine: "m1", folder: "/home/ada/clock", linked: true, server: { state: "asks", error: "" } },
+  ...{ machine: "m1", folder: "/home/ada/clock", stays: false, server: { state: "asks", error: "" } },
 };
 const server = {
   plugins: [plugin],
@@ -304,7 +304,7 @@ test("each change of the plugins asks the person first, and names the folder and
     {
       call: () => all.allowServerPart("c1"),
       question: "Run the server part of the plugin “Clock”?",
-      request: 'POST /api/plugins/c1/server {"machine":"m1","folder":"/home/ada/clock","linked":true}',
+      request: 'POST /api/plugins/c1/server {"machine":"m1","folder":"/home/ada/clock"}',
     },
   ];
   for (const { call, question, request } of changes)
@@ -318,6 +318,28 @@ test("each change of the plugins asks the person first, and names the folder and
       expect(await done).toBe(yes);
       expect(sent()).toEqual(yes ? [request] : []);
     }
+
+  // The dialogs say what is left without the link.
+  for (const [now, ends, removes] of [
+    [{ stays: false }, "so it stops in all your apps", "The folder “/home/ada/clock” stays on its machine."],
+    [{ stays: true }, "goes on as the branch main", "“/home/ada/clock” stays on its machine. If the branch main"],
+    [{ stays: true, folder: null, machine: null }, null, "from all your apps. If the branch main"],
+  ] as const) {
+    server.plugins = [{ ...plugin, ...now }];
+    for (const [call, detail] of [
+      [all.unlinkPlugin, ends],
+      [all.removePlugin, removes],
+    ] as const) {
+      if (!detail) continue;
+      questions.length = 0;
+      const done = call("c1");
+      await expect.poll(() => questions).toHaveLength(1);
+      expect(questions[0]?.detail).toContain(detail);
+      answer(false);
+      await done;
+    }
+  }
+  server.plugins = [plugin];
 
   questions.length = 0;
   for (const folder of [
@@ -343,23 +365,23 @@ test("the question about a server part says how long the yes counts, and the yes
     const all = management({ ...server, plugins: [{ ...plugin, server: part }] }, confirm, null);
     await expect(all.allowServerPart("c1")).rejects.toThrow("no server part that waits");
   }
-  for (const [linked, says] of [
+  for (const [now, says] of [
     [
-      true,
+      {},
       "Until you end the link, every program that runs as your user on “devbox” can change what runs on your server.",
     ],
-    [false, "this counts only for the version that your server has now"],
+    [{ machine: null, folder: null }, "this counts only for the version that your server has now"],
   ] as const) {
     questions.length = 0;
     requests = [];
-    const shown = { ...server, plugins: [{ ...plugin, linked }] };
+    const shown = { ...server, plugins: [{ ...plugin, ...now }] };
     const done = management(shown, confirm, null).allowServerPart("c1");
     await expect.poll(() => questions).toHaveLength(1);
     expect(questions[0]?.detail).toContain(says);
     shown.plugins = [{ ...plugin, folder: "/other" }];
     answer(true);
     await done;
-    const body = JSON.stringify({ machine: "m1", folder: plugin.folder, linked });
+    const body = JSON.stringify({ machine: plugin.machine, folder: plugin.folder, ...now });
     expect(requests.at(-1)).toBe(`POST /api/plugins/c1/server ${body}`);
   }
 });

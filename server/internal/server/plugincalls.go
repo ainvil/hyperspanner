@@ -146,7 +146,7 @@ func (s *server) runningPart(ctx context.Context, owner, plugin string) (*runner
 	changed, leave := s.changes.follow(owner)
 	defer leave()
 	for {
-		hash, err := s.store.runningHash(ctx, owner, plugin)
+		hash, err := runningHash(ctx, s.store.db, owner, plugin)
 		if err != nil {
 			return nil, err
 		}
@@ -318,10 +318,10 @@ func (s *server) deleteStored(w http.ResponseWriter, r *http.Request, h pluginHo
 // What the database has of this.
 
 // runningHash returns the hash of the server part that the plugin host has to run.
-func (s *store) runningHash(ctx context.Context, owner, plugin string) (string, error) {
+func runningHash(ctx context.Context, db querier, owner, plugin string) (string, error) {
 	var hash *string
-	err := s.db.QueryRow(ctx, `
-		SELECT CASE WHEN `+runs+` THEN server_hash END FROM plugins WHERE owner = $1 AND id::text = $2`, owner, plugin).Scan(&hash)
+	err := db.QueryRow(ctx, `
+		SELECT CASE WHEN server_yes THEN server_hash END FROM `+runningPlugins+` WHERE id = $2`, owner, plugin).Scan(&hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", refusedNoPlugin
 	}
@@ -335,19 +335,19 @@ func (s *store) runningHash(ctx context.Context, owner, plugin string) (string, 
 }
 
 func (s *store) storedKeys(ctx context.Context, owner, plugin string) ([]string, error) {
-	if _, err := s.runningHash(ctx, owner, plugin); err != nil {
+	if _, err := runningHash(ctx, s.db, owner, plugin); err != nil {
 		return nil, err
 	}
-	rows, _ := s.db.Query(ctx, `SELECT key FROM plugin_store WHERE plugin = $1 ORDER BY key COLLATE "C"`, plugin)
+	rows, _ := s.db.Query(ctx, `SELECT key FROM plugin_store WHERE owner = $1 AND plugin = $2 ORDER BY key COLLATE "C"`, owner, plugin)
 	return pgx.AppendRows([]string{}, rows, pgx.RowTo[string])
 }
 
 // storedValue returns nil if the store does not have the key.
 func (s *store) storedValue(ctx context.Context, owner, plugin, key string) (value []byte, err error) {
-	if _, err := s.runningHash(ctx, owner, plugin); err != nil {
+	if _, err := runningHash(ctx, s.db, owner, plugin); err != nil {
 		return nil, err
 	}
-	err = s.db.QueryRow(ctx, `SELECT value FROM plugin_store WHERE plugin = $1 AND key = $2`, plugin, key).Scan(&value)
+	err = s.db.QueryRow(ctx, `SELECT value FROM plugin_store WHERE owner = $1 AND plugin = $2 AND key = $3`, owner, plugin, key).Scan(&value)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -356,22 +356,21 @@ func (s *store) storedValue(ctx context.Context, owner, plugin, key string) (val
 
 func (s *store) setStored(ctx context.Context, owner, plugin, key, value string) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		// Two values at the same time could otherwise both fit, and be too long together.
-		var id string
-		err := tx.QueryRow(ctx, `SELECT id FROM plugins WHERE owner = $1 AND id::text = $2 AND `+runs+` FOR UPDATE`, owner, plugin).Scan(&id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return refusedNoPlugin
+		// Two values at the same time could otherwise both fit, and be too long together. The end of a plugin waits for this too (schema/15.sql).
+		if _, err := tx.Exec(ctx, `SELECT FROM people WHERE id = $1 FOR NO KEY UPDATE`, owner); err != nil {
+			return err
 		}
-		if err != nil {
+		if _, err := runningHash(ctx, tx, owner, plugin); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO plugin_store (plugin, key, value) VALUES ($1, $2, $3)
-			ON CONFLICT (plugin, key) DO UPDATE SET value = excluded.value`, id, key, value); err != nil {
+			INSERT INTO plugin_store (owner, plugin, key, value) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (owner, plugin, key) DO UPDATE SET value = excluded.value`, owner, plugin, key, value); err != nil {
 			return err
 		}
 		var size int
-		if err := tx.QueryRow(ctx, `SELECT sum(octet_length(key) + octet_length(value)) FROM plugin_store WHERE plugin = $1`, id).Scan(&size); err != nil {
+		if err := tx.QueryRow(ctx, `
+			SELECT sum(octet_length(key) + octet_length(value)) FROM plugin_store WHERE owner = $1 AND plugin = $2`, owner, plugin).Scan(&size); err != nil {
 			return err
 		}
 		if size > wire.MaxCallBytes {
@@ -382,9 +381,9 @@ func (s *store) setStored(ctx context.Context, owner, plugin, key, value string)
 }
 
 func (s *store) deleteStored(ctx context.Context, owner, plugin, key string) error {
-	if _, err := s.runningHash(ctx, owner, plugin); err != nil {
+	if _, err := runningHash(ctx, s.db, owner, plugin); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(ctx, `DELETE FROM plugin_store WHERE plugin = $1 AND key = $2`, plugin, key)
+	_, err := s.db.Exec(ctx, `DELETE FROM plugin_store WHERE owner = $1 AND plugin = $2 AND key = $3`, owner, plugin, key)
 	return err
 }

@@ -183,11 +183,8 @@ func answerCode(w http.ResponseWriter, code []byte) {
 
 // allowServerPart takes the person's yes to the server part of a plugin.
 func (s *server) allowServerPart(w http.ResponseWriter, r *http.Request, app App) {
-	// What the person was asked about: the link, or the last build of a link that has ended.
-	var q struct {
-		place
-		Linked bool
-	}
+	// The link that the person was asked about. Without one, they were asked about the build of an old mod.
+	var q place
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&q); err != nil {
 		fail(w, refusedRequest)
 		return
@@ -195,7 +192,7 @@ func (s *server) allowServerPart(w http.ResponseWriter, r *http.Request, app App
 	ctx, cancel := changing(r)
 	defer cancel()
 	id := r.PathValue("id")
-	if err := s.store.allowServerPart(ctx, app.owner, id, q.place, q.Linked); err != nil {
+	if err := s.store.allowServerPart(ctx, app.owner, id, q); err != nil {
 		fail(w, err)
 		return
 	}
@@ -319,33 +316,37 @@ func (s *store) hasPluginHost(ctx context.Context, owner string) (joined bool, e
 	return joined, err
 }
 
-// runs is the condition for the server part of a plugin to run.
-const runs = `server_hash IS NOT NULL AND server_yes IS NOT NULL`
-
+// serverParts are those that run, each after the person's yes.
 func (s *store) serverParts(ctx context.Context, owner string) ([]wire.ServerPart, error) {
-	rows, _ := s.db.Query(ctx, `SELECT id, server_hash FROM plugins WHERE owner = $1 AND `+runs+` ORDER BY created, id`, owner)
+	rows, _ := s.db.Query(ctx, `
+		SELECT id, server_hash FROM `+runningPlugins+` WHERE server_hash IS NOT NULL AND server_yes ORDER BY created, id`, owner)
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[wire.ServerPart])
 }
 
 func (s *store) serverCode(ctx context.Context, owner, id, hash string) (code []byte, err error) {
 	err = s.db.QueryRow(ctx, `
-		SELECT server_code FROM plugins WHERE owner = $1 AND id::text = $2 AND server_hash = $3 AND `+runs, owner, id, hash).Scan(&code)
+		SELECT server_code FROM `+runningPlugins+` WHERE id = $2 AND server_hash = $3 AND server_yes`, owner, id, hash).Scan(&code)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = refusedNoPlugin
 	}
 	return code, err
 }
 
-// allowServerPart keeps the person's yes, if the plugin is still linked, or not linked, as they were told.
-func (s *store) allowServerPart(ctx context.Context, owner, id string, at place, linked bool) error {
-	_, err := s.ofPlugin(ctx, `
-		UPDATE plugins SET server_yes = CASE WHEN linked THEN 'link' ELSE 'build' END
-		WHERE owner = $1 AND id::text = $2 AND machine::text = $3 AND folder = $4 AND linked = $5 AND server_hash IS NOT NULL
-		RETURNING id`, owner, id, at.Machine, at.Folder, linked)
-	if err != refusedNoPlugin {
+// allowServerPart keeps the person's yes, if the plugin still has the link that they were told, or none if at is empty.
+func (s *store) allowServerPart(ctx context.Context, owner, id string, at place) error {
+	sql, args := `
+		UPDATE linked_folders SET server_yes = 'link'
+		WHERE owner = $1 AND plugin = $2 AND machine::text = $3 AND folder = $4 AND server_hash IS NOT NULL RETURNING plugin`, []any{owner, id, at.Machine, at.Folder}
+	if at == (place{}) {
+		sql, args = `
+			UPDATE plugins SET server_yes = 'build'
+			WHERE owner = $1 AND id = $2 AND server_hash IS NOT NULL AND NOT EXISTS (SELECT FROM linked_folders WHERE owner = $1 AND plugin = $2)
+			RETURNING id`, []any{owner, id}
+	}
+	if _, err := s.ofPlugin(ctx, sql, args...); err != refusedNoPlugin {
 		return err
 	}
-	if _, err := s.ofPlugin(ctx, `SELECT id FROM plugins WHERE owner = $1 AND id::text = $2`, owner, id); err != nil {
+	if _, err := s.ofPlugin(ctx, `SELECT id FROM `+runningPlugins+` WHERE id = $2`, owner, id); err != nil {
 		return err
 	}
 	return refusedOtherPart

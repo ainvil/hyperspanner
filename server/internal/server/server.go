@@ -13,9 +13,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/ainvil/hyperspanner/server/internal/repo"
 )
 
 type server struct {
@@ -29,8 +30,8 @@ type server struct {
 	calls    calls
 	changes  changes
 	updates  updates
-	building sync.Mutex // held while the server builds a plugin
-	backend  *backend   // nil if the server has none
+	repos    repoLocks
+	backend  *backend // nil if the server has none
 	// runnerSHA256 is that of the archive with the runner, or empty if there is no release.
 	runnerSHA256 string
 }
@@ -98,6 +99,7 @@ type route struct {
 	page    func(http.ResponseWriter, *http.Request, App)        // needs the cookie of a browser
 	app     func(http.ResponseWriter, *http.Request, App)        // needs the token of an app
 	runner  func(http.ResponseWriter, *http.Request, Machine)    // needs the key of a runner
+	git     func(http.ResponseWriter, *http.Request, Machine)    // needs that key as git sends it
 	host    func(http.ResponseWriter, *http.Request, pluginHost) // needs the key of a plugin host
 }
 
@@ -159,6 +161,7 @@ func (s *server) routes() []route {
 		{pattern: "DELETE /api/plugins/{id}", app: s.removePlugin},
 		{pattern: "DELETE /api/plugins/{id}/link", app: s.unlinkPlugin},
 		{pattern: "GET /api/plugins/{id}/{hash}", app: s.pluginCode},
+		{pattern: "POST /api/repo/main", app: s.moveMain},
 		{pattern: "POST /api/plugins/{id}/server", app: s.allowServerPart},
 		{pattern: "GET /api/plugins/{id}/server/log", app: s.pluginLog},
 		{pattern: "POST /api/plugins/{id}/server/call", app: s.callServerPart},
@@ -177,6 +180,9 @@ func (s *server) routes() []route {
 		{pattern: "GET /api/runner/plugins", runner: s.runnerPlugins},
 		{pattern: "PUT /api/runner/plugins/{id}/source", runner: s.saveSource},
 		{pattern: "PUT /api/runner/plugins/{id}/error", runner: s.saveError},
+		{pattern: "GET /repo.git/info/refs", git: s.listBranches},
+		{pattern: "POST /repo.git/git-upload-pack", git: s.sendCommits},
+		{pattern: "POST /repo.git/git-receive-pack", git: s.takeBranches},
 		{pattern: "POST /api/plugin-host/join", open: s.joinPluginHost},
 		{pattern: "GET /api/plugin-host/control", host: s.pluginHostControl},
 		{pattern: "GET /api/plugin-host/plugins", host: s.serverParts},
@@ -203,6 +209,9 @@ func (s *server) handler() http.Handler {
 		}
 		if r.runner != nil {
 			handle = with(s.authorizeRunner, r.runner)
+		}
+		if r.git != nil {
+			handle = s.withGit(r.git)
 		}
 		if r.host != nil {
 			handle = with(s.authorizePluginHost, r.host)
@@ -241,7 +250,10 @@ func (s *server) authorize(r *http.Request) (App, error) {
 
 // authorizeRunner is the same for the key of a runner.
 func (s *server) authorizeRunner(r *http.Request) (Machine, error) {
-	key := secretOf(r)
+	return s.useKey(r, secretOf(r))
+}
+
+func (s *server) useKey(r *http.Request, key string) (Machine, error) {
 	if key == "" {
 		return Machine{}, refusedNoKey
 	}
@@ -320,9 +332,16 @@ var (
 	refusedNoSessions = &refusal{http.StatusNotFound, "no_sessions", "The machine has not sent its list of sessions yet."}
 
 	refusedNoPlugin    = &refusal{http.StatusNotFound, "no_plugin", "There is no such plugin, or its folder is not linked, or it has another build."}
+	refusedPluginID    = &refusal{http.StatusBadRequest, "bad_plugin", repo.PluginIDRule + " Rename the folder."}
+	refusedLinked      = &refusal{http.StatusConflict, "linked", "The plugin with the name of this folder is linked to another folder. End that link first, or change the folder of that plugin."}
 	refusedFolder      = &refusal{http.StatusBadRequest, "bad_folder", "The path of the folder has to have 1 to 1000 characters, and no invisible ones."}
+	refusedFolderTaken = &refusal{http.StatusConflict, "folder_taken", "This folder is linked as another plugin. End that link first."}
 	refusedOtherPart   = &refusal{http.StatusConflict, "plugin_changed", "The plugin has changed since the app asked you, so your yes does not count. Answer again."}
-	refusedFolderTaken = &refusal{http.StatusConflict, "folder_taken", "This folder is the one of another plugin. Remove that one first."}
+
+	refusedNoBranch = &refusal{http.StatusNotFound, "no_branch", "There is no such branch."}
+	refusedCommit   = &refusal{http.StatusConflict, "other_commit", "The branch has another commit by now. Look at that one first."}
+	refusedBehind   = &refusal{http.StatusConflict, "behind_main", "The branch main has commits that this branch lacks. Merge main into the branch, and push it again."}
+	refusedMoved    = &refusal{http.StatusConflict, "repo_changed", "Your repo has just changed. Try again."}
 
 	refusedUnknownHostKey = &refusal{http.StatusUnauthorized, "unknown_key", "The server does not know this key. Another plugin host may have joined."}
 	refusedHostToken      = &refusal{http.StatusForbidden, "bad_token", "This token does not work. A token works once, and only for an hour. Get a new one on the server's page for the plugin host."}

@@ -168,7 +168,7 @@
 {{define "removal"}}
 <h1>Remove “<bdi>{{.Name}}</bdi>”?</h1>
 {{if .Backend}}<p>This machine does not exist any more. You only remove it from the list.</p>
-{{else}}<p>You added it on {{when .Created}}. It loses its connection at once. Its sessions go on there, but you cannot reach them any more. Plugins from there stay as they were last built.</p>{{end}}
+{{else}}<p>You added it on {{when .Created}}. It loses its connection at once. Its sessions go on there, but you cannot reach them any more. The links of folders there end. Their plugins go on only if the branch main of your repo on the server has them, or if they are old mods.</p>{{end}}
 <form method="post"><button>Remove</button></form>
 {{end}}
 

@@ -40,9 +40,9 @@ function needKey(key: unknown): void {
 }
 
 /**
- * The plugin's store on the server: a JSON value for each key, with at most 1 MiB together with the keys. It stays until
- * the person removes the plugin. It is not for secrets: the other server parts could read it. All functions fail while
- * the server cannot be reached.
+ * The plugin's store on the server: a JSON value for each key, with at most 1 MiB together with the keys. It goes once
+ * neither the repo's `main` nor a linked folder has the plugin. It is not for secrets: the other server parts could read
+ * it. All functions fail while the server cannot be reached.
  */
 export const store = {
   /** Gives `undefined` if the store does not have the key. */

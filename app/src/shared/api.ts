@@ -59,15 +59,18 @@ export type Plugin = {
   hash: string | null;
   /** When that build came, as an ISO time. */
   changed: string | null;
-  /** Why there is no build of the files as they are now. */
+  /** Why there is no build of the files in the linked folder as they are now. */
   error: string | null;
   /** When the plugin was installed, as an ISO time. */
   created: string;
-  /** The ID of the machine and the folder there, of the last link. */
-  machine: string;
-  folder: string;
-  /** The link has not ended: the machine builds the folder after each saved change. */
-  linked: boolean;
+  /**
+   * The linked folder and the ID of its machine, or null without a link. The server builds the folder after each saved
+   * change, and that build runs in place of any other.
+   */
+  machine: string | null;
+  folder: string | null;
+  /** Without a link, the plugin goes on with what the branch `main` has, or with the last build of an old mod. */
+  stays: boolean;
   /** How its server part is, which runs in the plugin host beside the server. Null if it has none. */
   server: ServerPart | null;
 };
@@ -315,11 +318,11 @@ export type Api = {
   removeApp(app: string): Promise<boolean>;
 
   // The plugins on the server. The list comes as an event. The person has to say yes to each of these in a dialog of the system.
-  /** Installs the plugin in a folder of a connected machine, or links its folder again. */
+  /** Installs the plugin in a folder of a connected machine. The name of the folder is its ID. */
   linkPlugin(machine: string, folder: string): Promise<boolean>;
   /** Links the plugin to another folder. Its last build stays until that folder has one. */
   movePlugin(plugin: string, machine: string, folder: string): Promise<boolean>;
-  /** Ends the link. The plugin stays as it was last built. */
+  /** Ends the link. The plugin goes on only if `main` has it, or if it is an old mod: see `stays`. */
   unlinkPlugin(plugin: string): Promise<boolean>;
   removePlugin(plugin: string): Promise<boolean>;
   /** Lets the plugin's server part run: as it is now, and with each later change until the link ends. */
