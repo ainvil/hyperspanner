@@ -217,7 +217,7 @@ test("the person says no to a branch of an agent, and yes to its next commit", a
   await button("Look at the changes").click();
   await expect(changes).toContainText("The plugin clock is added, and runs in your apps.");
   for (const text of [
-    "run the scripts “setup”",
+    "run the scripts “setup” and “update”",
     "README.md added",
     "My plugins",
     "plugins/clock/index.tsx added",

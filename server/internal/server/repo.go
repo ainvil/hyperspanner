@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/ainvil/hyperspanner/internal/bundle"
 	"github.com/ainvil/hyperspanner/internal/wire"
@@ -98,7 +99,8 @@ type repoChange struct {
 	built   map[string]*builtPlugin
 	removed []string // plugins
 	// projects are all that the new main has, or nil if they stay.
-	projects map[string]projectFile
+	projects map[string]mainProject
+	folders  repo.Folders       // of the new main, if there are projects
 	answer   *personsAnswer     // to a branch, or nil
 	also     func(pgx.Tx) error // in the same transaction, or nil
 }
@@ -148,7 +150,11 @@ func (s *store) changeRepo(ctx context.Context, owner string, read *savedRepo, c
 				owner, id, p.manifest.Name, p.manifest.API, p.build.Hash, p.build.App, p.build.ServerHash, p.build.Server, p.build.MachineHash, p.build.Machine)
 		}
 		if c.projects != nil {
+			if err := projectsStay(ctx, tx, owner, c.projects); err != nil {
+				return err
+			}
 			queueProjects(&batch, owner, c.projects)
+			batch.Queue(`UPDATE repos SET personal = $2, shared = $3 WHERE owner = $1`, owner, c.folders.Personal, c.folders.Shared)
 		}
 		if c.answer != nil {
 			queueAnswer(&batch, owner, *c.answer)
@@ -158,7 +164,11 @@ func (s *store) changeRepo(ctx context.Context, owner string, read *savedRepo, c
 		}
 		// Last, since the end of a plugin locks the person's row (schema/16.sql). Every change takes that lock after all others, as removeMachine does.
 		batch.Queue(`DELETE FROM plugins WHERE owner = $1 AND id = ANY($2)`, owner, c.removed)
-		if err := tx.SendBatch(ctx, &batch).Close(); err != nil || c.also == nil {
+		err = tx.SendBatch(ctx, &batch).Close()
+		if problem, ok := errors.AsType[*pgconn.PgError](err); ok && problem.Code == foreignKeyViolation && problem.TableName == "project_machines" {
+			return refusedMoved // the project came to a machine just now
+		}
+		if err != nil || c.also == nil {
 			return err
 		}
 		return c.also(tx)
@@ -311,7 +321,7 @@ func (s *server) acceptBranch(ctx context.Context, owner, branch string, commit 
 		case state == branchOnMain:
 			return nil, refusedOnMain
 		}
-		projects, err := projectsOf(objects, commit)
+		projects, folders, err := projectsOf(objects, commit)
 		if err != nil {
 			return nil, err
 		}
@@ -324,7 +334,7 @@ func (s *server) acceptBranch(ctx context.Context, owner, branch string, commit 
 			return nil, err
 		}
 		// The branch has got what it asked for.
-		return nil, s.store.changeRepo(ctx, owner, saved, repoChange{main: commit, deleted: []string{branch}, built: built, removed: removed, projects: projects,
+		return nil, s.store.changeRepo(ctx, owner, saved, repoChange{main: commit, deleted: []string{branch}, built: built, removed: removed, projects: projects, folders: folders,
 			answer: &personsAnswer{Machine: machine, Branch: branch, Commit: commit.String(), Yes: true}})
 	})
 	if err == nil {
@@ -443,7 +453,7 @@ func (s *server) takePush(ctx context.Context, m Machine, pushed []pushedBranch,
 		}
 		var needed []missing
 		for name, commit := range change.pushed {
-			if _, err := projectsOf(objects, commit); err != nil {
+			if _, _, err := projectsOf(objects, commit); err != nil {
 				return nil, &refusedRef{"refs/heads/" + name, err}
 			}
 			_, _, more, err := done.compare(objects, saved.main, commit, "refs/heads/"+name)

@@ -154,8 +154,9 @@ func (s *server) changesOfBranch(ctx context.Context, owner, branch string) (*br
 		c.Files = append(c.Files, viewChange(d, room))
 	}
 	// A machine cannot push a branch with such a problem, but somebody can push one to the remote.
+	var projects map[string]mainProject
 	if c.Plugins, err = pluginsOfBranch(objects, saved.main, commit); err == nil {
-		c.Projects, err = projectsOfBranch(objects, saved.main, commit)
+		c.Projects, projects, err = projectsOfBranch(objects, saved.main, commit)
 	}
 	if err != nil {
 		c.Plugins, c.Projects = []branchPlugin{}, []branchProject{}
@@ -168,6 +169,11 @@ func (s *server) changesOfBranch(ctx context.Context, owner, branch string) (*br
 		c.Problem = behind(branch).Text
 	case branchOnMain:
 		c.Problem = refusedOnMain.Text
+	case branchAhead:
+		err = projectsStay(ctx, s.store.db, owner, projects)
+		if no, ok := errors.AsType[*refusal](err); ok {
+			c.Problem, err = no.Text, nil
+		}
 	}
 	return c, err
 }
@@ -246,20 +252,21 @@ func pluginsOfBranch(objects *repo.Repo, main, commit repo.Hash) ([]branchPlugin
 	})
 }
 
-func projectsOfBranch(objects *repo.Repo, main, commit repo.Hash) ([]branchProject, error) {
+// projectsOfBranch also returns all projects of the commit.
+func projectsOfBranch(objects *repo.Repo, main, commit repo.Hash) ([]branchProject, map[string]mainProject, error) {
 	var trees [2]map[string]repo.Hash
-	var files [2]map[string]projectFile
+	var files [2]map[string]mainProject
 	for i, c := range []repo.Hash{main, commit} {
 		var err error
 		if trees[i], err = objects.ProjectTrees(c); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if files[i], err = projectsOf(objects, c); err != nil {
-			return nil, err
+		if files[i], _, err = projectsOf(objects, c); err != nil {
+			return nil, nil, err
 		}
 	}
 	found := []branchProject{}
-	return found, changedFolders(trees[0], trees[1], func(name, change string) error {
+	err := changedFolders(trees[0], trees[1], func(name, change string) error {
 		p := branchProject{Name: name, Change: change}
 		if now := files[1][name].Repos; !reflect.DeepEqual(now, files[0][name].Repos) {
 			p.Repos = now
@@ -267,6 +274,7 @@ func projectsOfBranch(objects *repo.Repo, main, commit repo.Hash) ([]branchProje
 		found = append(found, p)
 		return nil
 	})
+	return found, files[1], err
 }
 
 // How a branch is to main. The person's yes goes by the same.

@@ -218,7 +218,7 @@ func TestChangesFromOtherSites(t *testing.T) {
 		}
 	}
 	equal(t, app.call("GET", "/api/machines").body, before)
-	equal(t, app.call("GET", "/api/settings").body, `{"sleepAfter":30}`+"\n")
+	equal(t, app.call("GET", "/api/settings").body, `{"sleepAfter":30,"updateEvery":7,"personalUpdateEvery":null}`+"\n")
 }
 
 func TestPagesChangeMachines(t *testing.T) {

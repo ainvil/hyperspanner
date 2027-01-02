@@ -1,13 +1,19 @@
--- The repo on another server to which a person's main goes too (remote.go). The login for it is in a file, and never here.
-CREATE TABLE remotes (
-  owner   uuid PRIMARY KEY REFERENCES people,
-  address text NOT NULL,
-  looked  timestamptz,                        -- when the server last saw the commit of the remote's main
-  commit  text,                               -- that commit, or null if the remote has no main
-  pushed  timestamptz,                        -- when the server last moved it
-  problem text NOT NULL DEFAULT '',           -- why the last try failed, or what the person has to do
-  due     timestamptz NOT NULL DEFAULT now()  -- when the server looks again
-);
--- The branch with what others have pushed to the remote comes from no machine, and neither does the request for it.
-ALTER TABLE branches ALTER machine DROP NOT NULL;
-ALTER TABLE answers  ALTER machine DROP NOT NULL;
+-- When the scripts of the projects run (projects.go). All times are in days, and 0 is never.
+ALTER TABLE people
+  ADD update_every          integer NOT NULL DEFAULT 7,
+  ADD personal_update_every integer; -- of the folder personal/. Null for the person's own setting
+ALTER TABLE projects
+  ADD update_every integer,               -- null for the person's own setting
+  ADD folder text NOT NULL DEFAULT '';    -- the hash of its folder on main
+ALTER TABLE repos
+  ADD personal text NOT NULL DEFAULT '', -- the hash of the folder personal/ on main, or empty
+  ADD shared   text;                     -- one of the folders that projects can share. Null until the server has read main for these columns
+-- The person's last request for an update, as an ID.
+ALTER TABLE machines ADD update_asked text NOT NULL DEFAULT '';
+ALTER TABLE project_machines
+  ADD update_asked text NOT NULL DEFAULT '',
+  ADD leaving jsonb; -- how far the project is on its way off the machine (leaving.go)
+-- A project leaves its machine before it can leave main.
+ALTER TABLE project_machines
+  DROP CONSTRAINT project_machines_owner_name_fkey,
+  ADD FOREIGN KEY (owner, name) REFERENCES projects;

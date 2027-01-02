@@ -541,8 +541,12 @@ func TestMachineAndMainAtTheSameTime(t *testing.T) {
 	s := newServer(t, "ada")
 	app := s.signIn("ada", "Mac")
 	g := app.addMachine("second").join().git().clone()
+	// If the test fails while it holds the row, the requests wait for it, and the server does not stop before they end.
+	t.Cleanup(func() { s.sql(`ROLLBACK`) })
 	waiting := func(count int) func() bool {
 		return func() (enough bool) {
+			// PostgreSQL keeps the list that a transaction reads first, without the connections that open later.
+			s.sql(`SELECT pg_stat_clear_snapshot()`)
 			check(t, s.db.QueryRow(context.Background(), `
 				SELECT count(*) >= $1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`, count).Scan(&enough))
 			return enough
@@ -561,8 +565,8 @@ func TestMachineAndMainAtTheSameTime(t *testing.T) {
 		app.link(box.id, "/hello")
 		equal(t, app.call("PUT", "/api/projects/shop/machine", fmt.Sprintf(`{"machine":%q}`, box.id)).StatusCode, http.StatusNoContent)
 		check(t, os.RemoveAll(filepath.Join(g.dir, "plugins")))
-		check(t, os.RemoveAll(filepath.Join(g.dir, "projects")))
-		commit = g.commit(map[string]string{"notes.md": fmt.Sprint(mainFirst)})
+		// The project changes, and stays: one that is on a machine cannot leave main.
+		commit = g.commit(map[string]string{"projects/shop/project.json": fmt.Sprintf(`{"description": "main first: %v", "repos": ["https://example.com/shop"]}`, mainFirst)})
 		g.run("push", "--quiet", "origin", "HEAD:change")
 
 		// Both wait for the person's row, so that each holds all that it locks before.

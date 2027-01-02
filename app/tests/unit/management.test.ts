@@ -616,7 +616,7 @@ test("the yes to a branch names both commits that the person has seen, and the d
       "These packages from npm change:\n  disk 1.0.0, in space\n  left 1.0.0 → 2.0.0, in c1",
       "These projects change:\n  shop, with https://example.com/shop.git\n  blog (removed)",
       "These other files of your repo change:\n  personal/a b.md (added)\n  README.md",
-      "Your machines also run the scripts “setup”",
+      "Your machines also run the scripts “setup” and “update”",
       "Your yes counts for the parts on your server too.",
       "Your yes counts for the part on your machines too, which 1 of these plugins has. It runs as your user on each machine",
     ])
