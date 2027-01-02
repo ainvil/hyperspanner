@@ -76,7 +76,7 @@ type signin struct {
 //go:embed schema/*.sql
 var schema embed.FS
 
-const schemaVersion = 12
+const schemaVersion = 13
 
 func openStore(ctx context.Context, url, issuer string) (*store, error) {
 	db, err := pgxpool.New(ctx, url)
@@ -467,7 +467,7 @@ func (s *store) removeMachine(ctx context.Context, owner, id string, deleted boo
 				UPDATE machines SET removed = coalesce(removed, now()), token_hash = NULL, token_expires = NULL, deletion = NULL, sessions = $4::json
 				WHERE owner = $1 AND id::text = $2 AND (backend IS NULL OR state = 'gone' OR removed IS NOT NULL OR $3) RETURNING *
 			), unlinked AS (
-				UPDATE plugins SET linked = false, draft = NULL, error = NULL FROM ended WHERE plugins.machine = ended.id)
+				UPDATE plugins SET `+endLink+` FROM ended WHERE plugins.machine = ended.id)
 			SELECT `+machineColumns+` FROM ended AS machines`, owner, id, deleted, list)
 		m, err = pgx.CollectExactlyOneRow(rows, scanMachine)
 		return err
@@ -689,6 +689,7 @@ type Plugin struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	// API, Hash and Changed are of the last build that worked. Without one, the last two are nil.
+	// Hash is also nil if the plugin has no part for the app.
 	API     int        `json:"api"`
 	Hash    *string    `json:"hash"`
 	Changed *time.Time `json:"changed"`
@@ -698,13 +699,19 @@ type Plugin struct {
 	Machine string `json:"machine"`
 	Folder  string `json:"folder"`
 	Linked  bool   `json:"linked"`
+	// Server is nil if the last build has no server part. The database knows only the next two (describePlugins).
+	Server *ServerPart `json:"server"`
+
+	serverHash *string
+	serverYes  bool
 }
 
-const pluginColumns = `plugins.id, plugins.name, plugins.api, plugins.hash, plugins.changed, plugins.error, plugins.created, plugins.machine, plugins.folder, plugins.linked`
+const pluginColumns = `plugins.id, plugins.name, plugins.api, plugins.hash, plugins.changed, plugins.error, plugins.created, plugins.machine, plugins.folder, plugins.linked,
+	plugins.server_hash, plugins.server_yes IS NOT NULL`
 
 func scanPlugin(row pgx.CollectableRow) (Plugin, error) {
 	var p Plugin
-	err := row.Scan(&p.ID, &p.Name, &p.API, &p.Hash, &p.Changed, &p.Error, &p.Created, &p.Machine, &p.Folder, &p.Linked)
+	err := row.Scan(&p.ID, &p.Name, &p.API, &p.Hash, &p.Changed, &p.Error, &p.Created, &p.Machine, &p.Folder, &p.Linked, &p.serverHash, &p.serverYes)
 	return p, err
 }
 
@@ -748,7 +755,7 @@ func (s *store) movePlugin(ctx context.Context, owner, id, machine, folder strin
 			return err
 		}
 		rows, _ := tx.Query(ctx, `
-			UPDATE plugins SET machine = machines.id, folder = $4, linked = true, draft = NULL, error = NULL FROM machines
+			UPDATE plugins SET machine = machines.id, folder = $4, linked = true, draft = NULL, error = NULL, `+onlyBuild+` FROM machines
 			WHERE plugins.owner = $1 AND plugins.id::text = $2 AND machines.owner = $1 AND machines.id = $3 AND removed IS NULL
 			RETURNING `+pluginColumns, owner, id, machine, folder)
 		plugin, err = pgx.CollectExactlyOneRow(rows, scanPlugin)
@@ -766,10 +773,15 @@ func (s *store) movePlugin(ctx context.Context, owner, id, machine, folder strin
 
 const uniqueViolation = "23505"
 
+// endLink also ends the person's yes to what the folder brings for the server. The last build keeps it.
+const endLink = `linked = false, draft = NULL, error = NULL, ` + onlyBuild
+
+const onlyBuild = `server_yes = CASE WHEN server_yes IS NOT NULL AND server_hash IS NOT NULL THEN 'build' END`
+
 // unlinkPlugin also forgets why the folder has no build, since nobody mends that there any more.
 func (s *store) unlinkPlugin(ctx context.Context, owner, id string) (machine string, err error) {
 	return s.ofPlugin(ctx, `
-		UPDATE plugins SET linked = false, draft = NULL, error = NULL WHERE owner = $1 AND id::text = $2 RETURNING machine`, owner, id)
+		UPDATE plugins SET `+endLink+` WHERE owner = $1 AND id::text = $2 RETURNING machine`, owner, id)
 }
 
 func (s *store) removePlugin(ctx context.Context, owner, id string) (machine string, err error) {
@@ -824,9 +836,11 @@ func (s *store) saveVersion(ctx context.Context, machine, id, folder string, sou
 		}
 		m := source.Manifest()
 		_, err = tx.Exec(ctx, `
-			UPDATE plugins SET name = $2, api = $3, hash = $4, code = $5, version = $6, draft = $7, error = NULL,
-				changed = CASE WHEN hash IS DISTINCT FROM $4 THEN now() ELSE changed END
-			WHERE id = $1`, id, m.Name, m.API, b.Hash, b.App, version, draft)
+			UPDATE plugins SET name = $2, api = $3, hash = nullif($4, ''), code = $5, version = $6, draft = $7, error = NULL,
+				server_hash = nullif($8, ''), server_code = $9,
+				server_yes = CASE WHEN server_yes = 'link' OR server_hash = $8 THEN server_yes END,
+				changed = CASE WHEN (hash, server_hash) IS DISTINCT FROM (nullif($4, ''), nullif($8, '')) THEN now() ELSE changed END
+			WHERE id = $1`, id, m.Name, m.API, b.Hash, b.App, version, draft, b.ServerHash, b.Server)
 		return err
 	})
 	return owner, version, err
@@ -835,7 +849,7 @@ func (s *store) saveVersion(ctx context.Context, machine, id, folder string, sou
 // saveError keeps the error of a plugin under the same condition. The plugin gets the name only if it has no build.
 func (s *store) saveError(ctx context.Context, machine, id, folder, name, problem string) (owner string, err error) {
 	return s.ofPlugin(ctx, `
-		UPDATE plugins SET error = $5, name = CASE WHEN hash IS NULL AND $4 <> '' THEN $4 ELSE name END
+		UPDATE plugins SET error = $5, name = CASE WHEN changed IS NULL AND $4 <> '' THEN $4 ELSE name END
 		WHERE machine = $1 AND id::text = $2 AND folder = $3 AND linked RETURNING owner`,
 		machine, id, folder, name, problem)
 }

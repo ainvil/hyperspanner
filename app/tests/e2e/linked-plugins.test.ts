@@ -1,4 +1,6 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { type Machine, signedIn, test } from "./machine.ts";
@@ -212,4 +214,91 @@ export default (app) => app.addPanel({ id: "p", title: "Clock", Panel: Old });`;
   await rows(again).getByRole("button", { name: "Link…", exact: true }).click();
   await tab(again, "Clock").click();
   await expect(panel(again)).toHaveText("new");
+});
+
+/** The code of the guide's example of a server part, which checks this address. */
+function guideServerPart(address: string): string {
+  const text = readFileSync(join(import.meta.dirname, "../../docs/plugins.md"), "utf8");
+  const code = /```ts\n(import type \{ Program \}.*?)```/s.exec(text)?.[1] ?? "";
+  return code.replace("https://status.example.com", address);
+}
+
+/** Starts a plugin host for the person, as its container does, and returns what stops it. */
+function startPluginHost(m: Machine, s: TestServer): () => Promise<void> {
+  const token = "the-token-of-a-plugin-host";
+  s.sql(`INSERT INTO plugin_hosts (owner, token_hash, token_expires)
+    SELECT id, sha256('${token}'), now() + interval '1 hour' FROM people`);
+  const program = join(process.env.PROGRAMS ?? "", "hyperspanner-runner");
+  const args = ["plugins", "--state-dir", join(m.home, "plugin-host"), "--node", process.execPath];
+  const env = { HYPERSPANNER_PUBLIC_URL: s.address, HYPERSPANNER_PLUGIN_HOST_TOKEN: token };
+  const host = spawn(program, args, { env, stdio: "ignore" });
+  return async () => {
+    const ended = once(host, "exit");
+    host.kill();
+    await ended;
+  };
+}
+
+test("a server part runs only after a yes of its own, and the panel shows how it is, its error and its log", async ({
+  machine,
+  server,
+}) => {
+  const m = machine(ECHO);
+  const s = await server(m);
+  const page = await signedIn(m);
+  const withServer = (code: string) => ({
+    "plugin.json": JSON.stringify({ name: "Clock", api: 2, app: "index.tsx", server: "server.ts" }),
+    "server.ts": code,
+  });
+  const notice = page.getByText("The plugin “Clock” has a part for your server.");
+  const button = (name: string) => rows(page).getByRole("button", { name });
+
+  // The yes to the link does not count for a part that comes later.
+  await m.linkPlugin("clock", says("Clock", "one"));
+  await expect(panel(page)).toHaveText("one");
+  await expect(notice).toHaveCount(0);
+  m.writePlugin("clock", withServer(guideServerPart(`${s.address}/health`)));
+  await expect(notice).toBeVisible();
+  await expect(panel(page)).toHaveText("one");
+  await openPlugins(page);
+  await expect(rows(page)).toContainText("Its server part waits for your yes.");
+  await screenshot(page, "server-part-asks");
+
+  // After a no, it still asks. “Later” takes only the notice away.
+  await page.getByRole("button", { name: "Answer…" }).click();
+  await expect.poll(() => m.questions()).toHaveLength(1);
+  expect(m.questions()[0]?.message).toBe("Run the server part of the plugin “Clock”?");
+  await expect(notice).toBeVisible();
+  await page.getByRole("button", { name: "Later" }).click();
+  await expect(notice).toHaveCount(0);
+
+  m.answer("Allow");
+  await button("Allow the server part…").click();
+  await expect(rows(page)).toContainText("no plugin host has joined your server");
+  await screenshot(page, "server-part-without-a-plugin-host");
+  const stop = startPluginHost(m, s);
+  try {
+    await expect(rows(page)).toContainText("Its server part runs.");
+    await button("Show the log").click();
+    await expect(page.getByLabel("Log of the server part")).toContainText(/\d{4}-\d\d-\d\dT\S+ 200/);
+    await screenshot(page, "server-part-runs");
+
+    // The next version needs no yes, and its error shows.
+    m.writePlugin("clock", withServer(`export default () => { throw new Error("the clock is broken"); };`));
+    await expect(rows(page)).toContainText("Its server part has ended, and starts again by itself.");
+    await expect(rows(page).getByText("Error: the clock is broken").first()).toBeVisible();
+    await expect(page.getByLabel("Log of the server part")).toContainText("It starts again in");
+    await screenshot(page, "server-part-failed");
+    m.writePlugin("clock", withServer("export default () => { setInterval(() => {}, 1000); };"));
+    await expect(rows(page)).toContainText("Its server part runs.");
+    expect(m.questions()).toHaveLength(2);
+  } finally {
+    await stop();
+  }
+  await expect(rows(page)).toContainText("the plugin host is not connected to your server");
+  await expect(page.getByLabel("Log of the server part")).toContainText("not connected");
+
+  // The part goes with its line in plugin.json.
+  m.writePlugin("clock", says("Clock", "two"));
+  await expect(rows(page)).not.toContainText("server part");
 });

@@ -12,7 +12,7 @@ import { random } from "./random.ts";
 const created = "2027-01-01T12:00:00Z";
 const plugin = (id: string, hash: string | null): Plugin => ({
   ...{ id, name: id, api: 2, hash, changed: null, error: null, created },
-  ...{ machine: "m1", folder: `/${id}`, linked: true },
+  ...{ machine: "m1", folder: `/${id}`, linked: true, server: null },
 });
 
 test("whatever order the builds arrive in, the newest of each plugin runs, once and after the cleanup of the last", async () => {
@@ -30,7 +30,7 @@ test("whatever order the builds arrive in, the newest of each plugin runs, once 
       };
       return new Promise((resolve) => arriving.push(() => resolve({ default: entry as never })));
     });
-    const list = new Map<string, string>();
+    const list = new Map<string, string | null>();
     const arrive = async () => {
       arriving.splice(r(arriving.length), 1)[0]?.();
       await new Promise(setImmediate);
@@ -38,13 +38,15 @@ test("whatever order the builds arrive in, the newest of each plugin runs, once 
     for (let step = 0; step < 20; step++) {
       const id = ["a", "b"][r(2)] ?? "";
       if (r(4) === 0) list.delete(id);
+      else if (r(5) === 0)
+        list.set(id, null); // it has no app part any more
       else list.set(id, String(r(3))); // a build can come back
       loader.update([...list].map(([id, hash]) => plugin(id, hash)));
       if (r(2)) await arrive();
     }
     while (arriving.length) await arrive();
-    expect([...running].sort()).toEqual([...list].sort());
-    for (const id of ["a", "b"]) expect(toolCard(id)?.plugin).toBe(list.has(id) ? id : undefined);
+    expect([...running].sort()).toEqual([...list].filter(([, hash]) => hash !== null).sort());
+    for (const id of ["a", "b"]) expect(toolCard(id)?.plugin).toBe(list.get(id) ? id : undefined);
     loader.update([]);
     expect(running.size).toBe(0);
   }

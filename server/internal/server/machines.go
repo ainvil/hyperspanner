@@ -219,12 +219,14 @@ func (s *server) joinRunner(w http.ResponseWriter, r *http.Request) {
 	answer(w, http.StatusOK, map[string]any{"key": key, "machine": map[string]string{"id": m.ID, "name": m.Name}})
 }
 
-// runnerLink is the control connection of a runner.
+// runnerLink is the control connection of a runner or a plugin host.
 type runnerLink struct {
 	*link
 	ready chan struct{} // closed once the runner has said hello
 	v     int           // the version of its protocol, once it is ready
-	asked sync.Map      // a chan found for each question about a folder, by its ID
+	asked sync.Map      // a chan found for each question about a folder, by its ID, or a chan []byte for one about a log
+	// programs has the last wire.Program of each plugin, by its ID, if this is a plugin host.
+	programs sync.Map
 }
 
 // answers says whether the runner is there.
@@ -239,10 +241,10 @@ func (c *runnerLink) answers() bool {
 	}
 }
 
-// runners has the control connection of each machine's runner.
+// runners has the control connection of each machine's runner, or of each person's plugin host.
 type runners struct {
 	mu   sync.Mutex
-	open map[string]*runnerLink // by the machine's ID
+	open map[string]*runnerLink // by the ID of the machine or person
 	// refused has the time at which a second runner with the machine's key was refused last.
 	refused map[string]time.Time
 	// updates has what each runner said last about its update, on its last connection.

@@ -99,6 +99,7 @@ func TestWithoutToken(t *testing.T) {
 	s := newServer(t, "ada")
 	app := s.signIn("ada", "Mac")
 	runner := app.addMachine("box").join()
+	s.sql(`INSERT INTO plugin_hosts (owner, key_hash) SELECT id, $1 FROM people`, hash("the-key-of-a-plugin-host"))
 	// What anybody gets. Add an address here only if it gives out nothing but the login, a health check or an installer.
 	open := map[string]int{
 		"GET /health":                  http.StatusOK,
@@ -113,19 +114,25 @@ func TestWithoutToken(t *testing.T) {
 		"POST /login/token":            http.StatusBadRequest,
 		// It gives out a key, but only for a token that an app got.
 		"POST /api/runner/join": http.StatusBadRequest,
+		// The same, for a token from the server's page.
+		"POST /api/plugin-host/join": http.StatusBadRequest,
 	}
 	for _, route := range (&server{}).routes() {
 		method, path, _ := strings.Cut(route.pattern, " ")
-		// The secret that works here, and the one that works only elsewhere.
-		secret, other, id := app.token, runner.key, app.id
+		// The secret that works here, and those that work only elsewhere.
+		secrets, id := []string{app.token, runner.key, "the-key-of-a-plugin-host"}, app.id
 		if route.runner != nil {
-			secret, other = runner.key, app.token
+			secrets[0], secrets[1] = secrets[1], secrets[0]
 		}
+		if route.host != nil {
+			secrets[0], secrets[2] = secrets[2], secrets[0]
+		}
+		secret := secrets[0]
 		if strings.Contains(path, "/machines/") {
 			id = runner.id
 		}
 		path = strings.NewReplacer("{id}", id, "{$}", "").Replace(path)
-		for _, header := range []string{"", "Bearer", "Bearer wrong", "Basic " + secret, secret, "Bearer " + other} {
+		for _, header := range []string{"", "Bearer", "Bearer wrong", "Basic " + secret, secret, "Bearer " + secrets[1], "Bearer " + secrets[2]} {
 			// A secret in the address does not count.
 			req, err := http.NewRequest(method, s.url+path+"?token="+secret+"&access_token="+secret+"&key="+secret, nil)
 			check(t, err)

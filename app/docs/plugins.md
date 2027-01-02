@@ -17,7 +17,7 @@ The file `plugin.json` gives the plugin's name, the version of the API that it i
 { "name": "Changed files", "api": 2, "app": "index.tsx" }
 ```
 
-It can also have a `description`. Any other field is an error.
+It can also have a `description`, and a [part for the server](#a-part-for-the-server). Any other field is an error.
 
 The file `index.tsx` exports a function as its default, which adds the plugin's parts to the app:
 
@@ -92,7 +92,7 @@ There you can also do this:
   For a style sheet, `import css from "./style.css"` gives its text, and `<style>{css}</style>` applies it.
 
 A plugin runs in the app's window.
-It cannot reach the network or read files, so it has pi do that.
+It cannot reach the network or read files, so it has pi do that, or its [part for the server](#a-part-for-the-server).
 The functions `alert`, `confirm` and `prompt` of the browser do nothing, since a dialog of the system is for the app's own questions.
 A plugin can write text to the clipboard with `navigator.clipboard.writeText()`, but it cannot read the clipboard, since a token can be there.
 The app also refuses all else for which a browser asks the person, such as the location or notifications.
@@ -271,8 +271,61 @@ After a no, they return null or false.
 | `movePlugin(id, machine, folder)` | Links a plugin to another folder                                                            | yes  |
 | `unlinkPlugin(id)`                | Ends the link, and keeps the plugin as it was last built                                    | yes  |
 | `removePlugin(id)`                | Removes a plugin from all apps                                                              | yes  |
+| `allowServerPart(id)`             | Lets the plugin's part for the server run                                                   | yes  |
+| `pluginLog(id)`                   | The end of what that part has printed. Fails if the plugin host is not connected            | no   |
 
 The components are `Card`, `Code`, `Diff`, `DiffCounts`, `Markdown`, `Output` and `SessionLink`, and the hook `useFullOutput` loads the whole output of a tool call.
+
+## A part for the server
+
+A plugin can have a part that runs beside your server, all the time: also while your apps are closed and your machines sleep.
+It runs once, and not once for each app.
+Name its file in `plugin.json`. A plugin can have this part only, without `app`:
+
+```jsonc
+{ "name": "Status page", "api": 2, "server": "server.ts" }
+```
+
+The file exports a function as its default, which runs once after each start:
+
+```ts
+import type { Program } from "hyperspanner/program";
+
+const check = async () => {
+  try {
+    const res = await fetch("https://status.example.com");
+    console.log(new Date().toISOString(), res.status);
+  } catch (error) {
+    console.log(new Date().toISOString(), error);
+  }
+};
+
+export default (() => {
+  void check();
+  setInterval(() => void check(), 60_000);
+}) satisfies Program;
+```
+
+It is a program in Node 24, with all modules of Node and the network.
+Packages work as in the part for the app.
+The two parts cannot talk to each other yet.
+
+**It asks once more.** The yes to the link of the folder does not count for this part.
+The app shows above the chat that the plugin has a part for your server, and “Answer…” opens the dialog of the system.
+After your yes, each saved change runs without a question until you end the link.
+Until then, every program that runs as your user on the plugin's machine can change what runs on your server.
+
+**It needs the plugin host,** a container beside your server.
+If there is none, the panel “Plugins” says so. [Deploy the server](../../server/docs/deploy/README.md#the-plugin-host) says how to add it.
+
+**What to know about it:**
+
+- **After a saved change,** the old version gets the signal `SIGTERM`, and has five seconds to end. Then the new version starts.
+- **If it ends by itself,** also after an error that nothing has caught, it starts again after a pause, which grows from one second to five minutes. So keep it busy, with a timer or a server.
+- **It can use 256 MiB of memory,** together with the programs that it starts. With more, it is ended. Do not start a program with `detached`, since nothing ends that one with yours.
+- **Its log** is what it prints, of which the last 64 KiB stay. The panel “Plugins” shows it with “Show the log”, and the last error.
+- **Its folder is empty after each start,** so it cannot keep files there.
+- **It shares its container with all other server parts.** They can read its variables and files, so a plugin that you do not trust should not run there.
 
 ## What happens on each save
 

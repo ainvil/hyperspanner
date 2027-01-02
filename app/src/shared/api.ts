@@ -55,7 +55,7 @@ export type Plugin = {
   id: string;
   name: string;
   api: number;
-  /** Names the last build that worked. */
+  /** Names the last build of its app part that worked. Null if there is none, as for a plugin that has only a server part. */
   hash: string | null;
   /** When that build came, as an ISO time. */
   changed: string | null;
@@ -68,6 +68,17 @@ export type Plugin = {
   folder: string;
   /** The link has not ended: the machine builds the folder after each saved change. */
   linked: boolean;
+  /** How its server part is, which runs in the plugin host beside the server. Null if it has none. */
+  server: ServerPart | null;
+};
+
+/**
+ * `asks`: it waits for the person's yes. `no_host`: no plugin host has joined the server yet. `error`: why its program has
+ * ended, after which it starts again by itself.
+ */
+export type ServerPart = {
+  state: "asks" | "no_host" | "not_connected" | "starting" | "running" | "failed";
+  error: string;
 };
 
 /** The server has the app in another `version`, which the command installs. */
@@ -309,4 +320,8 @@ export type Api = {
   /** Ends the link. The plugin stays as it was last built. */
   unlinkPlugin(plugin: string): Promise<boolean>;
   removePlugin(plugin: string): Promise<boolean>;
+  /** Lets the plugin's server part run: as it is now, and with each later change until the link ends. */
+  allowServerPart(plugin: string): Promise<boolean>;
+  /** The end of what the server part has printed. It needs no yes. */
+  pluginLog(plugin: string): Promise<string>;
 };

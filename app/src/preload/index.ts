@@ -55,6 +55,8 @@ const api = {
   linkPlugin: call("linkPlugin"),
   movePlugin: call("movePlugin"),
   unlinkPlugin: call("unlinkPlugin"),
+  allowServerPart: call("allowServerPart"),
+  pluginLog: call("pluginLog"),
   removePlugin: call("removePlugin"),
 } as Api;
 
