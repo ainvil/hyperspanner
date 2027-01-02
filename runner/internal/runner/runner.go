@@ -104,6 +104,7 @@ type Runner struct {
 	joining sync.Mutex // guards leave
 	leave   func()     // ends the connections to the server, or nil if there is none
 
+	parts    *machineParts
 	updates  updates
 	awake    awake
 	projects projects
@@ -155,6 +156,10 @@ func Serve(c Config) error {
 	}
 	if err := r.limitMemory(); err != nil { // before the first script or host starts
 		log.Printf("does not limit the memory of the sessions: %v", err)
+	}
+	r.parts = newMachineParts(r)
+	if err := r.parts.clear(); err != nil {
+		log.Printf("could not remove what the last runner has left of the plugins: %v", err)
 	}
 	r.finishArchives()
 	r.loadReports()

@@ -138,7 +138,7 @@ else {
         machines: (list) => all.update(list),
         sessionsChanged: (machine) => all.sessionsChanged(machine),
         plugins: (plugins) => emit({ type: "plugins", plugins }),
-        pluginUpdate: (plugin, value) => emit({ type: "plugin-update", plugin, value }),
+        pluginUpdate: (plugin, value, machine) => emit({ type: "plugin-update", plugin, value, machine }),
       });
       // In a folder of its own, so that the pictures of the messages before stay.
       const outbox = join(folder, "server", "outbox.json");

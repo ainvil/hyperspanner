@@ -177,6 +177,8 @@ function needText({ kind, text }: Need): ReactNode {
       return `a process in the background (${text})`;
     case "script":
       return "a script";
+    case "plugin":
+      return `a call to the plugin ${text}`;
     case "operation":
       return `an operation of the runner (${text})`;
     case "use":

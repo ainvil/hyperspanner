@@ -25,7 +25,7 @@ import (
 // The runner connects out to the server, as server/docs/protocol.md says.
 
 // controlVersion is the `v` of the runner's hello.
-const controlVersion = 2
+const controlVersion = 3
 
 const (
 	// After a lost connection, the runner waits from retryFirst up to retryMost.
@@ -216,6 +216,7 @@ func (r *Runner) stayConnected(ctx context.Context, s savedServer) {
 		switch refusedWith(err) {
 		case "removed":
 			log.Printf("the machine was removed on the server %s: the runner does not connect again until the next join", s.Address)
+			r.parts.endAll()
 			return
 		case "same_key":
 			pause = retrySameKey
@@ -269,12 +270,14 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 	whileOpen, end := context.WithCancel(ctx)
 	defer end()
 	defer keep(ctx, conn)()
-	pluginsChanged, projectsChanged := make(chan struct{}, 1), make(chan struct{}, 1)
+	pluginsChanged, projectsChanged, partsChanged := make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{}, 1)
 	go sendPlugins(whileOpen, s, pluginsChanged)
 	go readAgain(whileOpen, s, "/api/runner/projects", "projects", projectsChanged, func(list wire.MachineProjects) { r.projects.want(s, list) })
+	go r.parts.follow(whileOpen, s, partsChanged)
 	if err := conn.WriteRecord(map[string]any{"t": "hello", "v": controlVersion, "version": r.Version}); err != nil {
 		return false, err
 	}
+	defer r.parts.reach(conn)()
 	orders := make(chan func(), 16)
 	defer close(orders)
 	go func() {
@@ -284,10 +287,10 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 	}()
 	for {
 		var q struct {
-			T, ID, App, Folder, Version, SHA256 string
-			Asleep                              bool  // the server shuts the machine down
-			Server                              bool  // the server itself wants the connection
-			Machine                             named // in the welcome this one, and in a connect the one that asks
+			T, ID, App, Folder, Version, SHA256, Plugin, Hash string
+			Asleep                                            bool  // the server shuts the machine down
+			Server                                            bool  // the server itself wants the connection
+			Machine                                           named // in the welcome this one, and in a connect the one that asks
 		}
 		if err := conn.ReadRecord(context.Background(), &q); err != nil {
 			return connected, err
@@ -319,6 +322,12 @@ func (r *Runner) control(ctx context.Context, s savedServer) (connected bool, er
 			signal(pluginsChanged)
 		case "projects":
 			signal(projectsChanged)
+		case "parts":
+			signal(partsChanged)
+		case "call":
+			go r.parts.answer(whileOpen, s, q.ID, q.Plugin, q.Hash)
+		case "log":
+			go r.parts.sendLog(whileOpen, s, q.ID, q.Plugin)
 		case "folder":
 			go answerFolder(conn, q.ID, q.Folder)
 		}

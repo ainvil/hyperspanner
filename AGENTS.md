@@ -13,9 +13,10 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   The chat hosts and these scripts run in one systemd slice with a memory limit (`memory.go`). Start each further program of a session in it too, with `runInScope`.
   Tests run the examples of these scripts in `runner/docs/examples/`.
   It also sends the server the source of each plugin whose folder is linked on its machine (`plugins.go`).
+  It runs the machine parts of plugins, each in a process of its own (`machineparts.go`).
   Its command `credential` gives git the runner's key for the person's Git repo on the server (`credential.go`).
   Its command `plugins` is the plugin host, which runs the server parts of plugins in a container beside the server (`pluginhost.go`, `program.go`), and passes on their calls, updates and stores (`programcalls.go`).
-  The folder `program/` has what runs in the Node process of a server part, and its module `hyperspanner/program`.
+  The folder `program/` has what runs in the Node process of a server part or a machine part, and its module `hyperspanner/program`.
   Its command `mcp` is the MCP server that gives an agent the tools to manage other sessions and to get a worktree (`mcp.go`), and to manage the person's machines (`manage.go`).
 - [`host/`](host/) holds the chat host, in TypeScript, which Node runs without a build.
   A chat host runs one agent (`pi --mode rpc`) for one chat, and its clients talk to it over a Unix socket, as [`host/docs/protocol.md`](host/docs/protocol.md) says.
@@ -49,6 +50,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It also gives out the installers and what they download, from the folder `release` beside its program (`release.go`).
   It lists the server parts of plugins for the plugin host, once the person has said yes to each (`pluginhost.go`). It never runs one itself.
   It passes calls from the apps to them and their updates to the apps, and holds a store for each (`plugincalls.go`).
+  It does the same for the machine parts, which it gives to the runners (`machineparts.go`).
   It signs tokens with which a machine or the server parts of plugins log in to another service (`identity.go`), as [`server/docs/identity.md`](server/docs/identity.md) says.
   It has pages for a browser, on which the person manages their machines and apps, and turns a plugin off (`pages.go`, `pages.tmpl`).
   Its addresses are in `routes` in `internal/server/server.go`, and a test calls each of them without a token, a key or a cookie.
@@ -62,6 +64,8 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It also has the name of the folder that a repo gets (`repo.go`).
 - [`internal/bundle/`](internal/bundle/) reads `plugin.json`, packs a plugin's source into an archive on its machine, and builds the plugin on the server, from that archive or from the person's Git repo.
   For the repo, it fetches packages from npm (`npm.go`).
+- [`internal/dockertest/`](internal/dockertest/) starts the servers that the Go tests need in Docker.
+  Use it for each new one: its containers end with the test program, also if something kills that.
 
 ## Checks
 
@@ -139,7 +143,7 @@ Never point one at `~/.local/state` or `~/.pi`: chats that the user has open liv
 - **The runner and the chat host listen on 127.0.0.1 or a Unix socket only.** Anyone who reaches one could run commands on its machine.
   The server may listen elsewhere, since it asks for a token, a key or the cookie of a signed-in browser. Without one, it gives out nothing but the login, a health check, the installers, and the public key for the identities that it signs, with the document that says where the key is.
 - **A page of the server takes a change only from the server's own pages.** Each page is a `page` in `routes`, which checks that and the cookie. The cookie's secret is never the token of an app.
-- **Code of a plugin runs in an app or in the plugin host,** and never in the server. The plugin host reaches neither the database nor the server's own port, and its key opens only the addresses below `/api/plugin-host`.
+- **Code of a plugin runs in an app, in the plugin host or on a machine beside its runner,** and never in the server. On a machine, the code runs only after the person has said yes to the machine part, or to the commit on `main` that has this part. The plugin host reaches neither the database nor the server's own port, and its key opens only the addresses below `/api/plugin-host`.
 - **Logs and the database do not hold a token, a code, a key or the secret of a cookie.** The database holds only the SHA-256 of each.
   The private key for identities comes from a file that the environment names, and is not in the database at all.
 - **The app's token stays in its main process.** It opens all machines of the person, so neither the window nor a plugin may get it, also not in the text of an error.

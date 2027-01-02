@@ -70,6 +70,16 @@ func (k kept) Close() error {
 	return nil
 }
 
+// onceAwake asks again while the server refuses since a machine is starting. The server says so only if it was asked to wake the machine.
+func onceAwake[T any](ctx context.Context, ask func() (T, error)) (answer T, err error) {
+	answer, err = ask()
+	for end := time.Now().Add(wakeTimeout); refusedWith(err) == "waking" && ctx.Err() == nil && time.Now().Before(end); {
+		time.Sleep(time.Second)
+		answer, err = ask()
+	}
+	return answer, err
+}
+
 // dialMachine opens a connection to the runner of another machine.
 // With `wake`, the server starts the machine if it sleeps, and this waits until it has.
 func (r *Runner) dialMachine(id string, wake bool) (io.ReadWriteCloser, error) {
@@ -81,11 +91,7 @@ func (r *Runner) dialMachine(id string, wake bool) (io.ReadWriteCloser, error) {
 	if wake {
 		path += "?wake=true"
 	}
-	conn, err := dial(at.ctx, machineTimeout, at.server, path)
-	for end := time.Now().Add(wakeTimeout); refusedWith(err) == "waking" && at.ctx.Err() == nil && time.Now().Before(end); {
-		time.Sleep(time.Second)
-		conn, err = dial(at.ctx, machineTimeout, at.server, path)
-	}
+	conn, err := onceAwake(at.ctx, func() (*wire.Conn, error) { return dial(at.ctx, machineTimeout, at.server, path) })
 	if err != nil {
 		return nil, err
 	}

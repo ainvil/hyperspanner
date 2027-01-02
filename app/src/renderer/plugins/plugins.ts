@@ -35,6 +35,11 @@ export function allowServerPart(plugin: string): Promise<boolean> {
   return fromHere(() => window.hyperspanner.allowServerPart(plugin));
 }
 
+/** The same for its machine part, which can then run on all machines of the person. */
+export function allowMachinePart(plugin: string): Promise<boolean> {
+  return fromHere(() => window.hyperspanner.allowMachinePart(plugin));
+}
+
 /** The states that the plugin has had on the branch `main` of the person's repo, the newest one first. */
 export function pluginHistory(plugin: string): Promise<PluginState[]> {
   return fromHere(() => window.hyperspanner.pluginHistory(plugin));
@@ -64,7 +69,10 @@ export function turnPluginOn(plugin: string): Promise<boolean> {
   return fromHere(() => window.hyperspanner.turnPluginOn(plugin));
 }
 
-/** The end of what the plugin's server part has printed. It fails while the plugin host is not connected. */
-export function pluginLog(plugin: string): Promise<string> {
-  return fromHere(() => window.hyperspanner.pluginLog(plugin));
+/**
+ * The end of what the plugin's server part has printed, or its machine part on the machine with this ID. It fails while
+ * the plugin host or the machine is not connected.
+ */
+export function pluginLog(plugin: string, machine?: string): Promise<string> {
+  return fromHere(() => window.hyperspanner.pluginLog(plugin, machine));
 }
