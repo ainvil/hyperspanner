@@ -220,8 +220,9 @@ func (b *backend) settle(id string, l *loop) bool {
 		case m.is(stateCreating):
 			err = b.act(m, l, "create", stateJoining)
 		case m.is(stateStopped) && *m.Wanted == stateRunning:
+			b.noteStart(id, false)
 			if err = b.act(m, l, "start", stateRunning); err == nil {
-				b.noteStart(id)
+				b.noteStart(id, true)
 			}
 		case m.is(stateRunning) && *m.Wanted == stateStopped:
 			var still bool

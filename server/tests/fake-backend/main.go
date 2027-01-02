@@ -8,7 +8,7 @@
 //
 // A test has an action go wrong with the file fault, as in `create made exit`: an action, a step and how it ends.
 // The steps of a create are begun, made, started and done, and the other actions have the first and the last.
-// It ends with an error at once (fail) or after a second (late), without an answer (exit), or only when somebody ends it (hang), which the file hanging shows.
+// It takes a second longer (slow), or ends with an error at once (fail) or after a second (late), without an answer (exit), or only when somebody ends it (hang), which the file hanging shows.
 // A fault happens once, but one with a fourth word, such as `always`, stays.
 package main
 
@@ -118,6 +118,8 @@ func step(name string) {
 		os.Remove(filepath.Join(dir, "fault"))
 	}
 	switch fault[2] {
+	case "slow":
+		time.Sleep(time.Second)
 	case "late":
 		time.Sleep(time.Second)
 		end("it failed late at " + name)

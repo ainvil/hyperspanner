@@ -22,7 +22,8 @@ var minute = "1m"
 const sleepAnswer = 30 * time.Second
 
 // startLasts is how long a machine has until its runner connects. After that, whoever wants to reach it gets an error.
-const startLasts = 3 * time.Minute
+// The tests build a server with a shorter time.
+var startLasts = "3m"
 
 // maxSleepAfter is a year, in minutes.
 const maxSleepAfter = 365 * 24 * 60
@@ -72,7 +73,7 @@ type sleeper struct {
 	asleep   bool // the runner on c starts nothing new
 	stopping bool // the backend stops the machine now
 
-	started time.Time // when the backend has started the machine, until its runner connects
+	started time.Time // when the machine was started last, until its runner connects
 }
 
 // sleepers has a sleeper for each machine of the backend.
@@ -246,22 +247,33 @@ func (b *backend) starts(ctx context.Context, id string) bool {
 	if m.is(stateStopped) {
 		return *m.Wanted == stateRunning && m.Error == nil
 	}
+	lasts, err := time.ParseDuration(startLasts)
+	if err != nil {
+		panic(err) // a wrong build
+	}
 	s := b.sleepers.of(id)
-	return m.is(stateRunning) && (time.Since(s.started) < startLasts || s.c == nil && time.Since(b.began) < startLasts)
+	return m.is(stateRunning) && (time.Since(s.started) < lasts || s.c == nil && time.Since(b.began) < lasts)
 }
 
-// noteStart is for after the backend has started a machine.
-func (b *backend) noteStart(id string) {
+// noteStart is for before the backend starts a machine, and for after that, since it can take long.
+func (b *backend) noteStart(id string, done bool) {
 	b.sleepers.mu.Lock()
 	defer b.sleepers.mu.Unlock()
-	b.sleepers.of(id).started = time.Now()
+	s := b.sleepers.of(id)
+	if done && s.started.IsZero() {
+		return // the runner has connected already
+	}
+	s.started = time.Now()
 }
 
-// started has the runner go on if somebody else has started the machine, and the server lets it run.
+// started is for a machine that somebody else has started, and that the server lets run. If its runner is there already, it goes on.
 func (b *backend) started(id string) {
 	b.sleepers.mu.Lock()
 	defer b.sleepers.mu.Unlock()
-	if s := b.sleepers.of(id); s.asleep && !s.stopping {
+	s := b.sleepers.of(id)
+	if s.c == nil || s.c.ctx.Err() != nil {
+		s.started = time.Now()
+	} else if s.asleep && !s.stopping {
 		s.rouse()
 	}
 }
@@ -278,13 +290,21 @@ func (b *backend) beginStop(id string) (bool, error) {
 	return true, nil
 }
 
+// errStopped ends the connection of a runner whose machine has lost its power. The server would notice that only later.
+var errStopped = errors.New("the machine was stopped")
+
 // endStop is for after the backend's stop. If that failed and something has woken the machine meanwhile, its runner goes on.
 func (b *backend) endStop(id string, failed bool) {
 	b.sleepers.mu.Lock()
 	defer b.sleepers.mu.Unlock()
 	s := b.sleepers.of(id)
 	s.stopping = false
-	if failed && s.asleep {
+	if !failed {
+		s.asleep = false
+		if s.c != nil {
+			s.c.end(errStopped)
+		}
+	} else if s.asleep {
 		if wanted, err := b.isWanted(b.ctx, id); err == nil && wanted {
 			s.rouse()
 		}

@@ -450,6 +450,55 @@ func TestWakeThatCannotWork(t *testing.T) {
 	r.joined(app)
 }
 
+// A machine that has gone to sleep starts again, but its runner does not come back.
+func TestWakeWithoutARunner(t *testing.T) {
+	for _, when := range []string{"during the stop", "after the stop"} {
+		t.Run(when, func(t *testing.T) {
+			_, app, f := newBackendServer(t)
+			// This connection stays open, as the server sees it for a while after a machine has lost its power.
+			r := app.created(f, "box").connect()
+			app.sleepsAfter(r.id, "1")
+			check(t, r.conn.WriteRecord(map[string]any{"t": "needs", "needs": []need{}}))
+			q := <-r.apps
+			f.write("fault", "stop begun slow")
+			check(t, r.conn.WriteRecord(map[string]any{"t": "sleep", "id": q.ID, "needs": []need{}}))
+			eventually(t, 5*time.Second, "the backend is slow to stop the machine", func() bool { return f.read("fault") == "" })
+			_, err := app.reach(r.id)
+			equal(t, refusedWith(err), "asleep")
+			if when == "after the stop" {
+				app.reaches(r.id, stateStopped)
+				_, err = app.reach(r.id)
+				equal(t, refusedWith(err), "asleep")
+			}
+			f.write("fault", "start begun slow")
+
+			// From the wake until the limit after the start, whoever wants the machine tries again.
+			var codes []string
+			var ran time.Time
+			eventually(t, 20*time.Second, "the server says that the runner is not there", func() bool {
+				_, err := app.wake(r.id)
+				if code := refusedWith(err); !slices.Contains(codes, code) {
+					codes = append(codes, code)
+				}
+				if ran.IsZero() && f.count("calls", "start "+r.id) == 1 && app.machine(r.id).is(stateRunning) {
+					ran = time.Now()
+				}
+				return codes[len(codes)-1] != "waking"
+			})
+			equal(t, strings.Join(codes, " "), "waking not_connected")
+			equal(t, !ran.IsZero() && time.Since(ran) > 4*time.Second, true)
+			_, err = app.reach(r.id)
+			equal(t, refusedWith(err), "not_connected")
+			for len(r.apps) > 0 {
+				equal(t, (<-r.apps).T == "connect", false)
+			}
+
+			r.connect()
+			r.joined(app)
+		})
+	}
+}
+
 // The server wakes a machine for news about a session that one of its sessions waits for.
 func TestListWakesAMachine(t *testing.T) {
 	s, app, f := newBackendServer(t)
