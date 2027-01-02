@@ -1600,7 +1600,7 @@ The server sends the first record:
 Then it sends the lists of the person's [machines](#machines), [plugins](#plugins), [projects](#projects) and [requests for plugins](#requests-for-plugins), now and after each change:
 
 ```jsonc
-{ "t": "machines", "machines": [{ "id": "…", "name": "devbox", "asks": true, "setup": Setup, "web": "https://{port}--devbox.apps.example.com" }, …] } // in the order in which they were added
+{ "t": "machines", "machines": [{ "id": "…", "name": "devbox", "asks": true, "shortName": "devbox", "setup": Setup, "web": "https://{port}--devbox.apps.example.com" }, …] } // in the order in which they were added
 { "t": "plugins", "plugins": [Plugin, …] }
 { "t": "projects", "projects": [Project, …] }
 { "t": "requests", "requests": [Request, …] } // what the agents ask the person for
@@ -1624,6 +1624,8 @@ If a list changes several times before the app has read the record, the app can 
 
 The app opens a [connection to the runner](#connection-from-an-app-to-a-runner) of each machine in the list, and ends the one to a machine that is not in it any more.
 The list does not say whether a machine is connected, which `GET /api/machines` does.
+The `shortName` is the one in its [web addresses](#web-addresses), and is there without the second domain too.
+The app makes its name for [SSH](#ssh-connection-to-a-machine) from it.
 If a machine has `asks`, its [deletion](#deleting-a-machine) waits for the person's answer, so the app should show that wherever the person is.
 
 An app does not send any records yet.
@@ -1755,6 +1757,12 @@ It needs no open port on the machine.
    The app gets it over the connection to the server, so nobody has to confirm it.
 
 The rest is as for a [connection from an app to a runner](#connection-from-an-app-to-a-runner).
+
+On the person's computer, `ssh` needs the `user` before it connects, but only this connection tells it.
+So before the first login to a machine, the settings of the app have `ssh` run a command, which opens a connection for that line alone.
+The app keeps the `user` and the `hostKey` in files that `ssh` reads, and renews them with each connection.
+If the `user` has changed, this one connection fails, and the next one works.
+
 The [runner's protocol](../../runner/docs/protocol.md#ssh) says what the `sshd` allows, and what ends with the connection.
 
 ### Connection from a machine to another one

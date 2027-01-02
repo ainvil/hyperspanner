@@ -30,6 +30,7 @@ import type {
   Setup,
   SignedInApp,
   SleepAfter,
+  SSHSetup,
   UpdateEvery,
   UpdateTimes,
 } from "../../shared/api.ts";
@@ -61,6 +62,7 @@ export type {
   Setup,
   SignedInApp,
   SleepAfter,
+  SSHSetup,
   UpdateEvery,
   UpdateTimes,
 };

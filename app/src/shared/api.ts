@@ -397,6 +397,12 @@ export type SignedInApp = { id: string; name: string; created: string; used: str
  */
 export type JoinCommand = { machine: string; command: string };
 
+/**
+ * SSH from this computer to the person's machines. `on`: the `line` is in their `~/.ssh/config`. `hosts`: the name of each
+ * machine for SSH, by the machine's ID, once the server has sent them.
+ */
+export type SSHSetup = { on: boolean; line: string; hosts: Record<string, string> };
+
 export type SessionOp = "open" | "close" | "remove" | "restore";
 
 /** A record of a chat host, as far as the window reads it (host/docs/protocol.md). */
@@ -516,6 +522,11 @@ export type Api = {
   setMachineSleepAfter(machine: string, after: SleepAfter | null): Promise<void>;
   /** The machines that were deleted and have archived sessions, the one that was deleted last first. */
   deletedMachines(): Promise<DeletedMachine[]>;
+  sshSetup(): Promise<SSHSetup>;
+  /** Asks the person, and then gives each machine a name for the programs on this computer that use SSH. */
+  setUpSSH(): Promise<boolean>;
+  /** Asks the person, and then takes that back. */
+  undoSSH(): Promise<boolean>;
   listApps(): Promise<SignedInApp[]>;
   /** Asks the person. */
   removeApp(app: string): Promise<boolean>;

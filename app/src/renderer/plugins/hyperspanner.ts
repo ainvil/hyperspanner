@@ -23,9 +23,12 @@ export {
   renameMachine,
   setMachineSleepAfter,
   setSleepAfter,
+  setUpSSH,
   sleepAfter,
+  sshSetup,
   startMachine,
   stopMachine,
+  undoSSH,
   updateMachine,
 } from "./machines.ts";
 export {
