@@ -242,8 +242,10 @@ func TestRealRunner(t *testing.T) {
 	eventually(t, time.Second, "the runner knows that the machine was removed", func() bool {
 		return strings.Contains(r.log.String(), "the machine was removed")
 	})
+	// The server can still have requests from before the removal in hand, and refuses each of them once.
+	time.Sleep(time.Second)
 	refused := strings.Count(s.log.String(), "code=removed")
-	time.Sleep(4 * time.Second) // it would have tried twice by now
+	time.Sleep(4 * time.Second) // it would have tried again by now
 	equal(t, strings.Count(s.log.String(), "code=removed"), refused)
 
 	// The next join makes it a new machine, with the same sessions.
