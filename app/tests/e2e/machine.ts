@@ -13,6 +13,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
 import { test as base, type ElectronApplication, _electron as electron, expect, type Page } from "@playwright/test";
+import { jsonLines } from "../../../host/tests/json-lines.ts";
 import { piSession, text } from "../../../host/tests/pi-session.ts";
 import type { Network } from "./proxy.ts";
 import { TestServer } from "./server.ts";
@@ -216,12 +217,9 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     return JSON.parse(readFileSync(join(this.state, "server.json"), "utf8")).key;
   }
 
-  /** What stand-ins.cjs has written to this file. */
+  /** What stand-ins.cjs or the fake pi has written to this file. */
   private noted<T>(name: string): T[] {
-    const file = join(this.home, name);
-    if (!existsSync(file)) return [];
-    const lines = readFileSync(file, "utf8").trim().split("\n");
-    return lines.map((line) => JSON.parse(line));
+    return jsonLines(join(this.home, name)) as T[];
   }
 
   /** Signs the app in, from its button to the last page in the browser. */
@@ -400,12 +398,9 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
   }
 
   /** The same with their pictures, and with `streamingBehavior: "steer"` if they steer a run. */
-  promptRecords(): { message: string; images?: { data: string; mimeType: string }[]; streamingBehavior?: string }[] {
-    return readFileSync(join(this.home, "pi.jsonl"), "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line))
-      .filter((x) => x.type === "prompt");
+  promptRecords() {
+    type Prompt = { message: string; images?: { data: string; mimeType: string }[]; streamingBehavior?: string };
+    return this.noted<Prompt & { type: string }>("pi.jsonl").filter((x) => x.type === "prompt");
   }
 
   /** The ID of the only message in the app's outbox. */
