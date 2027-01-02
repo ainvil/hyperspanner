@@ -34,10 +34,11 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   The file `github/install.sh` is the last installer at the old address on GitHub, and only says where the installer is now.
 - [`server/`](server/) holds the server, in Go, with its data in PostgreSQL.
   It signs in people and their apps, and joins the apps to the runners of their machines, as [`server/docs/protocol.md`](server/docs/protocol.md) says.
-  It holds a Git repo for each person, whose branch `main` has the plugins that run (`repo.go`).
+  It holds a Git repo for each person, whose branch `main` has the plugins that run and the person's projects (`repo.go`).
   Machines push other branches (`git.go`), and `main` moves only after the person's yes.
   The package `internal/repo/` reads and writes the objects of a repo.
   The server builds the plugins on `main`, and those in linked folders, which run in place of them (`plugins.go`).
+  It reads the projects on `main`, and knows on which machine each one is (`projects.go`).
   It holds the last list of each machine's sessions (`sessions.go`).
   It creates, starts and stops machines through a [backend](server/docs/backend.md), a program of its own (`backend.go`).
   It stops one that nothing needs, and starts it again once something does (`sleep.go`).

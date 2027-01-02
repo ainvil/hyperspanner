@@ -44,6 +44,8 @@ An app and a runner accept only an `https://` address, except for one of their o
 | `POST /api/plugins/<id>/server`            | an app's token          | Takes the person's yes to the [server part](#server-parts) of a plugin. It answers 204                                                      |
 | `GET /api/plugins/<id>/server/log`         | an app's token          | Gives out the end of what the server part has printed, as `{"log":"…"}`                                                                     |
 | `POST /api/repo/main`                      | an app's token          | Takes the person's [yes](#the-yes) to a branch of their repo                                                                                |
+| `PUT /api/projects/<name>/machine`         | an app's token          | Puts a [project](#projects) on a machine. It answers 204                                                                                    |
+| `DELETE /api/projects/<name>/machine`      | an app's token          | Takes a project off its machine. It answers 204                                                                                             |
 | `GET /repo.git/info/refs`                  | a runner's key          | Lists the branches of the person's [Git repo](#the-git-repo) for git                                                                        |
 | `POST /repo.git/git-upload-pack`           | a runner's key          | Answers a clone or a fetch                                                                                                                  |
 | `POST /repo.git/git-receive-pack`          | a runner's key          | Takes a push of branches other than `main`                                                                                                  |
@@ -142,6 +144,9 @@ A refusal is JSON with a code for the program and a text for the person, as in `
 | 409    | `behind_main`    | The branch `main` has commits that this branch lacks                                                                  |
 | 409    | `repo_changed`   | The repo has changed while the server worked on the request. The same request can work now                            |
 | 502    | `no_registry`    | The server could not reach the npm registry. The text says why                                                        |
+| 400    | `bad_project`    | A project on the branch is not valid. The text says why                                                               |
+| 404    | `no_project`     | The branch `main` has no project with this name                                                                       |
+| 409    | `on_machine`     | The project is on another machine                                                                                     |
 | 400    | `bad_request`    | The body of the request is not valid                                                                                  |
 | 503    | `stopping`       | The server is stopping                                                                                                |
 | 500    | `failed`         | The server has a problem, such as a database that does not answer                                                     |
@@ -577,7 +582,8 @@ The server takes both only if this folder is linked to this plugin on the machin
 
 The server holds one Git repo for each person, in its database.
 Each folder below `plugins/` is a plugin, and its name is the ID.
-The repo can have other folders, such as `projects/` and `personal/`, which mean nothing yet.
+Each folder below `projects/` is a [project](#projects).
+The repo can have other folders, such as `personal/`, which mean nothing to the server.
 
 - **The address** is `<the server>/repo.git`, for all of the person's machines.
   Git sends the key of the machine's runner as the password, and the server does not look at the user name.
@@ -592,7 +598,7 @@ The repo can have other folders, such as `projects/` and `personal/`, which mean
   It keeps which machine pushed each branch last.
 - **A push** counts as a whole: the server takes all of its branches, at most 100, or none.
   Before that, it builds each plugin that differs from the one on `main`.
-  If one cannot be built, the server refuses the push, and git prints the reason.
+  If one cannot be built or a project is not valid, the server refuses the push, and git prints the reason.
 - **Limits:** the repo has at most 64 MiB as Git packs it, 256 MiB unpacked, and 200,000 objects.
   The server drops what no branch needs any more.
 - **Secrets** do not belong in the repo: each machine of the person can read all of it, and the history keeps what a later commit removes.
@@ -603,7 +609,7 @@ A push or a yes fetches packages and builds before its turn, for three minutes a
 ### The yes
 
 The address `POST /api/repo/main` takes `{"branch":"<name>","commit":"<the commit that the person has seen>"}`.
-The server builds the plugins that differ, moves `main` to the commit, lets their [server parts](#server-parts) run, deletes the branch, and sends each of the person's apps the new list.
+The server builds the plugins that differ, moves `main` to the commit, lets their [server parts](#server-parts) run, deletes the branch, and sends each of the person's apps the new lists of plugins and projects.
 It answers with `{"main":"<commit>"}`.
 This can take some minutes, since the server fetches the packages of the plugins again.
 
@@ -612,6 +618,7 @@ The server refuses in these cases, and then changes nothing:
 - The branch has another commit by now (`other_commit`), such as after another push.
 - The branch lacks a commit of `main` (`behind_main`), since `main` only goes forward.
   Then merge `main` into the branch and push it again. The person has to look at the result.
+- A project is not valid (`bad_project`).
 - A plugin cannot be built (`bad_source`), or the npm registry does not answer (`no_registry`).
 
 Only an app's token can say this yes, and never a machine's key.
@@ -701,6 +708,55 @@ An app or a runner from that time works with a newer server, apart from plugins,
 
 - It asks at addresses with `mods` in place of `plugins`, which do not exist any more, and ignores the record `plugins`.
 - So the old app shows no plugins, and the old runner sends none.
+
+## Projects
+
+A project is a folder below `projects/` on the branch `main` of the person's [Git repo](#the-git-repo).
+The server reads the projects when `main` moves, and knows on which machine each one is.
+So far, it only keeps this: nothing is set up on the machine yet.
+
+The folder's name is the name of the project, with the same rules as the [ID of a plugin](#plugins).
+Its file `project.json` has at most 16 KiB, and says what the project needs:
+
+```jsonc
+{
+  "description": "The web shop and its API",
+  "repos": ["https://github.com/example/shop.git", "git@github.com:example/shop-api.git"], // at least one
+  "size": { "cpus": 4, "memoryMiB": 8192, "diskGiB": 60 }, // of a new machine for the project
+  "timeout": 90 // how many minutes each script of the project has, from 1 to 1440
+}
+```
+
+Only `repos` is required, and other fields are refused.
+What the `size` leaves out is as in `POST /api/machines`.
+
+- **The address of a repo** begins with `https://`, `http://` or `ssh://`, or is the short form for SSH, such as `git@github.com:example/shop.git`.
+- **A login in an address** is refused, since every machine of the person can read the file.
+  For `https://` and `http://`, this also holds for a name without a password, since a token can stand there.
+- **The folder of a repo** has the last part of the address as its name, without `.git`.
+  Two repos of a project cannot have the same one.
+- **A repo with an invalid project** is refused, at the push and at [the yes](#the-yes). It can have at most 500 projects.
+
+The apps get the list with their [control connection](#control-connection-of-an-app), in the order of the names:
+
+```ts
+type Project = {
+  name: string;
+  description: string; // empty if project.json has none
+  repos: string[];
+  size: null | { cpus: number; memoryMiB: number; diskGiB: number };
+  timeout: number | null;
+  machine: string | null; // the ID of the machine that the project is on
+};
+```
+
+- **On a machine:** `PUT /api/projects/<name>/machine` takes `{"machine":"<id>"}`.
+  A machine can have several projects, and need not be connected.
+  A project is on one machine at a time, so the server refuses with `on_machine` if it is on another one.
+- **Off it:** `DELETE /api/projects/<name>/machine` also works if the project is on no machine.
+- **If the machine is deleted** or removed from the list, its projects are on no machine.
+- **If `main` no longer has the project,** the server forgets its machine.
+  A later project with the same name is on no machine.
 
 ## The release
 
@@ -806,11 +862,12 @@ The server sends the first record:
 - The `version` is the server's build.
   If the app is of another one, it shows the command that installs the server's.
 
-Then it sends the lists of the person's [machines](#machines) and [plugins](#plugins), now and after each change:
+Then it sends the lists of the person's [machines](#machines), [plugins](#plugins) and [projects](#projects), now and after each change:
 
 ```jsonc
 { "t": "machines", "machines": [{ "id": "…", "name": "devbox", "asks": true }, …] } // in the order in which they were added
 { "t": "plugins", "plugins": [Plugin, …] }
+{ "t": "projects", "projects": [Project, …] }
 ```
 
 After the first lists, it names each machine that has a [list of sessions](#lists-of-sessions), and later each machine whose list is new:

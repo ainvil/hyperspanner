@@ -65,6 +65,8 @@ func (s Size) filled() Size {
 	return Size{CPUs: cmp.Or(s.CPUs, 4), MemoryMiB: cmp.Or(s.MemoryMiB, 8192), DiskGiB: cmp.Or(s.DiskGiB, 40)}
 }
 
+func (s Size) valid() bool { return s.CPUs > 0 && s.MemoryMiB > 0 && s.DiskGiB > 0 }
+
 const (
 	// A create copies a disk and waits for the machine to start. Its token works for as long.
 	createLimit = time.Hour
@@ -490,7 +492,7 @@ func (s *server) createMachine(ctx context.Context, owner, by, attempt, name str
 		return Machine{}, refusedName
 	}
 	size = size.filled()
-	if size.CPUs < 1 || size.MemoryMiB < 1 || size.DiskGiB < 1 {
+	if !size.valid() {
 		return Machine{}, refusedSize
 	}
 	if s.backend == nil {
