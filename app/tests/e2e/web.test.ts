@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { expect } from "@playwright/test";
 import { createServer as createVite } from "vite";
 import { test } from "./machine.ts";
+import { ownPort } from "./port.ts";
 
 test("a page updates itself while its code changes", async ({ page, machine, server }) => {
   const m = machine({});
@@ -70,10 +71,8 @@ test("a page looks again until its web server listens, and a page at another add
   const web = createServer((req, res) => {
     asked.push(req.url ?? "");
     res.setHeader("Content-Type", "text/html").end("<h1>It runs</h1>");
-  }).listen(0, "127.0.0.1");
-  await new Promise((r) => web.once("listening", r));
-  const { port } = web.address() as AddressInfo;
-  await new Promise((r) => web.close(r));
+  });
+  const { port, release } = await ownPort();
 
   await page.goto(s.webAddress("box", port));
   await page.getByLabel("sub").fill("ada");
@@ -123,5 +122,6 @@ test("a page looks again until its web server listens, and a page at another add
   } finally {
     other.close();
     web.close();
+    release();
   }
 });
