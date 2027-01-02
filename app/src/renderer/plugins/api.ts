@@ -1,4 +1,4 @@
-// The types of the mod API. A mod imports them from the module `hyperspanner`.
+// The types of the plugin API. A plugin imports them from the module `hyperspanner`.
 
 import type { ComponentType } from "react";
 import type {
@@ -10,29 +10,26 @@ import type {
   Loss,
   Machine,
   MachineSize,
-  Mod,
   Need,
+  Plugin,
   Session,
   SignedInApp,
   SleepAfter,
 } from "../../shared/api.ts";
 
-export type { Deletion, Item, JoinCommand, Loss, Machine, MachineSize, Mod, Need, Session, SignedInApp, SleepAfter };
+export type { Deletion, Item, JoinCommand, Loss, Machine, MachineSize, Need, Plugin, Session, SignedInApp, SleepAfter };
 /** What the session's chat host says about it, such as its phase, its model and its queue (host/docs/protocol.md). */
 export type SessionState = ClientState;
 export type ToolItem = ItemOf<"tool">;
 
-/** The version of this API. A mod names the one that it is for. */
-export const API_VERSION = 1;
+/** The version of this API. The file `plugin.json` names the one that the plugin is for. */
+export const API_VERSION = 2;
 
-/** What `mod.json` says. `entry`: the file whose default export is the entry function. */
-export type Manifest = { name: string; api: number; entry: string };
-
-/** The entry function. The function that it may return runs once the app has removed what the mod added. */
+/** The entry function. The function that it may return runs once the app has removed what the plugin added. */
 // biome-ignore lint/suspicious/noConfusingVoidType: an entry function without a cleanup returns nothing
 export type Entry = (app: Hyperspanner) => void | (() => void);
 
-/** What a mod can add. The app removes all of it when it reloads or removes the mod. */
+/** What a plugin can add. The app removes all of it when it reloads or removes the plugin. */
 export type Hyperspanner = {
   addToolCard(card: ToolCard): void;
   addPanel(panel: Panel): void;
@@ -44,7 +41,7 @@ export type Hyperspanner = {
 
 /**
  * Draws the calls of one of pi's tools.
- * A mod's card wins over the app's own for the same tool. Of two mods, the one that was installed last wins.
+ * A plugin's card wins over the app's own for the same tool. Of two plugins, the one that was installed last wins.
  */
 export type ToolCard = {
   /** The tool's name, in any case, such as `bash` or `mcp__figma__get_file`. `*`: each tool that no card names. */
@@ -54,14 +51,14 @@ export type ToolCard = {
 };
 
 /**
- * Shows to the right of the chat, under a tab with the title. `id`: another one for each panel of the mod.
+ * Shows to the right of the chat, under a tab with the title. `id`: another one for each panel of the plugin.
  * The app mounts it only while it shows, also while no session is on screen.
  */
 export type Panel = { id: string; title: string; Panel: ComponentType };
 
 /**
  * Runs from the slash menu, or with its key.
- * Of two commands with one name or one key, a mod's wins over the app's own and pi's. Of two mods, the one that
+ * Of two commands with one name or one key, a plugin's wins over the app's own and pi's. Of two plugins, the one that
  * was installed last wins.
  */
 export type Command = {
@@ -100,7 +97,7 @@ export type ThemeColor = (typeof THEME_COLORS)[number];
 
 /**
  * Each colour is any CSS colour. `light-dark(…, …)` gives one for each mode. The app's own stays where one is missing.
- * The window has it while the mod is there. Of several themes, only the last one counts, by the folders' names.
+ * The window has it while the plugin is there. Of several themes, only the last one counts, by the folders' names.
  */
 export type Theme = { name: string; colors: Partial<Record<ThemeColor, string>> };
 

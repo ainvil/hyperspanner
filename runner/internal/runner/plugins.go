@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,67 +13,62 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"time"
 
-	"github.com/evanw/esbuild/pkg/api"
-
+	"github.com/ainvil/hyperspanner/internal/bundle"
 	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
-// The runner builds the mods whose folders are linked on this machine, and sends the builds to the server.
+// The runner packs the plugins whose folders are linked on this machine, and sends their sources to the server, which builds them.
 
-// modsInterval is how often the runner looks for changes in the linked folders while it is connected to the server.
-// It builds a mod once two looks in a row found the same, so that it does not build files that are half saved.
-// After maxLooks it builds one whose files never rest, such as because a program writes a log there.
+// pluginsInterval is how often the runner looks for changes in the linked folders while it is connected to the server.
+// It packs a plugin once two looks in a row found the same, so that it does not pack files that are half saved.
+// After maxLooks it packs one whose files never rest, such as because a program writes a log there.
 const (
-	modsInterval = 250 * time.Millisecond
-	maxLooks     = 8
+	pluginsInterval = 250 * time.Millisecond
+	maxLooks        = 8
 )
 
-// modules are what a mod gets from the app and not from its build.
-var modules = []string{"react", "react/jsx-runtime", "hyperspanner"}
-
-// look is what the runner found in a mod's folder, and how many looks in a row found something else each time.
+// look is what the runner found in a plugin's folder, and how many looks in a row found something else each time.
 type look struct {
 	files string
 	looks int
 }
 
-// mod is a linked mod, with what the runner has found in its folder since it connected to the server.
-type mod struct {
-	wire.LinkedMod // what the server has of it
-	seen           look
-	built          string // the fingerprint of the files that were built last, or empty
-	name           string // what follows is of that build
-	build          *build // nil if it failed
-	err            string // why it failed
+// plugin is a linked plugin, with what the runner has found in its folder since it connected to the server.
+type plugin struct {
+	wire.LinkedPlugin // what the server has of it
+	seen              look
+	packed            string  // the fingerprint of the files that were packed last, or empty
+	name              string  // what follows is of these files
+	source            *source // nil if they give no version
+	err               string  // why not
+	behind            bool    // other files than those of the code have changed since, and do not rest yet
 
 	sending bool // a request is on its way
 	listed  bool // a list came after that request began
 	// After a request that failed, the next one waits until again.
 	again time.Time
 	wait  time.Duration
-	// What follows is of the build that the server lacks.
+	// What follows is of the source that the server lacks.
 	failed  int    // how often the server did not take it
 	refusal string // why, if the server is to tell the person
 }
 
-type build struct {
-	API  int
-	Hash string
-	Code []byte
+type source struct {
+	*bundle.Source
+	hash    string
+	archive []byte
 }
 
-// buildMods builds the mods whose folders are linked, after each saved change, until ctx ends.
+// sendPlugins sends the sources of the plugins whose folders are linked, after each saved change, until ctx ends.
 // It reads the list of them from the server each time changed has a value.
-func buildMods(ctx context.Context, s savedServer, changed <-chan struct{}) {
-	lists := make(chan []wire.LinkedMod)
+func sendPlugins(ctx context.Context, s savedServer, changed <-chan struct{}) {
+	lists := make(chan []wire.LinkedPlugin)
 	go readLists(ctx, s, changed, lists)
-	var all []*mod
-	sent := make(chan func()) // what a request that has ended changes in its mod
-	tick := time.NewTicker(modsInterval)
+	var all []*plugin
+	sent := make(chan func()) // what a request that has ended changes in its plugin
+	tick := time.NewTicker(pluginsInterval)
 	defer tick.Stop()
 	for {
 		select {
@@ -85,15 +79,15 @@ func buildMods(ctx context.Context, s savedServer, changed <-chan struct{}) {
 		case change := <-sent:
 			change()
 		case <-tick.C:
-			for _, m := range all {
-				m.refresh()
-				m.send(ctx, s, sent)
+			for _, p := range all {
+				p.refresh()
+				p.send(ctx, s, sent)
 			}
 		}
 	}
 }
 
-func readLists(ctx context.Context, s savedServer, changed <-chan struct{}, lists chan<- []wire.LinkedMod) {
+func readLists(ctx context.Context, s savedServer, changed <-chan struct{}, lists chan<- []wire.LinkedPlugin) {
 	for {
 		select {
 		case <-changed:
@@ -112,7 +106,7 @@ func readLists(ctx context.Context, s savedServer, changed <-chan struct{}, list
 			if ctx.Err() != nil {
 				return
 			}
-			log.Printf("could not read the list of mods: %v", err)
+			log.Printf("could not read the list of plugins: %v", err)
 			select {
 			case <-time.After(wait):
 			case <-ctx.Done():
@@ -122,10 +116,10 @@ func readLists(ctx context.Context, s savedServer, changed <-chan struct{}, list
 	}
 }
 
-func readList(ctx context.Context, s savedServer) ([]wire.LinkedMod, error) {
+func readList(ctx context.Context, s savedServer) ([]wire.LinkedPlugin, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	res, err := ask(ctx, s, http.MethodGet, "/api/runner/mods", "", nil)
+	res, err := ask(ctx, s, http.MethodGet, "/api/runner/plugins", "", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -133,126 +127,140 @@ func readList(ctx context.Context, s savedServer) ([]wire.LinkedMod, error) {
 	if res.StatusCode != http.StatusOK {
 		return nil, wire.ReadRefusal(res)
 	}
-	var q struct{ Mods []wire.LinkedMod }
+	var q struct{ Plugins []wire.LinkedPlugin }
 	err = json.NewDecoder(res.Body).Decode(&q)
-	return q.Mods, err
+	return q.Plugins, err
 }
 
-// withList returns the mods of a new list, which keep what the runner has found in their folders.
-func withList(all []*mod, list []wire.LinkedMod) []*mod {
-	known := map[string]*mod{}
-	for _, m := range all {
-		known[m.ID+" "+m.Folder] = m
+// withList returns the plugins of a new list, which keep what the runner has found in their folders.
+func withList(all []*plugin, list []wire.LinkedPlugin) []*plugin {
+	known := map[string]*plugin{}
+	for _, p := range all {
+		known[p.ID+" "+p.Folder] = p
 	}
-	next := make([]*mod, len(list))
+	next := make([]*plugin, len(list))
 	for i, linked := range list {
-		m := known[linked.ID+" "+linked.Folder]
-		if m == nil {
-			m = &mod{}
+		p := known[linked.ID+" "+linked.Folder]
+		if p == nil {
+			p = &plugin{}
 		}
-		m.LinkedMod, m.listed, m.again, m.wait = linked, true, time.Time{}, 0
-		next[i] = m
+		p.LinkedPlugin, p.listed, p.again, p.wait = linked, true, time.Time{}, 0
+		next[i] = p
 	}
 	return next
 }
 
-// refresh builds the mod if its files have changed.
-func (m *mod) refresh() {
-	files, err := fingerprint(m.Folder)
+// refresh packs the plugin if its files have changed.
+func (p *plugin) refresh() {
+	files, err := fingerprint(p.Folder)
 	if err != nil {
 		files = err.Error()
 	}
-	last := m.seen
-	m.seen = look{files: files}
-	if files == m.built {
+	last := p.seen
+	p.seen = look{files: files}
+	rest := files == last.files
+	if files == p.packed && !(p.behind && rest) {
 		return
 	}
-	if last.files != files && last.looks < maxLooks {
-		m.seen.looks = last.looks + 1
+	if !rest && last.looks < maxLooks {
+		p.seen.looks = last.looks + 1
 		return
 	}
-	m.built, m.err = files, ""
-	m.again, m.wait, m.failed, m.refusal = time.Time{}, 0, 0, ""
-	m.name, m.build, err = buildMod(m.Folder)
+	before := p.source
+	p.packed, p.err, p.behind = files, "", false
+	p.again, p.wait, p.failed, p.refusal = time.Time{}, 0, 0, ""
+	p.name, p.source, err = pack(p.Folder)
 	if err != nil {
-		m.err = errorText(err)
-		log.Printf("could not build the mod in %s: %v", m.Folder, err)
+		p.err = wire.ErrorText(err)
+		log.Printf("could not pack the plugin in %s: %v", p.Folder, err)
+	} else if !rest && before != nil && p.source.SameCode(before.Source) {
+		p.source, p.behind = before, true // else a log in the folder would have the runner send all of it every two seconds
 	}
 }
 
-// errorText returns an error as the server takes it.
-func errorText(err error) string {
-	text := strings.ReplaceAll(err.Error(), "\x00", "")
-	return strings.ToValidUTF8(text[:min(len(text), wire.MaxErrorBytes)], "")
+// pack also returns the plugin's name if it fails, unless plugin.json has none.
+func pack(folder string) (name string, _ *source, _ error) {
+	if err := checkFolder(folder); err != nil {
+		return "", nil, err
+	}
+	name, s, err := bundle.Pack(folder)
+	if err != nil {
+		return name, nil, err
+	}
+	return name, &source{s, s.Hash(), s.Archive()}, nil
 }
 
-// send begins to send the last build or its error, unless the server has it.
-// The runner goes on looking at all folders meanwhile, since a large build can take minutes.
-func (m *mod) send(ctx context.Context, s savedServer, sent chan<- func()) {
-	if m.built == "" || m.sending || time.Now().Before(m.again) {
+// send begins to send the last source or its error, unless the server has it.
+// The runner goes on looking at all folders meanwhile, since a large source can take minutes.
+func (p *plugin) send(ctx context.Context, s savedServer, sent chan<- func()) {
+	if p.packed == "" || p.sending || time.Now().Before(p.again) {
 		return
 	}
-	b, problem := m.build, m.err
+	from, problem := p.source, p.err
 	switch {
-	case m.refusal != "":
-		b, problem = nil, m.refusal
-	case b != nil && b.Hash == m.Hash && m.Error == "", b == nil && problem == m.Error:
+	case p.refusal != "":
+		from, problem = nil, p.refusal
+	case from != nil && from.hash == p.Source && p.Error == "", from == nil && problem == p.Error:
 		return
 	}
-	m.sending, m.listed = true, false
-	files, id, folder, name := m.built, m.ID, m.Folder, m.name
+	p.sending, p.listed = true, false
+	files, id, folder, name := p.packed, p.ID, p.Folder, p.name
 	go func() {
-		err := put(ctx, s, id, folder, name, b, problem)
+		err := put(ctx, s, id, folder, name, from, problem)
 		select {
-		case sent <- func() { m.end(files, b, problem, err) }:
+		case sent <- func() { p.end(files, from, problem, err) }:
 		case <-ctx.Done():
 		}
 	}()
 }
 
-// end takes in how the request with this build or problem ended. It was of these files, which can have changed since.
-func (m *mod) end(files string, b *build, problem string, err error) {
-	m.sending = false
+// end takes in how the request with this source or problem ended. It was of these files, which can have changed since.
+func (p *plugin) end(files string, from *source, problem string, err error) {
+	p.sending = false
 	if err == nil {
-		log.Printf("sent the mod in %s to the server", m.Folder)
-		if !m.listed { // else the list is newer, or one that is newer follows
-			m.Error = problem
-			if b != nil {
-				m.Hash = b.Hash
+		log.Printf("sent the plugin in %s to the server", p.Folder)
+		if !p.listed { // else the list is newer, or one that is newer follows
+			p.Error = problem
+			if from != nil {
+				p.Source = from.hash
 			}
 		}
 	} else {
-		log.Printf("could not send the mod in %s to the server: %v", m.Folder, err)
+		log.Printf("could not send the plugin in %s to the server: %v", p.Folder, err)
 	}
-	if files != m.built {
+	if files != p.packed {
 		return
 	}
-	m.refusal = ""
+	p.refusal = ""
 	if err == nil {
-		m.wait = 0
+		p.wait = 0
 		return
 	}
-	m.wait = min(max(2*m.wait, retryFirst), retryMost)
-	m.again = time.Now().Add(m.wait)
-	if b == nil {
+	var why *wire.Refusal
+	if errors.As(err, &why) && why.Code == wire.BadSource { // the same source would fail again
+		p.source, p.err = nil, wire.ErrorText(err)
+		return
+	}
+	p.wait = min(max(2*p.wait, retryFirst), retryMost)
+	p.again = time.Now().Add(p.wait)
+	if from == nil {
 		return
 	}
 	// The first time can be a short cut of the network. Later ones would only say the same again.
-	if m.failed++; m.failed == 2 {
-		m.refusal = errorText(fmt.Errorf("The mod was built, but the server did not take it: %w", err))
-		m.again = time.Time{}
+	if p.failed++; p.failed == 2 {
+		p.refusal = wire.ErrorText(fmt.Errorf("The server did not take the source of the plugin: %w", err))
+		p.again = time.Time{}
 	}
 }
 
-// put sends a build, or the problem if there is none.
-func put(ctx context.Context, s savedServer, id, folder, name string, b *build, problem string) error {
-	path := "/api/runner/mods/" + url.PathEscape(id)
+// put sends a source, or the problem if there is none.
+func put(ctx context.Context, s savedServer, id, folder, name string, from *source, problem string) error {
+	path := "/api/runner/plugins/" + url.PathEscape(id)
 	var kind string
 	var body []byte
-	if b != nil {
-		query := url.Values{"folder": {folder}, "name": {name}, "api": {strconv.Itoa(b.API)}, "hash": {b.Hash}}
-		path += "/build?" + query.Encode()
-		kind, body = "text/javascript", b.Code
+	if from != nil {
+		path += "/source?" + url.Values{"folder": {folder}}.Encode()
+		kind, body = "application/x-tar", from.archive
 	} else {
 		var err error
 		if body, err = json.Marshal(map[string]string{"folder": folder, "name": name, "error": problem}); err != nil {
@@ -293,7 +301,7 @@ func ask(ctx context.Context, s savedServer, method, path, kind string, body []b
 }
 
 // findFolder returns the full path of a folder that a person typed.
-// Two ways to one folder give the same path, so that it is the same mod.
+// Two ways to one folder give the same path, so that it is the same plugin.
 func findFolder(folder string) (string, error) {
 	folder, err := absFolder(folder)
 	if err != nil {
@@ -305,20 +313,14 @@ func findFolder(folder string) (string, error) {
 	return filepath.EvalSymlinks(folder)
 }
 
-// skipped says whether a file or folder is none of a mod's own code.
-// Editors keep their temporary files under names with a dot.
-func skipped(name string) bool {
-	return strings.HasPrefix(name, ".") || name == "node_modules"
-}
-
 // fingerprint changes with each saved change to the folder's files.
 func fingerprint(dir string) (string, error) {
 	dir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return "", err
 	}
-	// Without it there is nothing to build, and the folder can be one with very many files.
-	if _, err := os.Stat(filepath.Join(dir, "mod.json")); err != nil {
+	// Without it there is nothing to pack, and the folder can be one with very many files.
+	if _, err := os.Stat(filepath.Join(dir, bundle.ManifestFile)); err != nil {
 		return "", err
 	}
 	hash := sha256.New()
@@ -329,7 +331,7 @@ func fingerprint(dir string) (string, error) {
 			}
 			return err
 		}
-		if path != dir && skipped(d.Name()) {
+		if path != dir && bundle.Skips(d.Name()) {
 			if !d.IsDir() {
 				return nil
 			}
@@ -343,77 +345,10 @@ func fingerprint(dir string) (string, error) {
 		if d.IsDir() {
 			return nil
 		}
-		if info, err := os.Stat(path); err == nil {
+		if info, err := d.Info(); err == nil { // of a link itself, since the source leaves out what it leads to
 			fmt.Fprintf(hash, "%q %d %d\n", path, info.Size(), info.ModTime().UnixNano())
 		}
 		return nil
 	})
 	return string(hash.Sum(nil)), err
-}
-
-// buildMod also returns the mod's name if it fails, unless mod.json has none.
-func buildMod(dir string) (name string, _ *build, _ error) {
-	if err := checkFolder(dir); err != nil {
-		return "", nil, err
-	}
-	dir, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return "", nil, err
-	}
-	text, err := os.ReadFile(filepath.Join(dir, "mod.json"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil, errors.New("the folder has no mod.json")
-	}
-	if err != nil {
-		return "", nil, err
-	}
-	var manifest struct {
-		Name  string `json:"name"`
-		API   int    `json:"api"`
-		Entry string `json:"entry"`
-	}
-	if err := json.Unmarshal(text, &manifest); err != nil {
-		return "", nil, fmt.Errorf("mod.json: %w", err)
-	}
-	if manifest.Name == "" {
-		return "", nil, errors.New(`mod.json has no "name"`)
-	}
-	if !wire.ValidName(manifest.Name) {
-		return "", nil, errors.New(`the "name" in mod.json has to have at most 100 characters, and no invisible ones`)
-	}
-	if manifest.API == 0 {
-		return manifest.Name, nil, errors.New(`mod.json has no "api": the version of the mod API that the mod is for, such as 1`)
-	}
-	if manifest.Entry == "" {
-		return manifest.Name, nil, errors.New(`mod.json has no "entry": the file with the entry function, such as "index.tsx"`)
-	}
-	result := api.Build(api.BuildOptions{
-		AbsWorkingDir: dir,
-		EntryPoints:   []string{manifest.Entry},
-		Outdir:        dir, // nothing is written
-		Bundle:        true,
-		Format:        api.FormatESModule,
-		Platform:      api.PlatformBrowser,
-		Target:        api.ESNext,
-		JSX:           api.JSXAutomatic,
-		External:      modules,
-		Loader:        map[string]api.Loader{".css": api.LoaderText},
-		LogLevel:      api.LogLevelSilent,
-		LogLimit:      5,
-	})
-	if len(result.Errors) > 0 {
-		messages := api.FormatMessages(result.Errors, api.FormatMessagesOptions{Kind: api.ErrorMessage})
-		text := strings.ReplaceAll(strings.Join(messages, ""), "✘ [ERROR] ", "")
-		return manifest.Name, nil, errors.New(strings.TrimSpace(text))
-	}
-	code := result.OutputFiles[0].Contents
-	if len(code) > wire.MaxModBytes {
-		return manifest.Name, nil, fmt.Errorf("the built mod has more than %d MiB, which is the most that the app takes", wire.MaxModBytes/1024/1024)
-	}
-	// All that the app loads anew for: a changed name or API too.
-	hash := sha256.New()
-	fmt.Fprintf(hash, "%q %d\n", manifest.Name, manifest.API)
-	hash.Write(code)
-	b := &build{API: manifest.API, Hash: hex.EncodeToString(hash.Sum(nil))[:16], Code: code}
-	return manifest.Name, b, nil
 }

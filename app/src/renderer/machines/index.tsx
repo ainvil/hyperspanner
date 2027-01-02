@@ -1,4 +1,4 @@
-// The app's own panels with the person's machines, signed-in apps and mods. They are a mod like any other, which imports
+// The app's own panels with the person's machines, signed-in apps and plugins. They are a plugin like any other, which imports
 // from `hyperspanner` only (biome.json checks it). The dialogs that ask the person belong to the main process.
 
 import {
@@ -23,11 +23,11 @@ import {
 } from "hyperspanner";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Created, NewMachine, SleepSelect, stateOf } from "./created.tsx";
-import { Mods } from "./mods.tsx";
+import { Plugins } from "./plugins.tsx";
 
 export default function machines(app: Hyperspanner): void {
   app.addPanel({ id: "machines", title: "Machines and apps", Panel: MachinesAndApps });
-  app.addPanel({ id: "mods", title: "Mods", Panel: Mods });
+  app.addPanel({ id: "plugins", title: "Plugins", Panel: Plugins });
 }
 
 /** The panel asks again this often, so that a machine that has joined shows soon. */

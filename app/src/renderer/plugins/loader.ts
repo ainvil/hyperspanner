@@ -1,22 +1,22 @@
-// Loads the mods in the server's list, and loads one again when it has another build.
+// Loads the plugins in the server's list, and loads one again when it has another build.
 
-import type { Mod } from "../../shared/api.ts";
-import { modUrl } from "../../shared/modules.ts";
+import type { Plugin } from "../../shared/api.ts";
+import { pluginUrl } from "../../shared/modules.ts";
 import type { Entry } from "./api.ts";
-import { clearProblem, messageOf, modFrames, modOf, setProblem } from "./problems.ts";
-import { checkApi, loadMod } from "./registry.ts";
+import { clearProblem, messageOf, pluginFrames, pluginOf, setProblem } from "./problems.ts";
+import { checkApi, loadPlugin } from "./registry.ts";
 
-/** The mod's own error, in one that names the mod. */
+/** The plugin's own error, in one that names the plugin. */
 const causeOf = (e: unknown) => (e instanceof Error ? e.cause : e);
 
-/** What runs of a mod. */
+/** What runs of a plugin. */
 type Running = { name: string; hash: string; remove(): void };
 
-export class ModLoader {
+export class PluginLoader {
   private importModule: (url: string) => Promise<{ default?: unknown }>;
-  private list: Mod[] = [];
+  private list: Plugin[] = [];
   private running = new Map<string, Running>();
-  /** The builds that the app has loaded or tried to, by mod. */
+  /** The builds that the app has loaded or tried to, by plugin. */
   private wanted = new Map<string, string>();
   private loads = 0;
 
@@ -25,60 +25,60 @@ export class ModLoader {
   }
 
   /** Takes the server's list. */
-  update(mods: Mod[]): void {
+  update(plugins: Plugin[]): void {
     for (const { id } of this.list)
-      if (!mods.some((mod) => mod.id === id)) {
+      if (!plugins.some((plugin) => plugin.id === id)) {
         clearProblem(id, "build");
         clearProblem(id, "run");
         this.wanted.delete(id);
         this.remove(id);
       }
-    this.list = mods;
-    for (const mod of mods) {
-      if (mod.error !== null) {
-        const stays = mod.hash ? " Its last working version stays." : "";
-        setProblem(mod.id, "build", `The mod “${mod.name}” could not be built.${stays}`, mod.error);
-      } else clearProblem(mod.id, "build");
-      if (mod.hash && mod.hash !== this.wanted.get(mod.id)) {
-        this.wanted.set(mod.id, mod.hash);
-        void this.load(mod, mod.hash);
+    this.list = plugins;
+    for (const plugin of plugins) {
+      if (plugin.error !== null) {
+        const stays = plugin.hash ? " Its last working version stays." : "";
+        setProblem(plugin.id, "build", `The plugin “${plugin.name}” could not be built.${stays}`, plugin.error);
+      } else clearProblem(plugin.id, "build");
+      if (plugin.hash && plugin.hash !== this.wanted.get(plugin.id)) {
+        this.wanted.set(plugin.id, plugin.hash);
+        void this.load(plugin, plugin.hash);
       }
     }
   }
 
-  private async load(mod: Mod, hash: string): Promise<void> {
+  private async load(plugin: Plugin, hash: string): Promise<void> {
     let entry: Entry;
     try {
-      checkApi(mod);
-      entry = await this.entryOf(mod, hash);
+      checkApi(plugin);
+      entry = await this.entryOf(plugin, hash);
     } catch (e) {
       // The old version still runs.
-      if (this.wanted.get(mod.id) !== hash) return;
-      const stays = this.running.has(mod.id) ? " Its last working version stays." : "";
-      setProblem(mod.id, "run", messageOf(e) + stays, modFrames(causeOf(e)));
+      if (this.wanted.get(plugin.id) !== hash) return;
+      const stays = this.running.has(plugin.id) ? " Its last working version stays." : "";
+      setProblem(plugin.id, "run", messageOf(e) + stays, pluginFrames(causeOf(e)));
       return;
     }
-    if (this.wanted.get(mod.id) !== hash) return; // saved again meanwhile, or removed
-    clearProblem(mod.id, "run");
-    this.remove(mod.id);
+    if (this.wanted.get(plugin.id) !== hash) return; // saved again meanwhile, or removed
+    clearProblem(plugin.id, "run");
+    this.remove(plugin.id);
     try {
-      this.running.set(mod.id, {
-        name: mod.name,
+      this.running.set(plugin.id, {
+        name: plugin.name,
         hash,
-        remove: loadMod(mod, entry, { id: mod.id, installed: Date.parse(mod.created) }),
+        remove: loadPlugin(plugin, entry, { id: plugin.id, installed: Date.parse(plugin.created) }),
       });
     } catch (e) {
-      setProblem(mod.id, "run", messageOf(e), modFrames(causeOf(e)));
+      setProblem(plugin.id, "run", messageOf(e), pluginFrames(causeOf(e)));
     }
   }
 
-  private async entryOf(mod: Mod, hash: string): Promise<Entry> {
+  private async entryOf(plugin: Plugin, hash: string): Promise<Entry> {
     try {
-      const module = await this.importModule(modUrl(mod.id, hash, ++this.loads));
+      const module = await this.importModule(pluginUrl(plugin.id, hash, ++this.loads));
       if (typeof module.default !== "function") throw new Error("its entry file has no function as its default export");
       return module.default as Entry;
     } catch (e) {
-      throw new Error(`The mod “${mod.name}” could not load: ${messageOf(e)}.`, { cause: e });
+      throw new Error(`The plugin “${plugin.name}” could not load: ${messageOf(e)}.`, { cause: e });
     }
   }
 
@@ -88,17 +88,17 @@ export class ModLoader {
     try {
       running?.remove();
     } catch (e) {
-      const text = `The mod “${running?.name}” could not clean up its last version: ${messageOf(e)}`;
-      setProblem(id, "run", text, modFrames(e));
+      const text = `The plugin “${running?.name}” could not clean up its last version: ${messageOf(e)}`;
+      setProblem(id, "run", text, pluginFrames(e));
     }
   }
 
-  /** An error that nothing caught, such as in an event handler or a timer. It may be none of a mod's. */
+  /** An error that nothing caught, such as in an event handler or a timer. It may be none of a plugin's. */
   uncaught(error: unknown, file?: string): void {
-    const build = modOf(error, file);
+    const build = pluginOf(error, file);
     const running = build && this.running.get(build.id);
     // A version that is gone can have left a timer. The person cannot do more about that one.
     if (!running || running.hash !== build.hash) return;
-    setProblem(build.id, "run", `The mod “${running.name}” had an error: ${messageOf(error)}`, modFrames(error));
+    setProblem(build.id, "run", `The plugin “${running.name}” had an error: ${messageOf(error)}`, pluginFrames(error));
   }
 }

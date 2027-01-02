@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/ainvil/hyperspanner/internal/bundle"
 	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
@@ -75,7 +76,7 @@ type signin struct {
 //go:embed schema/*.sql
 var schema embed.FS
 
-const schemaVersion = 11
+const schemaVersion = 12
 
 func openStore(ctx context.Context, url, issuer string) (*store, error) {
 	db, err := pgxpool.New(ctx, url)
@@ -450,7 +451,7 @@ func (s *store) changeMachine(ctx context.Context, owner, id string, name *strin
 // removeMachine also finds a machine that is removed already, as removeApp does.
 // It refuses one that the server has made and that may still exist, unless the backend has deleted it or the person gives it up.
 // Of such a machine, the list of archived sessions stays.
-// The mods that were linked there stay, as after unlinkMod.
+// The plugins that were linked there stay, as after unlinkPlugin.
 func (s *store) removeMachine(ctx context.Context, owner, id string, deleted bool) (m Machine, err error) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var list []byte
@@ -466,7 +467,7 @@ func (s *store) removeMachine(ctx context.Context, owner, id string, deleted boo
 				UPDATE machines SET removed = coalesce(removed, now()), token_hash = NULL, token_expires = NULL, deletion = NULL, sessions = $4::json
 				WHERE owner = $1 AND id::text = $2 AND (backend IS NULL OR state = 'gone' OR removed IS NOT NULL OR $3) RETURNING *
 			), unlinked AS (
-				UPDATE mods SET linked = false, error = NULL FROM ended WHERE mods.machine = ended.id)
+				UPDATE plugins SET linked = false, draft = NULL, error = NULL FROM ended WHERE plugins.machine = ended.id)
 			SELECT `+machineColumns+` FROM ended AS machines`, owner, id, deleted, list)
 		m, err = pgx.CollectExactlyOneRow(rows, scanMachine)
 		return err
@@ -683,8 +684,8 @@ func (s *store) sessionsVersions(ctx context.Context, owner string) ([]sessionsV
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[sessionsVersion])
 }
 
-// Mod is an installed mod of a person, as the apps see it.
-type Mod struct {
+// Plugin is an installed plugin of a person, as the apps see it.
+type Plugin struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	// API, Hash and Changed are of the last build that worked. Without one, the last two are nil.
@@ -699,57 +700,58 @@ type Mod struct {
 	Linked  bool   `json:"linked"`
 }
 
-const modColumns = `mods.id, mods.name, mods.api, mods.hash, mods.changed, mods.error, mods.created, mods.machine, mods.folder, mods.linked`
+const pluginColumns = `plugins.id, plugins.name, plugins.api, plugins.hash, plugins.changed, plugins.error, plugins.created, plugins.machine, plugins.folder, plugins.linked`
 
-func scanMod(row pgx.CollectableRow) (Mod, error) {
-	var m Mod
-	err := row.Scan(&m.ID, &m.Name, &m.API, &m.Hash, &m.Changed, &m.Error, &m.Created, &m.Machine, &m.Folder, &m.Linked)
-	return m, err
+func scanPlugin(row pgx.CollectableRow) (Plugin, error) {
+	var p Plugin
+	err := row.Scan(&p.ID, &p.Name, &p.API, &p.Hash, &p.Changed, &p.Error, &p.Created, &p.Machine, &p.Folder, &p.Linked)
+	return p, err
 }
 
-// mods returns them in the order in which they were installed.
-func (s *store) mods(ctx context.Context, owner string) ([]Mod, error) {
-	rows, _ := s.db.Query(ctx, `SELECT `+modColumns+` FROM mods WHERE owner = $1 ORDER BY created, id`, owner)
-	return pgx.CollectRows(rows, scanMod)
+// plugins returns them in the order in which they were installed.
+func (s *store) plugins(ctx context.Context, owner string) ([]Plugin, error) {
+	rows, _ := s.db.Query(ctx, `SELECT `+pluginColumns+` FROM plugins WHERE owner = $1 ORDER BY created, id`, owner)
+	return pgx.CollectRows(rows, scanPlugin)
 }
 
-// linkedMods returns what the machine's runner builds.
-func (s *store) linkedMods(ctx context.Context, machine string) ([]wire.LinkedMod, error) {
+// linkedPlugins returns those whose sources the machine's runner sends.
+func (s *store) linkedPlugins(ctx context.Context, machine string) ([]wire.LinkedPlugin, error) {
 	rows, _ := s.db.Query(ctx, `
-		SELECT id, folder, coalesce(hash, ''), coalesce(error, '') FROM mods
-		WHERE machine = $1 AND linked ORDER BY created, id`, machine)
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[wire.LinkedMod])
+		SELECT id, folder, coalesce(versions.hash, ''), coalesce(error, '')
+		FROM plugins LEFT JOIN versions ON versions.plugin = plugins.id AND versions.number = plugins.version
+		WHERE plugins.machine = $1 AND linked ORDER BY plugins.created, id`, machine)
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[wire.LinkedPlugin])
 }
 
-// linkMod installs the mod of a folder, or links it again if it is installed already.
-func (s *store) linkMod(ctx context.Context, owner, machine, folder, name string) (Mod, error) {
+// linkPlugin installs the plugin of a folder, or links it again if it is installed already.
+func (s *store) linkPlugin(ctx context.Context, owner, machine, folder, name string) (Plugin, error) {
 	rows, _ := s.db.Query(ctx, `
-		INSERT INTO mods (owner, name, machine, folder)
+		INSERT INTO plugins (owner, name, machine, folder)
 		SELECT owner, $4, id, $3 FROM machines WHERE owner = $1 AND id = $2 AND removed IS NULL
 		ON CONFLICT (machine, folder) DO UPDATE SET linked = true
-		RETURNING `+modColumns, owner, machine, folder, name)
-	mod, err := pgx.CollectExactlyOneRow(rows, scanMod)
+		RETURNING `+pluginColumns, owner, machine, folder, name)
+	plugin, err := pgx.CollectExactlyOneRow(rows, scanPlugin)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = refusedNoMachine
 	}
-	return mod, err
+	return plugin, err
 }
 
-// moveMod also returns the machine of the link before.
-func (s *store) moveMod(ctx context.Context, owner, id, machine, folder string) (mod Mod, before string, err error) {
+// movePlugin also returns the machine of the link before.
+func (s *store) movePlugin(ctx context.Context, owner, id, machine, folder string) (plugin Plugin, before string, err error) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `SELECT machine FROM mods WHERE owner = $1 AND id::text = $2 FOR UPDATE`, owner, id).Scan(&before)
+		err := tx.QueryRow(ctx, `SELECT machine FROM plugins WHERE owner = $1 AND id::text = $2 FOR UPDATE`, owner, id).Scan(&before)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return refusedNoMod
+			return refusedNoPlugin
 		}
 		if err != nil {
 			return err
 		}
 		rows, _ := tx.Query(ctx, `
-			UPDATE mods SET machine = machines.id, folder = $4, linked = true, error = NULL FROM machines
-			WHERE mods.owner = $1 AND mods.id::text = $2 AND machines.owner = $1 AND machines.id = $3 AND removed IS NULL
-			RETURNING `+modColumns, owner, id, machine, folder)
-		mod, err = pgx.CollectExactlyOneRow(rows, scanMod)
+			UPDATE plugins SET machine = machines.id, folder = $4, linked = true, draft = NULL, error = NULL FROM machines
+			WHERE plugins.owner = $1 AND plugins.id::text = $2 AND machines.owner = $1 AND machines.id = $3 AND removed IS NULL
+			RETURNING `+pluginColumns, owner, id, machine, folder)
+		plugin, err = pgx.CollectExactlyOneRow(rows, scanPlugin)
 		var problem *pgconn.PgError
 		if errors.Is(err, pgx.ErrNoRows) {
 			return refusedNoMachine
@@ -759,51 +761,98 @@ func (s *store) moveMod(ctx context.Context, owner, id, machine, folder string) 
 		}
 		return err
 	})
-	return mod, before, err
+	return plugin, before, err
 }
 
 const uniqueViolation = "23505"
 
-// unlinkMod also forgets why the folder has no build, since nobody mends that there any more.
-func (s *store) unlinkMod(ctx context.Context, owner, id string) (machine string, err error) {
-	return s.ofMod(ctx, `
-		UPDATE mods SET linked = false, error = NULL WHERE owner = $1 AND id::text = $2 RETURNING machine`, owner, id)
+// unlinkPlugin also forgets why the folder has no build, since nobody mends that there any more.
+func (s *store) unlinkPlugin(ctx context.Context, owner, id string) (machine string, err error) {
+	return s.ofPlugin(ctx, `
+		UPDATE plugins SET linked = false, draft = NULL, error = NULL WHERE owner = $1 AND id::text = $2 RETURNING machine`, owner, id)
 }
 
-func (s *store) removeMod(ctx context.Context, owner, id string) (machine string, err error) {
-	return s.ofMod(ctx, `DELETE FROM mods WHERE owner = $1 AND id::text = $2 RETURNING machine`, owner, id)
+func (s *store) removePlugin(ctx context.Context, owner, id string) (machine string, err error) {
+	return s.ofPlugin(ctx, `DELETE FROM plugins WHERE owner = $1 AND id::text = $2 RETURNING machine`, owner, id)
 }
 
-// saveBuild keeps a build, if the mod's folder is still linked on this machine.
-func (s *store) saveBuild(ctx context.Context, machine, id, folder, name string, api int, hash string, code []byte) (owner string, err error) {
-	return s.ofMod(ctx, `
-		UPDATE mods SET name = $4, api = $5, hash = $6, code = $7, error = NULL,
-			changed = CASE WHEN hash IS DISTINCT FROM $6 THEN now() ELSE changed END
-		WHERE machine = $1 AND id::text = $2 AND folder = $3 AND linked RETURNING owner`,
-		machine, id, folder, name, api, hash, code)
+// keptVersions is how many versions of a plugin the server keeps.
+const keptVersions = 10
+
+// saveVersion keeps a source and its build, if the plugin's folder is still linked on this machine.
+// All saves during one link are one version. So are two sources with the same content.
+func (s *store) saveVersion(ctx context.Context, machine, id, folder string, source *bundle.Source, b *bundle.Build) (owner string, version int, err error) {
+	hash := source.Hash()
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var draft *int
+		err := tx.QueryRow(ctx, `
+			SELECT owner, draft FROM plugins WHERE machine = $1 AND id::text = $2 AND folder = $3 AND linked FOR UPDATE`,
+			machine, id, folder).Scan(&owner, &draft)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return refusedNoPlugin
+		}
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRow(ctx, `SELECT number FROM versions WHERE plugin = $1 AND hash = $2`, id, hash).Scan(&version)
+		switch {
+		case err == nil:
+			if draft != nil && *draft != version { // the folder is back at an older version
+				_, err = tx.Exec(ctx, `DELETE FROM versions WHERE plugin = $1 AND number = $2`, id, *draft)
+				draft = nil
+			}
+		case !errors.Is(err, pgx.ErrNoRows):
+		case draft != nil:
+			version = *draft
+			_, err = tx.Exec(ctx, `UPDATE versions SET hash = $3, source = $4, machine = $5, created = now() WHERE plugin = $1 AND number = $2`,
+				id, version, hash, source.Archive(), machine)
+		default:
+			err = tx.QueryRow(ctx, `
+				INSERT INTO versions (plugin, number, hash, source, machine)
+				SELECT $1, coalesce(max(number), 0) + 1, $2, $3, $4 FROM versions WHERE plugin = $1 RETURNING number`,
+				id, hash, source.Archive(), machine).Scan(&version)
+			draft = &version
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			DELETE FROM versions WHERE plugin = $1 AND number IN (
+				SELECT number FROM versions WHERE plugin = $1 ORDER BY number = $2 DESC, number DESC OFFSET $3)`,
+			id, version, keptVersions); err != nil {
+			return err
+		}
+		m := source.Manifest()
+		_, err = tx.Exec(ctx, `
+			UPDATE plugins SET name = $2, api = $3, hash = $4, code = $5, version = $6, draft = $7, error = NULL,
+				changed = CASE WHEN hash IS DISTINCT FROM $4 THEN now() ELSE changed END
+			WHERE id = $1`, id, m.Name, m.API, b.Hash, b.App, version, draft)
+		return err
+	})
+	return owner, version, err
 }
 
-// saveError keeps the error of a mod under the same condition. The mod gets the name only if it has no build.
+// saveError keeps the error of a plugin under the same condition. The plugin gets the name only if it has no build.
 func (s *store) saveError(ctx context.Context, machine, id, folder, name, problem string) (owner string, err error) {
-	return s.ofMod(ctx, `
-		UPDATE mods SET error = $5, name = CASE WHEN hash IS NULL AND $4 <> '' THEN $4 ELSE name END
+	return s.ofPlugin(ctx, `
+		UPDATE plugins SET error = $5, name = CASE WHEN hash IS NULL AND $4 <> '' THEN $4 ELSE name END
 		WHERE machine = $1 AND id::text = $2 AND folder = $3 AND linked RETURNING owner`,
 		machine, id, folder, name, problem)
 }
 
-// ofMod runs a query about one mod, and returns the one text that it gives.
-func (s *store) ofMod(ctx context.Context, sql string, args ...any) (text string, err error) {
+// ofPlugin runs a query about one plugin, and returns the one text that it gives.
+func (s *store) ofPlugin(ctx context.Context, sql string, args ...any) (text string, err error) {
 	err = s.db.QueryRow(ctx, sql, args...).Scan(&text)
 	if errors.Is(err, pgx.ErrNoRows) {
-		err = refusedNoMod
+		err = refusedNoPlugin
 	}
 	return text, err
 }
 
-func (s *store) modCode(ctx context.Context, owner, id, hash string) (code []byte, err error) {
-	err = s.db.QueryRow(ctx, `SELECT code FROM mods WHERE owner = $1 AND id::text = $2 AND hash = $3`, owner, id, hash).Scan(&code)
+func (s *store) pluginCode(ctx context.Context, owner, id, hash string) (code []byte, err error) {
+	err = s.db.QueryRow(ctx, `SELECT code FROM plugins WHERE owner = $1 AND id::text = $2 AND hash = $3`, owner, id, hash).Scan(&code)
 	if errors.Is(err, pgx.ErrNoRows) {
-		err = refusedNoMod
+		err = refusedNoPlugin
 	}
 	return code, err
 }

@@ -6,10 +6,10 @@ import { builtModule, DEV_IMPORT_MAP, IMPORT_MAP, MODULES } from "./src/shared/m
 
 const RENDERER = join(import.meta.dirname, "src/renderer");
 
-/** The module that mods import from. The app's own cards do too. */
+/** The module that plugins import from. The app's own cards do too. */
 export const alias = { hyperspanner: join(RENDERER, MODULES.hyperspanner) };
 
-/** Tells the page where a mod's imports lead (src/shared/modules.ts). */
+/** Tells the page where a plugin's imports lead (src/shared/modules.ts). */
 const importMap: Plugin = {
   name: "import-map",
   transformIndexHtml: (_html, { server }) => [

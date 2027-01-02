@@ -8,16 +8,16 @@ import (
 	"log/slog"
 	"net/http"
 	"path"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/ainvil/hyperspanner/internal/bundle"
 	"github.com/ainvil/hyperspanner/internal/wire"
 )
 
-// changes tells the open control connections that the mods of their person or machine have changed, or the list of the person's machines.
+// changes tells the open control connections that the plugins of their person or machine have changed, or the list of the person's machines.
 // Under sessionsKey(person), it tells them that a list of sessions has changed.
 type changes struct {
 	mu        sync.Mutex
@@ -59,20 +59,20 @@ func (c *changes) tell(ids ...string) {
 	}
 }
 
-// sendLists sends the app the lists of its person's machines and mods, now and after each change, until the link ends.
+// sendLists sends the app the lists of its person's machines and plugins, now and after each change, until the link ends.
 func (s *server) sendLists(l *link, owner string) {
 	first := true
 	s.afterChanges(l, owner, func() error {
 		ctx, cancel := context.WithTimeout(l.ctx, 5*time.Second)
 		defer cancel()
 		machines, err := s.store.machines(ctx, owner)
-		var mods []Mod
+		var plugins []Plugin
 		if err == nil {
-			mods, err = s.store.mods(ctx, owner)
+			plugins, err = s.store.plugins(ctx, owner)
 		}
 		if err != nil {
 			if l.ctx.Err() == nil {
-				slog.Error("could not read the machines and mods", "error", err)
+				slog.Error("could not read the machines and plugins", "error", err)
 			}
 			return err
 		}
@@ -84,7 +84,7 @@ func (s *server) sendLists(l *link, owner string) {
 		if err := l.conn.WriteLongRecord(map[string]any{"t": "machines", "machines": named}); err != nil {
 			return err
 		}
-		if err := l.conn.WriteLongRecord(map[string]any{"t": "mods", "mods": mods}); err != nil {
+		if err := l.conn.WriteLongRecord(map[string]any{"t": "plugins", "plugins": plugins}); err != nil {
 			return err
 		}
 		if first {
@@ -103,11 +103,11 @@ type namedMachine struct {
 	Asks bool `json:"asks,omitempty"`
 }
 
-// tellMods has the runner read the list of its mods, at the same times.
+// tellPlugins has the runner read the list of its plugins, at the same times.
 // The list itself can be longer than the records that a runner takes.
-func (s *server) tellMods(l *link, machine string) {
+func (s *server) tellPlugins(l *link, machine string) {
 	s.afterChanges(l, machine, func() error {
-		return l.conn.WriteRecord(map[string]any{"t": "mods"})
+		return l.conn.WriteRecord(map[string]any{"t": "plugins"})
 	})
 }
 
@@ -127,14 +127,14 @@ func (s *server) afterChanges(l *link, id string, tell func() error) {
 	}
 }
 
-// runnerMods lists the mods whose folders are linked on the machine.
-func (s *server) runnerMods(w http.ResponseWriter, r *http.Request, m Machine) {
-	list, err := s.store.linkedMods(r.Context(), m.ID)
+// runnerPlugins lists the plugins whose folders are linked on the machine.
+func (s *server) runnerPlugins(w http.ResponseWriter, r *http.Request, m Machine) {
+	list, err := s.store.linkedPlugins(r.Context(), m.ID)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	answer(w, http.StatusOK, map[string]any{"mods": list})
+	answer(w, http.StatusOK, map[string]any{"plugins": list})
 }
 
 // place is a folder on a machine, as an app names it.
@@ -190,7 +190,7 @@ func (c *runnerLink) findFolder(ctx context.Context, folder string) (string, err
 	}
 }
 
-func (s *server) linkMod(w http.ResponseWriter, r *http.Request, app App) {
+func (s *server) linkPlugin(w http.ResponseWriter, r *http.Request, app App) {
 	m, folder, err := s.readPlace(w, r, app)
 	if err != nil {
 		fail(w, err)
@@ -199,18 +199,18 @@ func (s *server) linkMod(w http.ResponseWriter, r *http.Request, app App) {
 	ctx, cancel := changing(r)
 	defer cancel()
 	name := []rune(path.Base(folder))
-	mod, err := s.store.linkMod(ctx, app.owner, m.ID, folder, string(name[:min(len(name), 100)]))
+	plugin, err := s.store.linkPlugin(ctx, app.owner, m.ID, folder, string(name[:min(len(name), 100)]))
 	if err != nil {
 		fail(w, err)
 		return
 	}
 	s.changes.tell(app.owner, m.ID)
-	slog.Info("mod linked", "mod", mod.ID, "machine", m.ID, "folder", folder, "by", app.ID)
-	answer(w, http.StatusOK, map[string]any{"mod": mod})
+	slog.Info("plugin linked", "plugin", plugin.ID, "machine", m.ID, "folder", folder, "by", app.ID)
+	answer(w, http.StatusOK, map[string]any{"plugin": plugin})
 }
 
-// moveMod links a mod to another folder. Its last build stays until that folder has one.
-func (s *server) moveMod(w http.ResponseWriter, r *http.Request, app App) {
+// movePlugin links a plugin to another folder. Its last build stays until that folder has one.
+func (s *server) movePlugin(w http.ResponseWriter, r *http.Request, app App) {
 	m, folder, err := s.readPlace(w, r, app)
 	if err != nil {
 		fail(w, err)
@@ -218,26 +218,26 @@ func (s *server) moveMod(w http.ResponseWriter, r *http.Request, app App) {
 	}
 	ctx, cancel := changing(r)
 	defer cancel()
-	mod, before, err := s.store.moveMod(ctx, app.owner, r.PathValue("id"), m.ID, folder)
+	plugin, before, err := s.store.movePlugin(ctx, app.owner, r.PathValue("id"), m.ID, folder)
 	if err != nil {
 		fail(w, err)
 		return
 	}
 	s.changes.tell(app.owner, before, m.ID)
-	slog.Info("mod moved", "mod", mod.ID, "machine", m.ID, "folder", folder, "by", app.ID)
-	answer(w, http.StatusOK, map[string]any{"mod": mod})
+	slog.Info("plugin moved", "plugin", plugin.ID, "machine", m.ID, "folder", folder, "by", app.ID)
+	answer(w, http.StatusOK, map[string]any{"plugin": plugin})
 }
 
-// unlinkMod ends the link. The mod stays as it was last built.
-func (s *server) unlinkMod(w http.ResponseWriter, r *http.Request, app App) {
-	s.endMod(w, r, app, "mod unlinked", s.store.unlinkMod)
+// unlinkPlugin ends the link. The plugin stays as it was last built.
+func (s *server) unlinkPlugin(w http.ResponseWriter, r *http.Request, app App) {
+	s.endPlugin(w, r, app, "plugin unlinked", s.store.unlinkPlugin)
 }
 
-func (s *server) removeMod(w http.ResponseWriter, r *http.Request, app App) {
-	s.endMod(w, r, app, "mod removed", s.store.removeMod)
+func (s *server) removePlugin(w http.ResponseWriter, r *http.Request, app App) {
+	s.endPlugin(w, r, app, "plugin removed", s.store.removePlugin)
 }
 
-func (s *server) endMod(w http.ResponseWriter, r *http.Request, app App, what string, end func(ctx context.Context, owner, id string) (machine string, err error)) {
+func (s *server) endPlugin(w http.ResponseWriter, r *http.Request, app App, what string, end func(ctx context.Context, owner, id string) (machine string, err error)) {
 	ctx, cancel := changing(r)
 	defer cancel()
 	id := r.PathValue("id")
@@ -247,7 +247,7 @@ func (s *server) endMod(w http.ResponseWriter, r *http.Request, app App, what st
 		return
 	}
 	s.changes.tell(app.owner, machine)
-	slog.Info(what, "mod", id, "by", app.ID)
+	slog.Info(what, "plugin", id, "by", app.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -256,9 +256,9 @@ func changing(r *http.Request) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
 }
 
-// modCode gives out the last build, if it is still the one with this hash.
-func (s *server) modCode(w http.ResponseWriter, r *http.Request, app App) {
-	code, err := s.store.modCode(r.Context(), app.owner, r.PathValue("id"), r.PathValue("hash"))
+// pluginCode gives out the last build, if it is still the one with this hash.
+func (s *server) pluginCode(w http.ResponseWriter, r *http.Request, app App) {
+	code, err := s.store.pluginCode(r.Context(), app.owner, r.PathValue("id"), r.PathValue("hash"))
 	if err != nil {
 		fail(w, err)
 		return
@@ -268,23 +268,14 @@ func (s *server) modCode(w http.ResponseWriter, r *http.Request, app App) {
 	w.Write(code)
 }
 
-var modHash = regexp.MustCompile(`^[0-9a-f]{16}$`)
-
-// saveBuild takes a build from the runner of the machine on which the mod's folder is linked.
-func (s *server) saveBuild(w http.ResponseWriter, r *http.Request, m Machine) {
-	q := r.URL.Query()
-	name, hash := q.Get("name"), q.Get("hash")
-	api, err := strconv.ParseInt(q.Get("api"), 10, 32)
-	if err != nil || !wire.ValidName(name) || !modHash.MatchString(hash) {
-		fail(w, refusedRequest)
-		return
-	}
+// saveSource takes the source of a plugin from the runner of the machine on which its folder is linked, and builds it.
+func (s *server) saveSource(w http.ResponseWriter, r *http.Request, m Machine) {
 	// The server has a shorter limit for other requests.
 	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(wire.UploadTimeout)); err != nil {
 		fail(w, err)
 		return
 	}
-	code, err := io.ReadAll(http.MaxBytesReader(w, r.Body, wire.MaxModBytes))
+	archive, err := io.ReadAll(http.MaxBytesReader(w, r.Body, bundle.MaxBytes))
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
 		err = refusedRequest
@@ -293,20 +284,46 @@ func (s *server) saveBuild(w http.ResponseWriter, r *http.Request, m Machine) {
 		fail(w, err)
 		return
 	}
+	source, err := bundle.Read(archive)
+	if err != nil {
+		fail(w, refusedSource(err))
+		return
+	}
+	built, err := s.build(source)
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	ctx, cancel := changing(r)
 	defer cancel()
 	id := r.PathValue("id")
-	owner, err := s.store.saveBuild(ctx, m.ID, id, q.Get("folder"), name, int(api), hash, code)
+	owner, version, err := s.store.saveVersion(ctx, m.ID, id, r.URL.Query().Get("folder"), source, built)
 	if err != nil {
 		fail(w, err)
 		return
 	}
 	s.changes.tell(owner, m.ID)
-	slog.Info("mod built", "mod", id, "machine", m.ID, "hash", hash, "bytes", len(code))
+	slog.Info("plugin built", "plugin", id, "version", version, "machine", m.ID, "hash", built.Hash, "bytes", len(built.App))
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// saveError takes the reason for which the runner could not build the files as they are now. The last build stays.
+// build builds one source at a time, since a large one needs much memory.
+func (s *server) build(source *bundle.Source) (*bundle.Build, error) {
+	s.building.Lock()
+	defer s.building.Unlock()
+	built, err := source.Build()
+	var bad *bundle.SourceError
+	if errors.As(err, &bad) {
+		return nil, refusedSource(bad)
+	}
+	return built, err
+}
+
+func refusedSource(err error) error {
+	return &refusal{http.StatusBadRequest, wire.BadSource, wire.ErrorText(err)}
+}
+
+// saveError takes the reason for which the files as they are now give no new version. The last build stays.
 func (s *server) saveError(w http.ResponseWriter, r *http.Request, m Machine) {
 	var q struct{ Folder, Name, Error string }
 	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(&q)
@@ -323,6 +340,6 @@ func (s *server) saveError(w http.ResponseWriter, r *http.Request, m Machine) {
 		return
 	}
 	s.changes.tell(owner, m.ID)
-	slog.Info("mod not built", "mod", id, "machine", m.ID)
+	slog.Info("plugin not built", "plugin", id, "machine", m.ID)
 	w.WriteHeader(http.StatusNoContent)
 }

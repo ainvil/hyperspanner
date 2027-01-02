@@ -1,4 +1,4 @@
-import { usePanels } from "../mods/registry.ts";
+import { usePanels } from "../plugins/registry.ts";
 import { openPanels, setLayout, shownPanel, useLayout, usePanelKey } from "./layout.ts";
 
 export function PanelButton() {

@@ -1,4 +1,4 @@
-// What the mods have added. The app's own tool cards and commands are mods too (cards/, commands/).
+// What the plugins have added. The app's own tool cards and commands are plugins too (cards/, commands/).
 
 import { useMemo } from "react";
 import { createState } from "../state.ts";
@@ -8,7 +8,6 @@ import {
   type ComposerButton,
   type Entry,
   type Hyperspanner,
-  type Manifest,
   type Panel,
   THEME_COLORS,
   type Theme,
@@ -17,11 +16,11 @@ import {
 } from "./api.ts";
 import { parseKey } from "./keys.ts";
 
-/** The mod's ID, which is empty for the app's own mods, and the time at which it was installed. */
+/** The plugin's ID, which is empty for the app's own plugins, and the time at which it was installed. */
 export type Origin = { id: string; installed: number };
 
-/** `mod`: its name. */
-export type Added<T> = Origin & { mod: string; value: T };
+/** `plugin`: its name. */
+export type Added<T> = Origin & { plugin: string; value: T };
 
 type Places = {
   toolCards: Added<ToolCard>[];
@@ -32,7 +31,7 @@ type Places = {
   composerButtons: Added<ComposerButton>[];
 };
 
-/** Each list is in the order in which the mods were installed, so that a mod keeps its place when it is loaded again. */
+/** Each list is in the order in which the plugins were installed, so that a plugin keeps its place when it is loaded again. */
 const places = createState<Places>({
   toolCards: [],
   panels: [],
@@ -46,13 +45,21 @@ const inPlace = (a: Origin, b: Origin) => a.installed - b.installed || (a.id < b
 
 const OWN: Origin = { id: "", installed: 0 };
 
-/** Throws if the mod is for another version of the API. */
-export function checkApi({ name, api }: Pick<Manifest, "name" | "api">): void {
-  if (api !== API_VERSION)
-    throw new Error(`The mod “${name}” is for version ${api} of the mod API, and this app has version ${API_VERSION}.`);
+/** What the app has to know of a plugin before it runs it. */
+type Loadable = { name: string; api: number };
+
+/**
+ * Throws if the plugin is for a version of the API that the app does not have. It has version 1 too, which is that of the
+ * mods from before there were plugins: the server holds only their builds, so nobody can build them anew.
+ */
+export function checkApi({ name, api }: Loadable): void {
+  if (api !== API_VERSION && api !== 1)
+    throw new Error(
+      `The plugin “${name}” is for version ${api} of the plugin API, and this app has version ${API_VERSION}.`,
+    );
 }
 
-/** Nobody has checked the types of a mod, and this text shows or counts outside of what the mod draws. */
+/** Nobody has checked the types of a plugin, and this text shows or counts outside of what the plugin draws. */
 function needText(value: unknown, what: string): void {
   if (typeof value !== "string" || !value) throw new Error(`${what} is not a text`);
 }
@@ -66,17 +73,17 @@ function needColors(theme: Theme): void {
   }
 }
 
-/** Runs a mod's entry function. Returns what removes the mod again. An error names the mod, and nothing of it stays. */
-export function loadMod(mod: Pick<Manifest, "name" | "api">, entry: Entry, origin = OWN): () => void {
-  checkApi(mod);
-  const { name } = mod;
+/** Runs a plugin's entry function. Returns what removes the plugin again. An error names the plugin, and nothing of it stays. */
+export function loadPlugin(plugin: Loadable, entry: Entry, origin = OWN): () => void {
+  checkApi(plugin);
+  const { name } = plugin;
   let loaded = true;
   const mine = new Set<Added<unknown>>();
   const adder =
     <P extends keyof Places>(place: P) =>
     (value: Places[P][number]["value"]) => {
-      if (!loaded) return; // such as from a timer that the mod did not clean up
-      const added = { ...origin, mod: name, value };
+      if (!loaded) return; // such as from a timer that the plugin did not clean up
+      const added = { ...origin, plugin: name, value };
       mine.add(added);
       places.set({ ...places.get(), [place]: [...places.get()[place], added].sort(inPlace) });
     };
@@ -133,12 +140,12 @@ export function loadMod(mod: Pick<Manifest, "name" | "api">, entry: Entry, origi
   let cleanup: ReturnType<Entry>;
   try {
     cleanup = entry(app);
-    // A mod in JavaScript, or one whose types nobody checked, can return anything.
+    // A plugin in JavaScript, or one whose types nobody checked, can return anything.
     if (cleanup !== undefined && typeof cleanup !== "function")
       throw new Error("its entry function returned something other than a cleanup function");
   } catch (e) {
     remove();
-    throw new Error(`The mod “${name}” could not start: ${e instanceof Error ? e.message : e}`, { cause: e });
+    throw new Error(`The plugin “${name}” could not start: ${e instanceof Error ? e.message : e}`, { cause: e });
   }
   return () => {
     remove();
@@ -156,7 +163,7 @@ export function useToolCard(tool: string): Added<ToolCard> | undefined {
   return places.use(() => toolCard(tool));
 }
 
-/** The app's own panels come after those of the mods. */
+/** The app's own panels come after those of the plugins. */
 export function usePanels(): Added<Panel>[] {
   const all = places.use((p) => p.panels);
   return useMemo(() => inOrder(all), [all]);
@@ -166,7 +173,7 @@ export const allPanels = (): Added<Panel>[] => inOrder(places.get().panels);
 
 const inOrder = (panels: Added<Panel>[]) => [...panels.filter((p) => p.id), ...panels.filter((p) => !p.id)];
 
-/** Whether the mod that added this still runs, in the same version. */
+/** Whether the plugin that added this still runs, in the same version. */
 export function isLoaded(added: Added<unknown>): boolean {
   return Object.values(places.get()).some((all) => (all as Added<unknown>[]).includes(added));
 }
@@ -188,7 +195,7 @@ export function useCommands(): ActiveCommand[] {
   return useMemo(() => active(all), [all]);
 }
 
-/** The last theme, as a mod's card wins over those before it. */
+/** The last theme, as a plugin's card wins over those before it. */
 export function useTheme(): Theme | undefined {
   return places.use((all) => all.themes.at(-1)?.value);
 }

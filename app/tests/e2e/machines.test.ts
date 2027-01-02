@@ -235,13 +235,13 @@ test("a machine with another version shows that in its own place, and works once
   await expect(sessions(page)).toHaveText("helloprojectReady");
 });
 
-test("a mod starts a session on the machine that it names, or on the one of the session on screen", async ({
+test("a plugin starts a session on the machine that it names, or on the one of the session on screen", async ({
   machine,
 }) => {
   const [first, second] = [machine(SCENARIO), machine(SCENARIO)];
   const [page] = await open(first, second);
-  await first.linkMod("starter", {
-    "mod.json": '{ "name": "Starter", "api": 1, "entry": "index.tsx" }',
+  await first.linkPlugin("starter", {
+    "plugin.json": '{ "name": "Starter", "api": 2, "app": "index.tsx" }',
     "index.tsx": `import { listMachines, startSession, useSession } from "hyperspanner";
 function Starter() {
   const session = useSession();

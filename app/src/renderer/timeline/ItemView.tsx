@@ -7,7 +7,7 @@ import { Notice } from "./items/Notice.tsx";
 import { Thinking } from "./items/Thinking.tsx";
 import { Tool } from "./items/Tool.tsx";
 import { User } from "./items/User.tsx";
-import { ModItems } from "./ModItems.tsx";
+import { PluginItems } from "./PluginItems.tsx";
 
 /** What draws each kind of item. */
 const VIEWS: { [K in Item["kind"]]: React.ComponentType<{ item: ItemOf<K> }> } = {
@@ -30,7 +30,7 @@ export function ItemView({ item }: { item: Item }) {
           <View item={item} />
         </ErrorBoundary>
       </article>
-      <ModItems item={item} />
+      <PluginItems item={item} />
     </ItemContext>
   );
 }

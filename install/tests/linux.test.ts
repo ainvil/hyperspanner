@@ -140,7 +140,7 @@ class Machine {
   async command(): Promise<string> {
     const app = {
       server: this.server.address,
-      mods: null,
+      plugins: null,
       request: (method: string, path: string, body?: object) => this.server.ask(this.token, method, path, body),
     };
     const added = await management(app, async () => true, null).addMachine("box");
@@ -234,7 +234,7 @@ const NO_EVENTS = {
   appUpdate: () => {},
   machines: () => {},
   sessionsChanged: () => {},
-  mods: () => {},
+  plugins: () => {},
 };
 
 type Rec = Record<string, unknown> & { t: string };

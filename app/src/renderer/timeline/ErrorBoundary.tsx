@@ -1,6 +1,6 @@
 import { Component, type ReactNode } from "react";
 
-/** `who` draws, such as a mod, and `of`: what it draws. The boundary tries again once one of these values is another one. */
+/** `who` draws, such as a plugin, and `of`: what it draws. The boundary tries again once one of these values is another one. */
 type Props = { who: string; of: unknown[]; children: ReactNode };
 
 /** Shows an error in place of what is in it, if that throws. */

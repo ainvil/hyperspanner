@@ -207,13 +207,13 @@ test("all of an output goes on growing while the command runs", async ({ machine
   await expect(page.getByText("first line")).toBeAttached();
 });
 
-test("a mod whose cards throw is named in their place, and the rest of the timeline stays usable", async ({
+test("a plugin whose cards throw is named in their place, and the rest of the timeline stays usable", async ({
   machine,
 }) => {
   const m = machine(work(1000));
   const page = await m.open();
-  await m.linkMod("broken", {
-    "mod.json": '{"name": "broken", "api": 1, "entry": "index.tsx"}',
+  await m.linkPlugin("broken", {
+    "plugin.json": '{"name": "broken", "api": 2, "app": "index.tsx"}',
     "index.tsx": `
 import type { Hyperspanner, ToolItem } from "hyperspanner";
 
@@ -231,7 +231,9 @@ export default (app: Hyperspanner) => {
   });
   await startSession(page);
   await send(page, "Make the greeting polite");
-  const errors = page.locator('[data-kind="tool"]').getByText("The mod “broken” could not draw this: no such colour");
+  const errors = page
+    .locator('[data-kind="tool"]')
+    .getByText("The plugin “broken” could not draw this: no such colour");
   await expect(errors).toHaveCount(2);
   await expect(page.getByRole("heading", { name: "What I did" })).toBeVisible();
   await expect(status(page)).toHaveText("Ready");

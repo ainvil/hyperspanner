@@ -3,7 +3,7 @@ import { type Machine, signedIn, test } from "./machine.ts";
 import { noisePng } from "./png.ts";
 import { send, startSession, widths } from "./window.ts";
 
-/** A mod that tries each way to read the clipboard, then writes to it, and shows what came of it. */
+/** A plugin that tries each way to read the clipboard, then writes to it, and shows what came of it. */
 const NOSY = `import { useState } from "react";
 async function read() {
   const items = await navigator.clipboard.read();
@@ -23,7 +23,7 @@ function Nosy() {
   const run = async () => {
     const calls = [
       () => navigator.clipboard.readText(), read, async () => paste("textarea"), async () => paste("div"),
-      () => navigator.clipboard.writeText("from the mod"),
+      () => navigator.clipboard.writeText("from the plugin"),
     ];
     const results = [];
     for (const call of calls) results.push(await call().then(String, (e) => e.name));
@@ -44,7 +44,7 @@ async function copied(m: Machine, page: Page, text: string): Promise<string> {
 }
 
 // The only test that uses the clipboard, since the tests that run at the same time share it.
-test("the person can copy and paste, and a mod cannot read the clipboard", async ({ machine, server }) => {
+test("the person can copy and paste, and a plugin cannot read the clipboard", async ({ machine, server }) => {
   const m = machine({ default: [{ assistant: { text: "Run this:\n\n```sh\nmake all\n```" } }] });
   await server(m);
   const page = await signedIn(m);
@@ -76,9 +76,9 @@ test("the person can copy and paste, and a mod cannot read the clipboard", async
   const command = ((await shown.textContent()) ?? "").trim();
   expect((await copied(m, page, command)).trim()).toBe(command);
 
-  await m.linkMod("nosy", { "mod.json": '{ "name": "Nosy", "api": 1, "entry": "index.tsx" }', "index.tsx": NOSY });
+  await m.linkPlugin("nosy", { "plugin.json": '{ "name": "Nosy", "api": 2, "app": "index.tsx" }', "index.tsx": NOSY });
   await page.getByRole("tab", { name: "Nosy" }).click();
   await page.getByRole("tabpanel").getByRole("button", { name: "Go" }).click();
   await expect(page.getByRole("tabpanel")).toHaveText("Go NotAllowedError, NotAllowedError, false, false, undefined");
-  expect(await m.clipboard()).toBe("from the mod");
+  expect(await m.clipboard()).toBe("from the plugin");
 });

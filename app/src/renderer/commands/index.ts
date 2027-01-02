@@ -1,4 +1,4 @@
-// The app's own commands. They are a mod like any other, so they import from `hyperspanner` only (biome.json checks it).
+// The app's own commands. They are a plugin like any other, so they import from `hyperspanner` only (biome.json checks it).
 
 import {
   type Hyperspanner,
@@ -41,5 +41,5 @@ function chooseThinking(): void {
 }
 
 function showPanel(): void {
-  if (!togglePanel()) throw new Error("No mod has added a panel.");
+  if (!togglePanel()) throw new Error("No plugin has added a panel.");
 }

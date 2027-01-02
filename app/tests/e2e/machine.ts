@@ -37,8 +37,8 @@ export class Machine {
   private apps: ElectronApplication[] = [];
   /** The machine's ID on the server, after `join`. */
   id = "";
-  /** The IDs of the mods, by their folders. */
-  private mods = new Map<string, string>();
+  /** The IDs of the plugins, by their folders. */
+  private plugins = new Map<string, string>();
   /** The folder of the fake backend, if the test's server creates machines. */
   readonly backend = join(this.home, "backend");
   private ended = false;
@@ -107,33 +107,33 @@ export FAKE_PI_SCENARIO="$HOME/scenario.json" FAKE_PI_LOG="$HOME/pi.jsonl"
     return join(this.home, ".sessions", session, "worktrees/project");
   }
 
-  /** Saves files of the mod in this folder of `~/mods`. */
-  writeMod(folder: string, files: Record<string, string>): void {
-    const dir = join(this.home, "mods", folder);
+  /** Saves files of the plugin in this folder of `~/plugins`. */
+  writePlugin(folder: string, files: Record<string, string>): void {
+    const dir = join(this.home, "plugins", folder);
     mkdirSync(dir, { recursive: true });
     for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
   }
 
   /** Saves the files too, and links the folder without a question to the person. */
-  async linkMod(folder: string, files: Record<string, string>): Promise<void> {
-    this.writeMod(folder, files);
+  async linkPlugin(folder: string, files: Record<string, string>): Promise<void> {
+    this.writePlugin(folder, files);
     const { server } = this;
     if (!server) throw new Error("The machine has no server");
     // The runner may not have connected yet.
     await expect(async () => {
-      const place = { machine: this.id, folder: `~/mods/${folder}` };
-      const { mod } = (await server.ask(this.token(), "POST", "/api/mods", place)) as { mod: { id: string } };
-      this.mods.set(folder, mod.id);
+      const place = { machine: this.id, folder: `~/plugins/${folder}` };
+      const { plugin } = (await server.ask(this.token(), "POST", "/api/plugins", place)) as { plugin: { id: string } };
+      this.plugins.set(folder, plugin.id);
     }).toPass();
   }
 
-  /** The ID of a mod that `linkMod` has linked. */
-  modId(folder: string): string {
-    return this.mods.get(folder) ?? "";
+  /** The ID of a plugin that `linkPlugin` has linked. */
+  pluginId(folder: string): string {
+    return this.plugins.get(folder) ?? "";
   }
 
-  async removeMod(folder: string): Promise<void> {
-    await this.server?.ask(this.token(), "DELETE", `/api/mods/${this.modId(folder)}`);
+  async removePlugin(folder: string): Promise<void> {
+    await this.server?.ask(this.token(), "DELETE", `/api/plugins/${this.pluginId(folder)}`);
   }
 
   private get appArgs(): string[] {

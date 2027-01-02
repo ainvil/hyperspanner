@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -26,7 +27,8 @@ type server struct {
 	runners  runners
 	calls    calls
 	changes  changes
-	backend  *backend // nil if the server has none
+	building sync.Mutex // held while the server builds a plugin
+	backend  *backend   // nil if the server has none
 	// runnerSHA256 is that of the archive with the runner, or empty if there is no release.
 	runnerSHA256 string
 }
@@ -147,11 +149,11 @@ func (s *server) routes() []route {
 		{pattern: "GET /api/machines/{id}/connect", app: s.connectMachine},
 		{pattern: "GET /api/machines/{id}/sessions", app: s.machineSessions},
 		{pattern: "GET /api/archived", app: s.archivedSessions},
-		{pattern: "POST /api/mods", app: s.linkMod},
-		{pattern: "PATCH /api/mods/{id}", app: s.moveMod},
-		{pattern: "DELETE /api/mods/{id}", app: s.removeMod},
-		{pattern: "DELETE /api/mods/{id}/link", app: s.unlinkMod},
-		{pattern: "GET /api/mods/{id}/{hash}", app: s.modCode},
+		{pattern: "POST /api/plugins", app: s.linkPlugin},
+		{pattern: "PATCH /api/plugins/{id}", app: s.movePlugin},
+		{pattern: "DELETE /api/plugins/{id}", app: s.removePlugin},
+		{pattern: "DELETE /api/plugins/{id}/link", app: s.unlinkPlugin},
+		{pattern: "GET /api/plugins/{id}/{hash}", app: s.pluginCode},
 		{pattern: "POST /api/machines/{id}/update", app: s.updateMachine},
 		{pattern: "POST /api/runner/join", open: s.joinRunner},
 		{pattern: "GET /api/runner/control", runner: s.runnerControl},
@@ -164,9 +166,9 @@ func (s *server) routes() []route {
 		{pattern: "POST /api/runner/machines/{id}/stop", runner: s.stopForAgent},
 		{pattern: "POST /api/runner/machines/{id}/deletion", runner: s.deletionForAgent},
 		{pattern: "PUT /api/runner/sessions", runner: s.saveSessions},
-		{pattern: "GET /api/runner/mods", runner: s.runnerMods},
-		{pattern: "PUT /api/runner/mods/{id}/build", runner: s.saveBuild},
-		{pattern: "PUT /api/runner/mods/{id}/error", runner: s.saveError},
+		{pattern: "GET /api/runner/plugins", runner: s.runnerPlugins},
+		{pattern: "PUT /api/runner/plugins/{id}/source", runner: s.saveSource},
+		{pattern: "PUT /api/runner/plugins/{id}/error", runner: s.saveError},
 	}
 }
 
@@ -295,9 +297,9 @@ var (
 
 	refusedNoSessions = &refusal{http.StatusNotFound, "no_sessions", "The machine has not sent its list of sessions yet."}
 
-	refusedNoMod       = &refusal{http.StatusNotFound, "no_mod", "There is no such mod, or its folder is not linked, or it has another build."}
+	refusedNoPlugin    = &refusal{http.StatusNotFound, "no_plugin", "There is no such plugin, or its folder is not linked, or it has another build."}
 	refusedFolder      = &refusal{http.StatusBadRequest, "bad_folder", "The path of the folder has to have 1 to 1000 characters, and no invisible ones."}
-	refusedFolderTaken = &refusal{http.StatusConflict, "folder_taken", "This folder is the one of another mod. Remove that one first."}
+	refusedFolderTaken = &refusal{http.StatusConflict, "folder_taken", "This folder is the one of another plugin. Remove that one first."}
 
 	refusedNoRelease = &refusal{http.StatusNotFound, "no_release", "This server does not have a release, as one from the source."}
 

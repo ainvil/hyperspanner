@@ -26,7 +26,7 @@ function openWindow(): void {
     webPreferences: {
       preload: join(import.meta.dirname, "../preload/index.cjs"),
       sandbox: true,
-      disableDialogs: true, // a mod's `confirm()` would look like one of the questions that the app asks
+      disableDialogs: true, // a plugin's `confirm()` would look like one of the questions that the app asks
     },
   });
   window.on("closed", () => {
@@ -39,7 +39,7 @@ function openWindow(): void {
     return { action: "deny" };
   });
   window.webContents.on("will-navigate", (e) => e.preventDefault());
-  // Electron grants each permission unless told otherwise, and a mod could then read a token from the clipboard.
+  // Electron grants each permission unless told otherwise, and a plugin could then read a token from the clipboard.
   const granted = (permission: string) => permission === "clipboard-sanitized-write"; // for the copy buttons
   const { session } = window.webContents;
   session.setPermissionCheckHandler((_contents, permission) => granted(permission));
@@ -51,7 +51,7 @@ function emit(event: AppEvent): void {
   window?.webContents.send("event", event);
 }
 
-/** Asks in a dialog of the system, which a mod can neither draw nor answer. */
+/** Asks in a dialog of the system, which a plugin can neither draw nor answer. */
 async function confirm({ yes, message, detail }: Question): Promise<boolean> {
   const options = { type: "question" as const, buttons: ["Cancel", yes], defaultId: 0, cancelId: 0, message, detail };
   const { response } = await (window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options));
@@ -82,7 +82,7 @@ function serve(machines: Machines | null, notConnected: Connection): void {
       emit({ type: "connection", connection: server?.connection ?? notConnected });
       emit({ type: "app-update", update: server?.appUpdate ?? null });
       machines?.windowReady();
-      if (server?.mods) emit({ type: "mods", mods: server.mods });
+      if (server?.plugins) emit({ type: "plugins", plugins: server.plugins });
     },
     select: (session, open) => machines?.select(session, open),
     use: (session) => machines?.use(session),
@@ -137,7 +137,7 @@ else {
         appUpdate: (update) => emit({ type: "app-update", update }),
         machines: (list) => all.update(list),
         sessionsChanged: (machine) => all.sessionsChanged(machine),
-        mods: (mods) => emit({ type: "mods", mods }),
+        plugins: (plugins) => emit({ type: "plugins", plugins }),
       });
       // In a folder of its own, so that the pictures of the messages before stay.
       const outbox = join(folder, "server", "outbox.json");
@@ -155,7 +155,7 @@ else {
     };
     servePage({
       picture: async (ref) => (machines ?? none()).picture(ref),
-      modCode: async (mod, hash) => (server ?? none()).modCode(mod, hash),
+      pluginCode: async (plugin, hash) => (server ?? none()).pluginCode(plugin, hash),
     });
     serve(machines, { state: "no-server", file, problem });
     if (machines?.outbox.unreadable)

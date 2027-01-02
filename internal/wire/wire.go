@@ -109,12 +109,12 @@ func NoRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastRe
 // It comes from the server as a *Refusal, or from something in front of it.
 func ReadRefusal(res *http.Response) error {
 	var why Refusal
-	if err := json.NewDecoder(io.LimitReader(res.Body, 1024)).Decode(&why); err != nil || why.Code == "" {
+	if err := json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&why); err != nil || why.Code == "" {
 		return fmt.Errorf("the address answers with %s", res.Status)
 	}
 	// The text goes to a log and a terminal, and a wrong address could send anything.
 	why.Text = strings.Map(func(r rune) rune {
-		if !unicode.IsPrint(r) {
+		if !unicode.IsPrint(r) && !(r == '\n' && why.Code == BadSource) { // the lines of that one show where the mistake is
 			return ' '
 		}
 		return r
@@ -276,21 +276,28 @@ func isLoopback(host string) bool {
 	return host == "localhost" || err == nil && ip.IsLoopback()
 }
 
-// Mods: what the server, the runner and the app agree on.
-const (
-	MaxModBytes   = 16 << 20 // of a built mod
-	MaxErrorBytes = 8 << 10  // of the text that says why a mod has no build
+// MaxErrorBytes is for the text that says why a plugin's folder gives no new version.
+const MaxErrorBytes = 8 << 10
 
-	UploadTimeout = 5 * time.Minute // for a build or a list of sessions on its way from the runner to the server
-)
+// ErrorText returns such a text for an error.
+func ErrorText(err error) string {
+	text := strings.ReplaceAll(err.Error(), "\x00", "")
+	return strings.ToValidUTF8(text[:min(len(text), MaxErrorBytes)], "")
+}
+
+// UploadTimeout is for a plugin's source or a list of sessions on its way from the runner to the server.
+const UploadTimeout = 5 * time.Minute
+
+// BadSource is the code of the refusal of a plugin's source that the server cannot build. Its text says why.
+const BadSource = "bad_source"
 
 // MaxListBytes is for the list of a machine's sessions. An archived session has about half a KiB.
 const MaxListBytes = 8 << 20
 
-// LinkedMod is a mod whose folder is linked on a machine, as the server tells the machine's runner.
-type LinkedMod struct {
+// LinkedPlugin is a plugin whose folder is linked on a machine, as the server tells the machine's runner.
+type LinkedPlugin struct {
 	ID     string `json:"id"`
 	Folder string `json:"folder"`
-	Hash   string `json:"hash"`  // of the build that the server has, or empty
-	Error  string `json:"error"` // what the runner said last about files that it could not build, or empty
+	Source string `json:"source"` // the hash of the source that the server has, or empty
+	Error  string `json:"error"`  // what the runner said last about files that give no new version, or empty
 }

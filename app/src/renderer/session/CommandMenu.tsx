@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { keyLabel } from "../mods/keys.ts";
+import { keyLabel } from "../plugins/keys.ts";
 import type { MenuCommand } from "./commands.ts";
 
 const SOURCES = { extension: "Extension", prompt: "Template", skill: "Skill" };

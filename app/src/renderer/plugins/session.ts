@@ -1,4 +1,4 @@
-// How a mod reads the session on screen, and what it can do there.
+// How a plugin reads the session on screen, and what it can do there.
 
 import type { Item, Session } from "../../shared/api.ts";
 import { EMPTY } from "../chat.ts";
@@ -26,8 +26,8 @@ export function timelineOf(session: string): Item[] {
 }
 
 /**
- * Gives an error the place of the call, since it comes from the main process. If the mod does not catch it, the app
- * finds the mod by that place.
+ * Gives an error the place of the call, since it comes from the main process. If the plugin does not catch it, the app
+ * finds the plugin by that place.
  */
 export async function fromHere<T>(run: () => Promise<T>): Promise<T> {
   const here = new Error();

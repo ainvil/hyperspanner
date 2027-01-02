@@ -18,15 +18,15 @@ const WORK = {
 };
 const ECHO = { default: [{ assistant: { text: "Fine." } }] };
 
-const manifest = (name: string, api = 1) => JSON.stringify({ name, api, entry: "index.tsx" });
+const manifest = (name: string, api = 2) => JSON.stringify({ name, api, app: "index.tsx" });
 const panel = (page: Page) => page.getByRole("tabpanel");
 const textBox = (page: Page) => page.getByRole("textbox", { name: "Message" });
 
 /** The files of the guide's example. */
 function guide(): Record<string, string> {
-  const text = readFileSync(join(import.meta.dirname, "../../docs/mods.md"), "utf8");
+  const text = readFileSync(join(import.meta.dirname, "../../docs/plugins.md"), "utf8");
   const block = (language: string) => new RegExp(`\`\`\`${language}\n(.*?)\`\`\``, "s").exec(text)?.[1] ?? "";
-  return { "mod.json": block("json"), "index.tsx": block("tsx") };
+  return { "plugin.json": block("json"), "index.tsx": block("tsx") };
 }
 
 test("the guide's example adds a panel and a card while the app is open", async ({ machine }) => {
@@ -34,7 +34,7 @@ test("the guide's example adds a panel and a card while the app is open", async 
   const page = await m.open();
   await startSession(page);
   await expect(page.getByRole("button", { name: "Hide the panel" })).toHaveCount(0);
-  await m.linkMod("changed-files", guide());
+  await m.linkPlugin("changed-files", guide());
   await expect(page.getByRole("tab", { name: "Changed files" })).toBeVisible();
   await expect(panel(page)).toHaveText("Pi has not changed a file yet.");
 
@@ -68,7 +68,7 @@ export default (app: Hyperspanner) => {
 test("a saved change shows within two seconds, and a broken one leaves the last version", async ({ machine }) => {
   const m = machine(ECHO);
   let page = await m.open();
-  await m.linkMod("clock", { "mod.json": manifest("Clock"), "index.tsx": clock("one"), "label.css": "ok" });
+  await m.linkPlugin("clock", { "plugin.json": manifest("Clock"), "index.tsx": clock("one"), "label.css": "ok" });
   await startSession(page);
   const button = panel(page).getByRole("button");
   await button.click();
@@ -77,7 +77,7 @@ test("a saved change shows within two seconds, and a broken one leaves the last 
   await textBox(page).fill("a draft");
 
   const saved = Date.now();
-  m.writeMod("clock", { "index.tsx": clock("two") });
+  m.writePlugin("clock", { "index.tsx": clock("two") });
   await expect(button).toHaveText("two 0 1 ok", { timeout: 2000 });
   expect(Date.now() - saved).toBeLessThan(2000);
   expect(await kept("cleanups of one")).toBe(1);
@@ -87,13 +87,13 @@ test("a saved change shows within two seconds, and a broken one leaves the last 
   await expect(textBox(page)).toHaveText("a draft"); // the window has not started again
 
   // An older version that comes back starts anew too.
-  m.writeMod("clock", { "index.tsx": clock("one") });
+  m.writePlugin("clock", { "index.tsx": clock("one") });
   await expect(button).toHaveText("one 0 1 ok");
 
-  m.writeMod("clock", { "index.tsx": clock("three", "app.addPanel({{ );") });
+  m.writePlugin("clock", { "index.tsx": clock("three", "app.addPanel({{ );") });
   const problem = page.getByRole("alert");
-  await expect(problem).toHaveText("The mod “Clock” could not be built. Its last working version stays.");
-  await expect(page.locator(".mod-problem")).toContainText(/index\.tsx:15:\d+:/);
+  await expect(problem).toHaveText("The plugin “Clock” could not be built. Its last working version stays.");
+  await expect(page.locator(".plugin-problem")).toContainText(/index\.tsx:15:\d+:/);
   await expect(button).toHaveText("one 0 1 ok");
   await screenshot(page, "build-error");
   await m.quit();
@@ -102,30 +102,28 @@ test("a saved change shows within two seconds, and a broken one leaves the last 
   await expect(page.getByRole("alert")).toHaveCount(1);
 
   // One that is built and does not load leaves the last version as well.
-  m.writeMod("clock", { "index.tsx": `import { Missing } from "hyperspanner";\nexport default () => Missing;` });
-  await expect(page.getByRole("alert")).toContainText("The mod “Clock” could not load: ");
+  m.writePlugin("clock", { "index.tsx": `import { Missing } from "hyperspanner";\nexport default () => Missing;` });
+  await expect(page.getByRole("alert")).toContainText("The plugin “Clock” could not load: ");
   await expect(page.getByRole("alert")).toContainText("'Missing'");
   await expect(panel(page).getByRole("button")).toHaveText("one 0 1 ok");
-  m.writeMod("clock", { "mod.json": manifest("Clock", 2), "index.tsx": clock("four") });
-  await expect(page.getByRole("alert")).toHaveText(
-    "The mod “Clock” is for version 2 of the mod API, and this app has version 1. Its last working version stays.",
-  );
+  m.writePlugin("clock", { "plugin.json": manifest("Clock", 3), "index.tsx": clock("four") });
+  await expect(page.locator(".plugin-problem", { hasText: "could not be built" })).toContainText("has to be 2");
 
-  m.writeMod("clock", { "mod.json": manifest("Clock") });
+  m.writePlugin("clock", { "plugin.json": manifest("Clock") });
   await expect(panel(page).getByRole("button")).toHaveText("four 0 1 ok");
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await m.removeMod("clock");
+  await m.removePlugin("clock");
   await expect(page.getByRole("complementary", { name: "Panel" })).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => localStorage.getItem("cleanups of four"))).toBe("1");
 });
 
-test("a mod that throws is named, and the chat stays usable", async ({ machine }) => {
+test("a plugin that throws is named, and the chat stays usable", async ({ machine }) => {
   const m = machine(ECHO);
   const page = await m.open();
   await startSession(page);
   const problem = page.getByRole("alert");
   const entry = (body: string) => ({
-    "mod.json": manifest("Trouble"),
+    "plugin.json": manifest("Trouble"),
     "index.tsx": `import { request, type Hyperspanner } from "hyperspanner";
 export default (app: Hyperspanner) => {
   const add = (Panel: () => React.ReactNode) => app.addPanel({ id: "p", title: "Trouble", Panel });
@@ -138,42 +136,45 @@ export default (app: Hyperspanner) => {
     await expect(status(page)).toHaveText("Ready");
   };
 
-  await m.linkMod("trouble", entry(`add(() => null); throw new Error("no entry");`));
-  await expect(problem).toHaveText("The mod “Trouble” could not start: no entry");
+  await m.linkPlugin("trouble", entry(`add(() => null); throw new Error("no entry");`));
+  await expect(problem).toHaveText("The plugin “Trouble” could not start: no entry");
   await works("one");
 
-  m.writeMod(
+  m.writePlugin(
     "trouble",
     entry(`add(() => <button onClick={function press() { throw new Error("no click"); }}>Press</button>);`),
   );
   await expect(problem).toHaveCount(0);
   await panel(page).getByRole("button").click();
-  await expect(problem).toHaveText("The mod “Trouble” had an error: no click");
-  await expect(page.locator(".mod-problem .code")).toContainText("in press");
+  await expect(problem).toHaveText("The plugin “Trouble” had an error: no click");
+  await expect(page.locator(".plugin-problem .code")).toContainText("in press");
   await works("two");
   await page.getByRole("button", { name: "Dismiss" }).click();
   await panel(page).getByRole("button").click();
   await expect(problem).toHaveCount(0);
 
-  m.writeMod("trouble", entry(`const t = setInterval(() => { throw "no time"; }, 20); return () => clearInterval(t);`));
-  await expect(problem).toHaveText("The mod “Trouble” had an error: no time");
+  m.writePlugin(
+    "trouble",
+    entry(`const t = setInterval(() => { throw "no time"; }, 20); return () => clearInterval(t);`),
+  );
+  await expect(problem).toHaveText("The plugin “Trouble” had an error: no time");
   await works("three");
 
-  // The error comes from the app's main process, which knows no mod.
-  m.writeMod("trouble", entry(`add(() => <button onClick={() => void request("nobody", "abort")}>Ask</button>);`));
+  // The error comes from the app's main process, which knows no plugin.
+  m.writePlugin("trouble", entry(`add(() => <button onClick={() => void request("nobody", "abort")}>Ask</button>);`));
   await expect(problem).toHaveCount(0);
   await panel(page).getByRole("button").click();
-  await expect(problem).toHaveText("The mod “Trouble” had an error: This session is not on one of your machines.");
+  await expect(problem).toHaveText("The plugin “Trouble” had an error: This session is not on one of your machines.");
 
-  m.writeMod(
+  m.writePlugin(
     "trouble",
     entry(`add(() => { throw new Error("no panel"); }); return () => { throw new Error("no end"); };`),
   );
-  await expect(panel(page)).toHaveText("The mod “Trouble” could not draw this: no panel");
+  await expect(panel(page)).toHaveText("The plugin “Trouble” could not draw this: no panel");
   await works("four");
-  m.writeMod("trouble", entry(`add(() => "fine");`));
+  m.writePlugin("trouble", entry(`add(() => "fine");`));
   await expect(panel(page)).toHaveText("fine");
-  await expect(problem).toHaveText("The mod “Trouble” could not clean up its last version: no end");
+  await expect(problem).toHaveText("The plugin “Trouble” could not clean up its last version: no end");
   await works("five");
 });
 
@@ -182,13 +183,13 @@ test("the keyboard and the mouse reach the panels, and the app keeps how they ar
   const add = (...titles: string[]) =>
     `export default (app) => {${titles.map((t) => `app.addPanel({ id: "${t}", title: "${t}", Panel: () => "This is ${t}" });`).join("")}}`;
   let page = await m.open();
-  await m.linkMod("b", { "mod.json": manifest("B"), "index.tsx": add("One", "Two") });
+  await m.linkPlugin("b", { "plugin.json": manifest("B"), "index.tsx": add("One", "Two") });
   await startSession(page);
   await expect(panel(page)).toHaveText("This is One");
-  // A new panel shows at once, in the order in which the mods were installed.
-  await m.linkMod("a", { "mod.json": manifest("A"), "index.tsx": add("Three") });
+  // A new panel shows at once, in the order in which the plugins were installed.
+  await m.linkPlugin("a", { "plugin.json": manifest("A"), "index.tsx": add("Three") });
   await expect(panel(page)).toHaveText("This is Three");
-  await expect(page.getByRole("tab")).toHaveText(["One", "Two", "Three", "Machines and apps", "Mods"]);
+  await expect(page.getByRole("tab")).toHaveText(["One", "Two", "Three", "Machines and apps", "Plugins"]);
 
   await textBox(page).focus();
   await page.keyboard.press("Control+j");
@@ -217,10 +218,10 @@ test("the keyboard and the mouse reach the panels, and the app keeps how they ar
   const wide = await width();
 
   // A saved change does not move the tab or choose another one.
-  m.writeMod("a", { "index.tsx": add("Tres") });
-  await expect(page.getByRole("tab")).toHaveText(["One", "Two", "Tres", "Machines and apps", "Mods"]);
+  m.writePlugin("a", { "index.tsx": add("Tres") });
+  await expect(page.getByRole("tab")).toHaveText(["One", "Two", "Tres", "Machines and apps", "Plugins"]);
   await page.getByRole("tab", { name: "One" }).click();
-  m.writeMod("a", { "index.tsx": add("Tres").replace("This is", "This was") });
+  m.writePlugin("a", { "index.tsx": add("Tres").replace("This is", "This was") });
   await m.quit();
   page = await m.open();
   await expect(panel(page)).toHaveText("This is One");
@@ -248,7 +249,7 @@ test("the sample theme colours the window, and leaves nothing behind", async ({ 
   const color = () => accent.evaluate((el) => getComputedStyle(el).backgroundColor);
   const ownAccent = await color();
 
-  await m.linkMod("dusk", sample("dusk"));
+  await m.linkPlugin("dusk", sample("dusk"));
   await expect.poll(() => canvas(page)).toBe("light-dark(#fdf8f1, #221c26)");
   expect(await color()).not.toBe(ownAccent);
   await send(page, "Hello");
@@ -257,29 +258,31 @@ test("the sample theme colours the window, and leaves nothing behind", async ({ 
 
   // A colour that the new version leaves out is the app's own again.
   const files = sample("dusk");
-  m.writeMod("dusk", { "index.tsx": files["index.tsx"]?.replace(/ +petrol: .*\n/, "") ?? "" });
+  m.writePlugin("dusk", { "index.tsx": files["index.tsx"]?.replace(/ +petrol: .*\n/, "") ?? "" });
   await expect.poll(color).toBe(ownAccent);
   expect(await canvas(page)).toBe("light-dark(#fdf8f1, #221c26)");
 
-  m.writeMod("dusk", { "index.tsx": files["index.tsx"]?.replace("light-dark(#fdf8f1, #221c26)", "sunset") ?? "" });
+  m.writePlugin("dusk", { "index.tsx": files["index.tsx"]?.replace("light-dark(#fdf8f1, #221c26)", "sunset") ?? "" });
   await expect(page.getByRole("alert")).toHaveText(
-    'The mod “Dusk” could not start: the colour "canvas" of the theme "Dusk" is not a CSS colour: sunset',
+    'The plugin “Dusk” could not start: the colour "canvas" of the theme "Dusk" is not a CSS colour: sunset',
   );
   expect(await canvas(page)).toBe(own);
-  await m.removeMod("dusk");
+  await m.removePlugin("dusk");
   await expect(page.getByRole("alert")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.getAttribute("style") ?? "")).toBe("");
 });
 
-test("the sample command runs from the menu and with its key, which goes with the mod", async ({ machine }) => {
+test("the sample command runs from the menu and with its key, which goes with the plugin", async ({ machine }) => {
   const m = machine(ECHO);
   const page = await m.open();
   const COMMIT = "Commit your changes, with a message that says why you made them.";
   const problem = page.getByRole("alert");
-  await m.linkMod("commit", sample("commit"));
+  await m.linkPlugin("commit", sample("commit"));
   await expect(async () => {
     await page.keyboard.press("Control+Shift+K");
-    await expect(problem).toHaveText("The mod “Commit” had an error: There is no session on screen.", { timeout: 500 });
+    await expect(problem).toHaveText("The plugin “Commit” had an error: There is no session on screen.", {
+      timeout: 500,
+    });
   }).toPass();
   await startSession(page);
 
@@ -300,7 +303,7 @@ test("the sample command runs from the menu and with its key, which goes with th
   const run = (body: string) => `export default (app) => app.addCommand({
     name: "fail", description: "Fails", key: "Mod+Shift+L", run() { ${body} },
   });`;
-  m.writeMod("commit", { "index.tsx": run('return Promise.reject("no luck");') });
+  m.writePlugin("commit", { "index.tsx": run('return Promise.reject("no luck");') });
   await expect(problem).toHaveCount(0);
   await textBox(page).fill("/");
   await expect(page.getByRole("option", { name: "/fail" })).toBeVisible();
@@ -308,27 +311,27 @@ test("the sample command runs from the menu and with its key, which goes with th
   await textBox(page).fill("");
   await page.keyboard.press("Control+Shift+K");
   await page.keyboard.press("Control+Shift+L");
-  await expect(problem).toHaveText("The mod “Commit” had an error: no luck");
+  await expect(problem).toHaveText("The plugin “Commit” had an error: no luck");
   await send(page, "Still here");
   await expect.poll(() => m.prompts()).toEqual([COMMIT, COMMIT, "Still here"]);
 
   // An error of a version that is gone says nothing to the person.
-  m.writeMod("commit", { "index.tsx": run('return new Promise((_, no) => setTimeout(() => no("late"), 3000));') });
+  m.writePlugin("commit", { "index.tsx": run('return new Promise((_, no) => setTimeout(() => no("late"), 3000));') });
   await expect(problem).toHaveCount(0);
   await page.keyboard.press("Control+Shift+L");
-  await m.removeMod("commit");
+  await m.removePlugin("commit");
   await textBox(page).fill("/fail");
   await expect(page.getByRole("option", { name: "/fail" })).toHaveCount(0);
   await page.waitForTimeout(3500);
   await expect(problem).toHaveCount(0);
 });
 
-test("the sample timeline item shows below the last answer, and goes with the mod", async ({ machine }) => {
+test("the sample timeline item shows below the last answer, and goes with the plugin", async ({ machine }) => {
   const m = machine(ECHO);
   const page = await m.open();
   await startSession(page);
-  await m.linkMod("answer-length", sample("answer-length"));
-  const added = page.locator(".mod-item");
+  await m.linkPlugin("answer-length", sample("answer-length"));
+  const added = page.locator(".plugin-item");
   await send(page, "One");
   await expect(added).toHaveText(["Words: 1"]);
   await expect(status(page)).toHaveText("Ready");
@@ -344,24 +347,24 @@ test("the sample timeline item shows below the last answer, and goes with the mo
       id: "length", after: (item) => { ${after} }, View() { ${view} },
     });`,
   });
-  m.writeMod("answer-length", item('return item.kind === "user"', 'throw new Error("no view")'));
-  await expect(added).toHaveText(Array(2).fill("The mod “Answer length” could not draw this: no view"));
+  m.writePlugin("answer-length", item('return item.kind === "user"', 'throw new Error("no view")'));
+  await expect(added).toHaveText(Array(2).fill("The plugin “Answer length” could not draw this: no view"));
   await expect(page.locator('[data-kind="assistant"]')).toHaveCount(2);
-  m.writeMod("answer-length", item('throw new Error("no answer")', "return null"));
+  m.writePlugin("answer-length", item('throw new Error("no answer")', "return null"));
   await expect(added).toHaveCount(0);
-  await expect(page.getByRole("alert")).toHaveText("The mod “Answer length” had an error: no answer");
+  await expect(page.getByRole("alert")).toHaveText("The plugin “Answer length” had an error: no answer");
   await send(page, "Three");
   await expect(page.locator('[data-kind="assistant"]')).toHaveCount(3);
-  await m.removeMod("answer-length");
+  await m.removePlugin("answer-length");
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(added).toHaveCount(0);
 });
 
-test("the sample button changes the text box, and goes with the mod", async ({ machine }) => {
+test("the sample button changes the text box, and goes with the plugin", async ({ machine }) => {
   const m = machine(ECHO);
   const page = await m.open();
   await startSession(page);
-  await m.linkMod("plan-first", sample("plan-first"));
+  await m.linkPlugin("plan-first", sample("plan-first"));
   const button = page.getByRole("button", { name: "Ask for a plan first" });
   await textBox(page).fill("Add a search.");
   await button.click();
@@ -377,19 +380,19 @@ test("the sample button changes the text box, and goes with the mod", async ({ m
     });`,
   });
   const other = page.getByRole("button", { name: "Break" });
-  m.writeMod("plan-first", broken("return 1", "composer.setText(undefined)"));
+  m.writePlugin("plan-first", broken("return 1", "composer.setText(undefined)"));
   await other.click();
   await expect(button).toHaveCount(0);
   const problem = page.getByRole("alert");
-  await expect(problem).toHaveText("The mod “Plan first” had an error: the text for the text box is not a text");
-  m.writeMod("plan-first", broken('throw new Error("no icon")', ""));
-  await expect(problem).toHaveText("The mod “Plan first” could not draw this: no icon");
+  await expect(problem).toHaveText("The plugin “Plan first” had an error: the text for the text box is not a text");
+  m.writePlugin("plan-first", broken('throw new Error("no icon")', ""));
+  await expect(problem).toHaveText("The plugin “Plan first” could not draw this: no icon");
   await expect(other).toHaveCount(0);
   await send(page, "Still here");
   await expect.poll(() => m.prompts()).toEqual([PLAN, "Still here"]);
 
   // The keyboard goes where the button's code puts it, also with a new text in the text box.
-  m.writeMod("plan-first", {
+  m.writePlugin("plan-first", {
     "index.tsx": `import { togglePanel } from "hyperspanner";
     export default (app) => {
       app.addPanel({ id: "p", title: "Plans", Panel: () => "No plan" });
@@ -411,6 +414,6 @@ test("the sample button changes the text box, and goes with the mod", async ({ m
   await twoFrames();
   await expect(page.getByRole("tab", { name: "Plans" })).toBeFocused();
   await expect(textBox(page)).toHaveText("xx");
-  await m.removeMod("plan-first");
+  await m.removePlugin("plan-first");
   await expect(problem).toHaveCount(0);
 });

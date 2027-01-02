@@ -1,4 +1,4 @@
-// The module `hyperspanner`: all that a mod can import from the app. The app's own cards and commands import nothing else of it.
+// The module `hyperspanner`: all that a plugin can import from the app. The app's own cards and commands import nothing else of it.
 
 export { Card } from "../components/Card.tsx";
 export { Code } from "../components/Code.tsx";
@@ -28,7 +28,19 @@ export {
   stopMachine,
   updateMachine,
 } from "./machines.ts";
-export { linkMod, moveMod, removeMod, unlinkMod, useMods } from "./mods.ts";
+export {
+  linkPlugin,
+  // The names of version 1. The builds of old mods import them, and would not load without them.
+  linkPlugin as linkMod,
+  movePlugin,
+  movePlugin as moveMod,
+  removePlugin,
+  removePlugin as removeMod,
+  unlinkPlugin,
+  unlinkPlugin as unlinkMod,
+  usePlugins,
+  usePlugins as useMods,
+} from "./plugins.ts";
 export {
   openSavedSessions,
   request,

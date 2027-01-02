@@ -173,7 +173,7 @@ test("an archived session is deleted for good only after a yes in a dialog of th
   const files = join(m.state, "archive", id);
   expect(existsSync(files)).toBe(true);
 
-  // A mod cannot do it without the dialog.
+  // A plugin cannot do it without the dialog.
   const refusal = await page.evaluate(async () => {
     const session = localStorage.getItem("selected session") ?? "";
     return window.hyperspanner.sessionOp("remove", session).catch(String);

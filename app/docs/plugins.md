@@ -1,24 +1,25 @@
-# Write a mod
+# Write a plugin
 
-**If your mods are in `~/.config/hyperspanner/mods/`:** the app does not look there by itself any more.
-Link the folder of each mod once, as [below](#link-the-folder). The folders can stay where they are.
+Plugins used to be called mods. If you have some, read [from a mod to a plugin](#from-a-mod-to-a-plugin).
 
-A mod adds things to the app's window, such as a panel to the right of the chat or a card for one of pi's tools.
+A plugin adds things to the app's window, such as a panel to the right of the chat or a card for one of pi's tools.
 It is a folder on one of your machines, so pi can write one for you: point it at this page.
 You link the folder once.
-From then on, all your apps have the mod, and show each saved change about a second later, without a restart.
+From then on, all your apps have the plugin, and show each saved change about a second later, without a restart.
 
-## A first mod
+## A first plugin
 
-Make a folder on a machine, such as `~/mods/changed-files`, with these two files.
+Make a folder on a machine, such as `~/plugins/changed-files`, with these two files.
 
-The file `mod.json` gives the mod's name, the version of the API that it is for, and the file to start with:
+The file `plugin.json` gives the plugin's name, the version of the API that it is for, and the file to start with in the app:
 
 ```json
-{ "name": "Changed files", "api": 1, "entry": "index.tsx" }
+{ "name": "Changed files", "api": 2, "app": "index.tsx" }
 ```
 
-The file `index.tsx` exports a function as its default, which adds the mod's parts to the app:
+It can also have a `description`. Any other field is an error.
+
+The file `index.tsx` exports a function as its default, which adds the plugin's parts to the app:
 
 ```tsx
 import { Card, type Hyperspanner, Output, sendMessage, type ToolItem, useSession, useTimeline } from "hyperspanner";
@@ -63,60 +64,61 @@ export default function changedFiles(app: Hyperspanner) {
 
 ### Link the folder
 
-1. Open the app's panel “Mods”. An app without mods has a button for it above the chat. ⌘J shows the panels, or Ctrl+J on Linux, and so does `/panel`.
-2. Under “Link a mod’s folder”, choose the machine, and enter the folder, such as `~/mods/changed-files`.
+1. Open the app's panel “Plugins”. An app without plugins has a button for it above the chat. ⌘J shows the panels, or Ctrl+J on Linux, and so does `/panel`.
+2. Under “Link a plugin’s folder”, choose the machine, and enter the folder, such as `~/plugins/changed-files`.
    The machine has to be connected.
 3. Choose “Link…”. A dialog of the system asks whether to link the folder, since its code then runs in all your apps.
 
-The mod's own panel opens once the machine has built the mod, and its tab comes before those of the app's own panels.
+The plugin's own panel opens once the server has built the plugin, and its tab comes before those of the app's own panels.
 
-Your server keeps the last build.
-So the mod also works while its machine is off, and in an app that you start meanwhile.
-The panel “Mods” shows the folder of each mod, when its last change came, and why it could not be built.
+Your server keeps the source and the last build.
+So the plugin also works while its machine is off, and in an app that you start meanwhile.
+The panel “Plugins” shows the folder of each plugin, when its last change came, and why it could not be built.
 There you can also do this:
 
-- **Change the folder** if the mod has moved, also to another machine.
-- **End the link** to keep the mod as it was last built.
-- **Remove the mod** from all your apps. Its folder stays.
+- **Change the folder** if the plugin has moved, also to another machine.
+- **End the link** to keep the plugin as it was last built.
+- **Remove the plugin** from all your apps. Its folder stays.
 
-## What a mod can use
+## What a plugin can use
 
 - **The module `hyperspanner`:** the hooks `useSession`, `useSessionState` and `useTimeline`, the functions `sendMessage` and `request`, and the app's components, such as `Card`, `Code`, `Diff`, `Markdown` and `Output`.
   [Its functions](#read-and-change-the-app) are below.
 - **React:** the app's own, as `react`.
-- **Packages:** those that you install in the mod's folder with `npm install`, if they are ES modules.
+- **Packages:** those that you install in the plugin's folder with `npm install`, if they are ES modules.
+  A package with native code does not work, and neither does one that is only a link, as `npm link` and pnpm make them.
 - **Styles:** plain elements in a panel look like the app.
   The app's colours are CSS variables, such as `var(--quiet)`, whose names are those of `ThemeColor` in the types.
   For a style sheet, `import css from "./style.css"` gives its text, and `<style>{css}</style>` applies it.
 
-A mod runs in the app's window.
+A plugin runs in the app's window.
 It cannot reach the network or read files, so it has pi do that.
 The functions `alert`, `confirm` and `prompt` of the browser do nothing, since a dialog of the system is for the app's own questions.
-A mod can write text to the clipboard with `navigator.clipboard.writeText()`, but it cannot read the clipboard, since a token can be there.
+A plugin can write text to the clipboard with `navigator.clipboard.writeText()`, but it cannot read the clipboard, since a token can be there.
 The app also refuses all else for which a browser asks the person, such as the location or notifications.
 
-## What a mod can add
+## What a plugin can add
 
 The entry function gets an object with one function for each place.
-The [types of the API](../src/renderer/mods/api.ts) describe each field.
-The [app's own cards](../src/renderer/cards/), its [own commands](../src/renderer/commands/) and its [panels for machines, apps and mods](../src/renderer/machines/) are built with the same API.
-The four samples below are whole mods in [`samples/`](samples/): to try one, copy its folder to a machine and link it.
+The [types of the API](../src/renderer/plugins/api.ts) describe each field.
+The [app's own cards](../src/renderer/cards/), its [own commands](../src/renderer/commands/) and its [panels for machines, apps and plugins](../src/renderer/machines/) are built with the same API.
+The four samples below are whole plugins in [`samples/`](samples/): to try one, copy its folder to a machine and link it.
 
-| Function            | What it adds                                        | If several want one place                                                      |
-| ------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `addPanel`          | A tab to the right of the chat                      | Each has its own tab                                                           |
-| `addToolCard`       | The card for the calls of one of pi's tools         | A mod's card wins over the app's own                                           |
-| `addTheme`          | The colours of the window                           | The last theme wins                                                            |
-| `addCommand`        | A command in the slash menu, with a key if you like | A mod's command wins over the app's own and pi's, for its name and for its key |
-| `addTimelineItem`   | Something below items of the timeline               | All show                                                                       |
-| `addComposerButton` | A button next to the text box                       | All show                                                                       |
+| Function            | What it adds                                        | If several want one place                                                         |
+| ------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `addPanel`          | A tab to the right of the chat                      | Each has its own tab                                                              |
+| `addToolCard`       | The card for the calls of one of pi's tools         | A plugin's card wins over the app's own                                           |
+| `addTheme`          | The colours of the window                           | The last theme wins                                                               |
+| `addCommand`        | A command in the slash menu, with a key if you like | A plugin's command wins over the app's own and pi's, for its name and for its key |
+| `addTimelineItem`   | Something below items of the timeline               | All show                                                                          |
+| `addComposerButton` | A button next to the text box                       | All show                                                                          |
 
-Where one of two mods wins, it is the one that you installed last.
-The [first mod](#a-first-mod) above has a panel and a tool card.
+Where one of two plugins wins, it is the one that you installed last.
+The [first plugin](#a-first-plugin) above has a panel and a tool card.
 
 ### A theme
 
-The window has the colours of a theme as long as its mod is there.
+The window has the colours of a theme as long as its plugin is there.
 A colour that the theme leaves out stays the app's own, which differs between light and dark mode.
 So give two values with `light-dark(…, …)`, or give all of the colours.
 
@@ -241,7 +243,7 @@ With a `name`, it shows that in place of the title.
 In a `Card`, put it into `aside`, since a click on the rest of the title opens the card.
 A `Card` also takes a `title`, which shows in place of the one that the chat host gives the call.
 
-These are for the person's machines, signed-in apps and mods on the server.
+These are for the person's machines, signed-in apps and plugins on the server.
 Before most of them change something, the app asks the person in a dialog of the system.
 After a no, they return null or false.
 
@@ -264,17 +266,18 @@ After a no, they return null or false.
 | `setMachineSleepAfter(id, after)` | Gives a machine a time of its own, or the one for all machines with null                    | no   |
 | `listApps()`                      | The signed-in apps. The field `self` marks this one                                         | no   |
 | `removeApp(id)`                   | Removes an app, which loses its connection and has to sign in again                         | yes  |
-| `useMods()`                       | The installed mods, in a component. Null until the server has sent the list                 | no   |
-| `linkMod(machine, folder)`        | Installs the mod in this folder, or links it again                                          | yes  |
-| `moveMod(id, machine, folder)`    | Links a mod to another folder                                                               | yes  |
-| `unlinkMod(id)`                   | Ends the link, and keeps the mod as it was last built                                       | yes  |
-| `removeMod(id)`                   | Removes a mod from all apps                                                                 | yes  |
+| `usePlugins()`                    | The installed plugins, in a component. Null until the server has sent the list              | no   |
+| `linkPlugin(machine, folder)`     | Installs the plugin in this folder, or links it again                                       | yes  |
+| `movePlugin(id, machine, folder)` | Links a plugin to another folder                                                            | yes  |
+| `unlinkPlugin(id)`                | Ends the link, and keeps the plugin as it was last built                                    | yes  |
+| `removePlugin(id)`                | Removes a plugin from all apps                                                              | yes  |
 
 The components are `Card`, `Code`, `Diff`, `DiffCounts`, `Markdown`, `Output` and `SessionLink`, and the hook `useFullOutput` loads the whole output of a tool call.
 
 ## What happens on each save
 
-1. The runner on the mod's machine builds the mod, which bundles all of its code into one file, and sends it to your server.
+1. The runner on the plugin's machine sends the [source](#the-source) to your server.
+   The server builds the plugin from it, which bundles all of the plugin's code into one file.
    If the build fails, the app shows the error, and the last version that worked stays.
 2. Each app removes all that the old version added, and calls the cleanup function that the old entry function returned.
    Stop there what the app does not know of, such as a timer:
@@ -287,16 +290,42 @@ The components are `Card`, `Code`, `Diff`, `DiffCounts`, `Markdown`, `Output` an
    ```
 
 3. The app calls the entry function of the new version.
-   The state of the old version is gone, so keep what has to last in `localStorage`, under a key with the mod's name.
+   The state of the old version is gone, so keep what has to last in `localStorage`, under a key with the plugin's name.
 
-The runner watches the files in the mod's folder, also while no app is open.
-It leaves out names that begin with a dot, and what a link in the folder leads to.
-It does not look at the types, so use an editor or `tsc` for these.
-If you remove the folder, the mod stays as it was last built, until you remove it in the panel “Mods”.
+The runner watches the files in the plugin's folder, also while no app is open.
+Neither the runner nor the server looks at the types, so use an editor or `tsc` for these.
+They do not read `tsconfig.json` either, so its `paths` do not count.
+If you remove the folder, the plugin stays as it was last built, until you remove it in the panel “Plugins”.
 
-## When a mod fails
+### The source
 
-If a part of a mod cannot be drawn, the error shows in place of that part.
-An error elsewhere shows above the chat, with the name of the mod: in the entry function, a command, a button, the function `after` of a timeline item, an event handler or a timer.
+Your server holds the source of the last ten versions of each plugin.
+All that you save between linking a folder and ending the link is one version.
+
+The source has all files of the folder, also those that the build does not use, such as a `README.md`.
+It leaves out these:
+
+- **Names that begin with a dot,** such as `.env` and `.git`. Keep a secret in such a file, or better outside of the folder.
+- **Links,** and what they lead to.
+- **Packages that the plugin does not use.** Of `node_modules`, it has the files that the build uses, and the `package.json` files of their packages.
+
+The plugin can only import what is in its source, so an import of a file outside of the folder is an error.
+An import by a pattern, such as ``import(`./lang/${name}.js`)``, can only lead to files below the folder of the code that has it.
+The source can have at most 16 MiB.
+
+## From a mod to a plugin
+
+A mod that you have installed still works, as it was last built, but its link has ended.
+To change it again, make a plugin of it:
+
+1. In its folder, replace `mod.json` by a `plugin.json`, as in `{ "name": "Clock", "api": 2, "app": "index.tsx" }`.
+   The field `app` is the former `entry`.
+2. If the code uses `useMods`, `linkMod`, `moveMod`, `unlinkMod`, `removeMod` or the type `Mod`, write `Plugin` in place of `Mod`, as in `usePlugins`.
+3. In the panel “Plugins”, choose “Link again” for it.
+
+## When a plugin fails
+
+If a part of a plugin cannot be drawn, the error shows in place of that part.
+An error elsewhere shows above the chat, with the name of the plugin: in the entry function, a command, a button, the function `after` of a timeline item, an event handler or a timer.
 The chat goes on in all of these cases.
-Only a loop without an end stops the whole window: correct the mod's file on the machine, then quit the app and open it again.
+Only a loop without an end stops the whole window: correct the plugin's file on the machine, then quit the app and open it again.

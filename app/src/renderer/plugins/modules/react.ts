@@ -1,4 +1,4 @@
-// What a mod gets as `react`. React is a CommonJS module, whose names `export *` would not find.
+// What a plugin gets as `react`. React is a CommonJS module, whose names `export *` would not find.
 
 export {
   Activity,

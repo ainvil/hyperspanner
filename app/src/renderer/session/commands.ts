@@ -1,7 +1,7 @@
-// The commands that the text box offers after a slash: those of the app and of mods, then those of the session's host and of pi.
+// The commands that the text box offers after a slash: those of the app and of plugins, then those of the session's host and of pi.
 
 import type { ClientState } from "../../shared/api.ts";
-import type { ActiveCommand } from "../mods/registry.ts";
+import type { ActiveCommand } from "../plugins/registry.ts";
 
 export type MenuCommand = {
   name: string; // without the slash
@@ -13,7 +13,7 @@ export type MenuCommand = {
   key?: string | null;
 };
 
-/** The command of the app or of a mod that the text calls, with what follows its name. */
+/** The command of the app or of a plugin that the text calls, with what follows its name. */
 export function calledCommand(text: string, active: ActiveCommand[]): { command: ActiveCommand; args: string } | null {
   const [, name, args = ""] = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim()) ?? [];
   const command = active.find(({ added }) => added.value.name === name);

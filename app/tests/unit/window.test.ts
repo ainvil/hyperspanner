@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { readSettings } from "../../src/main/settings.ts";
 import commands from "../../src/renderer/commands/index.ts";
-import { activeCommands, loadMod } from "../../src/renderer/mods/registry.ts";
+import { activeCommands, loadPlugin } from "../../src/renderer/plugins/registry.ts";
 import { calledCommand, commandsOf, matching, typedCommand } from "../../src/renderer/session/commands.ts";
 import { EMPTY_DRAFT, withReturned } from "../../src/renderer/session/drafts.ts";
 import { tooMuch } from "../../src/renderer/session/pictures.ts";
@@ -31,7 +31,7 @@ test("the menu has the commands that the app can run, then those of the host and
   const command = (name: string, source: "builtin" | "skill", handler: "host" | "client") => {
     return { name, source, handler, description: "" };
   };
-  loadMod({ name: "app", api: 1 }, commands);
+  loadPlugin({ name: "app", api: 2 }, commands);
   const active = activeCommands();
   const all = commandsOf(active, [
     command("resume", "builtin", "client"),

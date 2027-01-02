@@ -1,7 +1,7 @@
 import { useLayoutEffect } from "react";
 import { useTheme } from "./registry.ts";
 
-/** Gives the window the colours of the mods' theme, in place of those in styles/base.css. */
+/** Gives the window the colours of the plugins' theme, in place of those in styles/base.css. */
 export function useThemeColors(): void {
   const theme = useTheme();
   useLayoutEffect(() => {
