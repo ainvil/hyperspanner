@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ type Config struct {
 
 	Listen      string   // the address and port to listen on
 	Public      *url.URL // where browsers and apps reach the server
+	Web         *url.URL // where the web addresses are, without the *. before its host, or nil if there are none
 	DatabaseURL string
 
 	Issuer       string
@@ -36,7 +38,7 @@ type Config struct {
 	NPMRegistry *url.URL // where the packages of plugins come from
 }
 
-// ReadConfig reads the environment through lookup, and fails if a variable is missing, other than the two for the backend, the one for the identity and the one for npm.
+// ReadConfig reads the environment through lookup, and fails if a variable is missing, other than the one for the web addresses, the two for the backend, the one for the identity and the one for npm.
 func ReadConfig(lookup func(string) (string, bool)) (Config, error) {
 	var errs []error
 	get := func(name string) string {
@@ -70,6 +72,12 @@ func ReadConfig(lookup func(string) (string, bool)) (Config, error) {
 			errs = append(errs, errors.New("HYPERSPANNER_PUBLIC_URL cannot have a path"))
 		}
 		c.Public = &url.URL{Scheme: c.Public.Scheme, Host: c.Public.Host}
+	}
+	if web, _ := lookup("HYPERSPANNER_WEB_URL"); web != "" && c.Public != nil {
+		var err error
+		if c.Web, err = parseWebURL(web, c.Public); err != nil {
+			errs = append(errs, fmt.Errorf("HYPERSPANNER_WEB_URL: %w", err))
+		}
 	}
 	if address("HYPERSPANNER_OIDC_ISSUER") != nil {
 		// As written, since it has to equal the provider's own text.
@@ -118,4 +126,27 @@ func ReadConfig(lookup func(string) (string, bool)) (Config, error) {
 		errs = append(errs, fmt.Errorf("HYPERSPANNER_NPM_REGISTRY: %w", err))
 	}
 	return c, errors.Join(errs...)
+}
+
+var domain = regexp.MustCompile(`^[a-z0-9-]+(\.[a-z0-9-]+)*$`)
+
+// parseWebURL reads an address such as https://*.apps.example.com, for a server that is at public.
+func parseWebURL(value string, public *url.URL) (*url.URL, error) {
+	scheme, host, ok := strings.Cut(value, "://*.")
+	u, err := url.Parse(scheme + "://" + host)
+	if !ok || err != nil || u.Host != host || !domain.MatchString(u.Hostname()) {
+		return nil, errors.New("it has to be like https://*.apps.example.com")
+	}
+	// A cookie that only one address can set needs HTTPS. A browser on this computer also finds the names below localhost here.
+	if u.Scheme != public.Scheme || u.Scheme == "http" && u.Hostname() != "localhost" && !strings.HasSuffix(u.Hostname(), ".localhost") {
+		return nil, errors.New("it has to start with https:// as the server's own address does, or both have to be of this computer")
+	}
+	if strings.HasSuffix("."+strings.ToLower(public.Hostname()), "."+u.Hostname()) {
+		return nil, errors.New("its domain contains the server's own address. Take one beside or below that, such as https://*.apps.example.com for https://hyperspanner.example.com")
+	}
+	// A browser leaves the usual port out of the origin that it names.
+	if port := u.Port(); u.Scheme == "https" && port == "443" || u.Scheme == "http" && port == "80" {
+		u.Host = u.Hostname()
+	}
+	return u, nil
 }

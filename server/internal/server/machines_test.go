@@ -11,8 +11,6 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
-	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -740,11 +738,7 @@ func TestSlowReader(t *testing.T) {
 // memory returns the size of the server's process.
 func (s *testServer) memory() int64 {
 	s.t.Helper()
-	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/statm", s.proc.Process.Pid))
-	check(s.t, err)
-	pages, err := strconv.ParseInt(strings.Fields(string(b))[1], 10, 64)
-	check(s.t, err)
-	return pages * int64(os.Getpagesize())
+	return memoryOf(s.t, s.proc.Process.Pid)
 }
 
 func TestStopWhileJoined(t *testing.T) {

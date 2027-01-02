@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -31,6 +32,8 @@ type attempt struct {
 	AppName   string `json:"name"`
 	Challenge string `json:"challenge"` // of the app's PKCE pair
 	Browser   bool   `json:"browser"`   // the sign-in is to the server's own pages, and the two before are empty
+	// Web is where such a browser goes afterwards, or nil if it stays on the pages.
+	Web *webSignin `json:"web,omitempty"`
 }
 
 // login starts a sign-in, and sends the browser on to the login provider.
@@ -78,11 +81,13 @@ func (s *server) toProvider(w http.ResponseWriter, r *http.Request, a attempt) {
 		return
 	}
 	a.State, a.Nonce, a.Verifier = newSecret(), newSecret(), oauth2.GenerateVerifier()
-	value, err := json.Marshal(a)
-	if err != nil {
+	var value bytes.Buffer
+	inJSON := json.NewEncoder(&value)
+	inJSON.SetEscapeHTML(false) // a path with many & would get too long for a cookie
+	if err := inJSON.Encode(a); err != nil {
 		panic(err) // it has only texts and a number
 	}
-	s.setCookie(w, signinCookie, base64.RawURLEncoding.EncodeToString(value), 600)
+	s.setCookie(w, signinCookie, base64.RawURLEncoding.EncodeToString(value.Bytes()), 600)
 	http.Redirect(w, r, p.oauth.AuthCodeURL(a.State, oidc.Nonce(a.Nonce), oauth2.S256ChallengeOption(a.Verifier)), http.StatusSeeOther)
 }
 
@@ -115,7 +120,7 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	secret := newSecret()
 	if a.Browser {
-		if err := s.signInBrowser(w, r, sub, secret); err != nil {
+		if err := s.signInBrowser(w, r, sub, secret, a.Web); err != nil {
 			showFault(w, err)
 		}
 		return
@@ -296,5 +301,5 @@ func (s *server) attempt(r *http.Request) (a attempt, ok bool) {
 		return a, false
 	}
 	// The browser could have changed the name since the login page checked it.
-	return a, a.State != "" && (a.Browser || wire.ValidName(a.AppName))
+	return a, a.State != "" && (a.Browser || wire.ValidName(a.AppName)) && (a.Web == nil || a.Web.valid())
 }
