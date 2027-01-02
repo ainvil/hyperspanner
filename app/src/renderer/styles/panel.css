@@ -1,5 +1,6 @@
 .panels {
   position: relative;
+  grid-area: 2 / 3;
   /* The chat stays wide enough to read. */
   width: min(var(--panels), 100vw - 250px - 380px);
   min-height: 0;
@@ -10,8 +11,8 @@
 /* There is no room for both then, so the panel lies over the chat. */
 @media (max-width: 850px) {
   .panels {
-    position: fixed;
-    inset: 0 0 0 auto;
+    grid-area: 2 / 2;
+    justify-self: end;
     width: min(var(--panels), 100vw - 250px);
     box-shadow: 0 0 24px rgb(9 14 20 / 25%);
   }

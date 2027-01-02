@@ -12,6 +12,7 @@ import type { Command } from "./commands.ts";
 import { BUILTINS, mergeCommands, parseBuiltin } from "./commands.ts";
 import type { ForComposer } from "./editortext.ts";
 import { EditorTexts } from "./editortext.ts";
+import { type Explained, explainError, type LoginProblem } from "./errors.ts";
 import { FileIndex } from "./files.ts";
 import type { GitState } from "./git.ts";
 import { GitWatch } from "./git.ts";
@@ -62,6 +63,7 @@ const SEND_REPLY_WAIT_MS = 1500;
 const STARTUP_DIALOG_HINT_MS = 10_000;
 const STARTUP_TIMEOUT_MS = 45_000;
 const COMMAND_HINT_MS = 10_000;
+const STOP_ANSWER_MS = 10_000;
 // The chat shows this many of the last lines that an exited Pi printed. They have to reach back to Node's
 // message, which Node prints above its stack (19 lines above the end at most, with Node 24).
 const LAST_LINES = 25;
@@ -114,6 +116,10 @@ export type ChatState = {
   historyPending: boolean;
   /** So many runs went by without a message of the person that the chat takes none of other sessions until they write. */
   refusesSessions: boolean;
+  /** Why the chat shows how to sign pi in on this machine, or null. "asked": the person has sent `/login`. */
+  signIn: LoginProblem | "asked" | null;
+  /** Pi has not stopped its run within ten seconds. Only a new start of Pi (`resume`) may still help. */
+  stopUnanswered: boolean;
 };
 /** The state as one client gets it, with what its own composer has to take (editortext.ts). */
 export type ClientState = ChatState & ForComposer;
@@ -322,6 +328,7 @@ export class Chat {
   private beforeStart: AbortController | null = null;
   private startupTimers: NodeJS.Timeout[] = [];
   private commandHint: NodeJS.Timeout | null = null;
+  private stopTimer: NodeJS.Timeout | null = null;
   private statsBusy = false;
   private statsAgain = false;
   private lockedFile: string | null = null;
@@ -364,6 +371,8 @@ export class Chat {
       git: null,
       historyPending: true,
       refusesSessions: this.runsWithoutPerson >= MAX_RUNS_WITHOUT_PERSON,
+      signIn: null,
+      stopUnanswered: false,
     };
     this.state.commands = this.menu();
     this.reopen(); // the last host may have ended before Pi took the answers
@@ -532,11 +541,18 @@ export class Chat {
     for (const s of this.sinks) s.toast(level, text);
   }
 
-  notice(level: NoticeItem["level"], text: string, source: NoticeItem["source"] = "host"): string {
-    const n = this.timeline.addNotice(level, source, text);
+  notice(level: NoticeItem["level"], text: string, source: NoticeItem["source"] = "host", raw?: string): string {
+    const n = this.timeline.addNotice(level, source, text, undefined, undefined, raw);
     if (level === "error") this.urgent();
     this.schedule();
     return n.id;
+  }
+
+  /** An error of the agent in words. If it is about a login, the chat also shows how to sign in. */
+  private explain(error: string): Explained {
+    const explained = explainError(error);
+    if (explained.login) this.set({ signIn: explained.login });
+    return explained;
   }
 
   // ---------------------------------------------------------------- agent lifecycle
@@ -582,6 +598,7 @@ export class Chat {
       return;
     }
     this.set({ phase: "starting", error: null, sessionFile, conflict: null, historyPending: sessionFile !== null });
+    this.set({ signIn: null }); // the new agent reads its logins again
     const { signal } = (this.beforeStart = new AbortController());
     this.before = stopped.then(() => Promise.all([this.runStartScript(gen, signal), this.getAgentParts(gen, signal)]));
     void this.boot(gen, sessionFile);
@@ -788,6 +805,7 @@ export class Chat {
     for (const t of this.startupTimers) clearTimeout(t);
     // An open question of an earlier run does not keep this one from failing.
     const cutOff = this.runActive && !this.keepQuestions();
+    this.stopEnded();
     this.clearDialogs(false);
     this.clearExtensionUi();
     const wasStarting = this.state.phase === "starting";
@@ -821,6 +839,7 @@ export class Chat {
     const gen = ++this.generation;
     this.beforeStart?.abort();
     if (ending) this.keepQuestions();
+    this.stopEnded();
     this.runActive = false;
     this.expectRun = 0;
     this.clearDialogs(false);
@@ -981,7 +1000,11 @@ export class Chat {
     }
     if (this.timeline.apply(ev)) {
       // An error that the run got over, as by a compaction, isn't how the run ended.
-      if (ev.type === "assistant_end") this.lastRunError = ev.stopReason === "error" ? (ev.error ?? "error") : null;
+      if (ev.type === "assistant_end") {
+        this.lastRunError = ev.stopReason === "error" ? (ev.error ?? "error") : null;
+        if (this.lastRunError) this.explain(this.lastRunError);
+        else if (ev.stopReason !== "aborted") this.set({ signIn: null }); // the login works
+      }
       if (ev.type === "tool_ended") {
         const path = writtenPath(
           this.timeline.items.findLast((it) => it.kind === "tool" && it.toolCallId === ev.callId),
@@ -1189,6 +1212,13 @@ export class Chat {
       });
   }
 
+  /** What Pi says of a compaction that failed, as in "Compaction failed: Nothing to compact". */
+  private compactionError(error: string): Explained {
+    const [, lead = "", why = ""] = /^((?:auto-)?compaction failed: )?([\s\S]*)$/i.exec(error) ?? [];
+    const explained = this.explain(why);
+    return { ...explained, text: lead + explained.text };
+  }
+
   private onCompaction(ev: EventOf<"compaction">): void {
     if (ev.phase === "start") {
       this.compactionNotice = this.timeline.addNotice(
@@ -1200,18 +1230,22 @@ export class Chat {
       this.schedule();
       return;
     }
+    const failed = ev.outcome === "failed" ? this.compactionError(ev.error ?? "Compaction failed.") : null;
+    const raw = failed?.raw;
     const text =
       ev.outcome === "done"
         ? `Compacted the conversation: ${Math.round((ev.tokensBefore ?? 0) / 1000)}k → ${Math.round((ev.tokensAfter ?? 0) / 1000)}k tokens.`
         : ev.outcome === "aborted"
           ? "Compaction cancelled."
-          : (ev.error ?? "Compaction failed.");
+          : failed!.text;
     const level = ev.outcome === "failed" ? "error" : "info";
-    if (this.compactionNotice) this.timeline.updateNotice(this.compactionNotice, { text, level, summary: ev.summary });
-    else this.timeline.addNotice(level, "compaction", text, undefined, ev.summary);
+    if (this.compactionNotice)
+      this.timeline.updateNotice(this.compactionNotice, { text, level, summary: ev.summary, raw });
+    else this.timeline.addNotice(level, "compaction", text, undefined, ev.summary, raw);
     this.compactionNotice = null;
     const request = this.compactRequests.find((r) => !r.ended);
     if (request) request.ended = true;
+    if (!this.runActive) this.stopEnded();
     this.set({ phase: this.runActive ? "working" : "idle" });
     this.refreshStats();
     if (!this.runActive) this.drainHeld();
@@ -1219,19 +1253,20 @@ export class Chat {
 
   private onRetry(ev: EventOf<"retry">): void {
     if (ev.phase === "start") {
-      const text = `Retrying (attempt ${ev.attempt}/${ev.maxAttempts ?? "?"}) in ${Math.round(ev.delayMs / 100) / 10} s: ${ev.error}`;
-      if (this.retryNotice) this.timeline.updateNotice(this.retryNotice, { text, level: "warning" });
-      else this.retryNotice = this.timeline.addNotice("warning", "retry", text).id;
+      const { text: why, raw } = this.explain(ev.error);
+      const text = `Retrying (attempt ${ev.attempt}/${ev.maxAttempts ?? "?"}) in ${Math.round(ev.delayMs / 100) / 10} s: ${why}`;
+      if (this.retryNotice) this.timeline.updateNotice(this.retryNotice, { text, level: "warning", raw });
+      else this.retryNotice = this.timeline.addNotice("warning", "retry", text, undefined, undefined, raw).id;
       this.schedule();
       return;
     }
     // Pi may report the failed attempt as an errored message before retrying; a successful retry supersedes it.
     if (ev.success) this.lastRunError = null;
-    const text = ev.success
-      ? `Retry succeeded (attempt ${ev.attempt ?? "?"}).`
-      : `Retry failed: ${ev.error ?? "error"}`;
-    if (this.retryNotice) this.timeline.updateNotice(this.retryNotice, { text, level: ev.success ? "info" : "error" });
-    else this.timeline.addNotice(ev.success ? "info" : "error", "retry", text);
+    const failed = ev.success ? null : this.explain(ev.error ?? "error");
+    const text = failed ? `Retry failed: ${failed.text}` : `Retry succeeded (attempt ${ev.attempt ?? "?"}).`;
+    const level = failed ? "error" : "info";
+    if (this.retryNotice) this.timeline.updateNotice(this.retryNotice, { text, level, raw: failed?.raw });
+    else this.timeline.addNotice(level, "retry", text, undefined, undefined, failed?.raw);
     this.retryNotice = null;
     this.schedule();
   }
@@ -1322,6 +1357,7 @@ export class Chat {
     }
     this.runActive = false;
     this.expectRun = 0;
+    this.stopEnded();
     this.timeline.autonomous = false;
     this.autonomousNotice = null;
     const stopped = aborted || this.runAborted;
@@ -1679,6 +1715,7 @@ export class Chat {
       if (counted && this.expectRun > 0 && !this.runActive) {
         this.expectRun--;
         if (this.expectRun === 0 && this.state.phase === "working") {
+          this.stopEnded();
           this.set({ phase: "idle" });
         }
       }
@@ -1705,6 +1742,8 @@ export class Chat {
         return { disposition: String(d.disposition) };
       });
     const exited = (e: unknown) => e instanceof AgentError && e.agentExited;
+    /** What the sender hears: the same words as in the chat. */
+    const refused = (e: unknown) => new Error(explainError(errText(e)).text, { cause: e });
     // Any other `send` answers `pending` if the agent hasn't replied in SEND_REPLY_WAIT_MS.
     let answeredPending = false;
     let pendingTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1718,22 +1757,22 @@ export class Chat {
       if (isCommand) this.clearCommandHint();
       undo();
       opts.onRejected?.(answeredPending || exited(e));
-      if (!exited(e)) {
-        this.toast("error", errText(e));
-        this.notice("error", `Pi rejected the message: ${errText(e)}`);
-      }
+      if (exited(e)) return;
+      const { text, raw, login } = this.explain(errText(e));
+      // Without any login, the steps to sign in say all.
+      if (login !== "missing") this.notice("error", `Pi rejected the message: ${text}`, "host", raw);
     });
     // A client that gave an ID keeps the message until it is answered, so it waits for the agent.
     if (args.message)
       return reply.catch((e) => {
         if (exited(e)) return UNKNOWN;
-        throw e;
+        throw refused(e);
       });
     // The agent exiting before it replies is reported by the exit notice, not as a failed send.
     const settled = reply
       .catch((e) => {
         if (exited(e)) return { disposition: "pending" };
-        throw e;
+        throw refused(e);
       })
       .finally(() => clearTimeout(pendingTimer));
     return Promise.race([settled, pending]);
@@ -1746,6 +1785,9 @@ export class Chat {
       case "name":
         if (!rest) throw new Error("Usage: /name <name>");
         return this.setName(rest);
+      case "login":
+        this.set({ signIn: this.state.signIn ?? "asked" });
+        return;
       case "reload":
         return this.resume();
       case "model": {
@@ -1765,6 +1807,7 @@ export class Chat {
    * gets lost if the connection ends, and the messages would be lost with it.
    */
   async abort(): Promise<Record<string, never>> {
+    const gen = this.generation;
     this.dropAsked();
     // The held follow-ups first: none of them may start a run when this one settles.
     const held = this.takeHeld();
@@ -1773,12 +1816,24 @@ export class Chat {
       this.publishQueue();
       return {};
     }
+    this.awaitStop();
     // Its ids before `clear_queue`: the agent may report the emptied queue before it answers.
     const queue = this.agentQueue;
-    const gone = this.forgetQueue(queue, await this.adapter.clearQueue());
-    for (const m of gone) this.opts.messages.end(m.message, "lost");
-    this.returnToComposer([...gone, ...held]);
-    this.publishQueue();
+    type Gone = { text: string; id: string | null }[];
+    const giveBack = (fromQueue: Gone, others: Held[] = []) => {
+      const gone = this.forgetQueue(queue, fromQueue);
+      for (const m of gone) this.opts.messages.end(m.message, "lost");
+      this.returnToComposer([...gone, ...others]);
+      this.publishQueue();
+    };
+    // Without an answer, the agent still has its queue. The texts come back with its late answer, or once it is gone (`dropSent`).
+    const gone = await this.adapter.clearQueue((late) => gen === this.generation && giveBack(late));
+    if (gone) giveBack(gone, held);
+    else {
+      this.returnToComposer(held);
+      this.publishQueue();
+    }
+    if (gen !== this.generation) return {}; // another agent has started, and the stop was not for that one
     // Before the dialogs' cancels: a tool that waits on one then knows that the run was stopped, not its question skipped.
     if (this.busy || this.expectRun > 0) {
       this.runAborted = true;
@@ -1786,6 +1841,22 @@ export class Chat {
     }
     this.clearDialogs(true);
     return {};
+  }
+
+  /** The chat says so if the agent still works some time after a stop. */
+  private awaitStop(): void {
+    if (!this.busy || this.stopTimer || this.state.stopUnanswered) return;
+    this.stopTimer = setTimeout(() => {
+      this.stopTimer = null;
+      if (this.busy) this.set({ stopUnanswered: true });
+    }, STOP_ANSWER_MS);
+  }
+
+  /** What was to stop has ended. */
+  private stopEnded(): void {
+    if (this.stopTimer) clearTimeout(this.stopTimer);
+    this.stopTimer = null;
+    this.set({ stopUnanswered: false });
   }
 
   // ---------------------------------------------------------------- the queue's rows
@@ -1919,10 +1990,14 @@ export class Chat {
       .compact(instructions)
       .catch((e) => {
         if (request.ended) return;
-        if (this.state.phase === "compacting") this.set({ phase: "idle" });
+        if (this.state.phase === "compacting") {
+          this.stopEnded();
+          this.set({ phase: "idle" });
+        }
         this.drainHeld();
-        this.toast("error", `Compaction failed: ${errText(e)}`);
-        if (!this.compactionNotice) this.notice("error", `Compaction failed: ${errText(e)}`);
+        const { text, raw } = this.explain(errText(e));
+        if (this.compactionNotice) this.toast("error", `Compaction failed: ${text}`);
+        else this.notice("error", `Compaction failed: ${text}`, "host", raw);
       })
       .finally(() => this.compactRequests.splice(this.compactRequests.indexOf(request), 1));
   }

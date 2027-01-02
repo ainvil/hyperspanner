@@ -12,6 +12,7 @@ import { SessionNote } from "./SessionNote.tsx";
 import { SetupNote } from "./SetupNote.tsx";
 import { StatusLine } from "./StatusLine.tsx";
 import { OtherVersion, Stopped } from "./Stopped.tsx";
+import { WayOut } from "./WayOut.tsx";
 import { Widgets } from "./Widgets.tsx";
 
 export function SessionView({ session }: { session: Session }) {
@@ -71,6 +72,7 @@ export function SessionView({ session }: { session: Session }) {
                 <>
                   <Widgets widgets={chat.state?.widgets} placement="aboveEditor" />
                   <RunLimit session={session.id} />
+                  <WayOut session={session} />
                   <Composer session={session} />
                   <Widgets widgets={chat.state?.widgets} placement="belowEditor" />
                   <StatusLine session={session.id} />

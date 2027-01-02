@@ -45,6 +45,7 @@ export function App() {
   if (connection.state === "signed-out") return <SignIn {...connection} />;
   return (
     <div className="app">
+      <Toasts />
       <Sidebar />
       <main className="main">
         <ConnectionBar connection={connection} session={session} />
@@ -57,7 +58,6 @@ export function App() {
         {session ? <SessionView key={session.id} session={session} /> : <Nothing />}
       </main>
       <Panels />
-      <Toasts />
     </div>
   );
 }

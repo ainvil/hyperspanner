@@ -21,6 +21,7 @@ test("menu: the built-ins of the chat, with descriptions that name Pi", async ()
         ["clear", "client"],
         ["name", "host"],
         ["resume", "client"],
+        ["login", "host"],
         ["reload", "host"],
         ["copy", "client"],
       ],

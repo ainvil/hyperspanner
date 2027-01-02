@@ -29,6 +29,12 @@ export function openInProject(project: string, machine: string): void {
   void open(machine, { machine, folder: folderOf(project) });
 }
 
+/** Opens a terminal in the home folder of a machine, from a chat. */
+export function openOnMachine(machine: string): void {
+  show();
+  void open(machine, { machine, folder: "~" });
+}
+
 const folderOf = (project: string) => `~/projects/${project}`;
 
 /** A terminal, and where to open another one like it. */

@@ -25,6 +25,7 @@ export const BUILTINS: Command[] = [
   B("clear", "Start a new session (alias of /new)", "client"),
   B("name", "Name this session", "host", "<name>"),
   B("resume", "Resume another session", "client"),
+  B("login", "Show how to sign pi in to a provider", "host"),
   B("reload", "Restart Pi on this session (re-reads its login, settings and extensions)", "host"),
   B("copy", "Copy the last answer", "client"),
 ];

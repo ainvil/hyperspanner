@@ -228,12 +228,19 @@ let toasts = 0;
 export function toast(level: Toast["level"], text: string): void {
   const id = ++toasts;
   set({ toasts: [...state.get().toasts, { id, level, text }] });
-  setTimeout(() => set({ toasts: state.get().toasts.filter((t) => t.id !== id) }), TOAST_MS);
+  setTimeout(() => closeToast(id), TOAST_MS);
 }
 
-/** Shows why something that the person asked for did not work. */
+export function closeToast(id: number): void {
+  set({ toasts: state.get().toasts.filter((t) => t.id !== id) });
+}
+
+/** Shows why something that the person asked for did not work, unless it is the error above the text box on screen. */
 export function report(e: unknown): void {
-  toast("error", e instanceof Error ? e.message : String(e));
+  const text = e instanceof Error ? e.message : String(e);
+  const session = sessionOnScreen();
+  if (session?.running && chatOf(session.id).state?.error === text) return;
+  toast("error", text);
 }
 
 /** Without a note, the session has none any more. */

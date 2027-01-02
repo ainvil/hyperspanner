@@ -88,6 +88,7 @@ Behaviour that mirrors Pi 1.5:
   "default": [Step, ...],                   // when no prompt matches
   "extensionCommands": {"name": [Step, ...]},  // "/name args" → disposition handled; "{args}" is replaced by args
   "rejectPrompts": "regex",                 // a matching prompt fails (success: false), as Pi's do
+  "rejectError": "No API key found for …",  // the error of a rejected prompt; "Rejected: " and the prompt if absent
   "rejectDelayMs": 0,                       // wait ms (scaled) before replying with the rejection error
   "clearWithPrompt": true,                  // the answer to clear_queue comes in one packet with the next prompt's
   "lagMs": 0,                               // a busy Pi: it reads each packet of the host after a random time of up to this long (not scaled), in order

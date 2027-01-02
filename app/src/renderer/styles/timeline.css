@@ -80,6 +80,24 @@
   font-size: 13px;
 }
 
+.raw-error {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--quiet);
+}
+
+.raw-error .code {
+  margin-top: 4px;
+  color: var(--ink);
+}
+
+/* The answer of a provider is often one long line. */
+.raw-error pre {
+  padding-right: 68px; /* the copy button */
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 @keyframes pulse {
   50% {
     opacity: 0.45;
