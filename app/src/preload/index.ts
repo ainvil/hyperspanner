@@ -69,6 +69,7 @@ const api = {
   turnPluginOn: call("turnPluginOn"),
   callServerPart: call("callServerPart"),
   allowMachinePart: call("allowMachinePart"),
+  allowAgentPart: call("allowAgentPart"),
   callMachinePart: call("callMachinePart"),
   removePlugin: call("removePlugin"),
   pluginStartsSession: call("pluginStartsSession"),

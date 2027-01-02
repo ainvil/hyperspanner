@@ -99,6 +99,7 @@ The `error` of a failed one is a text for the person.
 | `restore`              | Brings an archived session back into the list, as a closed one                                                    |
 | `create_worktree`      | Makes a Git worktree for the session and sets it up, see [Worktrees](#worktrees)                                  |
 | `run_start`            | Runs the script `start` for the session's chat host, see [The script start](#the-script-start)                    |
+| `agent_parts`          | Gets what plugins bring for the agent, see [Parts for the agent](#parts-for-the-agent)                            |
 | `set_guard`            | Turns the [guard of the main checkouts](../../host/docs/protocol.md#worktrees) `on` (true or false)               |
 | `attach`               | Connects this program to the session's host. It fails if the host does not run                                    |
 | `detach`               | Ends that connection                                                                                              |
@@ -123,6 +124,8 @@ The `error` of a failed one is a text for the person.
 | `delete_machine`       | Has the server ask the person whether to delete a machine                                                         |
 | `list_plugins`         | Lists the person's plugins and what waits for them, see [Plugins for agents](#plugins-for-agents)                 |
 | `link_plugin`          | Has the server ask the person whether to link a `folder`                                                          |
+| `list_tools`           | Lists the tools of plugins, see [Tools of plugins](#tools-of-plugins)                                             |
+| `call_tool`            | Has a plugin answer the call of a tool                                                                            |
 | `connect_machine`      | Makes this connection one to another machine                                                                      |
 | `join`                 | Joins a server. The command `hyperspanner-runner join` sends it                                                   |
 | `hold`                 | Starts nothing new for anybody else, see [the end of the machine](#what-the-end-of-the-machine-would-lose)        |
@@ -154,7 +157,7 @@ The `error` of a failed one is a text for the person.
   The list is mostly empty.
 - **Order:** the runner works on several requests at once, but on one at a time for each session.
   Wait for the answer before you send what depends on it.
-  Only `create_worktree` and `run_start` do not hold up the other operations of their session.
+  Only `create_worktree`, `run_start` and `agent_parts` do not hold up the other operations of their session.
 - **Joining:** `join` takes the address of the `server` and the machine's `token`, which works once.
   The runner exchanges the token for a key, and leaves the server that it had joined before.
   The `data` is `{"machine":"<its name on the server>"}`.
@@ -226,6 +229,24 @@ Without the script, the `variables` are empty, and the answer comes at once.
 - **End of the connection:** the script ends with the connection that asked for it, and with its chat host.
   So a host that starts pi anew meanwhile closes the connection and asks again.
 - **Beside other scripts:** `run_start` does not hold up the other operations of its session, and `setup` can run at the same time.
+
+## Parts for the agent
+
+The chat host sends this each time before it starts pi:
+
+```jsonc
+{ "t": "req", "id": "1", "op": "agent_parts", "session": "<id>" }
+```
+
+The runner gets the [parts of plugins for the agent](../../server/docs/protocol.md#parts-for-the-agent) from the server.
+The `data` is `{"parts":[{"plugin":"tickets","folder":"/…/agents/<session>/tickets"}],"error":""}`.
+Each `folder` has the layout of a package for pi, and the host gives it to pi with `-e`.
+
+- **Each session has folders of its own,** and the runner replaces them only when pi starts. So a new version does not change them during a run.
+- **Errors:** if the server does not answer within 20 seconds, or a part cannot be saved, the folders stay as they were.
+  The `parts` are then those of pi's last start, and the `error` says why.
+- **Without a server,** there are no parts.
+- **Only the chat host** on the same machine can ask for them.
 
 ## Terminals
 
@@ -752,6 +773,20 @@ A server with the name `hyperspanner` in the person's `mcp.json` takes its place
   If there is earlier text, the answer names the place for `before`, which can be in the middle of a long message.
   The place is valid until the session's host ends.
 
+### Tools of plugins
+
+The MCP server also has the [tools of plugins](../../server/docs/protocol.md#tools-of-plugins), each as `<the plugin's ID>__<the tool's name>`.
+The name of a tool has no `__`, so the plugin's ID is what comes before the last one.
+
+- **The list** comes from the operation `list_tools` when the MCP server starts, and stays the same until it ends.
+  If the runner or the server does not answer, the MCP server asks again every ten seconds, and tells pi about the tools once it has them.
+- **A call** is the operation `call_tool` with the `plugin`, the `tool`, the `arguments` and the agent's own session as `by`.
+  The runner passes it to the server, also for a machine part, and so the part answers as it does other calls.
+  The `data` is `{"value":…}` or `{"error":"…"}`. The agent reads a text as it is, and any other value as JSON.
+- **If the connection ends before the answer,** the error says that the call may be done or not.
+  The MCP server does not repeat it, since the plugin can have done its work.
+- **Only a program on the same machine** can use the two operations.
+
 ## The command `identity`
 
 The command `hyperspanner-runner identity --audience <receiver>` prints a [signed token](../../server/docs/identity.md) that says which machine this is, and which projects are on it.
@@ -809,6 +844,7 @@ If the session is archived, or archiving or restoring it has begun and is not co
 
 The session's files are in `archive/<id>/` then, unless the script `archive` has moved them.
 The host's own file `chats/<id>.json` stays, with the title and the path of pi's file.
+The [parts of plugins for the agent](#parts-for-the-agent) are in `agents/<id>/`, a folder for each plugin.
 The output of each script's last run is in `logs/<id>.<script>.out`, and the variables that `setup` writes are in `setup/<id>.env` while it runs.
 Those of `start` are never in the state folder: while it runs, they are in a file in `$XDG_RUNTIME_DIR`.
 The runner's clone of the person's repo is in `repo/`.

@@ -287,25 +287,31 @@ func (m *machineParts) follow(ctx context.Context, s savedServer, changed <-chan
 	}
 }
 
+func listParts(ctx context.Context, s savedServer, path string) ([]wire.Part, error) {
+	b, err := fetch(ctx, s, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	var list struct{ Parts []wire.Part }
+	err = json.Unmarshal(b, &list)
+	return list.Parts, err
+}
+
 // check ends the program if the server has another build or none.
 // It asks the server while no call can start a build, which could otherwise be newer than the answer.
 func (m *machineParts) check(ctx context.Context, s savedServer, p *machinePart) error {
 	p.starting.Lock()
 	defer p.starting.Unlock()
-	b, err := fetch(ctx, s, http.MethodGet, "/api/runner/parts", nil)
+	parts, err := listParts(ctx, s, "/api/runner/parts")
 	if err != nil {
 		return err
 	}
-	var list struct{ Parts []wire.Part }
-	if err := json.Unmarshal(b, &list); err != nil {
-		return err
-	}
 	state := p.now()
-	at := slices.IndexFunc(list.Parts, func(part wire.Part) bool { return part.ID == state.Plugin })
+	at := slices.IndexFunc(parts, func(part wire.Part) bool { return part.ID == state.Plugin })
 	switch {
 	case at < 0:
 		m.remove(p)
-	case state.Hash != "" && state.Hash != list.Parts[at].Hash:
+	case state.Hash != "" && state.Hash != parts[at].Hash:
 		p.stop()
 	}
 	return nil

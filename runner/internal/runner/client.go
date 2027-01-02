@@ -107,6 +107,11 @@ type request struct {
 	Name    string          `json:"name"`
 	Size    json.RawMessage `json:"size"`
 
+	// These are for call_tool.
+	Plugin    string          `json:"plugin"`
+	Tool      string          `json:"tool"`
+	Arguments json.RawMessage `json:"arguments"`
+
 	// These are for start_session and read_session.
 	Title  string `json:"title"`
 	Model  string `json:"model"`
@@ -357,6 +362,12 @@ func (c *client) do(q request) (any, error) {
 		return c.r.findLoss(c, q.Stop)
 	case "run_start":
 		return c.runStart(q.Session)
+	case "agent_parts":
+		return c.agentParts(q.Session)
+	case "list_tools":
+		return c.pluginTools()
+	case "call_tool":
+		return c.callPluginTool(q)
 	case "create_worktree":
 		return c.r.createWorktree(q)
 	case "open", "archive", "restore":

@@ -4,13 +4,16 @@ import { installed } from "./store.ts";
 /** The parts of plugins that wait for the person's yes, also while the panel with the plugins is closed. */
 export function PluginsThatAsk() {
   const plugins = installed.use((plugins) => plugins);
-  const { allowServerPart, allowMachinePart } = window.hyperspanner;
-  return plugins?.flatMap(({ id, name, server, machinePart }) => [
+  const { allowServerPart, allowMachinePart, allowAgentPart } = window.hyperspanner;
+  return plugins?.flatMap(({ id, name, server, machinePart, agentPart }) => [
     server?.state === "asks" && (
       <PartThatAsks key={`${id}/server`} name={name} where="your server" onAnswer={() => allowServerPart(id)} />
     ),
     machinePart === "asks" && (
       <PartThatAsks key={`${id}/machine`} name={name} where="your machines" onAnswer={() => allowMachinePart(id)} />
+    ),
+    agentPart === "asks" && (
+      <PartThatAsks key={`${id}/agent`} name={name} where="the agent" onAnswer={() => allowAgentPart(id)} />
     ),
   ]);
 }

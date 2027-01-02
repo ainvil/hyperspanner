@@ -347,7 +347,7 @@ func TestErrors(t *testing.T) {
 		`{"name": "E", "api": 1, "app": "other.js"}`:                      {"E", `the "api" in plugin.json has to be 2`},
 		`{"name": "F", "api": 2}`:                                         {"F", `plugin.json names no part`},
 		`{"name": "G", "api": 2, "app": "index.js"}`:                      {"G", `Could not resolve "./index.js"`},
-		`{"name": "H", "api": 2, "app": "other.js", "agent": "s.ts"}`:     {"H", `plugin.json names the part "agent", which`},
+		`{"name": "H", "api": 2, "app": "other.js", "agent": "../s"}`:     {"H", `the "agent" in plugin.json has to be the path of a folder`},
 		`{"name": "S", "api": 2, "server": "../s.ts"}`:                    {"S", `the "server" in plugin.json has to be the path`},
 		`{"name": "I", "api": 2, "entry": "other.js"}`:                    {"I", `plugin.json has a field "entry", which`},
 		`{"name": "J", "api": 2, "app": "../x.js"}`:                       {"J", `the "app" in plugin.json has to be the path`},
