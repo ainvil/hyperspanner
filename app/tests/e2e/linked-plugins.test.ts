@@ -232,7 +232,7 @@ test("the person says no to a branch of an agent, and yes to its next commit", a
   expect((await list()).lastAnswers).toMatchObject([{ branch: "clock", yes: false }]);
 
   // The next commit asks again, also after “Later”. What the person reads does not change under them.
-  await page.getByRole("button", { name: "Hide the panel" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Hide the panel" }).click();
   await m.pushBranch("clock", repo("two"));
   await button("Later").click();
   await expect(requests).toHaveCount(0);
@@ -282,6 +282,7 @@ test("an agent asks the person to link a folder, who says no and later yes", asy
   await panel(page).getByRole("button", { name: "Link…", exact: true }).first().click();
   await expect(tab(page, "Clock")).toBeVisible();
   await expect(requests).toHaveCount(0);
+  await openPlugins(page);
   await expect(rows(page)).toContainText(folder);
   expect(m.questions().map((q) => q.message)).toEqual([`Link the folder “${folder}” on “devbox”?`]);
 });

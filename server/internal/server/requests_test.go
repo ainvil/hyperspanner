@@ -183,7 +183,7 @@ func TestAgentChangesAPlugin(t *testing.T) {
 	g.commit(inRepo("fresh", map[string]string{"plugin.json": `{"name": "Fresh", "api": 2, "machine": "machine.ts"}`, "machine.ts": saysOnMachine("fresh")}))
 	g.run("push", "origin", "HEAD:fresh")
 	fresh := func() string { return app.callsOn(Plugin{ID: "fresh"}, box.id, "text", "[]") }
-	equal(t, fresh(), "no_machine_part")
+	equal(t, fresh(), "no_plugin")
 	look = app.looksAt("fresh")
 	equal(t, app.accepts("fresh", look.Commit, look.Main).StatusCode, http.StatusOK)
 	equal(t, fresh(), `{"value":"fresh"}`)
