@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net"
@@ -185,6 +186,15 @@ func TestRemote(t *testing.T) {
 	g.commit(pluginFiles("clock", "one"))
 	g.accepts(app)
 
+	// The guide's command for a clone, on a machine with an installed runner.
+	guided := box.git()
+	bin, state := filepath.Join(guided.home, ".local/bin"), filepath.Join(guided.home, ".local/state")
+	check(t, errors.Join(os.MkdirAll(bin, 0o700), os.MkdirAll(state, 0o700),
+		os.Symlink(runnerProgram, filepath.Join(bin, "hyperspanner-runner")), os.Symlink(guided.home, filepath.Join(state, "hyperspanner"))))
+	guided.script(guided.home, strings.Replace(guideExample(t, "git clone "), "https://hyperspanner.example.com", s.url, 1))
+	_, err := os.Stat(filepath.Join(guided.home, "hyperspanner-plugins/plugins/clock/plugin.json"))
+	check(t, err)
+
 	// Only the person whose login it is can use it.
 	equal(t, app.remote("GET", "") == nil, true)
 	equal(t, alan.setsRemote(r.address).refusedWith(), "no_login")
@@ -255,11 +265,11 @@ func TestRemote(t *testing.T) {
 	equal(t, app.says(remoteBranch, theirs).refusedWith(), "behind_main")
 	equal(t, r.main(g), theirs)
 	equal(t, app.mainNow(), ours)
-	g.run("fetch", "origin")
-	g.run("merge", "--no-edit", "origin/"+remoteBranch)
+	g.script(g.dir, guideExample(t, "git fetch origin\n"))
+	equal(t, g.onServer()["both"], g.run("rev-parse", "HEAD"))
 	g.refuses("the server itself keeps this branch", "push", "origin", "HEAD:"+remoteBranch)
 	g.refuses("the server itself keeps this branch", "push", "origin", "--delete", remoteBranch)
-	g.accepts(app)
+	equal(t, app.says("both", g.run("rev-parse", "HEAD")).StatusCode, http.StatusOK)
 	r.has(g, app.mainNow())
 	runs(map[string]string{"clock": "five", "notes": "ours", "weather": "theirs"})
 	view = app.looks()

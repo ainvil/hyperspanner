@@ -20,12 +20,19 @@ export type ItemOf<K extends Item["kind"]> = Extract<Item, { kind: K }>;
 export type Session = {
   id: string;
   machine: string;
+  /** As in "2027-01-31T12:00:00Z". There is no time of its last activity. */
   created?: string;
   folder: string;
   project?: string;
+  /** Nobody has closed it. */
   open: boolean;
+  /** Its chat host runs, whether the agent works or not. */
   running: boolean;
   title: string | null;
+  /**
+   * What its agent does, such as "idle" while it waits for a message, or "working". It is null without a chat host.
+   * host/docs/protocol.md has them all, as the `phase` of `ChatState`.
+   */
   phase: string | null;
   file: string | null;
   /** A question of one of pi's extensions waits for an answer. */

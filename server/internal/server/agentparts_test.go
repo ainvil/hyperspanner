@@ -197,6 +197,25 @@ func TestPartsForAgents(t *testing.T) {
 	equal(t, testApp{s: s, token: his.key}.call("POST", "/api/runner/tools/tickets/day", `{"session":"a","arguments":{}}`).refusedWith(), "no_tool")
 	equal(t, testApp{s: s, token: his.key}.call("GET", "/api/runner/agent-parts").body, `{"parts":[]}`+"\n")
 
+	// The guide's example, with tickets in its store.
+	guide := app.installs(author, "/guide", map[string]string{
+		"plugin.json": strings.Replace(guideExample(t, "{\n  \"name\": \"Tickets\""), "server.ts", "tickets.ts", 1),
+		"server.ts":   guideExample(t, "import { addTool, type Program, store }"),
+		"tickets.ts": `import { store } from "hyperspanner/program";
+import tickets from "./server.ts";
+export default () => {
+	tickets();
+	return store.set("tickets", [{ number: 7, title: "Broken build" }, { number: 8, title: "New logo" }]);
+};`,
+	})
+	serverPart(t, list, guide.ID, wire.ProgramRuns)
+	app.allow(two.id, true)
+	eventually(t, 10*time.Second, "the guide's tool finds the ticket", func() bool {
+		return calls("guide/search", `{"session":"a","arguments":{"text":"build"}}`) == `{"value":[{"number":7,"title":"Broken build"}]}`
+	})
+	app.allow(two.id, false)
+	equal(t, app.call("DELETE", "/api/plugins/guide").StatusCode, http.StatusNoContent)
+
 	// Nobody else can call a tool, or pass for an agent.
 	contains(app.callsPart(p, "day", "[]"), "no function “day”")
 	equal(t, app.callsPart(p, "search", "[]"), `{"value":"not the tool"}`)

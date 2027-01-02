@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
+import { guideExample } from "./guide.ts";
 import { test } from "./machine.ts";
 import { screenshot, send, startSession, status } from "./window.ts";
 
@@ -45,6 +46,24 @@ test("the guide's example adds a panel and a card while the app is open", async 
   await screenshot(page, "panel");
   await panel(page).getByRole("button", { name: "Ask for a review" }).click();
   await expect.poll(() => m.prompts()).toContain("Review your changes to src/greet.ts, README.md.");
+});
+
+test("the guide's example for the cleanup stops its timer", async ({ machine }) => {
+  const code = guideExample('import { showToast } from "hyperspanner";');
+  const m = machine(ECHO);
+  const page = await m.open();
+  const often = code
+    .replace("3_600_000", "100")
+    .replace("showToast(", "window.ticks = (window.ticks ?? 0) + 1, showToast(");
+  await m.linkPlugin("breaks", { "plugin.json": manifest("Breaks"), "index.tsx": often });
+  await expect(page.getByText("Time for a break").first()).toBeVisible();
+  await m.removePlugin("breaks");
+  const ticks = () => page.evaluate("window.ticks");
+  await expect(async () => {
+    const before = await ticks();
+    await page.waitForTimeout(500);
+    expect(await ticks()).toBe(before);
+  }).toPass();
 });
 
 const clock = (label: string, more = "") => `

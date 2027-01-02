@@ -3,6 +3,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { GitHost } from "./git-host.ts";
+import { guideExample } from "./guide.ts";
 import { type Machine, signedIn, test } from "./machine.ts";
 import { startProgram } from "./program.ts";
 import { signInOnPage, type TestServer } from "./server.ts";
@@ -613,11 +614,11 @@ test("the app part calls the server part and gets its updates in every app, also
     };
 
     // The guide's example of the two parts. Its panel shows before the yes, and asks again after it.
-    const text = readFileSync(join(import.meta.dirname, "../../docs/plugins.md"), "utf8");
-    const code = (begin: string) => text.slice(text.indexOf(begin)).split("```")[0] ?? "";
-    const serverPart = code('import { addFunction, type Program, sendUpdate, store } from "hyperspanner/program"');
+    const serverPart = guideExample(
+      'import { addFunction, type Program, sendUpdate, store } from "hyperspanner/program"',
+    );
     const checks = (address: string) => serverPart.replace("https://status.example.com", address);
-    const appPart = code('import type { Hyperspanner } from "hyperspanner";\nimport { useEffect, useState }');
+    const appPart = guideExample('import type { Hyperspanner } from "hyperspanner";\nimport { useEffect, useState }');
     // The first answer to `status` reaches the panel only once the test lets it.
     const late = `import statusPage from "./guide.tsx";
       let held = false;
@@ -704,12 +705,10 @@ test("the app part calls the machine part after a yes of its own, and the panel 
   const m = machine(ECHO);
   await server(m);
   const page = await signedIn(m);
-  const text = readFileSync(join(import.meta.dirname, "../../docs/plugins.md"), "utf8");
-  const code = (begin: string) => text.slice(text.indexOf(begin)).split("```")[0] ?? "";
   await m.linkPlugin("space", {
     "plugin.json": '{ "name": "Space", "api": 2, "app": "index.tsx", "machine": "machine.ts" }',
-    "index.tsx": code('import { type Hyperspanner, listMachines } from "hyperspanner"'),
-    "machine.ts": `${code('import { statfs } from "node:fs/promises"')}console.log("it has started");`,
+    "index.tsx": guideExample('import { type Hyperspanner, listMachines } from "hyperspanner"'),
+    "machine.ts": `${guideExample('import { statfs } from "node:fs/promises"')}console.log("it has started");`,
   });
   await tab(page, "Free space").click();
   const look = page.getByRole("button", { name: "Look" });
@@ -739,11 +738,9 @@ test("the part for the agent and the tools of the guide wait for a yes of their 
   const m = machine(ECHO);
   await server(m);
   const page = await signedIn(m);
-  const text = readFileSync(join(import.meta.dirname, "../../docs/plugins.md"), "utf8");
-  const code = (begin: string) => text.slice(text.indexOf(begin)).split("```")[0] ?? "";
   await m.linkPlugin("tickets", {
-    "plugin.json": JSON.stringify({ ...JSON.parse(code('{\n  "name": "Tickets"')), agent: "agent" }),
-    "server.ts": code("import { addTool,"),
+    "plugin.json": JSON.stringify({ ...JSON.parse(guideExample('{\n  "name": "Tickets"')), agent: "agent" }),
+    "server.ts": guideExample("import { addTool,"),
     "agent/skills/tickets/SKILL.md": "---\nname: tickets\ndescription: How to work with tickets.\n---\n",
   });
   await expect(page.getByText("The plugin “Tickets” has a part for your server.")).toBeVisible();

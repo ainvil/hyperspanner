@@ -49,14 +49,26 @@ func (r *testRunner) git() *testGit {
 
 // in runs git in a folder, and returns what it prints.
 func (g *testGit) in(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
+	return g.program(dir, "git", args...)
+}
+
+func (g *testGit) program(dir, name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + g.home, "GIT_CONFIG_GLOBAL=" + filepath.Join(g.home, ".gitconfig"), "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"}
 	out, err := cmd.CombinedOutput()
 	if strings.Contains(string(out), g.runner.key) {
-		g.t.Errorf("git %s prints the key", args[0])
+		g.t.Errorf("%s %s prints the key", name, args[0])
 	}
 	return string(out), err
+}
+
+// script runs commands of the guide for plugins in a shell.
+func (g *testGit) script(dir, commands string) {
+	g.t.Helper()
+	if out, err := g.program(dir, "sh", "-ec", commands); err != nil {
+		g.t.Fatalf("%s: %v\n%s", commands, err, out)
+	}
 }
 
 func (g *testGit) try(args ...string) (string, error) { return g.in(g.dir, args...) }

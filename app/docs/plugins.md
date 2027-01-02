@@ -3,7 +3,8 @@
 Plugins used to be called mods. If you have some, read [from a mod to a plugin](#from-a-mod-to-a-plugin).
 
 A plugin adds things to the app's window, such as a panel to the right of the chat or a card for one of pi's tools.
-It is a folder on one of your machines, so pi can write one for you: point it at this page.
+It is a folder on one of your machines, so pi can write one for you.
+Each session has a skill for that, so just say what you want, such as “make a panel with the sessions that wait for me”.
 You link the folder once.
 From then on, all your apps have the plugin, and show each saved change about a second later, without a restart.
 
@@ -902,8 +903,10 @@ The `session` is as in `listSessions()`, and the `machine` as in `listMachines()
    Stop there what the app does not know of, such as a timer:
 
    ```ts
-   export default function clock(app: Hyperspanner) {
-     const timer = setInterval(tick, 1000);
+   import { showToast } from "hyperspanner";
+
+   export default function breaks() {
+     const timer = setInterval(() => showToast("info", "Time for a break"), 3_600_000);
      return () => clearInterval(timer);
    }
    ```
@@ -912,7 +915,7 @@ The `session` is as in `listSessions()`, and the `machine` as in `listMachines()
    The state of the old version is gone, so keep what has to last in `localStorage`, under a key with the plugin's name.
 
 The runner watches the files in the plugin's folder, also while no app is open.
-Neither the runner nor the server looks at the types, so use an editor or `tsc` for these.
+Neither the runner nor the server looks at the types, so use an editor or `tsc` for these, or ask pi to check them, whose skill has a script for that.
 They do not read `tsconfig.json` either, so its `paths` do not count.
 If you remove the folder, the plugin stays as it was last built, until you end its link in the panel “Plugins”.
 
