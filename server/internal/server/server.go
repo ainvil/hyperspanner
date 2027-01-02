@@ -288,6 +288,15 @@ func answer(w http.ResponseWriter, status int, body any) {
 	json.NewEncoder(w).Encode(body)
 }
 
+// answerDone is for a request whose answer has nothing to say, unless it failed.
+func answerDone(w http.ResponseWriter, err error) {
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *server) health(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
@@ -309,15 +318,19 @@ func (s *server) listApps(w http.ResponseWriter, r *http.Request, app App) {
 }
 
 func (s *server) removeApp(w http.ResponseWriter, r *http.Request, app App) {
+	answerDone(w, s.signOut(r.Context(), app, r.PathValue("id")))
+}
+
+// signOut removes one of the person's apps or browsers.
+func (s *server) signOut(ctx context.Context, app App, id string) error {
 	// If the caller goes away meanwhile, the removed app still loses its connections.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	removed, err := s.store.removeApp(ctx, app.owner, r.PathValue("id"))
+	removed, err := s.store.removeApp(ctx, app.owner, id)
 	if err != nil {
-		fail(w, err)
-		return
+		return err
 	}
 	s.conns.end(removed.ID, closeRemoved)
 	slog.Info("app removed", "app", removed.ID, "name", removed.Name, "by", app.ID)
-	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
