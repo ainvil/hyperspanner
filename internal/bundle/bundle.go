@@ -17,6 +17,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -61,6 +62,13 @@ var (
 	}
 )
 
+// has says whether an import is of one of the part's modules, or of a file in one, as esbuild takes them too.
+func (p part) has(imported string) bool {
+	return slices.ContainsFunc(p.modules, func(module string) bool {
+		return imported == module || strings.HasPrefix(imported, module+"/")
+	})
+}
+
 // Manifest is what plugin.json says.
 type Manifest struct {
 	Name        string
@@ -68,6 +76,9 @@ type Manifest struct {
 	Description string
 	// The paths of the files with the entry functions of the parts. A part that the plugin lacks is empty.
 	App, Server, Machine string
+	// Agent is the folder of the part for the agent (agent.go), or empty.
+	Agent string
+	Tools []Tool
 }
 
 // readManifest also returns the plugin's name with an error, if it could read that.
@@ -98,34 +109,43 @@ func readManifest(text []byte) (m Manifest, err error) {
 		return m, errors.New(`the "name" in plugin.json has to have at most 100 characters, and no invisible ones`)
 	}
 	m.Name = name
-	if err := cmp.Or(read("api", &m.API), read("description", &m.Description), read("app", &m.App), read("server", &m.Server), read("machine", &m.Machine)); err != nil {
+	if err := cmp.Or(read("api", &m.API), read("description", &m.Description), read("app", &m.App), read("server", &m.Server), read("machine", &m.Machine), read("agent", &m.Agent)); err != nil {
 		return m, err
 	}
 	if m.API != APIVersion {
 		return m, fmt.Errorf(`the "api" in plugin.json has to be %d, the version of the plugin API`, APIVersion)
 	}
+	tools := fields["tools"]
+	delete(fields, "tools")
 	for _, field := range slices.Sorted(maps.Keys(fields)) {
-		if field == "agent" {
-			return m, fmt.Errorf("plugin.json names the part %q, which this version of Hyperspanner does not know yet", field)
-		}
 		return m, fmt.Errorf("plugin.json has a field %q, which this version of Hyperspanner does not know", field)
 	}
-	if m.App == "" && m.Server == "" && m.Machine == "" {
+	if m.App == "" && m.Server == "" && m.Machine == "" && m.Agent == "" {
 		return m, errors.New(`plugin.json names no part, such as "app": the file with the entry function, as in "index.tsx"`)
 	}
 	for _, part := range []struct {
 		field string
 		path  *string
-	}{{"app", &m.App}, {"server", &m.Server}, {"machine", &m.Machine}} {
+		is    string
+	}{
+		{"app", &m.App, `file in the plugin's folder, as in "index.tsx"`},
+		{"server", &m.Server, `file in the plugin's folder, as in "index.tsx"`},
+		{"machine", &m.Machine, `file in the plugin's folder, as in "index.tsx"`},
+		{"agent", &m.Agent, `folder in the plugin's folder, as in "agent"`},
+	} {
 		if *part.path == "" {
 			continue
 		}
 		*part.path = strings.TrimPrefix(*part.path, "./")
+		if part.field == "agent" {
+			*part.path = strings.TrimSuffix(*part.path, "/")
+		}
 		if !fs.ValidPath(*part.path) || *part.path == "." || strings.Contains(*part.path, "*") { // esbuild takes a * for any text
-			return m, fmt.Errorf(`the %q in plugin.json has to be the path of a file in the plugin's folder, as in "index.tsx"`, part.field)
+			return m, fmt.Errorf(`the %q in plugin.json has to be the path of a %s`, part.field, part.is)
 		}
 	}
-	return m, nil
+	m.Tools, err = readTools(tools, m)
+	return m, err
 }
 
 // Source is the content of an archive: the plugin's own files and those of the npm packages that it uses, by their paths.
@@ -137,17 +157,19 @@ type Source struct {
 
 // SameCode says whether the parts would notice a difference between two sources from Pack.
 func (s *Source) SameCode(other *Source) bool {
-	return s.code == other.code && s.manifest == other.manifest
+	return s.code == other.code && reflect.DeepEqual(s.manifest, other.manifest)
 }
 
 // Archive returns the same bytes for the same content.
-func (s *Source) Archive() []byte {
+func (s *Source) Archive() []byte { return archive(s.files) }
+
+func archive(files map[string][]byte) []byte {
 	var out bytes.Buffer
 	w := tar.NewWriter(&out)
-	for _, name := range slices.Sorted(maps.Keys(s.files)) {
+	for _, name := range slices.Sorted(maps.Keys(files)) {
 		// Writes to a buffer do not fail, and Pack and Read let no other name through that tar refuses.
-		w.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name, Size: int64(len(s.files[name])), Mode: 0o644})
-		w.Write(s.files[name])
+		w.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name, Size: int64(len(files[name])), Mode: 0o644})
+		w.Write(files[name])
 	}
 	w.Close()
 	return out.Bytes()
@@ -179,6 +201,15 @@ func (s *Source) OwnFiles() map[string][]byte {
 
 // Read reads an archive, which can come from anybody. It refuses all that is not a file in the plugin's own folder.
 func Read(archive []byte) (*Source, error) {
+	files, err := Files(archive)
+	if err != nil {
+		return nil, err
+	}
+	return New(files)
+}
+
+// Files returns what an archive holds, by their valid paths, under the same condition.
+func Files(archive []byte) (map[string][]byte, error) {
 	if len(archive) > MaxBytes {
 		return nil, errTooLarge
 	}
@@ -208,20 +239,13 @@ func Read(archive []byte) (*Source, error) {
 			return nil, fmt.Errorf("the archive is damaged: %w", err)
 		}
 	}
-	return New(files)
+	return files, checkPaths(files)
 }
 
 // New makes a source of these files, by their valid paths in the plugin's folder.
 func New(files map[string][]byte) (*Source, error) {
-	for name := range files {
-		if len(name) > maxName {
-			return nil, errLongName(name)
-		}
-		for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
-			if _, both := files[dir]; both {
-				return nil, fmt.Errorf("the source has %q as a file and as a folder", dir)
-			}
-		}
+	if err := checkPaths(files); err != nil {
+		return nil, err
 	}
 	text, ok := files[ManifestFile]
 	if !ok {
@@ -232,6 +256,21 @@ func New(files map[string][]byte) (*Source, error) {
 		return nil, err
 	}
 	return &Source{files: files, manifest: m}, nil
+}
+
+// checkPaths refuses files that no folder can hold together.
+func checkPaths(files map[string][]byte) error {
+	for name := range files {
+		if len(name) > maxName {
+			return errLongName(name)
+		}
+		for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
+			if _, both := files[dir]; both {
+				return fmt.Errorf("the source has %q as a file and as a folder", dir)
+			}
+		}
+	}
+	return nil
 }
 
 func errLongName(name string) error {
@@ -246,11 +285,13 @@ type Build struct {
 	// Hash and App are empty if the plugin has no part for the app.
 	Hash string
 	App  []byte // an ES module
-	// ServerHash and MachineHash name the code of these two parts. Hash and code are empty if there is no such part.
+	// ServerHash and MachineHash name the code of these two parts, with the tools that each has. Hash and code are empty if there is no such part.
 	ServerHash  string
 	Server      []byte // an ES module for Node
 	MachineHash string
 	Machine     []byte // the same
+	AgentHash   string
+	Agent       []byte // an archive with the folder that pi loads, which Files reads
 }
 
 // Build builds the plugin from nothing but the source: the same source gives the same build on any computer.
@@ -291,7 +332,8 @@ func (s *Source) build(run func(dir string) (codes, error)) (*Build, error) {
 	if err != nil {
 		return nil, &SourceError{err}
 	}
-	b := &Build{App: code.app, Server: code.server, Machine: code.machine, ServerHash: hashOf(code.server), MachineHash: hashOf(code.machine)}
+	b := &Build{App: code.app, Server: code.server, Machine: code.machine, Agent: code.agent, AgentHash: hashOf(code.agent),
+		ServerHash: hashOf(code.server, s.manifest.ToolsOf(OfServer)...), MachineHash: hashOf(code.machine, s.manifest.ToolsOf(OfMachine)...)}
 	if b.App != nil {
 		hash := sha256.New()
 		fmt.Fprintf(hash, "%q %d\n", s.manifest.Name, s.manifest.API)
@@ -301,13 +343,22 @@ func (s *Source) build(run func(dir string) (codes, error)) (*Build, error) {
 	return b, nil
 }
 
-// hashOf names the code of a part, and is empty if there is none.
-func hashOf(code []byte) string {
+// hashOf names the code of a part with its tools, and is empty if there is no such part.
+// The person's yes is to this hash, and so covers what the agent reads about the tools.
+func hashOf(code []byte, tools ...Tool) string {
 	if code == nil {
 		return ""
 	}
-	hash := sha256.Sum256(code)
-	return hex.EncodeToString(hash[:])[:16]
+	hash := sha256.New()
+	hash.Write(code)
+	if len(tools) > 0 {
+		text, err := json.Marshal(tools)
+		if err != nil {
+			panic(err) // readTools has read them from JSON
+		}
+		hash.Write(text)
+	}
+	return hex.EncodeToString(hash.Sum(nil))[:16]
 }
 
 // fault is an error of this computer or of the registry, and not of the source.
@@ -323,7 +374,7 @@ func (e *SourceError) Unwrap() error { return e.Err }
 type bare struct{ name, from string }
 
 // codes has the built parts of a plugin. A part that it lacks is nil.
-type codes struct{ app, server, machine []byte }
+type codes struct{ app, server, machine, agent []byte }
 
 // runParts builds the parts that the manifest names, and also returns the files and the packages that they used.
 // The packages come with an error too.
@@ -342,6 +393,14 @@ func runParts(dir string, m Manifest) (built codes, used []string, imports []bar
 			return codes{}, nil, imports, err
 		}
 		*one.code, used = code, append(used, files...)
+	}
+	if m.Agent != "" {
+		code, files, packages, err := buildAgent(dir, m.Agent)
+		imports = append(imports, packages...)
+		if err != nil {
+			return codes{}, nil, imports, err
+		}
+		built.agent, used = code, append(used, files...)
 	}
 	return built, used, imports, nil
 }
@@ -370,7 +429,7 @@ func run(dir, entry string, p part) (code []byte, used []string, imports []bare,
 		b.OnResolve(api.OnResolveOptions{Filter: "^[^./#]"}, func(i api.OnResolveArgs) (api.OnResolveResult, error) {
 			mu.Lock()
 			defer mu.Unlock()
-			if !slices.Contains(p.modules, i.Path) {
+			if !p.has(i.Path) {
 				imports = append(imports, bare{i.Path, i.ResolveDir})
 			}
 			return api.OnResolveResult{}, nil // esbuild looks for it
@@ -515,7 +574,7 @@ func Pack(dir string) (name string, _ *Source, _ error) {
 	}
 	s := &Source{files: map[string][]byte{ManifestFile: text}, manifest: m}
 	all := sha256.New()
-	for _, code := range [][]byte{built.app, built.server, built.machine} {
+	for _, code := range [][]byte{built.app, built.server, built.machine, built.agent} {
 		fmt.Fprintf(all, "%d\n", len(code))
 		all.Write(code)
 	}

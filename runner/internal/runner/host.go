@@ -29,6 +29,8 @@ type hostFile struct {
 	// How many runs there were in a row without a message of the person.
 	// A host without it is too old for messages of other sessions.
 	RunsWithoutPerson *int `json:"runsWithoutPerson"`
+	// The host can tell a message of a plugin from one of the person.
+	TakesPlugins bool `json:"takesPlugins"`
 	// The open questions of a run, which the session's next host asks again.
 	Questions []json.RawMessage `json:"questions"`
 	// What an end of the host would cut off. A host without Works is too old to say so.
@@ -233,6 +235,8 @@ func (r *Runner) removeSessionFiles(id string) error {
 		filepath.Join("logs", id+".restore.out"),
 		filepath.Join("setup", id+".env"),
 		filepath.Join("archive", id),
+		agentPartsFolder(id),
+		agentPartsFolder(id) + ".new",
 		filepath.Join("chats", id+".lock"),
 	} {
 		errs = append(errs, os.RemoveAll(filepath.Join(r.StateDir, path)))

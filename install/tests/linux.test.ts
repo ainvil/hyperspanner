@@ -4,7 +4,7 @@
 // A container has no network at all, and so no open port. It reaches the server only through a Unix socket.
 
 import assert from "node:assert/strict";
-import { type ChildProcess, execFile, execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -19,6 +19,7 @@ import { management } from "../../app/src/main/management.ts";
 import { ServerLink } from "../../app/src/main/server.ts";
 import { runnerInstallCommand } from "../../app/src/main/settings.ts";
 import type { AppEvent } from "../../app/src/shared/api.ts";
+import { startProgram } from "../../app/tests/e2e/program.ts";
 import { TestServer } from "../../app/tests/e2e/server.ts";
 import setUpServers from "../../app/tests/e2e/setup.ts";
 import { PROTOCOL_VERSION } from "../../host/src/version.ts";
@@ -68,7 +69,7 @@ async function buildBroken(): Promise<void> {
 class Machine {
   readonly server: TestServer;
   readonly container: string;
-  private socket: ChildProcess | null = null;
+  private socket: { stop(): Promise<unknown> } | null = null;
   private folder: string;
   private token = "";
   private apps: App[] = [];
@@ -97,8 +98,9 @@ class Machine {
     );
     // Not to the server's address, which is a port of this process: that cannot answer while it waits for a command.
     const forward = [FORWARD, join(machine.folder, "socket"), String(machine.server.port)];
-    machine.socket = spawn(process.execPath, forward, { stdio: "pipe" });
-    await once(machine.socket.stdout ?? assert.fail(), "data");
+    const socket = startProgram(process.execPath, forward);
+    machine.socket = socket;
+    await once(socket.stdout, "data");
     docker("cp", join(dir, "scenario.json"), `${machine.container}:/opt/scenario.json`);
     machine.asRoot(
       "chmod 644 /opt/scenario.json; echo 'export FAKE_PI_SCENARIO=/opt/scenario.json' >/etc/profile.d/fake-pi.sh",
@@ -226,9 +228,9 @@ class Machine {
     return app;
   }
 
-  end(): void {
+  async end(): Promise<void> {
     for (const app of this.apps) app.end();
-    this.socket?.kill();
+    await this.socket?.stop();
   }
 }
 

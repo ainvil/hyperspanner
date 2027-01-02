@@ -132,6 +132,7 @@ bao kv get -field=token secret/shop >"$HOME/.config/shop/token"
 ```
 
 It needs the program `bao`, and must not print the secret.
+The [example with Ansible](../../runner/docs/projects.md#examples) does the same in a playbook.
 
 ## Use it in a plugin
 

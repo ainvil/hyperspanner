@@ -56,9 +56,11 @@ func (s *server) saveSessions(w http.ResponseWriter, r *http.Request, m Machine)
 		fail(w, err)
 		return
 	}
+	// Also if the request ends or the server stops: one that is about to go to sleep must not.
+	waking, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
 	for _, id := range waiting {
-		// Also if the request ends: one that is about to go to sleep must not.
-		if _, err := s.backend.wake(s.backend.ctx, m.owner, id); err != nil && !errors.Is(err, refusedNoMachine) {
+		if _, err := s.backend.wake(waking, m.owner, id); err != nil && !errors.Is(err, refusedNoMachine) {
 			slog.Error("could not wake a machine for a report", "machine", id, "error", err)
 		}
 	}
@@ -75,6 +77,41 @@ func (s *server) machineSessions(w http.ResponseWriter, r *http.Request, app App
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Write(list)
+}
+
+// runnerSessions gives the machine part of a plugin the sessions of its own machine, and those of the others if the person lets the machine reach them.
+func (s *server) runnerSessions(w http.ResponseWriter, r *http.Request, m Machine) {
+	machine := r.URL.Query().Get("machine")
+	if !m.ReachesOthers {
+		if machine != "" && machine != m.ID {
+			fail(w, refusedNoPermission)
+			return
+		}
+		machine = m.ID
+	}
+	s.openSessions(w, r, m.owner, machine)
+}
+
+// pluginHostSessions gives the server parts of plugins the sessions of all machines.
+func (s *server) pluginHostSessions(w http.ResponseWriter, r *http.Request, h pluginHost) {
+	s.openSessions(w, r, h.owner, r.URL.Query().Get("machine"))
+}
+
+// openSessions answers with the last lists of a person's machines, or of one of them, without what is archived.
+// It asks no machine, so none wakes up.
+func (s *server) openSessions(w http.ResponseWriter, r *http.Request, owner, machine string) {
+	if machine != "" {
+		if _, err := s.store.machine(r.Context(), owner, machine); err != nil {
+			fail(w, err)
+			return
+		}
+	}
+	lists, err := s.store.openSessions(r.Context(), owner, machine)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	answer(w, http.StatusOK, map[string]any{"machines": lists})
 }
 
 // tellSessions tells the app which machines have a list, and later which of the lists are new, until the link ends.

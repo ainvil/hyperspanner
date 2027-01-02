@@ -82,7 +82,7 @@ type signin struct {
 //go:embed schema/*.sql
 var schema embed.FS
 
-const schemaVersion = 23
+const schemaVersion = 25
 
 func openStore(ctx context.Context, url, issuer string) (*store, error) {
 	db, err := pgxpool.New(ctx, url)
@@ -687,6 +687,20 @@ func (s *store) sessions(ctx context.Context, owner, id string) (list []byte, er
 	return list, err
 }
 
+// openSessions are the sessions of a machine that are not archived, as its runner has sent them.
+type openSessions struct {
+	Machine  string          `json:"id"`
+	Sessions json.RawMessage `json:"sessions"`
+}
+
+// openSessions returns those of the person's machines that have a list, or of one of them if machine is not empty.
+func (s *store) openSessions(ctx context.Context, owner, machine string) ([]openSessions, error) {
+	rows, _ := s.db.Query(ctx, `
+		SELECT id, sessions->'sessions' FROM machines
+		WHERE owner = $1 AND ($2 = '' OR id::text = $2) AND removed IS NULL AND sessions IS NOT NULL ORDER BY created, id`, owner, machine)
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[openSessions])
+}
+
 // sessionsVersion grows with each list of a machine.
 type sessionsVersion struct {
 	Machine string
@@ -723,6 +737,8 @@ type Plugin struct {
 	Server *ServerPart `json:"server"`
 	// MachinePart says whether the machine part of this build can run, as partAsks or partAllowed. It is nil if there is none.
 	MachinePart *string `json:"machinePart"`
+	// AgentPart says the same of the part for the agent.
+	AgentPart *string `json:"agentPart"`
 
 	serverHash *string
 	serverYes  bool
@@ -733,8 +749,9 @@ type Plugin struct {
 // Of a plugin that is off, nothing runs, so it has no hash.
 const runningPlugins = `(
 	SELECT id, name, api, changed, created, machine, folder, error, stays, is_off, server_code, server_yes, machine_code, machine_yes,
+		agent_code, agent_yes, tools,
 		CASE WHEN NOT is_off THEN hash END AS hash, CASE WHEN NOT is_off THEN server_hash END AS server_hash,
-		CASE WHEN NOT is_off THEN machine_hash END AS machine_hash
+		CASE WHEN NOT is_off THEN machine_hash END AS machine_hash, CASE WHEN NOT is_off THEN agent_hash END AS agent_hash
 	FROM (
 		SELECT coalesce(p.id, l.plugin) AS id,
 			CASE WHEN l.changed IS NULL AND p.id IS NOT NULL THEN p.name ELSE l.name END AS name,
@@ -748,7 +765,11 @@ const runningPlugins = `(
 			CASE WHEN l.changed IS NULL THEN p.server_yes ELSE l.server_yes END IS NOT NULL AS server_yes,
 			CASE WHEN l.changed IS NULL THEN p.machine_hash ELSE l.machine_hash END AS machine_hash,
 			CASE WHEN l.changed IS NULL THEN p.machine_code ELSE l.machine_code END AS machine_code,
-			CASE WHEN l.changed IS NULL THEN p.machine_yes ELSE l.machine_yes END IS NOT NULL AS machine_yes
+			CASE WHEN l.changed IS NULL THEN p.machine_yes ELSE l.machine_yes END IS NOT NULL AS machine_yes,
+			CASE WHEN l.changed IS NULL THEN p.agent_hash ELSE l.agent_hash END AS agent_hash,
+			CASE WHEN l.changed IS NULL THEN p.agent_code ELSE l.agent_code END AS agent_code,
+			CASE WHEN l.changed IS NULL THEN p.agent_yes ELSE l.agent_yes END IS NOT NULL AS agent_yes,
+			CASE WHEN l.changed IS NULL THEN p.tools ELSE l.tools END AS tools
 		FROM (SELECT * FROM plugins WHERE owner = $1) p
 		FULL JOIN (SELECT * FROM linked_folders WHERE owner = $1) l ON l.plugin = p.id
 	) AS all_plugins
@@ -758,10 +779,11 @@ const runningPlugins = `(
 func (s *store) plugins(ctx context.Context, owner string) ([]Plugin, error) {
 	rows, _ := s.db.Query(ctx, `
 		SELECT id, name, api, hash, changed, created, machine, folder, error, stays, is_off, server_hash, server_yes,
-			CASE WHEN machine_hash IS NULL THEN NULL WHEN machine_yes THEN '`+partAllowed+`' ELSE '`+partAsks+`' END
+			CASE WHEN machine_hash IS NULL THEN NULL WHEN machine_yes THEN '`+partAllowed+`' ELSE '`+partAsks+`' END,
+			CASE WHEN agent_hash IS NULL THEN NULL WHEN agent_yes THEN '`+partAllowed+`' ELSE '`+partAsks+`' END
 		FROM `+runningPlugins+` ORDER BY created, id`, owner)
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (p Plugin, err error) {
-		err = row.Scan(&p.ID, &p.Name, &p.API, &p.Hash, &p.Changed, &p.Created, &p.Machine, &p.Folder, &p.Error, &p.Stays, &p.Off, &p.serverHash, &p.serverYes, &p.MachinePart)
+		err = row.Scan(&p.ID, &p.Name, &p.API, &p.Hash, &p.Changed, &p.Created, &p.Machine, &p.Folder, &p.Error, &p.Stays, &p.Off, &p.serverHash, &p.serverYes, &p.MachinePart, &p.AgentPart)
 		return p, err
 	})
 }
@@ -796,7 +818,7 @@ func linkFolder(ctx context.Context, tx pgx.Tx, owner, id, machine, folder strin
 }
 
 // movePlugin links an installed plugin to a folder, and returns the machine of the link before, or an empty text.
-// It ends the person's yes to what the folder before brings for the server and the machines. The last build keeps it.
+// It ends the person's yes to what the folder before brings for the server, the machines and the agents. The last build keeps it.
 // The server forgets the source of another folder, since the person could otherwise publish it as the one of this folder.
 func (s *store) movePlugin(ctx context.Context, owner, id, machine, folder string) (before string, err error) {
 	err = s.onMachine(ctx, owner, machine, func(tx pgx.Tx) error {
@@ -817,7 +839,8 @@ func (s *store) movePlugin(ctx context.Context, owner, id, machine, folder strin
 				source = CASE WHEN (linked_folders.machine, linked_folders.folder) = (excluded.machine, excluded.folder) THEN linked_folders.source END,
 				archive = CASE WHEN (linked_folders.machine, linked_folders.folder) = (excluded.machine, excluded.folder) THEN linked_folders.archive END,
 				server_yes = CASE WHEN linked_folders.server_yes IS NOT NULL AND linked_folders.server_hash IS NOT NULL THEN 'build' END,
-				machine_yes = CASE WHEN linked_folders.machine_yes IS NOT NULL AND linked_folders.machine_hash IS NOT NULL THEN 'build' END`, owner, id, machine, folder)
+				machine_yes = CASE WHEN linked_folders.machine_yes IS NOT NULL AND linked_folders.machine_hash IS NOT NULL THEN 'build' END,
+				agent_yes = CASE WHEN linked_folders.agent_yes IS NOT NULL AND linked_folders.agent_hash IS NOT NULL THEN 'build' END`, owner, id, machine, folder)
 		if err == nil {
 			_, err = endLinkRequest(ctx, tx, owner, machine, folder, true)
 		}
@@ -864,10 +887,12 @@ func (s *store) saveBuild(ctx context.Context, machine, id, folder string, sourc
 			server_yes = CASE WHEN server_yes = 'link' OR server_hash = $9 THEN server_yes END,
 			machine_hash = nullif($11, ''), machine_code = $12,
 			machine_yes = CASE WHEN machine_yes = 'link' OR machine_hash = $11 THEN machine_yes END,
-			changed = CASE WHEN changed IS NULL OR (hash, server_hash, machine_hash) IS DISTINCT FROM (nullif($7, ''), nullif($9, ''), nullif($11, ''))
+			agent_hash = nullif($14, ''), agent_code = $15, tools = $16,
+			agent_yes = CASE WHEN agent_yes = 'link' OR agent_hash = $14 THEN agent_yes END,
+			changed = CASE WHEN changed IS NULL OR (hash, server_hash, machine_hash, agent_hash) IS DISTINCT FROM (nullif($7, ''), nullif($9, ''), nullif($11, ''), nullif($14, ''))
 				THEN now() ELSE changed END
 		WHERE machine = $1 AND plugin = $2 AND folder = $3 RETURNING owner`,
-		machine, id, folder, m.Name, m.API, source.Hash(), b.Hash, b.App, b.ServerHash, b.Server, b.MachineHash, b.Machine, source.Archive())
+		machine, id, folder, m.Name, m.API, source.Hash(), b.Hash, b.App, b.ServerHash, b.Server, b.MachineHash, b.Machine, source.Archive(), b.AgentHash, b.Agent, m.Tools)
 }
 
 // saveError keeps the error of a linked folder under the same condition. The plugin gets the name only if the folder has no build.

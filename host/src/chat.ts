@@ -21,6 +21,7 @@ import type { PiAdapter } from "./providers/pi/adapter.ts";
 import type {
   AdapterHost,
   AgentModel,
+  AgentPart,
   Ask,
   AskAnswer,
   EventOf,
@@ -31,12 +32,20 @@ import { AgentError } from "./providers/types.ts";
 import { answerMessage, OTHER, type Question, withoutTimeout } from "./questions.ts";
 import type { LockInfo } from "./registry.ts";
 import { releaseLock, takeLock } from "./registry.ts";
-import { hcEnvelope, MAX_RUNS_WITHOUT_PERSON, parseHcEnvelope, type Sender, sessionRef } from "./sender.ts";
+import {
+  hasEnvelope,
+  hcEnvelope,
+  MAX_RUNS_WITHOUT_PERSON,
+  parseHcEnvelope,
+  pluginRef,
+  type Sender,
+  sessionRef,
+} from "./sender.ts";
 import type { SessionList } from "./sessions.ts";
 import { SessionCatalog } from "./sessions.ts";
 import type { SkillLead, SkillRef } from "./skill.ts";
 import { splitSkills, typedText } from "./skill.ts";
-import type { Variables } from "./startscript.ts";
+import type { AgentParts, Variables } from "./startscript.ts";
 import type { ImageBlock, Item, NoticeItem, UserSource, WireItem } from "./timeline.ts";
 import { Timeline, toWire } from "./timeline.ts";
 import { agentPath, WorkDir } from "./workdir.ts";
@@ -125,7 +134,8 @@ const URGENT = new Set<keyof ChatState>(["phase", "dialog", "dialogsPending", "q
  * something: `…Ids` the host's message id (null = not the host's: it can't be
  * removed, moved or edited), `…Removable` whether the host can take it back
  * now, `…From` who sent it (null = the user;
- * present only when some entry has a sender), `…Images` how many images it has
+ * present only when some entry has a sender), `…Plugins` the ID of the plugin
+ * that sent it (present only when one did), `…Images` how many images it has
  * (present only when some entry has one).
  */
 export type Queue = {
@@ -137,6 +147,8 @@ export type Queue = {
   followUpRemovable?: boolean[];
   steeringFrom?: (string | null)[];
   followUpFrom?: (string | null)[];
+  steeringPlugins?: (string | null)[];
+  followUpPlugins?: (string | null)[];
   steeringImages?: number[];
   followUpImages?: number[];
 };
@@ -176,6 +188,8 @@ export type ChatOptions = {
   onShutdown?: () => void;
   /** Runs the person's script `start` before each start of the agent, and returns the variables that it sets. The signal ends the script. */
   runStartScript?: (signal: AbortSignal) => Promise<Variables>;
+  /** Gets what plugins bring for the agent, before each start of it. */
+  getAgentParts?: (signal: AbortSignal) => Promise<AgentParts>;
 };
 
 /**
@@ -184,11 +198,12 @@ export type ChatOptions = {
  * `message`: the ID that its client gave it. `answers`: it has the answers to the questions in `asked`.
  */
 type Origin = Sender & { own?: boolean; view?: string; message?: string; answers?: boolean };
-const originOf = ({ own, from, fromSession, view, message, answers }: Origin): Origin => ({
+const originOf = ({ own, from, fromSession, fromPlugin, view, message, answers }: Origin): Origin => ({
   ...(own ? { own } : {}),
   ...(answers ? { answers } : {}),
   ...(from ? { from } : {}),
   ...(fromSession ? { fromSession } : {}),
+  ...(fromPlugin ? { fromPlugin } : {}),
   view,
   message,
 });
@@ -297,9 +312,9 @@ export class Chat {
   private ready: Promise<void> = Promise.resolve();
   /** Resolves `ready`; null once it has. */
   private readyResolve: (() => void) | null = null;
-  /** What the script `start` has set for the agent that starts now. The time limits for the agent's start begin only once this resolves. */
-  private variables: Promise<Variables> = Promise.resolve({});
-  private startScript: AbortController | null = null;
+  /** What the script `start` has set for the agent that starts now, and what plugins bring for it. The time limits for the agent's start begin only once this resolves. */
+  private before: Promise<[Variables, AgentPart[]]> = Promise.resolve([{}, []]);
+  private beforeStart: AbortController | null = null;
   private startupTimers: NodeJS.Timeout[] = [];
   private commandHint: NodeJS.Timeout | null = null;
   private statsBusy = false;
@@ -561,22 +576,37 @@ export class Chat {
       return;
     }
     this.set({ phase: "starting", error: null, sessionFile, conflict: null, historyPending: sessionFile !== null });
-    this.variables = stopped.then(() => this.runStartScript(gen));
+    const { signal } = (this.beforeStart = new AbortController());
+    this.before = stopped.then(() => Promise.all([this.runStartScript(gen, signal), this.getAgentParts(gen, signal)]));
     void this.boot(gen, sessionFile);
   }
 
   /** Never throws: without the variables, the agent starts all the same. */
-  private async runStartScript(gen: number): Promise<Variables> {
+  private async runStartScript(gen: number, signal: AbortSignal): Promise<Variables> {
     if (gen !== this.generation || !this.opts.runStartScript) return {};
-    const script = new AbortController();
-    this.startScript = script;
     try {
-      return await this.opts.runStartScript(script.signal);
+      return await this.opts.runStartScript(signal);
     } catch (e) {
       if (gen === this.generation)
         this.notice("warning", `Pi starts without the variables of your script \`start\`: ${errText(e)}`);
       return {};
     }
+  }
+
+  /** Never throws either. */
+  private async getAgentParts(gen: number, signal: AbortSignal): Promise<AgentPart[]> {
+    if (gen !== this.generation || !this.opts.getAgentParts) return [];
+    let got: AgentParts;
+    try {
+      got = await this.opts.getAgentParts(signal);
+    } catch (e) {
+      got = { parts: [], error: errText(e) };
+    }
+    if (got.error && gen === this.generation) {
+      const has = got.parts.length ? "with the skills and extensions of plugins that it had before" : "without plugins";
+      this.notice("warning", `Pi starts ${has}, since the chat could not get the current ones: ${got.error}`);
+    }
+    return got.parts;
   }
 
   // ---------------------------------------------------------------- one writer per session
@@ -622,7 +652,7 @@ export class Chat {
   }
 
   private async boot(gen: number, sessionFile: string | null): Promise<void> {
-    const variables = await this.variables;
+    const [variables, agentParts] = await this.before;
     if (gen !== this.generation) return;
     for (const t of this.startupTimers) clearTimeout(t);
     this.startupTimers = [
@@ -647,7 +677,7 @@ export class Chat {
     ];
     let info: Awaited<ReturnType<PiAdapter["start"]>>;
     try {
-      info = await this.adapter.start(sessionFile, this.hostFor(gen), variables);
+      info = await this.adapter.start(sessionFile, this.hostFor(gen), variables, agentParts);
     } catch (e) {
       if (gen !== this.generation) return;
       if (this.adapter.alive) this.fatal(`Pi failed to start: ${errText(e)}`);
@@ -782,7 +812,7 @@ export class Chat {
    */
   async stopAgent(ending = false): Promise<boolean> {
     const gen = ++this.generation;
-    this.startScript?.abort();
+    this.beforeStart?.abort();
     if (ending) this.keepQuestions();
     this.runActive = false;
     this.expectRun = 0;
@@ -813,13 +843,13 @@ export class Chat {
   }
 
   /**
-   * Waits until the agent is ready or has failed to start, for 30 s at most after the script `start`. Throws if it failed
+   * Waits until the agent is ready or has failed to start, for 30 s at most after `before`. Throws if it failed
    * (phase "error"), but not if it needs longer, or if the chat is in a conflict instead.
    */
   private async whenStarted(): Promise<void> {
     // Another start can replace this one meanwhile, and runs the script again.
-    for (let last: unknown; last !== this.variables; ) {
-      last = this.variables;
+    for (let last: unknown; last !== this.before; ) {
+      last = this.before;
       await last;
     }
     await this.whenReady(30_000);
@@ -969,7 +999,7 @@ export class Chat {
     const ev = this.agentQueue;
     // A queued text in a sender's envelope shows without it, its sender in `…From`.
     const shown = (x: string, m?: Origin & { text: string }) =>
-      m?.fromSession ? { text: m.text, from: m.from } : parseHcEnvelope(x);
+      m && hasEnvelope(m) ? { text: m.text, from: m.from, fromPlugin: m.fromPlugin } : parseHcEnvelope(x);
     const steeringEnv = ev.steering.map((x, i) => shown(x, this.unconfirmed.get(ev.steeringIds[i] ?? "")));
     const followUpEnv = [
       ...ev.followUp.map((x, i) => shown(x, this.unconfirmed.get(ev.followUpIds[i] ?? ""))),
@@ -996,6 +1026,9 @@ export class Chat {
     const steeringFrom = steeringIds.map((id, i) => fromOf(id) ?? steeringEnv[i]!.from ?? null);
     const followUpFrom = followUpIds.map((id, i) => fromOf(id) ?? followUpEnv[i]!.from ?? null);
     if ([...steeringFrom, ...followUpFrom].some(Boolean)) Object.assign(q, { steeringFrom, followUpFrom });
+    const steeringPlugins = steeringEnv.map((e) => e.fromPlugin ?? null);
+    const followUpPlugins = followUpEnv.map((e) => e.fromPlugin ?? null);
+    if ([...steeringPlugins, ...followUpPlugins].some(Boolean)) Object.assign(q, { steeringPlugins, followUpPlugins });
     const imagesOf = (id: string | null): number =>
       ((id && (this.unconfirmed.get(id) ?? this.held.find((h) => h.id === id))?.images) || []).length;
     const steeringImages = steeringIds.map(imagesOf);
@@ -1106,11 +1139,11 @@ export class Chat {
 
   /**
    * Unsent messages go back to the composer that they came from (`forComposer`), after any not yet acknowledged. Those of
-   * other sessions don't: there they would look like the person's own text.
+   * other sessions and plugins don't: there they would look like the person's own text.
    */
   private returnToComposer(messages: Unsent[]): void {
     const texts = messages
-      .filter((m) => !m.fromSession && !m.answers)
+      .filter((m) => !hasEnvelope(m) && !m.answers)
       .map(({ text, images, view }) => ({ text, images, view: view ?? null }));
     if (texts.length) this.changeEditorTexts((t) => t.add(texts));
   }
@@ -1531,7 +1564,10 @@ export class Chat {
     const builtins = this.state.commands.filter((c) => c.source === "builtin");
     const builtin = imagePaths.length ? null : parseBuiltin(text, builtins);
     // Here and not only once it runs: a held follow-up's sender has its answer already.
-    if (builtin && args.fromSession) throw new Error(`Only the person can run /${builtin.name}, not another session.`);
+    if (builtin && hasEnvelope(args))
+      throw new Error(
+        `Only the person can run /${builtin.name}, not ${args.fromPlugin ? "a plugin" : "another session"}.`,
+      );
     const waits = this.waitsForAnswer(args) && this.state.phase !== "conflict"; // which refuses the message below
     // A follow-up while working: the host holds it (a command too: it runs after the run) and sends it when the run settles.
     if (waits || (args.mode === "followUp" && this.busy && this.adapter.alive)) {
@@ -1549,7 +1585,7 @@ export class Chat {
     if (this.state.phase === "starting") await this.whenStarted();
     const agent = this.requireAgent();
     // The agent expands only what stands in front of an envelope, so the host has to know its skills first.
-    if (args.fromSession && /^\s*\//.test(text)) await this.commandsRead;
+    if (hasEnvelope(args) && /^\s*\//.test(text)) await this.commandsRead;
     let message = text;
     let images: ImageBlock[] = imagePaths.length
       ? (await loadImages(imagePaths)).map((i) => ({ data: i.data, mimeType: i.mimeType }))
@@ -1566,8 +1602,8 @@ export class Chat {
     const sent: Sent = { ...originOf(args), source, text, images: imagePaths };
     // One split: the pills shown and the skills the agent gets.
     let lead = this.skillLead(message);
-    if (args.from && args.fromSession) {
-      const envelope = hcEnvelope(lead ? lead.rest : message, args.from, args.fromSession);
+    if (hasEnvelope(args)) {
+      const envelope = hcEnvelope(lead ? lead.rest : message, args);
       if (lead) lead = { ...lead, rest: envelope };
       message = typedText(envelope, lead?.skills);
     }
@@ -1760,7 +1796,10 @@ export class Chat {
   /** queue_edit: the message leaves the queue and goes to the composer of `view`, which asked. Sending it again queues it again. */
   async queueEdit(id: string, view?: string): Promise<Record<string, never>> {
     const queued = this.held.find((h) => h.id === id) ?? this.unconfirmed.get(id);
-    if (queued?.fromSession) throw new Error("Another session sent this message, so you can only move or remove it.");
+    if (hasEnvelope(queued))
+      throw new Error(
+        `${queued?.fromPlugin ? "A plugin" : "Another session"} sent this message, so you can only move or remove it.`,
+      );
     if (queued?.answers) throw new Error("Remove this message to answer the question again.");
     const m = await this.takeQueued(id);
     this.opts.messages.end(m.message, "lost");
@@ -1974,6 +2013,7 @@ export class Chat {
       case "send": {
         const from = typeof a.from === "string" ? a.from : undefined;
         const fromSession = sessionRef(a.fromSession, from);
+        const fromPlugin = pluginRef(a.fromPlugin, from);
         const own = a.source !== "external" && !from; // the person's draft, not another sender's message
         const text = String(a.text ?? "");
         const images = Array.isArray(a.images) ? a.images.map(String) : [];
@@ -1986,9 +2026,9 @@ export class Chat {
               }
             : undefined;
         // Not under the message's ID, so that its sender can send it again once the person has written.
-        if (fromSession && this.state.refusesSessions && !(message && this.opts.messages.has(message)))
+        if ((fromSession || fromPlugin) && this.state.refusesSessions && !(message && this.opts.messages.has(message)))
           throw new Error(
-            `This session had ${MAX_RUNS_WITHOUT_PERSON} runs in a row without a message of the person. It takes messages of other sessions again once the person has written to it.`,
+            `This session had ${MAX_RUNS_WITHOUT_PERSON} runs in a row without a message of the person. It takes messages of other sessions and plugins again once the person has written to it.`,
           );
         const send = () => {
           if (own) {
@@ -2004,6 +2044,7 @@ export class Chat {
               own,
               from,
               fromSession,
+              fromPlugin,
               view: own ? view : undefined,
               message,
             },

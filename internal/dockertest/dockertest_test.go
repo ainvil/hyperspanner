@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -48,6 +49,20 @@ func TestStop(t *testing.T) {
 	}
 }
 
+func TestStopIsNotKept(t *testing.T) {
+	container, _, err := start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		runtime.GC()
+		time.Sleep(500 * time.Millisecond)
+	}
+	if !exists(container) {
+		t.Errorf("%s has ended", container)
+	}
+}
+
 func TestKilled(t *testing.T) {
 	program := exec.Command(os.Args[0])
 	program.Env = append(os.Environ(), "START_AND_WAIT=yes")
@@ -77,5 +92,8 @@ func TestKilled(t *testing.T) {
 func TestStartFails(t *testing.T) {
 	if container, _, err := Start(nil, []string{"--no-such-option"}, image); err == nil {
 		t.Errorf("%s has started", container)
+	}
+	if container, _, err := StartMachine([]string{"--no-such-option"}, image); err == nil || !strings.Contains(err.Error(), "exit status") {
+		t.Errorf("%s: %v", container, err)
 	}
 }

@@ -21,7 +21,7 @@ class Machine {
   version = 2;
   hostVersion = PROTOCOL_VERSION;
   /** The session that started each. */
-  startedBy: Record<string, { machine: string; session: string }> = {};
+  startedBy: Record<string, { machine: string; session: string; plugin?: string }> = {};
   /** What a host's snapshot and its `history` have. */
   items: () => object[] = () => [];
   /** When each session was made, if the runner says so. */
@@ -430,6 +430,17 @@ test("after the person has shut the machine down, nothing from before starts it 
     await answer;
     expect([machine.woken, machine.got.one]).toEqual([1, ["hi"]]);
   }
+});
+
+test("a plugin cannot read a session of a machine that turns out to sleep, and does not wait for somebody to wake it", async () => {
+  const machine = new Machine();
+  machine.asleep = true;
+  const { client, settleAwake } = setUp(machine);
+  const early = expect(client.pluginReadsSession("triage", "m1/one", {})).rejects.toThrow("The machine is asleep.");
+  await settleAwake();
+  await early;
+  await expect(client.pluginReadsSession("triage", "m1/one", {})).rejects.toThrow("The machine is asleep.");
+  expect(machine.woken).toBe(0);
 });
 
 test("the app asks again for the server's list, and shows nothing of a sleeping machine as running", async () => {
@@ -841,6 +852,18 @@ test("a session that another one of its machine has open names that one", async 
   await settle();
   const snapshot = events.find((e) => e.type === "host" && e.rec.t === "snapshot");
   expect(snapshot).toMatchObject({ session: "m1/one", rec: { state: { conflict: { chat: "m1/two", pid: 7 } } } });
+});
+
+test("a session that a plugin started has the plugin and no session as its starter", async () => {
+  const { machine, events, settle } = setUp();
+  machine.startedBy = { one: { machine: "", session: "", plugin: "triage" }, two: { machine: "", session: "one" } };
+  machine.connect();
+  await settle();
+  const list = events.findLast((e) => e.type === "sessions");
+  expect(list?.sessions.map(({ id, startedBy, startedByPlugin }) => [id, startedBy, startedByPlugin])).toEqual([
+    ["m1/one", null, "triage"],
+    ["m1/two", "m1/one", null],
+  ]);
 });
 
 test("a session that a machine names has its ID in the app, in the list and in each record with items", async () => {

@@ -15,7 +15,6 @@ import (
 
 	"github.com/ainvil/hyperspanner/internal/bundle"
 	"github.com/ainvil/hyperspanner/internal/wire"
-	"github.com/ainvil/hyperspanner/server/internal/repo"
 )
 
 // changes tells the open control connections that the plugins of their person or machine have changed, or the lists of the person's machines and projects.
@@ -218,7 +217,7 @@ func (s *server) linkPlugin(w http.ResponseWriter, r *http.Request, app App) {
 		return
 	}
 	id := path.Base(folder)
-	if !repo.ValidPluginID(id) {
+	if !wire.ValidRepoFolder(id) {
 		fail(w, refusedPluginID)
 		return
 	}
@@ -335,7 +334,8 @@ func (s *server) saveSource(w http.ResponseWriter, r *http.Request, m Machine) {
 	}
 	s.changes.tell(owner, m.ID, pluginHost{owner}.key())
 	slog.Info("plugin built", "plugin", id, "machine", m.ID, "hash", built.Hash, "bytes", len(built.App), "serverHash", built.ServerHash, "serverBytes", len(built.Server),
-		"machineHash", built.MachineHash, "machineBytes", len(built.Machine))
+		"machineHash", built.MachineHash, "machineBytes", len(built.Machine),
+		"agentHash", built.AgentHash, "agentBytes", len(built.Agent))
 	w.WriteHeader(http.StatusNoContent)
 }
 

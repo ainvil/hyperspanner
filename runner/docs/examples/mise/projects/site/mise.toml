@@ -1,0 +1,9 @@
+[tools]
+node = "22"
+
+[bootstrap.packages]
+"apt:valkey-server" = "latest"
+
+[bootstrap.services.valkey-server]
+state = "running"
+enabled = true # it also starts with the machine

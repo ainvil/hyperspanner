@@ -104,6 +104,10 @@ function serve(notConnected: Connection): void {
     send: (session, message) => need().send(session, message),
     sendAgain: (message) => need().sendAgain(message),
     discard: (message) => need().discard(message),
+    pluginStartsSession: (plugin, session) => need().pluginStartsSession(plugin, session),
+    pluginReadsSession: (plugin, session, options) => need().pluginReadsSession(plugin, session, options),
+    pluginSendsMessage: (plugin, session, text, afterRun) => need().pluginSendsMessage(plugin, session, text, afterRun),
+    pluginEndsSession: (plugin, op, session) => need().pluginEndsSession(plugin, op, session),
     ...management(server, confirm, machines),
   };
   for (const [name, call] of Object.entries(functions))

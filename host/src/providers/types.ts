@@ -317,6 +317,9 @@ export type StartInfo = {
   hasHistory: boolean;
 };
 
+/** The folder of a plugin with skills, extensions and prompts for the agent, in the layout of a pi package. */
+export type AgentPart = { plugin: string; folder: string };
+
 export type AdapterOptions = {
   cwd: string;
   /** Where the agent can find this chat's host. */

@@ -279,6 +279,12 @@ func (c *Conn) Close() error {
 	return nil
 }
 
+var repoFolder = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+// ValidRepoFolder says whether the folder of a plugin or a project in the person's repo can have this name, which is a plugin's ID.
+// The name is also a part of addresses, and has to differ from the others on a Mac too.
+func ValidRepoFolder(name string) bool { return repoFolder.MatchString(name) }
+
 // ValidName refuses what could make a name look like another one, such as marks that turn the direction of text.
 func ValidName(name string) bool {
 	return validText(name, 100)
@@ -474,4 +480,19 @@ const MaxCallBytes = 1 << 20
 type Call struct {
 	Function string
 	Args     json.RawMessage // an array
+	By       *Caller         `json:",omitempty"` // for a tool: the agent that calls it. Otherwise, the call comes from another part of the plugin
+}
+
+// Caller is the session of an agent.
+type Caller struct {
+	Machine string `json:"machine"`
+	Session string `json:"session"`
+}
+
+// Tool is a tool of a plugin that an agent can use.
+type Tool struct {
+	Plugin      string          `json:"plugin"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Arguments   json.RawMessage `json:"arguments"` // a JSON schema for an object
 }

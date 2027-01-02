@@ -58,7 +58,7 @@ type Session = {
   file: string | null; // the agent's own file of the session, or null until it is known
   asks: boolean; // a question of one of pi's extensions waits for an answer. Also true without a host, if the next host asks it again
   created: string; // when it was made, as an ISO time. A program can order the sessions of several machines by it
-  startedBy: SessionRef | null; // the session that started it, or null if the person did
+  startedBy: SessionRef | null; // the session or the plugin that started it, or null if the person did
   guard: boolean; // whether the host keeps the agent from editing files in a main checkout
   worktrees: Worktree[]; // those that are there, oldest first
   waitsFor?: SessionRef[]; // the sessions on other machines from which it expects reports, if there are any
@@ -74,6 +74,7 @@ type Worktree = {
 type SessionRef = {
   machine: string; // the ID of the session's machine, or empty for the runner's own
   session: string;
+  plugin?: string; // the ID of a plugin, which stands here in place of a session. The other two are then empty
 };
 ```
 
@@ -99,12 +100,15 @@ The `error` of a failed one is a text for the person.
 | `restore`              | Brings an archived session back into the list, as a closed one                                                    |
 | `create_worktree`      | Makes a Git worktree for the session and sets it up, see [Worktrees](#worktrees)                                  |
 | `run_start`            | Runs the script `start` for the session's chat host, see [The script start](#the-script-start)                    |
+| `agent_parts`          | Gets what plugins bring for the agent, see [Parts for the agent](#parts-for-the-agent)                            |
 | `set_guard`            | Turns the [guard of the main checkouts](../../host/docs/protocol.md#worktrees) `on` (true or false)               |
 | `attach`               | Connects this program to the session's host. It fails if the host does not run                                    |
 | `detach`               | Ends that connection                                                                                              |
 | `send_message`         | Sends a message of one session to another, see [Messages between sessions](#messages-between-sessions)            |
 | `await_message`        | Answers once something has become of such a message                                                               |
 | `stop_run`             | Stops the run of the session for another one                                                                      |
+| `start_session`        | Starts a session for a plugin and sends its first message, see [Sessions and plugins](#sessions-and-plugins)      |
+| `read_session`         | Returns a part of the conversation, see [the same place](#sessions-and-plugins)                                   |
 | `use`                  | Says that the person uses the session in an app, see [What needs the machine](#what-needs-the-machine)            |
 | `open_terminal`        | Starts a terminal, see [Terminals](#terminals)                                                                    |
 | `close_terminal`       | Ends a terminal and all that runs in it                                                                           |
@@ -121,6 +125,8 @@ The `error` of a failed one is a text for the person.
 | `delete_machine`       | Has the server ask the person whether to delete a machine                                                         |
 | `list_plugins`         | Lists the person's plugins and what waits for them, see [Plugins for agents](#plugins-for-agents)                 |
 | `link_plugin`          | Has the server ask the person whether to link a `folder`                                                          |
+| `list_tools`           | Lists the tools of plugins, see [Tools of plugins](#tools-of-plugins)                                             |
+| `call_tool`            | Has a plugin answer the call of a tool                                                                            |
 | `connect_machine`      | Makes this connection one to another machine                                                                      |
 | `join`                 | Joins a server. The command `hyperspanner-runner join` sends it                                                   |
 | `hold`                 | Starts nothing new for anybody else, see [the end of the machine](#what-the-end-of-the-machine-would-lose)        |
@@ -135,6 +141,7 @@ The `error` of a failed one is a text for the person.
   If the request comes from another machine, the runner puts in the ID that the server named for the connection, whatever the request says.
 - **Started by a session:** a `start` with `by`, a `SessionRef`, comes from an agent in that session.
   The runner refuses it while eight sessions that were started this way are open.
+  Each plugin can have eight more, see [Sessions and plugins](#sessions-and-plugins).
   A session that the person opens again counts too.
   The runner never refuses an `open` or a `start` without `by` for this.
 - **Closed by a session:** a `close` can have `by` too, see [Reports](#reports).
@@ -151,7 +158,7 @@ The `error` of a failed one is a text for the person.
   The list is mostly empty.
 - **Order:** the runner works on several requests at once, but on one at a time for each session.
   Wait for the answer before you send what depends on it.
-  Only `create_worktree` and `run_start` do not hold up the other operations of their session.
+  Only `create_worktree`, `run_start` and `agent_parts` do not hold up the other operations of their session.
 - **Joining:** `join` takes the address of the `server` and the machine's `token`, which works once.
   The runner exchanges the token for a key, and leaves the server that it had joined before.
   The `data` is `{"machine":"<its name on the server>"}`.
@@ -234,6 +241,24 @@ The agent puts the port of its web server in place of `{port}`.
   The variable is missing if the server has no web addresses, and if the runner has not reached the server since it started.
 - A session that is open keeps the variable that it has, until it is closed and opened again.
 
+## Parts for the agent
+
+The chat host sends this each time before it starts pi:
+
+```jsonc
+{ "t": "req", "id": "1", "op": "agent_parts", "session": "<id>" }
+```
+
+The runner gets the [parts of plugins for the agent](../../server/docs/protocol.md#parts-for-the-agent) from the server.
+The `data` is `{"parts":[{"plugin":"tickets","folder":"/…/agents/<session>/tickets"}],"error":""}`.
+Each `folder` has the layout of a package for pi, and the host gives it to pi with `-e`.
+
+- **Each session has folders of its own,** and the runner replaces them only when pi starts. So a new version does not change them during a run.
+- **Errors:** if the server does not answer within 20 seconds, or a part cannot be saved, the folders stay as they were.
+  The `parts` are then those of pi's last start, and the `error` says why.
+- **Without a server,** there are no parts.
+- **Only the chat host** on the same machine can ask for them.
+
 ## Terminals
 
 A terminal runs the person's login shell on this machine:
@@ -300,6 +325,23 @@ A program sends `attach_terminal` with the ID of the `terminal`, and then gets a
 
 A terminal's process is `hyperspanner-runner terminal`, in a systemd scope of its own in the slice of the sessions.
 If there is no memory left, Linux ends the programs in a terminal before pi and the chat hosts, as it does with those that an agent starts.
+
+## SSH
+
+For each [SSH connection](../../server/docs/protocol.md#ssh-connection-to-a-machine) that comes through the server, the runner starts OpenSSH's `sshd` as its own user.
+This `sshd` talks over a socket that the runner hands it, so it does not listen on a port.
+
+- **Who gets in:** only whoever has the key that came with this connection. There are no passwords.
+- **Settings of its own:** it does not read those of the machine's own `sshd`, nor anything in `~/.ssh`.
+  Commands, terminals, SFTP, and the forwarding of ports, sockets and agents work.
+- **The environment:** the shell gets the `HOME` and the `XDG_RUNTIME_DIR` of the runner, and `LANG` and `LC_*` from the client.
+  PAM does not run, so what a machine sets through it, such as in `/etc/environment`, is missing.
+- **The end:** the `sshd` and a shell in a terminal end with the connection.
+  A program that was started with `nohup` goes on, as does a command without a terminal that does not notice the end of its input.
+- **An update of the runner** ends the connections, since they go through the runner.
+- **Memory:** the `sshd` and what it starts run in the slice of the sessions, in a scope of their own, `<id>.ssh`.
+
+The runner finds `sshd` on its `PATH`, in `/usr/sbin` or in `/usr/local/sbin`, and needs `ssh-keygen` for the host key.
 
 ## Archiving
 
@@ -432,7 +474,7 @@ An agent in one session can send a message to another session, here one on the s
 }
 ```
 
-The runner gives the message to the [chat host](../../host/docs/protocol.md#messages-of-other-sessions) in the sender's name, and the `data` is the host's answer, such as `{"disposition":"started"}`.
+The runner gives the message to the [chat host](../../host/docs/protocol.md#messages-of-other-sessions-and-plugins) in the sender's name, and the `data` is the host's answer, such as `{"disposition":"started"}`.
 If the host got the message and its answer is lost, the `disposition` is `unknown`, and the sender's report says what became of the message.
 
 - **Repeats:** a sender that got no answer sends the request again with the same `message`.
@@ -442,6 +484,8 @@ If the host got the message and its answer is lost, the `disposition` is `unknow
   If the session is open and its host does not run, the runner starts the host first.
   It also refuses one to a host that is too old to keep what became of a message: the person has to close that session and open it again.
 
+The sender can also be a [plugin](#sessions-and-plugins), which gets no reports.
+
 ### Reports
 
 The sender gets one report for each question that the run with its message asks the person, and one for the end of that run.
@@ -450,7 +494,7 @@ A report is a message of its own, which the agent gets at its next step, or whic
 - The reports that are new at the same time come as one message, which lists each.
   So a session that was closed gets one message once it is open again.
   If a session is open and its host does not run, the runner starts the host for the report.
-- In the report's [`fromSession`](../../host/docs/protocol.md#messages-of-other-sessions) is the session that it is about, or the first of several.
+- In the report's [`fromSession`](../../host/docs/protocol.md#messages-of-other-sessions-and-plugins) is the session that it is about, or the first of several.
   The message's ID starts with `report-`.
 - If a session was closed or removed, the report says so.
 - A report about a session on another machine names that machine too.
@@ -461,7 +505,7 @@ A report is a message of its own, which the agent gets at its next step, or whic
 - A report never causes a report, and neither does a run that the person starts.
 - **Own stops:** if the sender itself stops the run with `stop_run`, or closes the session with `close`, it gets no report about the messages that end by that.
   Both name it in `by`, which `stop_run` always needs.
-- **Limit of runs:** if the sender's host refuses a report since [100 runs went by without the person](../../host/docs/protocol.md#messages-of-other-sessions), the report waits until the person writes.
+- **Limit of runs:** if the sender's host refuses a report since [100 runs went by without the person](../../host/docs/protocol.md#messages-of-other-sessions-and-plugins), the report waits until the person writes.
 - If pi does not take a report, the runner sends it again with a new ID.
   It waits a second before the first repeat and twice as long before each further one, up to five minutes.
 - **Exactly once:** this holds also if the runner, a host or pi ends meanwhile, with one exception.
@@ -512,7 +556,7 @@ type Need = {
 | `operation` | The runner works on a request, such as Git for a worktree                                                                            | The operation         |
 | `use`       | The person uses the session in an app                                                                                                |                       |
 | `terminal`  | A command runs in a [terminal](#terminals), also in the background, or the person has just typed in one                              | The command, if any   |
-| `ssh`       | Somebody is logged in over SSH                                                                                                       | How many logins       |
+| `ssh`       | Somebody is logged in over SSH, through the server or the machine's own `sshd`                                                       | How many logins       |
 | `report`    | A report is on its way, or the runner has yet to ask another machine for one                                                         | The machine           |
 | `update`    | The runner updates itself                                                                                                            | The version           |
 | `unknown`   | The runner cannot find out whether something needs the machine                                                                       | Why                   |
@@ -525,6 +569,8 @@ type Need = {
   The runner takes that to be all that runs when the person first presses Enter, and what is in the shell's own process group.
   A daemon that a command has started does not count either, since it has left the shell's session.
   A key counts for five seconds, and after that the server's time begins.
+- **SSH:** a connection through the server counts until it ends, also if nobody types.
+  What it has left running does not count.
 - **Before the machine sleeps,** the runner asks each host and each machine that it waits for, and does not rely on what they said last.
   While it asks, nothing new begins.
 - **Once the machine is about to sleep,** the runner ends the connection of a program that asks for something new, without an answer, and passes nothing more on to a host.
@@ -543,7 +589,7 @@ It refuses all other operations that change something, with an `error` that says
 This lasts until the connection ends, or until another connection sends `hold`.
 
 **The operation `find_loss`** looks at the whole machine.
-With `"stop":true`, it first ends all agents and what they started, and all terminals, and waits for what else the runner was working on.
+With `"stop":true`, it first ends all agents and what they started, all terminals, and all [SSH connections](#ssh) through the server with what they have left running. It then waits for what else the runner was working on.
 The sessions stay open then, so their agents start again if the machine is not deleted.
 The terminals do not.
 The `data` is this:
@@ -580,6 +626,66 @@ type LostWork = {
 - **Remotes in the home folder** do not count, since they go with the machine.
 - **If a remote does not answer,** the runner compares with what it last knew, and the repo has that as its `problem`.
 - **Not found:** repos that no session has used and that are only behind a symbolic link, repos without a main checkout that no worktree or clone names, commits that are on no branch, and what the [server's protocol](../../server/docs/protocol.md#deleting-a-machine) names.
+
+## Sessions and plugins
+
+A plugin can start, read, message, stop and archive sessions.
+It asks the runner in one of three ways, and each request has `"by":{"plugin":"<its ID>"}`:
+
+- **The app part** asks through its app.
+- **The server part** asks through the plugin host. The server says in its record `connect` that a connection is one of the plugin host.
+  The runner then does only the operations `start_session`, `read_session`, `send_message`, `stop_run` and `archive`, and only with a plugin in `by`.
+  Such a connection cannot `attach`, since a message that goes to a chat host on that way could pass for one of the person.
+- **The machine part** asks its own runner, or the one of another machine if the person lets this machine [reach the others](#sessions-on-other-machines).
+
+The two operations for plugins alone:
+
+- **`start_session`** takes the `session`, whose ID the plugin's side makes up, the `folder`, the `text` of the first message, and if wanted a `title` and a `model` as `provider/id`.
+  If the model is unknown or the agent does not get the message, the runner removes the session again.
+  A repeat with the same ID does nothing twice.
+- **`read_session`** takes the `session`, and the ID of an item in `before` for what comes before that one.
+  If the session is open and its host does not run, the runner starts the host first.
+  The `data` is a part of the conversation:
+
+  ```ts
+  type Conversation = {
+    title: string | null;
+    phase: string | null;
+    question: string | null; // what the session asks the person now
+    items: {
+      id: string;
+      kind: "user" | "assistant" | "tool" | "notice";
+      created: string; // as an ISO time
+      text: string; // for a tool, the title of the call
+      status?: string; // of a tool
+      error?: string;
+      from?: string; // who sent a user's message, if not the person
+      fromSession?: SessionRef;
+      fromPlugin?: string;
+    }[]; // the oldest first, without what the agent thinks and without the output of tools
+    hasOlder: boolean;
+  };
+  ```
+
+  The texts of an answer have at most 512 KiB together, unless the last item alone is longer.
+
+For the other operations:
+
+- **Messages:** a plugin gets no report about a message, so it reads the session to see the answer.
+  A host from before this section cannot tell such a message from one of the person, so the runner refuses it there until the person has closed the session and opened it again.
+- **Losing work:** only the person can say that archiving may lose work, so the runner refuses `lose` together with `by`.
+- **The agents' tools:** they do not stop, close or archive a session that a plugin has started.
+
+**The limits** hold for each plugin on each machine:
+
+- The runner refuses a start while eight sessions that the plugin started are open.
+- It refuses a start or a message after 100 of them within an hour.
+  A repeat of a message that the host has does not count again.
+  This stops a plugin that archives what it has started and goes on, and one that writes to an agent that never ends its run.
+  The runner forgets the count when it starts again.
+- A session takes no more messages of plugins and other sessions after [100 runs without the person](../../host/docs/protocol.md#messages-of-other-sessions-and-plugins).
+
+The programs of a plugin read the lists of sessions and machines [from the server](../../server/docs/protocol.md#sessions-for-the-programs-of-plugins), which wakes no machine.
 
 ## Sessions on other machines
 
@@ -680,7 +786,7 @@ A server with the name `hyperspanner` in the person's `mcp.json` takes its place
   If `setup` fails, the answer is the error, with the end of the script's output.
 - **Time:** the answers of `create_worktree` and `archive_session` can take many minutes.
   Until then, the server sends MCP's progress notifications every five seconds, since pi gives up after three minutes without one.
-- **Only what an agent started:** the tools `stop_run`, `close_session` and `archive_session` refuse a session whose `startedBy` is null.
+- **Only what an agent started:** the tools `stop_run`, `close_session` and `archive_session` refuse a session whose `startedBy` is null or a plugin.
   This protects against mistakes, and not against an attack: the runner does the operations for everybody.
 - **The agent's own session:** these three and `send_message` refuse it.
 - **A long list:** if `list_sessions` would have more than 20 KB, it leaves out the oldest closed sessions, and says how many.
@@ -696,6 +802,20 @@ A server with the name `hyperspanner` in the person's `mcp.json` takes its place
 - **The text of `read_session`** has at most 20 KB, newest last, and leaves out what the agent thinks and the output of tools.
   If there is earlier text, the answer names the place for `before`, which can be in the middle of a long message.
   The place is valid until the session's host ends.
+
+### Tools of plugins
+
+The MCP server also has the [tools of plugins](../../server/docs/protocol.md#tools-of-plugins), each as `<the plugin's ID>__<the tool's name>`.
+The name of a tool has no `__`, so the plugin's ID is what comes before the last one.
+
+- **The list** comes from the operation `list_tools` when the MCP server starts, and stays the same until it ends.
+  If the runner or the server does not answer, the MCP server asks again every ten seconds, and tells pi about the tools once it has them.
+- **A call** is the operation `call_tool` with the `plugin`, the `tool`, the `arguments` and the agent's own session as `by`.
+  The runner passes it to the server, also for a machine part, and so the part answers as it does other calls.
+  The `data` is `{"value":…}` or `{"error":"…"}`. The agent reads a text as it is, and any other value as JSON.
+- **If the connection ends before the answer,** the error says that the call may be done or not.
+  The MCP server does not repeat it, since the plugin can have done its work.
+- **Only a program on the same machine** can use the two operations.
 
 ## The command `identity`
 
@@ -754,6 +874,7 @@ If the session is archived, or archiving or restoring it has begun and is not co
 
 The session's files are in `archive/<id>/` then, unless the script `archive` has moved them.
 The host's own file `chats/<id>.json` stays, with the title and the path of pi's file.
+The [parts of plugins for the agent](#parts-for-the-agent) are in `agents/<id>/`, a folder for each plugin.
 The output of each script's last run is in `logs/<id>.<script>.out`, and the variables that `setup` writes are in `setup/<id>.env` while it runs.
 Those of `start` are never in the state folder: while it runs, they are in a file in `$XDG_RUNTIME_DIR`.
 The runner's clone of the person's repo is in `repo/`.
@@ -777,6 +898,8 @@ The file `reports.json` has the messages that each session waits for, and the re
 For a message on another machine, it also has what that machine has said so far.
 A message is in it from before the runner sends it until pi has taken the report about its end.
 What a host prints goes to `logs/<id>.out`.
+The file `ssh_host_key` is the key by which a program with [SSH](#ssh) knows the machine, and `ssh_host_key.pub` is its public part.
+The settings and the key for a connection are in a folder in `$XDG_RUNTIME_DIR` until it ends.
 The file `server.json` has the address of the server that the runner has joined, and the key for it.
 Whoever has this key can take the machine's place on the server and get its identity, so only the user can read the file.
 

@@ -9,7 +9,6 @@ import (
 	"maps"
 	"net/http"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -29,11 +28,16 @@ const mainBranch = "main"
 
 // repoLocks lets one request at a time change a repo. It makes the builds for that before, which can take minutes.
 type repoLocks struct {
-	owners  sync.Map   // a channel with room for one value, by the owner's ID
+	ownerLocks
 	sending sync.Mutex // held while the server packs commits for git, since a large repo needs much memory
 }
 
-func (l *repoLocks) lock(ctx context.Context, owner string) (unlock func(), err error) {
+// ownerLocks are one lock for each person.
+type ownerLocks struct {
+	owners sync.Map // a channel with room for one value, by the owner's ID
+}
+
+func (l *ownerLocks) lock(ctx context.Context, owner string) (unlock func(), err error) {
 	held, _ := l.owners.LoadOrStore(owner, make(chan struct{}, 1))
 	select {
 	case held.(chan struct{}) <- struct{}{}:
@@ -90,7 +94,7 @@ type repoChange struct {
 	pack    []byte               // nil if it stays
 	main    repo.Hash            // zero if it stays
 	pushed  map[string]repo.Hash // the new commits of these branches
-	machine string               // that pushed them
+	machine string               // that pushed them, or empty for the branch of the remote
 	deleted []string             // branches
 	built   map[string]*builtPlugin
 	removed []string // plugins
@@ -126,24 +130,28 @@ func (s *store) changeRepo(ctx context.Context, owner string, read *savedRepo, c
 		}
 		var batch pgx.Batch
 		for name, commit := range c.pushed {
-			batch.Queue(`INSERT INTO branches (owner, name, commit, machine) VALUES ($1, $2, $3, $4)
+			batch.Queue(`INSERT INTO branches (owner, name, commit, machine) VALUES ($1, $2, $3, nullif($4, '')::uuid)
 				ON CONFLICT (owner, name) DO UPDATE SET commit = excluded.commit, machine = excluded.machine, pushed = now(), refused = false`,
 				owner, name, commit.String(), c.machine)
 		}
 		batch.Queue(`DELETE FROM branches WHERE owner = $1 AND name = ANY($2)`, owner, c.deleted)
 		for id, p := range c.built {
-			// The yes to the commit counts for its server part and its machine part too. A plugin that was linked before keeps its place in the list.
+			// The yes to the commit counts for all its parts. A plugin that was linked before keeps its place in the list.
 			batch.Queue(`INSERT INTO plugins (owner, id, name, api, hash, code, server_hash, server_code, server_yes,
-					machine_hash, machine_code, machine_yes, changed, created)
+					machine_hash, machine_code, machine_yes, agent_hash, agent_code, agent_yes, tools, changed, created)
 				VALUES ($1, $2, $3, $4, nullif($5, ''), $6, nullif($7, ''), $8, CASE WHEN $7 <> '' THEN 'build' END,
-					nullif($9, ''), $10, CASE WHEN $9 <> '' THEN 'build' END, now(),
+					nullif($9, ''), $10, CASE WHEN $9 <> '' THEN 'build' END,
+					nullif($11, ''), $12, CASE WHEN $11 <> '' THEN 'build' END, $13, now(),
 					coalesce((SELECT created FROM linked_folders WHERE owner = $1 AND plugin = $2), now()))
 				ON CONFLICT (owner, id) DO UPDATE SET name = excluded.name, api = excluded.api, hash = excluded.hash, code = excluded.code,
 					server_hash = excluded.server_hash, server_code = excluded.server_code, server_yes = excluded.server_yes,
 					machine_hash = excluded.machine_hash, machine_code = excluded.machine_code, machine_yes = excluded.machine_yes,
-					changed = CASE WHEN (plugins.hash, plugins.server_hash, plugins.machine_hash) IS DISTINCT FROM (excluded.hash, excluded.server_hash, excluded.machine_hash)
+					agent_hash = excluded.agent_hash, agent_code = excluded.agent_code, agent_yes = excluded.agent_yes, tools = excluded.tools,
+					changed = CASE WHEN (plugins.hash, plugins.server_hash, plugins.machine_hash, plugins.agent_hash)
+						IS DISTINCT FROM (excluded.hash, excluded.server_hash, excluded.machine_hash, excluded.agent_hash)
 						THEN now() ELSE plugins.changed END`,
-				owner, id, p.manifest.Name, p.manifest.API, p.build.Hash, p.build.App, p.build.ServerHash, p.build.Server, p.build.MachineHash, p.build.Machine)
+				owner, id, p.manifest.Name, p.manifest.API, p.build.Hash, p.build.App, p.build.ServerHash, p.build.Server, p.build.MachineHash, p.build.Machine,
+				p.build.AgentHash, p.build.Agent, p.manifest.Tools)
 		}
 		if c.projects != nil {
 			if err := projectsStay(ctx, tx, owner, c.projects); err != nil {
@@ -154,6 +162,9 @@ func (s *store) changeRepo(ctx context.Context, owner string, read *savedRepo, c
 		}
 		if c.answer != nil {
 			queueAnswer(&batch, owner, *c.answer)
+		}
+		if main != "" {
+			batch.Queue(`UPDATE remotes SET due = now() WHERE owner = $1`, owner)
 		}
 		// Last, since the end of a plugin locks the person's row (schema/16.sql). Every change takes that lock after all others, as removeMachine does.
 		batch.Queue(`DELETE FROM plugins WHERE owner = $1 AND id = ANY($2)`, owner, c.removed)
@@ -310,7 +321,7 @@ func (s *server) acceptBranch(ctx context.Context, owner, branch string, commit 
 		case err != nil:
 			return nil, err
 		case state == branchBehind:
-			return nil, refusedBehind
+			return nil, behind(branch)
 		case state == branchOnMain:
 			return nil, refusedOnMain
 		}
@@ -428,11 +439,8 @@ func (s *server) takePush(ctx context.Context, m Machine, pushed []pushedBranch,
 			}
 		}
 		for name := range change.pushed {
-			for other := range next.branches {
-				// Git keeps a branch in a file, whose name cannot be the one of a folder too.
-				if strings.HasPrefix(other, name+"/") || strings.HasPrefix(name, other+"/") {
-					return nil, &refusedRef{"refs/heads/" + name, refusedBranch("there is a branch " + other + ", beside which Git allows no such name")}
-				}
+			if other, taken := besideBranch(next.branches, name); taken {
+				return nil, &refusedRef{"refs/heads/" + name, refusedBranch("there is a branch " + other + ", beside which Git allows no such name")}
 			}
 		}
 		objects, err := repo.Open(saved.pack)

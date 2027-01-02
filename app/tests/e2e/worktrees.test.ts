@@ -131,6 +131,7 @@ test("if a script fails, the app shows its output, and the person can open, arch
   const page = await m.open();
   await startSession(page);
   await send(page, "hello");
+  await expectTimeline(page, HELLO);
   await archive(page);
   await expect(note(page)).toContainText("the bucket is gone");
   await expect(page.getByText("This session is closed.")).toBeVisible();
