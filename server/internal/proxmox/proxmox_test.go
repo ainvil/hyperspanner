@@ -335,6 +335,27 @@ func TestCreatesAndDeletesAtOnce(t *testing.T) {
 	}
 }
 
+// A machine that is started soon after it was stopped is locked for a while, and each action waits for that.
+func TestActionsAfterAStopAndAStart(t *testing.T) {
+	for _, action := range []string{"stop", "delete", "create"} {
+		w := newWorld(t)
+		w.state("stopped")
+		w.must(requestFor("start", "one", ""))
+		request := requestFor(action, "one", joinToken)
+		if action == "create" {
+			request = strings.Replace(request, `"cpus":4`, `"cpus":2`, 1) // so that it has to stop the machine
+			w.must(request)
+			request = requestFor(action, "one", joinToken)
+		}
+		w.must(request)
+		want := map[string]string{}
+		if after[action] != "" {
+			want["one"] = after[action]
+		}
+		w.check(want)
+	}
+}
+
 func TestDiskSize(t *testing.T) {
 	for disk, want := range map[string]int{
 		"local:100/vm-100-disk-0.qcow2,discard=on,size=40G": 40, "pool:vm-100-disk-0,size=2T,ssd=1": 2048, "pool:x,size=3584M": 0, "": 0,

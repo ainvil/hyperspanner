@@ -43,6 +43,8 @@ const (
 	taskSteps = 30
 	// The program waits before each look at a task, so more time has passed by then.
 	lookSteps = 10
+	// The cleanup holds the lock for longer than a task waits for it.
+	cleanupSteps = 3 * taskSteps
 )
 
 type fakeMachine struct {
@@ -53,6 +55,10 @@ type fakeMachine struct {
 	boots                   int // requests until the guest agent runs
 	file                    string
 	starts                  int
+	// After a machine's power is off, Proxmox cleans up, and needs the machine's lock for that.
+	// If the machine has started again by then, the cleanup holds the lock until it gives up.
+	cleanup  int // requests in which a start would meet the cleanup
+	lockHeld int // requests until the cleanup gives up
 }
 
 type fakeTask struct {
@@ -90,6 +96,7 @@ func (f *fakeProxmox) step(steps int) {
 		if m.running && m.boots > 0 {
 			m.boots--
 		}
+		m.cleanup, m.lockHeld = max(0, m.cleanup-steps), max(0, m.lockHeld-steps)
 	}
 }
 
@@ -210,6 +217,18 @@ func (f *fakeProxmox) handle(method, path string, form url.Values) (status int, 
 			return 500, "can't lock file", nil
 		}
 	}
+	if m.lockHeld > 0 && method != "GET" && call != "POST clone" && call != "POST agent/file-write" {
+		why := fmt.Sprintf("can't lock file '/var/lock/qemu-server/lock-%d.conf' - got timeout", vmid)
+		if call == "PUT config" {
+			return 500, why, nil
+		}
+		return f.failedTask("qmlocked", vmid, why)
+	}
+	off := func() {
+		if m.running {
+			m.running, m.cleanup = false, cleanupSteps
+		}
+	}
 	switch call {
 	case "GET config":
 		config := map[string]any{"name": m.name, "description": m.description,
@@ -252,14 +271,20 @@ func (f *fakeProxmox) handle(method, path string, form url.Values) (status int, 
 		if m.running {
 			return f.failedTask("qmstart", vmid, fmt.Sprintf("VM %d already running", vmid))
 		}
-		return f.task("qmstart", vmid, func() { m.running, m.boots = true, 12; m.starts++ })
+		return f.task("qmstart", vmid, func() {
+			m.running, m.boots = true, 12
+			m.starts++
+			if m.cleanup > 0 {
+				m.cleanup, m.lockHeld = 0, cleanupSteps
+			}
+		})
 	case "POST status/shutdown":
 		if form.Get("timeout") != "120" || form.Get("forceStop") != "1" {
 			f.wrong = append(f.wrong, "a shutdown without a limit")
 		}
-		return f.task("qmshutdown", vmid, func() { m.running = false })
+		return f.task("qmshutdown", vmid, off)
 	case "POST status/stop":
-		return f.task("qmstop", vmid, func() { m.running = false })
+		return f.task("qmstop", vmid, off)
 	case "DELETE ":
 		if m.running {
 			return 500, fmt.Sprintf("VM %d is running - destroy failed", vmid), nil
