@@ -6,6 +6,7 @@
 // - the agents of a machine may manage the other machines,
 // - a folder is linked, whose code then runs in all of the person's apps,
 // - the server part of a plugin runs beside the server, or its machine part on the machines,
+// - a linked folder is published, a plugin goes back to an earlier state, or one is turned on again,
 // - archiving a session loses work, or an archived one is deleted.
 //
 // A dialog names what the ID stands for on the server. A plugin can have renamed a machine before, so the dialog also says
@@ -22,6 +23,8 @@ import type {
   Machine,
   MachineSize,
   Plugin,
+  PluginChanges,
+  PluginState,
   SignedInApp,
   SleepAfter,
 } from "../shared/api.ts";
@@ -63,6 +66,12 @@ type Management = Pick<
   | "allowMachinePart"
   | "callMachinePart"
   | "pluginLog"
+  | "pluginHistory"
+  | "pluginChanges"
+  | "publishPlugin"
+  | "goBackWithPlugin"
+  | "turnPluginOff"
+  | "turnPluginOn"
   | "callServerPart"
   | "archiveSession"
   | "deleteArchivedSession"
@@ -115,6 +124,28 @@ function lostWork({ path, changes, commits, problem }: LostWork, max: number): s
   if (changes.length) lines.push("Not committed:", ...firstOnes(changes, max));
   if (commits.length) lines.push("Commits that no remote has:", ...firstOnes(commits, max));
   return lines.join("\n");
+}
+
+/** The server fetches packages from npm before it answers, and ends that after three minutes (server/internal/server/repo.go). */
+const BUILD_MS = 5 * 60_000;
+
+/** How many files and packages a dialog names. */
+const MAX_CHANGES = 8;
+
+/** What a commit on `main` changes, as lines of a dialog. The panel shows the whole difference, but a plugin can draw over the panel, or ask without it. */
+function changedFiles({ files, packages }: PluginChanges): string {
+  const named = packages.map(({ name, before, after }) => {
+    if (!before || !after) return `${name} ${after || before}${after ? "" : " (removed)"}`;
+    return before === after ? `${name} ${after} (with other files)` : `${name} ${before} → ${after}`;
+  });
+  return [
+    "These files change:",
+    ...firstOnes(
+      files.map(({ path, change }) => `${path}${change === "changed" ? "" : ` (${change})`}`),
+      MAX_CHANGES,
+    ),
+    ...(named.length ? ["These packages from npm change:", ...firstOnes(named, MAX_CHANGES)] : []),
+  ].join("\n");
 }
 
 /** How many lines of a loss fit into one dialog, so that its buttons stay on the screen. */
@@ -226,6 +257,19 @@ export function management(
 
   const pluginWith = (id: string): Plugin => one(need().plugins ?? [], id, "plugin");
   const pathOfPlugin = (plugin: string) => `/api/plugins/${encodeURIComponent(plugin)}`;
+  const pluginChanges = async (plugin: string, commit?: string) => {
+    const query = commit ? `?${new URLSearchParams({ commit: String(commit) })}` : "";
+    return (await need().request("GET", `${pathOfPlugin(plugin)}/changes${query}`)) as PluginChanges;
+  };
+  /** The changes as they are now, if the person has seen the same. */
+  const asSeen = async (plugin: string, seen: Pick<PluginChanges, "main" | "to">, commit?: string) => {
+    const changes = await pluginChanges(plugin, commit);
+    if (changes.main !== seen?.main || changes.to !== seen.to)
+      throw new Error("The plugin has changed since you looked at it. Look at the changes again.");
+    if (changes.problem) throw new Error(changes.problem);
+    if (!changes.files.length) throw new Error("Your server already has the plugin like this.");
+    return changes;
+  };
   /** Asks whether to link a folder, and sends what the server needs for it. */
   const link = async (
     method: string,
@@ -543,6 +587,72 @@ export function management(
         "It runs on each machine on which the plugin calls it, also on those that you add later. It runs there as your user, so it can read and change all your files, and run commands.",
         "what runs on all your machines",
       );
+    },
+    pluginHistory: async (id) =>
+      ((await need().request("GET", `${pathOfPlugin(id)}/history`)) as { states: PluginState[] }).states,
+    pluginChanges,
+    publishPlugin: async (id, seen) => {
+      const { name, folder, error, off } = pluginWith(id);
+      const changes = await asSeen(id, seen);
+      const yes = await ask({
+        yes: "Publish",
+        message: `Publish the plugin “${name}”?`,
+        detail: [
+          `A commit on the branch main of your repo on the server gets the files of the folder “${folder}”. The folder stays linked. Once its link ends, all your apps run what you publish now.`,
+          changedFiles(changes),
+          error && "The files in the folder cannot be built as they are now. This publishes the last ones that could.",
+          changes.parts.includes("server") &&
+            "The plugin has a part for your server. Your yes counts for that part too: once the link ends, it runs beside your server all the time and can use the network.",
+          changes.parts.includes("machine") &&
+            "The plugin has a part for your machines. Your yes counts for that part too: once the link ends, it runs as your user on each machine on which the plugin calls it, and can read and change all your files there.",
+          off && "The plugin is turned off, and stays so.",
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+      });
+      const { main, to } = changes;
+      if (yes) await need().request("POST", `${pathOfPlugin(id)}/publish`, { main, to }, BUILD_MS);
+      return yes;
+    },
+    goBackWithPlugin: async (id, seen) => {
+      const { name, folder, off } = pluginWith(id);
+      if (!seen?.to) throw new Error("There is no such state of the plugin.");
+      const changes = await asSeen(id, seen, seen.to);
+      const { time = "", text = "" } = changes.state ?? {};
+      const yes = await ask({
+        yes: "Go back",
+        message: `Take the plugin “${name}” back to how it was on ${day(time)}?`,
+        detail: [
+          `The commit was “${oneLine(text)}”. A new commit on the branch main of your repo on the server brings its files back, and all your apps run them. What came after stays in the history.`,
+          folder && `The link of the folder “${folder}” ends. The folder itself stays as it is.`,
+          changedFiles(changes),
+          changes.parts.includes("server") &&
+            "This state has a part for your server. Your yes counts for that part too: it runs beside your server all the time and can use the network.",
+          changes.parts.includes("machine") &&
+            "This state has a part for your machines. Your yes counts for that part too: it runs as your user on each machine on which the plugin calls it, and can read and change all your files there.",
+          off && "The plugin is turned off, and stays so.",
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+      });
+      const { main, to } = changes;
+      if (yes) await need().request("POST", `${pathOfPlugin(id)}/back`, { main, to }, BUILD_MS);
+      return yes;
+    },
+    // Without a question, since the person may need this in a hurry.
+    turnPluginOff: async (id) => {
+      await need().request("POST", `${pathOfPlugin(id)}/off`);
+    },
+    turnPluginOn: async (id) => {
+      const { name } = pluginWith(id);
+      const yes = await ask({
+        yes: "Turn on",
+        message: `Turn on the plugin “${name}”?`,
+        detail:
+          "Its code runs in all your apps again. If it has a part for your server or your machines that you have allowed, that part can run again too.",
+      });
+      if (yes) await need().request("POST", `${pathOfPlugin(id)}/on`);
+      return yes;
     },
     pluginLog: async (id, machine) => {
       const part = machine === undefined ? "server" : `machines/${encodeURIComponent(machine)}`;

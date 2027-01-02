@@ -76,9 +76,14 @@ So the plugin also works while its machine is off, and in an app that you start 
 The panel “Plugins” shows the linked folder of each plugin, when its last change came, and why it could not be built.
 There you can also do this:
 
+- **Publish** the folder to [your repo](#keep-your-plugins-in-the-repo). The panel first shows what changes there.
+- **Show the history** of the plugin in your repo, and go back to an earlier state.
+- **Turn off** the plugin. No part of it runs then, in any app or on your server, until you turn it on again.
 - **Change the folder** if the plugin has moved, also to another machine.
 - **End the link.** The plugin then runs as [your repo](#keep-your-plugins-in-the-repo) has it, and stops if the repo does not have it.
 - **Remove the plugin** from all your apps, and from your repo. The linked folder stays.
+
+If a plugin keeps the app from working, turn it off in a browser, on the page “Plugins” of your server.
 
 The name of the folder is the plugin's ID.
 It can only have the characters `a` to `z`, `0` to `9`, `-` and `_`.
@@ -88,9 +93,27 @@ It can only have the characters `a` to `z`, `0` to `9`, `-` and `_`.
 Your server has a Git repo for you, and its branch `main` is what runs in all your apps.
 A linked folder is for the time in which you write a plugin: it runs in place of what `main` has.
 Nobody can push `main`, neither you nor an agent.
-A machine pushes another branch, and `main` moves to it after your yes.
+It moves after your yes, in one of two ways: you publish a linked folder, or a machine pushes another branch.
 
-The app cannot ask you for this yes so far.
+### Publish a linked folder
+
+1. In the panel “Plugins”, choose “Publish” at the plugin, and read what changes.
+2. Choose “Publish these changes…”. A dialog of the system asks once more.
+
+If you save the folder between these two steps, the app shows you the changes again.
+The folder stays linked, so go on with your work, and end the link once you have published the last change.
+What you publish is the last version that your server could build.
+It leaves out `node_modules`, links, and files whose names begin with a dot. To change such a file in your repo, [push a branch](#push-a-branch).
+If the plugin uses packages from npm, its folder needs the `package-lock.json` that `npm install` writes.
+
+**To go back,** choose “Show the history”, and look at what changes with an earlier state.
+Going back makes a new commit, so the history stays and you can also undo it.
+It ends the link of the folder, which would otherwise run in place of that state.
+Your folder keeps its files: to work on, link it again, or start from a clone.
+
+### Push a branch
+
+The app cannot ask you for the yes to a branch so far.
 Until it can, only [a request with the token of an app](../../server/docs/protocol.md#the-yes) says it.
 
 Clone the repo on a machine with a runner, with the address of your server:
@@ -306,6 +329,12 @@ After a no, they return null or false.
 | `movePlugin(id, machine, folder)` | Links a plugin to another folder                                                            | yes  |
 | `unlinkPlugin(id)`                | Ends the link. The plugin stops if its field `stays` is false                               | yes  |
 | `removePlugin(id)`                | Removes a plugin from all apps and from your repo                                           | yes  |
+| `pluginHistory(id)`               | The states that a plugin has had in your repo, the newest one first                         | no   |
+| `pluginChanges(id, commit)`       | What publishing the folder would change, or with a `commit`, going back to that state       | no   |
+| `publishPlugin(id, changes)`      | Commits the linked folder to your repo, if the changes are still the same                   | yes  |
+| `goBackWithPlugin(id, changes)`   | Takes a plugin back to an earlier state, and ends its link                                  | yes  |
+| `turnPluginOff(id)`               | Stops a plugin in all apps and on the server                                                | no   |
+| `turnPluginOn(id)`                | Lets it run again                                                                           | yes  |
 | `allowServerPart(id)`             | Lets the plugin's part for the server run                                                   | yes  |
 | `pluginLog(id)`                   | The end of what that part has printed. Fails if the plugin host is not connected            | no   |
 

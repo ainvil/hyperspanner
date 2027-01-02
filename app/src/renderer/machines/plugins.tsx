@@ -4,14 +4,23 @@ import {
   allowMachinePart,
   allowServerPart,
   Code,
+  Diff,
+  goBackWithPlugin,
   linkPlugin,
   listMachines,
   type Machine,
   movePlugin,
   type Plugin,
+  type PluginChanges,
+  type PluginState,
+  pluginChanges,
+  pluginHistory,
   pluginLog,
+  publishPlugin,
   removePlugin,
   type ServerPart,
+  turnPluginOff,
+  turnPluginOn,
   unlinkPlugin,
   usePlugins,
 } from "hyperspanner";
@@ -88,6 +97,13 @@ export function Plugins() {
                 onRemove={() => void run(() => removePlugin(plugin.id))}
                 onAllow={() => void run(() => allowServerPart(plugin.id))}
                 onAllowMachine={() => void run(() => allowMachinePart(plugin.id))}
+                onTurn={() =>
+                  void run(async () => {
+                    if (plugin.off) return turnPluginOn(plugin.id);
+                    await turnPluginOff(plugin.id);
+                    return true;
+                  })
+                }
               />
             ))}
           </ul>
@@ -110,6 +126,8 @@ type RowProps = {
   onRemove(): void;
   onAllow(): void;
   onAllowMachine(): void;
+  /** Turns the plugin off or on. */
+  onTurn(): void;
 };
 
 const SERVER_PART: Record<ServerPart["state"], string> = {
@@ -122,9 +140,11 @@ const SERVER_PART: Record<ServerPart["state"], string> = {
   failed: "has ended, and starts again by itself",
 };
 
-function PluginRow({ plugin, machines, onLink, onUnlink, onRemove, onAllow, onAllowMachine }: RowProps) {
+function PluginRow({ plugin, machines, onLink, onUnlink, onRemove, onAllow, onAllowMachine, onTurn }: RowProps) {
   const [moving, setMoving] = useState(false);
   const [withLog, setWithLog] = useState(false);
+  const [shows, setShows] = useState<"publish" | "history" | null>(null);
+  const toggle = (what: "publish" | "history") => setShows(shows === what ? null : what);
   const [withMachineLog, setWithMachineLog] = useState(false);
   const { server, machinePart } = plugin;
   const machine = machines?.find((m) => m.id === plugin.machine)?.name ?? "a machine that is not in the list";
@@ -137,6 +157,7 @@ function PluginRow({ plugin, machines, onLink, onUnlink, onRemove, onAllow, onAl
           {machines && ` on ${machine}`}
         </p>
       )}
+      {plugin.off && <p className="machines-warning">Turned off. No part of it runs.</p>}
       <p className="machines-quiet">
         {plugin.folder ? "Linked" : "Not linked"}.{" "}
         {plugin.changed ? `Last change: ${time(plugin.changed)}` : "No build yet"}
@@ -151,6 +172,8 @@ function PluginRow({ plugin, machines, onLink, onUnlink, onRemove, onAllow, onAl
         </p>
       )}
       {machinePart === "allowed" && withMachineLog && <MachineLog plugin={plugin.id} machines={machines ?? []} />}
+      {shows === "publish" && <Changes plugin={plugin.id} onDone={() => setShows(null)} />}
+      {shows === "history" && <History plugin={plugin.id} />}
       {moving && (
         <LinkForm
           machines={machines ?? []}
@@ -183,6 +206,17 @@ function PluginRow({ plugin, machines, onLink, onUnlink, onRemove, onAllow, onAl
             {withMachineLog ? "Hide the log of a machine" : "Show the log of a machine"}
           </button>
         )}
+        {plugin.folder && plugin.changed && (
+          <button type="button" aria-expanded={shows === "publish"} onClick={() => toggle("publish")}>
+            {shows === "publish" ? "Do not publish" : "Publish"}
+          </button>
+        )}
+        <button type="button" aria-expanded={shows === "history"} onClick={() => toggle("history")}>
+          {shows === "history" ? "Hide the history" : "Show the history"}
+        </button>
+        <button type="button" onClick={onTurn}>
+          {plugin.off ? "Turn on…" : "Turn off"}
+        </button>
         <button type="button" onClick={() => setMoving(!moving)}>
           {moving ? "Cancel" : plugin.folder ? "Change the folder" : "Link a folder"}
         </button>
@@ -196,6 +230,109 @@ function PluginRow({ plugin, machines, onLink, onUnlink, onRemove, onAllow, onAl
         </button>
       </div>
     </li>
+  );
+}
+
+const message = (e: unknown) => (e as Error).message;
+
+/**
+ * What publishing the folder changes, or going back to the state with this commit, and the button for it. What it shows stays
+ * while the person reads. If the plugin changes meanwhile, their yes does not count, and it shows the changes anew.
+ */
+function Changes({ plugin, commit, onDone }: { plugin: string; commit?: string; onDone(): void }) {
+  const [changes, setChanges] = useState<PluginChanges | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [works, setWorks] = useState(false);
+  const read = useCallback(
+    () => pluginChanges(plugin, commit).then(setChanges, (e) => setProblem(message(e))),
+    [plugin, commit],
+  );
+  useEffect(() => {
+    void read();
+  }, [read]);
+  const change = async () => {
+    if (!changes) return;
+    setProblem(null);
+    setWorks(true);
+    try {
+      if (await (commit ? goBackWithPlugin : publishPlugin)(plugin, changes)) onDone();
+    } catch (e) {
+      setProblem(message(e));
+      await read();
+    }
+    setWorks(false);
+  };
+  const same = changes?.files.length === 0;
+  return (
+    <section className="plugins-changes" aria-label="Changes">
+      {problem && (
+        <p className="error" role="alert">
+          {problem}
+        </p>
+      )}
+      {!changes && !problem && <p className="machines-quiet">Reading the changes…</p>}
+      {changes?.problem && <p className="machines-warning">{changes.problem}</p>}
+      {same && <p className="machines-quiet">Your repo already has the plugin like this.</p>}
+      {changes?.files.map(({ path, change, diff }) => (
+        <div key={path}>
+          <p className="plugins-folder">
+            <code>{path}</code> {change}
+          </p>
+          {diff ? (
+            <Diff diff={diff} name={path} />
+          ) : (
+            <p className="machines-quiet">Not shown, since it is empty, no text or too long.</p>
+          )}
+        </div>
+      ))}
+      {changes && !same && !changes.problem && (
+        <div className="machines-buttons">
+          <button type="button" disabled={works} onClick={change}>
+            {works ? "One moment…" : commit ? "Go back to this…" : "Publish these changes…"}
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** The states of the plugin on `main`. */
+function History({ plugin }: { plugin: string }) {
+  const [states, setStates] = useState<PluginState[] | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const read = useCallback(() => {
+    pluginHistory(plugin).then(setStates, (e) => setProblem(message(e)));
+  }, [plugin]);
+  useEffect(read, [read]);
+  const done = () => {
+    setChosen(null);
+    read();
+  };
+  return (
+    <section aria-label="History">
+      {problem && <p className="error">{problem}</p>}
+      {states?.length === 0 && <p className="machines-quiet">You have not published this plugin yet.</p>}
+      <ol className="plugins-history" aria-label="States">
+        {states?.map(({ commit, time: at, author, text, current }) => (
+          <li key={commit}>
+            <p>
+              {text} <span className="machines-quiet">{`${author}, ${time(at)}`}</span>
+            </p>
+            {current ? (
+              <p className="machines-quiet">This is how your repo has it now.</p>
+            ) : (
+              <div className="machines-buttons">
+                <button type="button" onClick={() => setChosen(chosen === commit ? null : commit)}>
+                  {chosen === commit ? "Hide the changes" : "Show what changes"}
+                </button>
+              </div>
+            )}
+            {chosen === commit && !current && <Changes plugin={plugin} commit={commit} onDone={done} />}
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
 

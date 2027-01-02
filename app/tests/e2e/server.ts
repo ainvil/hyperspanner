@@ -6,6 +6,7 @@ import { once } from "node:events";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
+import type { Page } from "@playwright/test";
 import { codeIn, SignIn } from "../../src/main/signin.ts";
 import { Network } from "./proxy.ts";
 
@@ -152,4 +153,12 @@ export class TestServer {
     if (!res.ok) throw new Error(await res.text());
     return res.status === 204 ? null : res.json();
   }
+}
+
+/** Opens the server's pages in a browser. */
+export async function signInOnPage(page: Page, server: TestServer, sub = "ada"): Promise<void> {
+  await page.goto(server.address);
+  await page.getByRole("link", { name: "Sign in" }).click();
+  await page.getByLabel("sub").fill(sub);
+  await page.getByRole("button", { name: "Sign in" }).click();
 }

@@ -1,7 +1,7 @@
-// What a plugin can do with the person's plugins on the server. Each change asks the person in a dialog of the system, and
-// returns false after a no. Without a server in the settings, all of them fail.
+// What a plugin can do with the person's plugins on the server. Each change but turning one off asks the person in a dialog of
+// the system, and returns false after a no. Without a server in the settings, all of them fail.
 
-import type { Plugin } from "../../shared/api.ts";
+import type { Plugin, PluginChanges, PluginState } from "../../shared/api.ts";
 import { installed } from "../store.ts";
 import { fromHere } from "./problems.ts";
 
@@ -38,6 +38,35 @@ export function allowServerPart(plugin: string): Promise<boolean> {
 /** The same for its machine part, which can then run on all machines of the person. */
 export function allowMachinePart(plugin: string): Promise<boolean> {
   return fromHere(() => window.hyperspanner.allowMachinePart(plugin));
+}
+
+/** The states that the plugin has had on the branch `main` of the person's repo, the newest one first. */
+export function pluginHistory(plugin: string): Promise<PluginState[]> {
+  return fromHere(() => window.hyperspanner.pluginHistory(plugin));
+}
+
+/** What would change on `main` if the person published the linked folder, or went back to the state with this commit. */
+export function pluginChanges(plugin: string, commit?: string): Promise<PluginChanges> {
+  return fromHere(() => window.hyperspanner.pluginChanges(plugin, commit));
+}
+
+/** Commits the linked folder to `main`, as `pluginChanges` has shown it. It fails if the folder or `main` has changed since. */
+export function publishPlugin(plugin: string, seen: PluginChanges): Promise<boolean> {
+  return fromHere(() => window.hyperspanner.publishPlugin(plugin, seen));
+}
+
+/** Goes back to an earlier state, as `pluginChanges` has shown it, with a new commit on `main`. It ends the plugin's link. */
+export function goBackWithPlugin(plugin: string, seen: PluginChanges): Promise<boolean> {
+  return fromHere(() => window.hyperspanner.goBackWithPlugin(plugin, seen));
+}
+
+/** Stops the plugin in all apps and on the server, until the person turns it on again. */
+export function turnPluginOff(plugin: string): Promise<void> {
+  return fromHere(() => window.hyperspanner.turnPluginOff(plugin));
+}
+
+export function turnPluginOn(plugin: string): Promise<boolean> {
+  return fromHere(() => window.hyperspanner.turnPluginOn(plugin));
 }
 
 /**

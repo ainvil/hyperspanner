@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { Archiving } from "../../src/main/client.ts";
 import { lossPages, management, type Question } from "../../src/main/management.ts";
 import { Refused } from "../../src/main/socket.ts";
-import type { LostWork, Machine, Plugin, Session } from "../../src/shared/api.ts";
+import type { LostWork, Machine, Plugin, PluginChanges, Session } from "../../src/shared/api.ts";
 import { random } from "./random.ts";
 
 const created = "2027-01-01T12:00:00Z";
@@ -14,7 +14,7 @@ let answer: (yes: boolean) => void = () => {};
 
 const plugin: Plugin = {
   ...{ id: "c1", name: "Clock", api: 1, hash: "12ab", changed: created, error: null, created },
-  ...{ machine: "m1", folder: "/home/ada/clock", stays: false },
+  ...{ machine: "m1", folder: "/home/ada/clock", stays: false, off: false },
   ...{ server: { state: "asks", error: "" }, machinePart: "asks" },
 };
 const server = {
@@ -420,6 +420,97 @@ test("a call to a machine part waits for a machine that starts only if it wakes 
   await expect(all.callMachinePart("c1", "m1", true, "f", [])).rejects.toThrow("the function’s own");
   const path = "/api/plugins/c1/machines/m1/call?wake=";
   expect(paths).toEqual([true, true, true, false, true, true].map((wake) => path + wake));
+});
+
+test("the yes to a commit on main names what the person has seen, and the dialog names all that changes", async () => {
+  const changes: PluginChanges = {
+    ...{ main: "aa", to: "bb", state: null, problem: "", parts: ["app"], packages: [] },
+    files: [{ path: "index.tsx", change: "changed", diff: "" }],
+  };
+  const state = { commit: "bb", time: created, author: "Ada", text: "A change\u202e", current: false };
+  let now = changes;
+  let asked = "";
+  const shown = {
+    ...server,
+    request: async (method: string, path: string, body?: object) => {
+      if (method === "GET") {
+        asked = path;
+        return now;
+      }
+      requests.push(`${method} ${path} ${JSON.stringify(body)}`);
+      return null;
+    },
+  };
+  const all = management(shown, confirm, null);
+  const answers = async (run: () => Promise<boolean>, yes: boolean) => {
+    questions.length = 0;
+    requests = [];
+    const done = run();
+    await expect.poll(() => questions).toHaveLength(1);
+    answer(yes);
+    expect(await done).toBe(yes);
+    return questions[0];
+  };
+  const seen = { main: "aa", to: "bb" };
+  const publish = () => all.publishPlugin("c1", seen);
+  const back = () => all.goBackWithPlugin("c1", seen);
+
+  const question = await answers(publish, true);
+  expect(question?.message).toBe("Publish the plugin “Clock”?");
+  expect(question?.detail).toContain("These files change:\n  index.tsx");
+  expect(question?.detail).not.toContain("server all the time");
+  expect(asked).toBe("/api/plugins/c1/changes");
+  expect(requests).toEqual(['POST /api/plugins/c1/publish {"main":"aa","to":"bb"}']);
+  await answers(publish, false);
+  expect(requests).toEqual([]);
+
+  now = {
+    ...changes,
+    state,
+    parts: ["app", "server"],
+    files: Array.from({ length: 20 }, (_, i) => ({ path: `f${i}\nx`, change: "added" as const, diff: "" })),
+    packages: [
+      { name: "a", before: "", after: "1.0.0" },
+      { name: "b", before: "1.0.0", after: "" },
+      { name: "c", before: "1.0.0", after: "1.0.0" },
+      { name: "d", before: "1.0.0", after: "2.0.0" },
+    ],
+  };
+  const other = await answers(back, true);
+  expect(other?.message).toBe("Take the plugin “Clock” back to how it was on January 1, 2027?");
+  for (const text of [
+    "The commit was “A change”.",
+    "The link of the folder “/home/ada/clock” ends.",
+    "  f0 x (added)",
+    "  and 12 more",
+    "  a 1.0.0\n  b 1.0.0 (removed)\n  c 1.0.0 (with other files)\n  d 1.0.0 → 2.0.0",
+    "it runs beside your server all the time",
+  ])
+    expect(other?.detail).toContain(text);
+  expect(asked).toBe("/api/plugins/c1/changes?commit=bb");
+  expect(requests).toEqual(['POST /api/plugins/c1/back {"main":"aa","to":"bb"}']);
+
+  // Without the same two sides, nobody is asked.
+  questions.length = 0;
+  for (const [differs, text] of [
+    [{ main: "cc" }, "has changed since"],
+    [{ to: "cc" }, "has changed since"],
+    [{ problem: "No lock file" }, "No lock file"],
+    [{ files: [] }, "already has the plugin"],
+  ] as const) {
+    now = { ...changes, ...differs } as PluginChanges;
+    for (const run of [publish, back]) await expect(run()).rejects.toThrow(text);
+  }
+  expect(questions).toEqual([]);
+
+  // Only turning a plugin on needs a yes.
+  requests = [];
+  await all.turnPluginOff("c1");
+  expect(requests).toEqual(["POST /api/plugins/c1/off undefined"]);
+  expect((await answers(() => all.turnPluginOn("c1"), false))?.message).toBe("Turn on the plugin “Clock”?");
+  expect(requests).toEqual([]);
+  await answers(() => all.turnPluginOn("c1"), true);
+  expect(requests).toEqual(["POST /api/plugins/c1/on undefined"]);
 });
 
 /** A machine with one session, whose runner gives these answers in turn. */

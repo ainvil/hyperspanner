@@ -100,7 +100,7 @@ func TestMachineParts(t *testing.T) {
 	addFunction("first to end", () => readFileSync("/proc/self/oom_score_adj", "utf8").trim());
 	addFunction("starts", () => { const child = spawn("sleep", ["300"], { detached: true, stdio: "ignore" }); child.unref(); return child.pid; });`))
 	}
-	p := app.link(author.id, "/my reads")
+	p := app.link(author.id, "/reads")
 	equal(t, app.callsOn(p, one.id, "version", "[]"), "no_machine_part")
 	author.saves(p, code(1))
 	equal(t, app.allowServer(p).StatusCode, http.StatusNoContent)
@@ -202,6 +202,14 @@ func TestMachineParts(t *testing.T) {
 	one.start()
 	hasEnded(t, child)
 	eventually(t, 10*time.Second, "the machine is connected again", func() bool { return app.callsOn(p, one.id, "version", "[]") == `{"value":5}` })
+
+	// Turning the plugin off ends it on each machine, and the yes still counts once it is on again.
+	pid = app.pidOn(p, two.id)
+	equal(t, app.call("POST", "/api/plugins/"+p.ID+"/off").StatusCode, http.StatusNoContent)
+	hasEnded(t, pid)
+	equal(t, app.callsOn(p, two.id, "version", "[]"), "no_machine_part")
+	equal(t, app.call("POST", "/api/plugins/"+p.ID+"/on").StatusCode, http.StatusNoContent)
+	equal(t, app.callsOn(p, two.id, "version", "[]"), `{"value":5}`)
 
 	// A plugin that goes ends on each machine at once.
 	pids := []string{app.pidOn(p, one.id), app.pidOn(p, two.id)}

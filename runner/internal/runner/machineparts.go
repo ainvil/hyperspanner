@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,11 +54,8 @@ func newMachineParts(r *Runner) *machineParts {
 // partSuffix is for the scope of a machine part. No ID of a session has a dot.
 const partSuffix = ".plugin"
 
-// partScope stands for the session's ID in the name of that scope. The ID of a plugin can have characters that systemd does not take.
-func partScope(plugin string) string {
-	hash := sha256.Sum256([]byte(plugin))
-	return fmt.Sprintf("%x", hash[:8]) + partSuffix
-}
+// partScope stands for the session's ID in the name of that scope.
+func partScope(plugin string) string { return plugin + partSuffix }
 
 func (m *machineParts) programsDir() string { return filepath.Join(m.r.StateDir, "programs") }
 

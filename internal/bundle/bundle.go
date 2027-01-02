@@ -166,6 +166,17 @@ func (s *Source) Hash() string {
 // Manifest returns what the source's plugin.json says.
 func (s *Source) Manifest() Manifest { return s.manifest }
 
+// OwnFiles returns the plugin's own files by their paths, without those of its packages.
+func (s *Source) OwnFiles() map[string][]byte {
+	own := map[string][]byte{}
+	for name, text := range s.files {
+		if !slices.ContainsFunc(strings.Split(name, "/"), Skips) {
+			own[name] = text
+		}
+	}
+	return own
+}
+
 // Read reads an archive, which can come from anybody. It refuses all that is not a file in the plugin's own folder.
 func Read(archive []byte) (*Source, error) {
 	if len(archive) > MaxBytes {
