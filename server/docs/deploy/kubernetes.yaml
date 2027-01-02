@@ -36,9 +36,15 @@ spec:
               value: openid
             - name: HYPERSPANNER_ALLOWED_SUBS
               value: "" # empty until you know your sub
+            # For the addresses of web servers on machines. Leave it out if you do not want them.
+            - name: HYPERSPANNER_WEB_URL
+              value: https://*.apps.example.com
             # For signed identities, as server/docs/identity.md explains.
             # - name: HYPERSPANNER_IDENTITY_KEY_FILE
             #   value: /identity/identity.pem
+            # For a remote of a person's Git repo, as README.md explains.
+            # - name: HYPERSPANNER_REMOTE_LOGINS_FILE
+            #   value: /logins/logins.json
             # To create machines on Proxmox, as proxmox.md explains. HYPERSPANNER_PROXMOX_TOKEN goes into the secret.
             # - name: HYPERSPANNER_BACKEND
             #   value: /hyperspanner-proxmox
@@ -77,6 +83,9 @@ spec:
             # - name: identity
             #   mountPath: /identity
             #   readOnly: true
+            # - name: logins
+            #   mountPath: /logins
+            #   readOnly: true
       volumes:
         - name: temporary
           emptyDir:
@@ -84,6 +93,9 @@ spec:
         # - name: identity
         #   secret:
         #     secretName: hyperspanner-identity
+        # - name: logins
+        #   secret:
+        #     secretName: hyperspanner-logins
 ---
 apiVersion: v1
 kind: Service
@@ -115,6 +127,32 @@ spec:
       secretName: hyperspanner-tls
   rules:
     - host: hyperspanner.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: hyperspanner-server
+                port:
+                  name: http
+---
+# The addresses of web servers on machines, with the certificate for *.apps.example.com in the secret hyperspanner-web-tls.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: hyperspanner-web
+  namespace: hyperspanner
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: ["*.apps.example.com"]
+      secretName: hyperspanner-web-tls
+  rules:
+    - host: "*.apps.example.com"
       http:
         paths:
           - path: /

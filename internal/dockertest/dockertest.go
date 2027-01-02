@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"sync"
 	"syscall"
 )
 
@@ -14,6 +15,9 @@ import (
 // It ends once its input closes, and Docker then kills the server and removes the container.
 // The server's output goes to the container's log only.
 const untilInputCloses = `echo started; docker-entrypoint.sh "$@" </dev/null >&2 & cat`
+
+// inputs has those of the containers that run. Go closes a file that nothing refers to any more, such as after a test that does not keep stop.
+var inputs sync.Map
 
 // Start runs an image whose entrypoint is `docker-entrypoint.sh`, and returns the name of its container once that runs.
 // The server in it may need longer until it answers.
@@ -25,7 +29,7 @@ func Start(env, options []string, image string, args ...string) (container strin
 	all = append(append(all, image, "-c", untilInputCloses, "sh"), args...)
 	run := exec.Command("docker", all...)
 	run.Env = append(os.Environ(), env...)
-	stop, err = started(run, image)
+	stop, err = started(run, container, image)
 	return container, stop, err
 }
 
@@ -41,12 +45,12 @@ func StartMachine(options []string, image string) (container string, stop func()
 	container = "hyperspanner-test-" + rand.Text()
 	run := exec.Command("sh", append(append([]string{"-c", removeOnceInputCloses, container}, options...), image)...)
 	run.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // Ctrl+C in a terminal also reaches the other processes of this one
-	stop, err = started(run, image)
+	stop, err = started(run, container, image)
 	return container, stop, err
 }
 
 // started starts a command that runs a container until its input closes, and waits for its first line.
-func started(run *exec.Cmd, image string) (stop func(), err error) {
+func started(run *exec.Cmd, container, image string) (stop func(), err error) {
 	run.Stderr = os.Stderr // Docker tells there that it downloads the image
 	stdin, err := run.StdinPipe()
 	if err != nil {
@@ -59,7 +63,9 @@ func started(run *exec.Cmd, image string) (stop func(), err error) {
 	if err := run.Start(); err != nil {
 		return nil, err
 	}
+	inputs.Store(container, stdin)
 	stop = func() {
+		inputs.Delete(container)
 		stdin.Close()
 		run.Wait() // until Docker has removed the container
 	}

@@ -139,6 +139,7 @@
 <dt>Size</dt><dd>{{.Size.CPUs}} processors, {{.Size.MemoryMiB}} MiB of memory, {{.Size.DiskGiB}} GiB of disk</dd>
 {{if .Sleeps}}<dt>Sleep</dt><dd>{{after .After}}{{if not .SleepAfter}} That is your setting for all machines.{{end}}</dd>{{end}}
 </dl>{{end}}
+{{with .Web}}<p>A web server on this machine has an address with its port. For port 5173, that is <code>{{.}}</code>.</p>{{end}}
 {{with .Identity}}<p>For other services, this machine has the identity <code>{{.}}</code>. Its owner has the ID <code>{{$.Owner}}</code>.</p>{{end}}
 <ul class="links">
 <li><a href="/machines/{{.ID}}/settings">Settings</a></li>

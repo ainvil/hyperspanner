@@ -110,6 +110,7 @@ func (t *tools) addPluginTools(s *mcp.Server, reads, adds *mcp.ToolAnnotations) 
 			"The branch main is what runs, and nobody can push it. To change a plugin for good, commit on a new branch and push that: the person then sees the whole difference in their app, and nothing of it runs before they say yes. "+
 			"Each later push to the branch replaces the request, and deleting the branch on the server takes it back. "+aboutNo+
 			"A request with the state `behind` lacks commits of main, so the person cannot say yes: merge origin/main into the branch, and push it again. "+
+			"The branch remote/main has what others have pushed to the remote of the repo, such as on GitHub, and nobody can push it: if it is `behind`, merge it and origin/main into a new branch, and push that one. "+
 			"A plugin that is `linked` runs from a folder in place of what main has, so a change of main shows only once the person ends that link.")
 	add(s, "link_plugin", adds, t.linkPlugin,
 		"Asks the person whether the app may run a plugin from its folder on your machine, and returns at once. "+

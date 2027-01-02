@@ -75,7 +75,7 @@ Without a choice, it is a week.
 The [docs of the server](../../server/docs/protocol.md#taking-a-project-off-its-machine) have the steps.
 
 1. The runner looks for work in `~/projects/<name>/` that is nowhere else, and you decide about it.
-2. It closes the project's sessions, and runs the script `teardown` in the same way as `setup`. The clones are still there.
+2. It closes the project's sessions, ends the [terminals](protocol.md#terminals) in its folder and in the worktrees of its repos, and runs the script `teardown` in the same way as `setup`. The clones are still there.
 3. It looks for such work again.
 4. It deletes `~/projects/<name>/`, and before that the worktrees of these sessions. Their own script [`teardown`](scripts.md) runs then.
    The closed sessions stay in your list.

@@ -1,7 +1,7 @@
 // What a plugin can do with the person's plugins on the server. Each change but turning one off and saying no asks the person in
 // a dialog of the system, and returns false after a no. Without a server in the settings, all of them fail.
 
-import type { BranchChanges, Plugin, PluginChanges, PluginRequest, PluginState } from "../../shared/api.ts";
+import type { BranchChanges, Plugin, PluginChanges, PluginRequest, PluginState, RepoRemote } from "../../shared/api.ts";
 import { installed, pluginRequests } from "../store.ts";
 import { fromHere } from "./problems.ts";
 
@@ -28,6 +28,26 @@ export function acceptBranch(branch: string, seen: BranchChanges): Promise<boole
 /** Says no to this commit of a branch. The next push to the branch asks again. */
 export function refuseBranch(branch: string, commit: string): Promise<void> {
   return fromHere(() => window.hyperspanner.refuseBranch(branch, commit));
+}
+
+/** The repo on another server to which the person's `main` goes too, or null if they have set none. */
+export function repoRemote(): Promise<RepoRemote | null> {
+  return fromHere(() => window.hyperspanner.repoRemote());
+}
+
+/** Has the server push `main` to this address, now and after each change. Asks the person in a dialog of the system. */
+export function setRepoRemote(address: string): Promise<boolean> {
+  return fromHere(() => window.hyperspanner.setRepoRemote(address));
+}
+
+/** Ends that, after the person's yes. The remote keeps what it has. */
+export function removeRepoRemote(): Promise<boolean> {
+  return fromHere(() => window.hyperspanner.removeRepoRemote());
+}
+
+/** Has the server fetch from the remote and push to it now, and returns how the remote is after that. */
+export function syncRepoRemote(): Promise<RepoRemote | null> {
+  return fromHere(() => window.hyperspanner.syncRepoRemote());
 }
 
 /** Says yes or no to the request for a link of this folder. */
@@ -63,6 +83,11 @@ export function allowServerPart(plugin: string): Promise<boolean> {
 /** The same for its machine part, which can then run on all machines of the person. */
 export function allowMachinePart(plugin: string): Promise<boolean> {
   return fromHere(() => window.hyperspanner.allowMachinePart(plugin));
+}
+
+/** The same for its part for the agent, which pi then has in each session that starts on a machine of the person. */
+export function allowAgentPart(plugin: string): Promise<boolean> {
+  return fromHere(() => window.hyperspanner.allowAgentPart(plugin));
 }
 
 /** The states that the plugin has had on the branch `main` of the person's repo, the newest one first. */

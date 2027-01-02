@@ -45,7 +45,7 @@ If you have copied an older version of the example, take over the service `plugi
 The example [`kubernetes.yaml`](kubernetes.yaml) runs the server behind Traefik.
 It does not contain a database, so you need a PostgreSQL, version 13 or newer, that the cluster reaches.
 
-1. Replace the made-up values: the tag of the image, the addresses, and the client.
+1. Replace the made-up values: the tag of the image, the addresses, and the client. If you do not want [web addresses](#web-addresses), leave out their variable and their ingress.
 2. Create the namespace: `kubectl create namespace hyperspanner`.
 3. Put the two secrets in a file `secret.env`, one on each line, as in `HYPERSPANNER_DATABASE_URL=postgres://user:password@host/name`.
    The other one is `HYPERSPANNER_OIDC_CLIENT_SECRET`.
@@ -69,6 +69,28 @@ With another ingress than Traefik, replace the `Middleware` and the annotations.
 Some ingresses refuse a request of 64 MiB unless a setting allows it, such as `nginx.ingress.kubernetes.io/proxy-body-size: 65m` for ingress-nginx.
 Some also end a WebSocket that is quiet for a while, but the server sends a ping every five seconds.
 
+## Web addresses
+
+With a second domain, you open the web servers on your machines in a browser, at addresses such as `https://5173--dev-box.apps.example.com`.
+Only the person who owns a machine can open its addresses, as the [protocol](../protocol.md#web-addresses) says.
+
+Choose a domain such as `apps.example.com`, and point all names below it to the same place as the server, with a DNS entry for `*.apps.example.com`.
+It must not contain the server's own address: with the server at `hyperspanner.example.com`, the domain cannot be `example.com`.
+It needs a certificate for `*.apps.example.com`, which Let's Encrypt only gives to someone who can change the domain's DNS.
+
+- **With Docker Compose,** Traefik changes the DNS itself:
+  1. In `.env`, take away the `#` before `HYPERSPANNER_WEB_DOMAIN` and `HYPERSPANNER_DNS_PROVIDER`.
+     The second one is the name of your DNS provider in the [list of Traefik](https://doc.traefik.io/traefik/https/acme/#providers).
+  2. Put the variables that the list names for this provider into a file `dns.env` beside `compose.yaml`, and let nobody else read it: `chmod 600 dns.env`.
+  3. In `compose.yaml`, take away the `#` before the two lines with `dnschallenge`, before `env_file`, and before the route `web`.
+  4. Run `docker compose up --detach`.
+- **On Kubernetes,** the example has an ingress of its own for the second domain.
+  Put the certificate in the secret `hyperspanner-web-tls`, or let cert-manager do it with a DNS challenge.
+  If you do not want web addresses, leave out the variable `HYPERSPANNER_WEB_URL` and this ingress.
+
+The server has no limit for the time that an upload to a web server takes, but Traefik has one for every request: 60 seconds, or five minutes in the example for Docker Compose.
+To upload for longer, raise its `readtimeout`.
+
 ## A signed identity
 
 With a private key of its own, the server can sign tokens with which your machines and plugins log in to OpenBao or Vault, as [identity.md](../identity.md) says.
@@ -79,6 +101,25 @@ Make the key as the first step there says, into the file `identity.pem`.
   Then run `docker compose up --detach`.
 - **On Kubernetes,** run `kubectl create secret generic hyperspanner-identity --namespace hyperspanner --from-file identity.pem`.
   In `kubernetes.yaml`, take away the `#` before the three places that name the identity, and apply the file again.
+
+## A remote for the repo
+
+Each person can have the server push their Git repo to another place, such as a private repo on GitHub, and get what others push there as a request.
+They set the address in the app, and the server needs a login for it, from a file `logins.json`:
+
+```json
+[{ "sub": "<your sub>", "address": "https://github.com", "user": "<your name there>", "password": "<token>" }]
+```
+
+Use a token that can read and write this one repo only. On GitHub, this is a fine-grained token with the permission “Contents: Read and write”.
+
+- **With Docker Compose,** put the file beside `compose.yaml`, and let only the server's user read it: `sudo chown 65532 logins.json && sudo chmod 400 logins.json`.
+  In `.env`, take away the `#` before `HYPERSPANNER_REMOTE_LOGINS_FILE`, and in `compose.yaml` the ones before `volumes` and the line with `logins.json`.
+  Then run `docker compose up --detach`.
+- **On Kubernetes,** run `kubectl create secret generic hyperspanner-logins --namespace hyperspanner --from-file logins.json`.
+  In `kubernetes.yaml`, take away the `#` before the three places that name the logins, and apply the file again.
+
+Then set the address in the app, in the panel “Plugins”.
 
 ## The plugin host
 
