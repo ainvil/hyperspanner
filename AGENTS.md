@@ -7,6 +7,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It runs once on each machine, starts and stops the chat hosts, and passes records between them and the apps, as [`runner/docs/protocol.md`](runner/docs/protocol.md) says.
   It sends the server the list of its sessions (`list.go`), and what needs the machine, so that it does not sleep (`sleep.go`).
   It makes the Git worktrees of a session (`worktree.go`), archives and restores sessions (`archive.go`), and runs the person's scripts for both (`script.go`), as [`runner/docs/scripts.md`](runner/docs/scripts.md) says.
+  It sets up the machine and its projects with the scripts of the person's repo (`projects.go`), as [`runner/docs/projects.md`](runner/docs/projects.md) says.
   Before each start of pi, it runs the person's script `start` for the chat host (`start.go`).
   It finds what would be lost with its machine (`deletion.go`).
   The chat hosts and these scripts run in one systemd slice with a memory limit (`memory.go`). Start each further program of a session in it too, with `runInScope`.
@@ -39,7 +40,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   The package `internal/repo/` reads and writes the objects of a repo.
   The person publishes a linked folder there, or takes a plugin back to an earlier state (`publish.go`).
   The server builds the plugins on `main`, and those in linked folders, which run in place of them (`plugins.go`).
-  It reads the projects on `main`, and knows on which machine each one is (`projects.go`).
+  It reads the projects on `main`, and knows on which machine each one is and how far its setup is (`projects.go`).
   It holds the last list of each machine's sessions (`sessions.go`).
   It creates, starts and stops machines through a [backend](server/docs/backend.md), a program of its own (`backend.go`).
   It stops one that nothing needs, and starts it again once something does (`sleep.go`).
@@ -58,6 +59,7 @@ The [roadmap](https://github.com/ainvil/hyperspanner/wiki/Roadmap) on the repo's
   It also holds the backend for Proxmox (`cmd/hyperspanner-proxmox/`, `internal/proxmox/`).
   The folder [`server/docs/deploy/`](server/docs/deploy/README.md) has the examples of how to deploy it.
 - [`internal/wire/`](internal/wire/) holds what the server and the runner share: the WebSockets between them, with their pings, and the rules for a safe address, a name and a path.
+  It also has the name of the folder that a repo gets (`repo.go`).
 - [`internal/bundle/`](internal/bundle/) reads `plugin.json`, packs a plugin's source into an archive on its machine, and builds the plugin on the server, from that archive or from the person's Git repo.
   For the repo, it fetches packages from npm (`npm.go`).
 

@@ -393,7 +393,7 @@ func (s *server) changeMain(w http.ResponseWriter, r *http.Request, app App, wha
 		fail(w, err)
 		return
 	}
-	s.changes.tell(append(machines, app.owner, pluginHost{app.owner}.key())...)
+	s.changes.tell(append(machines, app.owner, pluginHost{app.owner}.key(), projectsKey(app.owner))...)
 	slog.Info(what, "plugin", id, "by", app.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
