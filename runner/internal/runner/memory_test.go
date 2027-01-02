@@ -53,9 +53,12 @@ func (s *service) limit() string {
 func TestMemoryLimit(t *testing.T) {
 	s := realPi(t)
 	s.stop()
+	// Pi is the largest program, and leaves the command less than it has itself.
+	ballast := filepath.Join(s.home, "ballast.ts")
+	write(t, ballast, "const ballast = Buffer.alloc(1e8, 1);\nexport default () => void ballast.length;\n")
 	// Only the session `one` needs the real pi.
 	fake, _ := filepath.Abs("../../../host/tests/fake-pi/fake-pi.mjs")
-	pi := strings.Replace(read(t, s.Pi), "\n", fmt.Sprintf("\n[ \"$PI_CHAT_ID\" = one ] || exec '%s' \"$@\"\n", fake), 1)
+	pi := strings.Replace(read(t, s.Pi), "\n", fmt.Sprintf("\n[ \"$PI_CHAT_ID\" = one ] || exec '%s' \"$@\"\nset -- \"$@\" -e '%s'\n", fake, ballast), 1)
 	write(t, s.Pi, pi)
 	s.start()
 	s.setLimit()
@@ -65,6 +68,7 @@ func TestMemoryLimit(t *testing.T) {
 	a := s.connect()
 	a.start("one", "two")
 	one, two := hostPid(a.attach("one")), hostPid(a.attach("two"))
+	piPid, _ := s.newPi("one", 0)
 	command := s.hog()
 	step, _ := json.Marshal(args{"command": command})
 
@@ -108,8 +112,49 @@ func TestMemoryLimit(t *testing.T) {
 			t.Errorf("the host of %s has ended", session)
 		}
 	}
+	if pid, _ := s.pi("one"); pid != piPid {
+		t.Error("pi has ended")
+	}
+	// Pi starts its MCP servers itself, and not through a shell.
+	servers := 0
+	for _, p := range s.scopes()["one"] {
+		if strings.HasPrefix("hyperspanner-runner", p.name) {
+			servers++
+			if value := read(t, fmt.Sprintf("/proc/%d/oom_score_adj", p.pid)); value != "1000\n" {
+				t.Errorf("the value of the MCP server is %q", value)
+			}
+		}
+	}
+	if servers != 1 {
+		t.Errorf("%d MCP servers run", servers)
+	}
 	if out, _ := exec.Command("systemctl", "--user", "show", "--property=MainPID", "--value", s.unit).Output(); string(out) != runnerPid {
 		t.Error("the runner has started again")
+	}
+}
+
+// Linux ends the scripts of a session before pi and the chat hosts.
+func TestScriptsEndFirst(t *testing.T) {
+	s := newService(t)
+	repo := s.repo("projects/x")
+	for _, name := range []string{"setup", "start"} {
+		s.scriptNamed(s.home, name, "cat /proc/self/oom_score_adj")
+	}
+	a := s.connect()
+	a.must("start", "one", repo)
+	a.worktree("one", repo, "b1", "")
+	s.newPi("one", 0)
+	for _, name := range []string{"setup", "start"} {
+		if out := read(t, filepath.Join(s.StateDir, "logs", "one."+name+".out")); out != "1000\n" {
+			t.Errorf("the value of the script %s is %q", name, out)
+		}
+	}
+	pi, _ := s.pi("one")
+	h, _ := s.readHost("one")
+	for what, pid := range map[string]int{"pi": pi, "the chat host": h.Pid} {
+		if own := read(t, fmt.Sprintf("/proc/%d/oom_score_adj", pid)); own == "1000\n" {
+			t.Errorf("%s has the value of a script", what)
+		}
 	}
 }
 

@@ -41,8 +41,13 @@ func (r *Runner) runInScope(scope, oomPolicy string, properties ...string) []str
 	return append(args, "--")
 }
 
+// endFirst is the start of a command that runs a program which Linux ends before pi and the chat hosts if there is no memory left.
+// The program and its arguments follow. The shell becomes the program, which passes the value on to all that it starts.
+// The host's extension hyperspanner-memory.ts does the same for what pi starts.
+var endFirst = []string{"/bin/sh", "-c", `echo 1000 2>/dev/null >/proc/self/oom_score_adj; exec "$0" "$@"`}
+
 // limitMemory limits what all sessions can use together.
-// If they need more, Linux ends the largest of their programs.
+// If they need more, Linux ends the largest of the programs with endFirst.
 // The error says why there is no limit. The sessions work without one too.
 func (r *Runner) limitMemory() error {
 	out, err := exec.Command("systemctl", "--user", "show", "--property=Version", "--property=ControlGroup").Output()
